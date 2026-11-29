@@ -2,8 +2,9 @@ import AppKit
 import DesignSystem
 
 /// Dither: the background work banner as Capy's quiet indicator under the composer, beside the context ring. A 3x3
-/// dot grid (Capy's subagent mark, seen in Capy 2026-10-22) and a short label like "Waiting on subagent", on a
-/// pill. A click opens a menu with the full title, Show or Open for each subagent, and Stop.
+/// dot grid (Capy's subagent mark, seen in Capy 2026-10-22) and a short label like "Waiting on subagent", as a quiet
+/// control like the machine row and the ring beside it (`DitherPill.quietPatch`; the user, 2026-11-29: not a pill).
+/// A click opens a menu with the full title, Show or Open for each subagent, and Stop.
 public final class DitherWaitingView: ControlView {
     public private(set) var title = ""
     /// The work holds the thread's completion: the dots ripple. Otherwise they sit still.
@@ -24,24 +25,25 @@ public final class DitherWaitingView: ControlView {
     /// False at narrow widths: only the dots show.
     public var showsLabel = true { didSet { if showsLabel != oldValue { label.isHidden = !showsLabel; needsLayout = true } } }
 
-    private let surface = DitherPillSurface()
-    /// The faint hover fill over the pill, as on the footer chips.
+    private let surface: DitherPillSurface = { let s = DitherPillSurface(); s.quiet = true; return s }()
+    /// The hover fill on the quiet patch, as on the machine row.
     private let hoverFill = DSView()
-    private let label = LabelView("", font: DSFont.ui(12, weight: .medium), color: Themed.color(\.contrastSecondaryLabel))
+    private let label = LabelView("", font: DSFont.ui(13), color: Themed.color(\.foreground, RedesignTokens.Text.quiet))
     private let dots: [CALayer] = (0..<9).map { _ in CALayer() }
     /// Holds the dots above the pill; AppKit orders a view's own sublayers under its subviews.
     private let grid = DSView()
     private weak var menuPopup: OpenPopup?
 
-    static let dot: CGFloat = 2, pitch: CGFloat = 3.5, padding: CGFloat = 10, gap: CGFloat = 6
+    static let dot: CGFloat = 2, pitch: CGFloat = 3.5
     private static var gridSize: CGFloat { 2 * pitch + dot }
+    /// The grid centred in the row's 14pt glyph box, so it lines up with the ring and the machine glyph.
+    private static var gridX: CGFloat { DitherPill.pad + ((DitherPill.glyph - gridSize) / 2).rounded() }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         scalesWhenPressed = false
         layer?.masksToBounds = false
         addSubview(surface)
-        hoverFill.layer?.cornerRadius = DitherPill.radius
         hoverFill.isHidden = true
         addSubview(hoverFill)
         label.lineHeight = 16
@@ -82,33 +84,34 @@ public final class DitherWaitingView: ControlView {
     }
 
     public func width(showingLabel: Bool) -> CGFloat {
-        showingLabel ? ceil(2 * Self.padding + Self.gridSize + Self.gap + label.textWidth) : DitherPill.height
+        showingLabel ? ceil(DitherPill.textX + label.textWidth + DitherPill.pad) : DitherPill.height
     }
 
     public override func layout() {
         super.layout()
         surface.frame = bounds
-        let gx = showsLabel ? Self.padding : ((bounds.width - Self.gridSize) / 2).rounded()
+        let gx = showsLabel ? Self.gridX : ((bounds.width - Self.gridSize) / 2).rounded()
         let gy = ((bounds.height - Self.gridSize) / 2).rounded()
         grid.frame = NSRect(x: gx, y: gy, width: Self.gridSize, height: Self.gridSize)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        hoverFill.frame = bounds
-        hoverFill.layer?.backgroundColor = Themed.color(\.foreground, 0.07).cgColor(in: self)
+        if let fill = hoverFill.layer { DitherPill.placeFill(fill, in: bounds, quiet: true) }
         for (i, d) in dots.enumerated() {
             d.frame = CGRect(x: CGFloat(i % 3) * Self.pitch, y: CGFloat(i / 3) * Self.pitch, width: Self.dot, height: Self.dot)
         }
         CATransaction.commit()
-        label.frame = NSRect(x: gx + Self.gridSize + Self.gap, y: ((bounds.height - 16) / 2).rounded(), width: max(0, bounds.width - gx - Self.gridSize - Self.gap - Self.padding), height: 16)
+        label.frame = NSRect(x: DitherPill.textX, y: ((bounds.height - 16) / 2).rounded(), width: max(0, bounds.width - DitherPill.textX - DitherPill.pad), height: 16)
     }
 
     public override func updateLayer() {
         super.updateLayer()
         layer?.backgroundColor = nil
-        let dot = Themed.color(\.contrastForeground, 0.7).cgColor(in: self)
+        let lit = state.hoverOrPressed
+        let dot = (lit ? Themed.color(\.foreground, 0.85) : Themed.color(\.foreground, RedesignTokens.Text.quiet)).cgColor(in: self)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for d in dots { d.backgroundColor = dot }
+        hoverFill.layer?.backgroundColor = RedesignTokens.State.fill(state, dark: effectiveAppearance.isDark)?.cgColor
         CATransaction.commit()
-        label.color = state.hoverOrPressed ? Themed.color(\.contrastForeground) : Themed.color(\.contrastSecondaryLabel)
+        label.color = lit ? Themed.color(\.foreground) : Themed.color(\.foreground, RedesignTokens.Text.quiet)
     }
 
     public override func stateDidChange(from old: State) {
