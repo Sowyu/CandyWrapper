@@ -105,7 +105,7 @@ public final class SidebarLayoutView: DSView {
     /// Dither's tab strip in the window's top band, over the framed content panel; the app fills its tabs.
     public let tabStrip = DitherTabStripView()
     /// Redesign's inset panel (Settings > Redesign > Inset panel, after Capy): the page sits in one rounded card
-    /// `Space.s` in from the sidebar and the window's edges, under the card's top row (`tabStrip`), and the window
+    /// flush with the sidebar's edge and `Space.s` in from the window's edges, under the card's top row (`tabStrip`), and the window
     /// around it takes the sidebar's color. The art is the card's ground. The page reports the thread card's frame
     /// (`setInsetCard`), which ends where the right panel's or the terminal drawer's own card begins.
     private let cardRim = InsetCardRimView()
@@ -327,7 +327,10 @@ public final class SidebarLayoutView: DSView {
         let inset = dither && insetActive
         let margin = RedesignTokens.Space.s
         let band: CGFloat = inset ? margin + CardTopRow.rowHeight : dither ? DitherChrome.band : 0
-        main.frame = NSRect(x: gap, y: 0, width: max(0, bounds.width - gap), height: bounds.height)
+        // Inset, the card starts at the sidebar's edge: the sidebar's own 8pt list and footer padding is the gap, so
+        // its rows sit as far from the card as from the window's left edge (the user: "so much space on the right").
+        let mainX = inset ? max(0, gap - margin) : gap
+        main.frame = NSRect(x: mainX, y: 0, width: max(0, bounds.width - mainX), height: bounds.height)
         main.layer?.cornerRadius = dither && !inset ? DitherChrome.panelRadius : 0
         main.layer?.maskedCorners = dither ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
@@ -340,7 +343,7 @@ public final class SidebarLayoutView: DSView {
         if sidebar.surface.showsGrain == dither { sidebar.surface.showsGrain = !dither }
         tabStrip.isHidden = !dither
         // Inset, the strip lies over the card's top with no ground; its pills float over the page (`layoutInsetRow`).
-        tabStrip.frame = inset ? NSRect(x: gap + margin, y: margin, width: max(0, bounds.width - gap - 2 * margin), height: CardTopRow.floatHeight)
+        tabStrip.frame = inset ? NSRect(x: mainX + margin, y: margin, width: max(0, bounds.width - mainX - 2 * margin), height: CardTopRow.floatHeight)
             : NSRect(x: gap, y: 0, width: max(0, bounds.width - gap), height: band)
         collapsedTrigger.frame = NSRect(x: SidebarMetrics.controlsLeft(windowedMac: true) + 1, y: (SidebarMetrics.topbarHeight - 28) / 2, width: 28, height: 28)
         // After Capy, one row on the traffic lights' centre line: the sidebar toggle, back and forward, right-aligned

@@ -3,8 +3,8 @@ import Testing
 @testable import DesignSystem
 @testable import Features
 
-/// Redesign's inset panel: the thread card, the right panel card and the terminal drawer card each keep `Space.s` to the
-/// window's edges, the sidebar and each other.
+/// Redesign's inset panel: the thread card starts at the sidebar's edge, and the cards keep `Space.s` to the
+/// window's edges and each other.
 @MainActor @Suite(.serialized) struct InsetPanelLayoutTests {
     @Test func cardsKeepTheirGaps() throws {
         let previous = ThemeRuntime.input, duration = SettingsPanelMotion.durationMs, motion = Motion.reducedOverride
@@ -32,6 +32,8 @@ import Testing
         let s = RedesignTokens.Space.s, w = layout.bounds.width, h = layout.bounds.height
         func card() -> NSRect { layout.convert(layout.insetCardFrame, from: layout.main) }
         #expect(card() == NSRect(x: layout.main.frame.minX + s, y: s, width: w - layout.main.frame.minX - 2 * s, height: h - 2 * s))
+        // The card starts at the sidebar's edge: the sidebar's own 8pt padding is the gap.
+        #expect(card().minX == layout.sidebar.frame.maxX)
         #expect(layout.tabStrip.frame.minY == s && layout.tabStrip.frame.height == CardTopRow.floatHeight)
         #expect(layout.convert(panel.bounds, from: panel).minY == s + CardTopRow.rowHeight)
         // No band: the rows run to the card's top behind the floating pills, and start below them at rest.
