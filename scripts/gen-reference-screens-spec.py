@@ -38,7 +38,8 @@ md = load("gen-markdown-spec.py", "CASES = []")
 side = load("gen-sidebar-search-spec.py", "SIDEBAR_BOX =")
 lucide, entry_icon = files["lucide"], files["entry_icon"]
 md["extract_assets"]()
-DIFF_RENDERING = glob.glob(os.path.join(md["ASSETS"], "diffRendering-*.js"))[0]
+# 6316 split this chunk up. Without it only go-to-file is written; project-search keeps 4928's spec and captures.
+DIFF_RENDERING = next(iter(glob.glob(os.path.join(md["ASSETS"], "diffRendering-*.js"))), None)
 
 # ------------------------------------------------------------------------------------------- Palette
 
@@ -55,9 +56,12 @@ PANEL = "relative min-h-0 overflow-hidden rounded-t-xl bg-transparent"
 
 def file_row(path):
     name = path.rsplit("/", 1)[-1]
-    body = ('<span class="flex min-w-0 flex-1 flex-col"><span class="flex min-w-0 items-center gap-1.5 text-sm text-foreground">'
-            f'<span class="truncate">{name}</span></span><span class="min-w-0 text-muted-foreground/70 text-xs">{path}</span></span>')
-    return f'<div role="option" data-slot="command-item" class="{pal["ITEM"]}">{entry_icon(path, "size-4")}{body}</div>'
+    # PickerRowContent with the path beside the name (CommandPaletteResults.tsx:219-260 at 6316).
+    body = ('<span class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2">'
+            f'<span class="flex min-h-5 items-center">{entry_icon(path, "size-4")}</span>'
+            '<span class="col-start-2 flex min-w-0 items-center gap-1.5 text-sm text-foreground">'
+            f'<span class="truncate">{name}</span><span class="min-w-0 max-w-[45%] shrink-0 truncate {pal["SIDE"]}">{path}</span></span></span>')
+    return f'<div role="option" data-slot="command-item" class="{pal["ITEM"]}">{body}</div>'
 
 go_to_file = (f'<div role="dialog" data-slot="command-dialog-popup" class="{pal["POPUP"]} overflow-hidden">'
               + pal["input_row"]("Search files…", "", False)
@@ -171,6 +175,10 @@ cases = [
 spec = {"component": "reference-screens",
         "source": "apps/web/src/components/{chat/threadFindHighlights.ts,files/ProjectFilePicker.tsx,search/ProjectContentSearchDialog.tsx,AppSidebarLayout.tsx,chat/ChatHeader.tsx}",
         "states": ["rest"], "themes": ["light", "dark"], "prepare": PREPARE, "cases": cases}
+if DIFF_RENDERING is None:
+    spec = json.load(open(os.path.join(ROOT, "design/component-reference/reference-screens.json")))
+    for case in spec["cases"]:
+        if case["name"] == "go-to-file": case["html"] = go_to_file
 with open(os.path.join(ROOT, "design/component-reference/reference-screens.json"), "w") as f:
     json.dump(spec, f, indent=1, ensure_ascii=False)
 print("wrote", len(cases), "cases")

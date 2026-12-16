@@ -35,8 +35,13 @@ struct PanelScreensFidelityTests {
             let items = [
                 CommandPaletteItem("New thread in ", icon: .squarePen, shortcut: "⇧⌘N", titleEmphasis: "demo-repo"),
                 CommandPaletteItem("New thread in...", icon: .squarePen, isSubmenu: true),
-                CommandPaletteItem("New thread without a project", icon: .square, shortcut: "⌥⌘N"),
+                CommandPaletteItem("New thread without a project", icon: .messageSquareDashed, shortcut: "⌥⌘N"),
                 CommandPaletteItem("Triage an issue", icon: .bug, description: "An agent investigates a T3 Code problem and helps file an issue"),
+                CommandPaletteItem("Find in current thread", icon: .textSearch, shortcut: "⌘F"),
+                CommandPaletteItem("Copy thread", icon: .link, description: "New thread", shortcut: "⇧⌘C"),
+                CommandPaletteItem("Link pull request to thread", icon: .link2),
+                CommandPaletteItem("Show linked items", icon: .link2, isDisabled: true),
+                CommandPaletteItem("Show subagents", icon: .bot, isDisabled: true),
                 CommandPaletteItem("Go to file", icon: .fileSearch, shortcut: "⌘P"),
                 CommandPaletteItem("Search project contents", icon: .listFilter, shortcut: "⇧⌘F"),
                 CommandPaletteItem("New project", icon: .folderGit2),
@@ -47,7 +52,7 @@ struct PanelScreensFidelityTests {
             ]
             let view = CommandPaletteView(content: .results([CommandPaletteGroup("Actions", items)]))
             view.highlightedIndex = 0
-            return (view, CGRect(x: 262, y: 78, width: 576, height: 420), "palette")
+            return (view, CGRect(x: 262, y: 195, width: 576, height: 420), "palette")
         case "08-palette-search":
             // No thread title contains "hello" at 4928, so only "In messages" shows. Ages from the capture's text.
             let ages = dark ? ["17m ago", "16m ago", "18m ago", "19m ago"] : ["23m ago", "22m ago", "24m ago", "25m ago"]
@@ -124,7 +129,7 @@ struct PanelScreensFidelityTests {
             view.openIn.primary.icon = IconName.brandFinder.definition
             return (view, CGRect(x: 808, y: 60, width: 280, height: 230), "git")
         case "45-go-to-file":
-            let paths = ["hello.py", "notes.md", "README.md"]
+            let paths = ["README.md", "hello.py", "notes.md"]
             let items = paths.map { path in
                 var row = CommandPaletteItem((path as NSString).lastPathComponent, icon: .file, description: path)
                 row.glyph = FileTypeIcon.icon(for: path)
@@ -135,8 +140,7 @@ struct PanelScreensFidelityTests {
             view.footerActionLabel = "Open file"
             view.escapeLabel = "Back"
             view.highlightedIndex = 0
-            // Three files: the 4928 palette ends at 278pt (its bottom border, measured on both captures).
-            return (view, CGRect(x: 262, y: 78, width: 576, height: 278), "palette")
+            return (view, CGRect(x: 262, y: 195, width: 576, height: 231), "palette")
         case "46-project-search":
             let body = ContentSearchView()
             let python = "    return f\"Hello, {name}!\""

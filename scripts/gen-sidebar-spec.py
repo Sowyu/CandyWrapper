@@ -53,13 +53,15 @@ def sub_list(active):
 specs["sidebar-menu-sub"] = {"source": "apps/web/src/components/ui/sidebar.tsx", "states": ["rest"],
                              "cases": [{"name": "second-active", "html": sub_list(1), "wrapperStyle": "display:block", "native": {"active": "1"}}]}
 
-# CommandItem (command.tsx:183-202) on AutocompleteItem (autocomplete.tsx:127). The palette passes `active`,
-# so tailwind-merge keeps `py-1.5` and the active fill. Placed in a 560px panel on the dialog's --background.
-ITEM = "flex min-h-8 select-none items-center gap-2 rounded-sm px-2 text-base outline-none data-disabled:pointer-events-none data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='text-'])]:text-muted-foreground py-1.5 cursor-pointer hover:bg-transparent hover:text-inherit"
-SHORTCUT = "ms-auto font-medium font-sans text-secondary-label text-xs tracking-widest"
+# CommandItem (command.tsx:272-294 at 6316) on AutocompleteItem (autocomplete.tsx:124-131). The palette passes `active`,
+# so tailwind-merge keeps `rounded-lg py-1.5`, the active fill and its inset ring. Placed in a 560px panel on the dialog's --background.
+ITEM = "flex min-h-8 select-none items-center gap-2 rounded-lg px-2 text-base outline-none data-disabled:pointer-events-none data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='text-'])]:text-muted-foreground py-1.5 cursor-pointer hover:bg-transparent hover:text-inherit"
+# One Kbd per key in a KbdGroup (CommandShortcut, command.tsx:297-308; ui/kbd.tsx).
+KBD = "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded px-1 font-medium font-sans text-muted-foreground text-xs [&_svg:not([class*='size-'])]:size-3 bg-foreground/[0.07]"
 def command_item(active, shortcut):
-    cls = ITEM + (" bg-accent! text-accent-foreground!" if active else "")
-    sc = f'<kbd class="{SHORTCUT}">{shortcut}</kbd>' if shortcut else ""
+    cls = ITEM + (" bg-accent! text-accent-foreground! ring-1 ring-inset ring-ring" if active else "")
+    keys = "".join(f'<kbd data-slot="kbd" class="{KBD}">{k}</kbd>' for k in shortcut)
+    sc = f'<kbd data-slot="command-shortcut" class="inline-flex items-center gap-1 ms-auto">{keys}</kbd>' if shortcut else ""
     title = '<span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground"><span class="truncate">New thread</span></span>'
     icon = FOLDER.replace('aria-hidden="true"', 'class="size-4 text-icon-muted" aria-hidden="true"')  # ITEM_ICON_CLASS (CommandPalette.logic.ts)
     return f'<div role="option" data-slot="command-item" class="{cls}">{icon}{title}{sc}</div>'
