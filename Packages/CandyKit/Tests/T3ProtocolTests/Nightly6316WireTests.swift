@@ -61,4 +61,35 @@ struct Nightly6316WireTests {
             + #""runId":null,"nodeId":null,"providerTurnId":null,"parentItemId":null,"ordinal":0,"status":"completed","updatedAt":"2026-12-16T10:00:00Z"}"#)
         #expect(message.mediaSizes == ["./a.png": CGSize(width: 640, height: 480)])
     }
+
+    static func handoffRequest(_ fields: String) throws -> HandoffRequest {
+        let item = try decode(TurnItem.self, #"{"id":"h1","threadId":"t1","type":"handoff_request","#
+            + #""runId":null,"nodeId":null,"providerTurnId":null,"parentItemId":null,"ordinal":0,"status":"completed","updatedAt":"2026-12-16T10:00:00Z""#
+            + fields + "}")
+        return try #require(HandoffRequest(item))
+    }
+
+    /// `handoffRequestDisplay` and the card's target (handoffRequest.ts:22-81, HandoffRequestCard.tsx:106-114).
+    @Test func handoffRequestDisplayAndTarget() throws {
+        let pending = try Self.handoffRequest(#","handoffStatus":"pending","environmentId":"mini","projectId":"p9""#)
+        #expect(pending.display(local: true) == .pending)
+        #expect(pending.display(local: false) == .pendingElsewhere(label: "Waiting in the original thread"))
+        #expect(try Self.handoffRequest(#","handoffStatus":"accepted","acceptedLabel":"Mini""#).display(local: true)
+            == .answered(accepted: true, label: "Accepted for Mini"))
+        #expect(try Self.handoffRequest(#","handoffStatus":"declined""#).display(local: true) == .answered(accepted: false, label: "Declined"))
+        #expect(try Self.handoffRequest(#","handoffStatus":"cancelled""#).display(local: true) == .answered(accepted: false, label: "Closed"))
+
+        let mini = ThreadHandoffOption(environmentId: "mini", label: "Mini", reason: "Pick a project", projectSelectionRequired: true,
+                                       projectChoices: [ThreadHandoffProjectChoice(id: ProjectId("p1"), title: "App", workspaceRoot: "/a")])
+        let box = ThreadHandoffOption(environmentId: "box", label: "Box")
+        let busy = ThreadHandoffOption(environmentId: "busy", label: "Busy", reason: "Offline")
+        // The agent's machine with its project needs no pick; another machine that wants one does.
+        let suggested = pending.choice([mini, box], picked: nil)
+        #expect(suggested.target == mini && suggested.suggestedProject == ProjectId("p9") && !suggested.needsProject)
+        let other = try Self.handoffRequest(#","handoffStatus":"pending""#).choice([mini, box], picked: "mini")
+        #expect(other.target == mini && other.suggestedProject == nil && other.needsProject)
+        #expect(pending.choice([mini, box], picked: "box") == .init(target: box, suggestedProject: nil, needsProject: false))
+        // A machine that can't take the thread is never the target.
+        #expect(pending.choice([busy], picked: "busy").target == nil)
+    }
 }

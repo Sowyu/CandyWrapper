@@ -245,6 +245,63 @@ public final class ThreadViewModel {
         }
     }
 
+    /// `threadHandoff.options` for the open thread: the machines it could move to, or the error message.
+    public var handoffOptions: (@MainActor () async -> (options: [ThreadHandoffOption], error: String?))?
+    /// `threadHandoff.start` toward `target`, or with nil `threadHandoff.cancel`, for the request; nil on success, else
+    /// the card's message (HandoffRequestCard.tsx:123-135).
+    public var answerHandoffRequest: (@MainActor (TurnItem, _ target: String?, _ projectId: ProjectId?) async -> String?)?
+    /// This session may move threads on the open thread's environment (`orchestration:operate`).
+    public var canMoveThreads: (@MainActor () -> Bool)?
+
+    /// A pending move request card's machines and the user's picks, by row id.
+    struct HandoffCard: Equatable {
+        var options: [ThreadHandoffOption]?
+        var error: String?
+        var picked: String?
+        var project: ProjectId?
+    }
+    private var handoffCards: [String: HandoffCard] = [:]
+
+    /// The card's state; the first call asks for the machines, once per card.
+    func handoffCard(_ rowId: String, _ item: TurnItem) -> HandoffCard {
+        if let card = handoffCards[rowId] { return card }
+        handoffCards[rowId] = HandoffCard()
+        if let handoffOptions {
+            Task { [weak self] in
+                let reply = await handoffOptions()
+                guard let self else { return }
+                self.handoffCards[rowId, default: .init()].options = reply.options
+                self.handoffCards[rowId, default: .init()].error = reply.error
+                self.refreshRow(rowId)
+            }
+        }
+        return handoffCards[rowId]!
+    }
+
+    func pickHandoffTarget(_ rowId: String, _ environmentId: String) {
+        guard handoffCards[rowId]?.picked != environmentId else { return }
+        handoffCards[rowId, default: .init()].picked = environmentId
+        handoffCards[rowId]?.project = nil
+        refreshRow(rowId)
+    }
+
+    func pickHandoffProject(_ rowId: String, _ projectId: ProjectId) {
+        handoffCards[rowId, default: .init()].project = projectId
+        refreshRow(rowId)
+    }
+
+    func answerHandoff(_ rowId: String, _ item: TurnItem, target: String?, projectId: ProjectId?) {
+        guard let answerHandoffRequest, secretStates[rowId]?.submitting != true else { return }
+        secretStates[rowId] = (true, nil)
+        refreshRow(rowId)
+        Task { [weak self] in
+            let failure = await answerHandoffRequest(item, target, projectId)
+            guard let self else { return }
+            self.secretStates[rowId] = failure.map { (false, $0) }
+            self.refreshRow(rowId)
+        }
+    }
+
     /// Sends a feedback request's answer; the row shows the progress and any error, like a secret's.
     func answerFeedbackRequest(_ rowId: String, _ input: JSONValue) {
         guard let answerFeedback, secretStates[rowId]?.submitting != true else { return }
@@ -676,7 +733,8 @@ public final class ThreadViewModel {
                 ui.workflowCoordinator = WorkflowOpening.Plan.coordinator(of: thread, in: parentSubagents)
             }
         case .proposedPlan(let p): ui.planExpanded = expandedPlans.contains(p.id.rawValue)
-        case .event(let p, _, _) where p.item.type == .secretRequest || p.item.type == .linkRequest || p.item.type == .feedbackRequest:
+        case .event(let p, _, _) where p.item.type == .secretRequest || p.item.type == .linkRequest || p.item.type == .feedbackRequest
+            || p.item.type == .handoffRequest:
             if let state = secretStates[row.id] { ui.secretSubmitting = state.submitting; ui.secretError = state.error }
         case .event(let p, let group, _) where p.item.type == .subagent:
             let ids = Set((group ?? [p]).compactMap { $0.string("subagentId") })

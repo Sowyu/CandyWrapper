@@ -45,6 +45,8 @@ public struct TurnItemType: OpenStringEnum {
     public static let linkRequest: Self = "link_request"
     /// An agent asks to send a problem report to the T3 team (orchestrationV2.ts:1897-1907 at 5258).
     public static let feedbackRequest: Self = "feedback_request"
+    /// An agent asks to move its thread to another machine (6316 orchestrationV2.ts:2121-2150).
+    public static let handoffRequest: Self = "handoff_request"
     public static let subagent: Self = "subagent"
     public static let dynamicTool: Self = "dynamic_tool"
     public static let notification: Self = "notification"
@@ -55,6 +57,7 @@ public struct TurnItemType: OpenStringEnum {
         "approval_request", "checkpoint", "run_interrupt_request", "run_interrupt_result",
         "system_notice", "error", "compaction", "handoff", "fork", "thread_created",
         "secret_request", "subagent", "dynamic_tool", "notification", "link_request", "feedback_request",
+        "handoff_request",
     ]
 
     /// Unknown types are dropped from projections and turn `turn-item.updated` into an

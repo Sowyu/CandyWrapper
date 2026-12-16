@@ -143,6 +143,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case minimize2
     case minus
     case monitor
+    case monitorUp
     case moon
     case moreVertical
     case mousePointer2
@@ -408,6 +409,7 @@ extension IconName {
         case .minimize2: return "minimize-2"
         case .minus: return "minus"
         case .monitor: return "monitor"
+        case .monitorUp: return "monitor-up"
         case .moon: return "moon"
         case .moreVertical: return "more-vertical"
         case .mousePointer2: return "mouse-pointer-2"
@@ -1432,6 +1434,14 @@ extension IconName {
                 IconElement(.rect(x: 2, y: 3, w: 20, h: 14, rx: 2, ry: 2)),
                 IconElement(.line(x1: 8, y1: 21, x2: 16, y2: 21)),
                 IconElement(.line(x1: 12, y1: 17, x2: 12, y2: 21)),
+            ])
+        case .monitorUp:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "m9 10 3-3 3 3")),
+                IconElement(.path(d: "M12 13V7")),
+                IconElement(.rect(x: 2, y: 3, w: 20, h: 14, rx: 2, ry: 2)),
+                IconElement(.path(d: "M12 17v4")),
+                IconElement(.path(d: "M8 21h8")),
             ])
         case .moon:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

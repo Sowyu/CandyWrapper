@@ -487,6 +487,10 @@ public final class ThreadPanelView: DSView {
     /// "Sending once image is ready" while a send waits for pasted images (`heldComposerSendBannerItem`,
     /// ComposerHeldSendBanner.tsx at 5258, #40672), keyed by the draft; nil hides it.
     public let lazyHeldSendBanner = LazyView { ComposerNoticeBannerView() }
+    /// A thread's move to a linked machine (`useThreadHandoffBannerItem`, ThreadHandoffBanner.tsx:83-256 at 6316), keyed
+    /// by its `thread-handoff:` id; nil hides it.
+    public let lazyHandoffBanner = LazyView { ComposerNoticeBannerView() }
+    public var handoffKey: String? { didSet { if handoffKey != oldValue { needsLayout = true } } }
     public var heldSendKey: String? { didSet { if heldSendKey != oldValue { needsLayout = true } } }
     /// "Using <fallback>" on a new thread whose default provider is out of usage (`modelFallbackBannerItem`,
     /// ComposerUsageLimits.tsx:80-126 at 4928), keyed by the exhausted window; nil hides it.
@@ -613,6 +617,8 @@ public final class ThreadPanelView: DSView {
                 if ThemeRuntime.isDither(dark: effectiveAppearance.isDark) { items.append(notice("server-version", serverUpdateBanner)) }
             } else { items.append(notice("server-version", serverUpdateBanner)) }
         }
+        // `handoffItems` follow the system items (ChatView.tsx:3109-3191 at 6316).
+        if docked, let key = handoffKey { items.append(notice(key, lazyHandoffBanner.view)) }
         let legacyStatus = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         // Redesign's Stop button already reads Stopping; only an unanswered Stop gets a banner.
         if docked && legacyStatus && runStopState == .unresponsive { items.append(notice("run-stop:" + thread, lazyRunStopBanner.view)) }
@@ -1976,7 +1982,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
         for case let view? in candidates where !ordered.contains(where: { $0.view === view }) { view.isHidden = true }
         // A draft's notices are cards the draft branch below places, so the stack adopts none of them (#26958).
         bannerStack.update(ordered, adopting: !isDraft)
@@ -2407,7 +2413,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
         for case let view? in candidates + ditherDockViews where view !== commandMenu && view !== lazyStashMenu.loaded {
             view.placement = .floating
             view.joinsAbove = false

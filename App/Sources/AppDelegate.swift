@@ -558,6 +558,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.panel.model.onFrameShortcut = { [weak shortcuts] stroke in shortcuts?.run(stroke) }
         let guestShare = GuestShareController(environments: environments, threads: threads)
         commands.guestShare = guestShare
+        let handoffs = ThreadHandoffController(environments: environments, threads: threads)
+        handoffs.openConnections = { [weak settings] in settings?.open(); settings?.show(.connections) }
+        commands.handoffs = handoffs
+        threads.composer.handoffs = handoffs
+        threads.composer.onHandoffAction = { [weak handoffs, weak threads, weak window] action, id, handoff in
+            switch action {
+            case .keepHere: handoffs?.cancel(id)
+            case .dismiss: handoffs?.cancel(id, handoffId: handoff?.handoffId)
+            case .tryAgain: if let window { handoffs?.present(id, in: window) }
+            case .adopt: handoffs?.adopt(id)
+            case .openThere: if let handoff { threads?.openMovedThread(from: id, handoff) }
+            }
+        }
         let palette = PaletteCommands(window: window, sidebar: sidebar, environments: environments, threads: threads,
                                       commands: commands, settings: settings)
         palette.guestShare = guestShare

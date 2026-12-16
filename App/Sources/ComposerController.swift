@@ -102,6 +102,9 @@ final class ComposerController {
     var openUsagePage: (() -> Void)?
     /// The provider status the user dismissed (`dismissedProviderStatusBannerKey`).
     private var dismissedProviderBannerKey: String?
+    /// The move banner's buttons and X for the open thread, handled by `ThreadHandoffController`.
+    var onHandoffAction: ((ThreadHandoffBanner.Action, ThreadId, ThreadHandoff?) -> Void)?
+    var handoffs: ThreadHandoffController?
     /// Opens a new thread in the open thread's project, leaving the thread (`handleNewThreadInActiveProject`).
     var onNewThread: (() -> Void)?
     /// The draft picker's "Add project" row.
@@ -5799,6 +5802,30 @@ extension ComposerController {
         composer.sendDisabledReason = !environments.canOperate(targetEnvironmentId) ? "This connection cannot change threads." // ChatView.tsx:11619-11620
             : block.reason ?? (questionRequestId == nil
                 ? ComposerAttachmentRules.sendBlockReason(currentAttachments, redirectsApproval: !requests.approvals.isEmpty) : nil)
+        updateHandoffBanner()
+    }
+
+    /// `useThreadHandoffBannerItem` (ThreadHandoffBanner.tsx:83-256 at 6316) for the open thread's shell.
+    private func updateHandoffBanner() {
+        guard case .thread(let id) = target, let shell = shellThread,
+              let item = ThreadHandoffBanner.item(threadId: id.localId.rawValue, handoff: shell.handoff, linkOrigin: shell.linkOrigin,
+                                                  canMove: handoffs?.canMove(id.environmentId) ?? false,
+                                                  canAdopt: environments.canOperate(id.environmentId),
+                                                  dismissed: handoffs?.dismissed ?? []) else {
+            panel.handoffKey = nil
+            return
+        }
+        if panel.handoffKey != item.id {
+            let banner = panel.lazyHandoffBanner.view
+            banner.apply(item.content)
+            let handoff = shell.handoff
+            banner.onAction = { [weak self] index in
+                guard let self else { return }
+                guard let index else { self.onHandoffAction?(.dismiss, id, handoff); return }
+                if item.actions.indices.contains(index) { self.onHandoffAction?(item.actions[index], id, handoff) }
+            }
+        }
+        panel.handoffKey = item.id
     }
 
     /// Enter while the environment is down (ChatView.tsx:8797-8811): a warning toast in one of three

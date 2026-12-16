@@ -339,6 +339,7 @@ final class EventRowView: TimelineRowView {
                 : (.line, .muted, .brandT3Wordmark, "Created thread" + (title.map { " · \($0)" } ?? ""), nil)
         case .secretRequest: return (.card, .muted, .lock, item.title ?? "Secret request", nil)
         case .linkRequest: return (.card, .muted, .link, item.title ?? "Link request", nil)
+        case .handoffRequest: return (.card, .muted, .monitorUp, item.title ?? "Move this thread", nil)
         case .feedbackRequest: return (.card, .muted, .messageSquare, FeedbackRequests.title, nil)
         case .error:
             let (label, detail) = WorkLog.providerErrorPresentation(item)

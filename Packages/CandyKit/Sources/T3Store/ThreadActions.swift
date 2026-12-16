@@ -641,6 +641,8 @@ public enum ThreadActionMenu {
         /// Guest links need their own grant and the server's beta, so the caller checks them instead of `canOperate`
         /// (threadActionMenu.logic.ts:90-91, guestShareAvailability.ts).
         public var canShareWithGuest = false
+        /// The thread may start a move and its environment may move threads (Sidebar.tsx:3329-3331 at 6316).
+        public var canContinueElsewhere = false
         /// A No project thread with its own folder, on a server that can promote it (threadActionMenu.logic.ts:229-238).
         public var canTurnIntoProject = false
         public init() {}
@@ -674,6 +676,8 @@ public enum ThreadActionMenu {
             items.append(item)
         }
         if s.hasCompletedRun, !s.isRunning { items.append(.init("mark-unread", "Mark unread")) }
+        // threadActionMenu.logic.ts:444-452 at 6316: the server refuses a move while a turn runs.
+        if s.canContinueElsewhere { items.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canShareWithGuest { items.append(.init("share-guest", "Share with guest")) }
         if let filter = s.projectFilter {
             items.append(.init("filter-by-project", filter.isActive ? "Show all projects" : "Filter by \(filter.label)"))

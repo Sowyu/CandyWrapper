@@ -100,6 +100,8 @@ final class SidebarCommands {
     var openSettingsItem: (@MainActor (SettingsSearchItem) -> Void)?
     /// Share with guest, for the thread menu.
     var guestShare: GuestShareController?
+    /// Continue on another machine, for the thread menu.
+    var handoffs: ThreadHandoffController?
     /// `useEscapeToGoBack` on Usage and Pull Requests: the previous route, false when there is none.
     var historyBack: () -> Bool = { false }
     var closePalette: () -> Void = {}
@@ -882,6 +884,7 @@ final class SidebarCommands {
             state.isSettled = row?.section == .settled
         }
         state.canShareWithGuest = guestShare?.canShare(thread.id.environmentId) ?? false
+        state.canContinueElsewhere = ThreadHandoff.canStart(thread.handoff) && handoffs?.canMove(thread.id.environmentId) == true
         state.canRename = !fromSearch
         let items = ThreadActionMenu.removing(Self.unbuiltMenuItems, from: ThreadActionMenu.items(state))
         let choose: @MainActor (String) -> Void = { [weak self, weak sidebar] choice in
@@ -1003,6 +1006,7 @@ final class SidebarCommands {
             copy(id.localId.rawValue, title: "Thread ID copied")
         case "archive": archive(id)
         case "share-guest": if let window { guestShare?.present(id, in: window) }
+        case "continue-elsewhere": if let window { handoffs?.present(id, in: window) }
         default: break
         }
     }
