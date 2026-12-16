@@ -72,6 +72,11 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var autoSettleDisabledAt: T3Timestamp?
     public var pinOrderKey: String?
     public var activeOrderKey: String?
+    /// When the Active order key was set (6316 orchestrationV2.ts:2770, 40a363ad7c). Absent before 6316.
+    public var activeOrderAt: T3Timestamp?
+    /// Subagents running on this thread, during an active run too (6316 orchestrationV2.ts:2749-2750, cdfc3a783e).
+    /// Absent means 0.
+    public var runningSubagentCount: Int?
     /// Absent on servers without visited tracking; the client then uses its own watermark.
     public var lastVisitedAt: Tristate<T3Timestamp>
     /// Open history the palette ranks by (orchestrationV2.ts:386-399, 451). Absent before Nightly 3669.

@@ -195,6 +195,16 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
     public var approvalPushHooks: JSONValue? { type == .approvalRequest ? self["pushHooks"] : nil }
     /// `command_execution.completionWake`: the provider wakes the agent when the command finishes (:1802).
     public var completionWake: String? { string("completionWake") }
+    /// `assistant_message.mediaSizes`: the pixel sizes of local images the finished message embeds, keyed by the
+    /// normalized markdown destination, so placeholders take their size before the asset URL arrives (6316
+    /// orchestrationV2.ts:1693-1698, b5d79cfb35). Absent before 6316; entries below 1 pixel are dropped.
+    public var mediaSizes: [String: CGSize] {
+        guard type == .assistantMessage, let sizes = self["mediaSizes"]?.objectValue else { return [:] }
+        return sizes.compactMapValues { size in
+            guard let w = size["width"]?.doubleValue, let h = size["height"]?.doubleValue, w >= 1, h >= 1 else { return nil }
+            return CGSize(width: w, height: h)
+        }
+    }
 
     /// `OrchestrationV2SecretRequestField` (5258 orchestrationV2.ts:1841-1846). `secret: false` shows what the user
     /// types, such as an email.

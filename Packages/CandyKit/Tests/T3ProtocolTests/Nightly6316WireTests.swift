@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import T3Protocol
@@ -39,5 +40,25 @@ struct Nightly6316WireTests {
         #expect(moved.linkOrigin?.isFenced == true && isMovedThreadId(moved.id.rawValue))
         #expect(ThreadLinkOrigin(sessionId: "s", label: "L", access: "agent", adopted: true).isFenced == false)
         #expect(ThreadLinkOrigin(sessionId: "s", label: "L", access: "full-access").isFenced == false)
+    }
+
+    /// A8: small shell and item fields (orchestrationV2.ts:530-545, 1693-1698, 2749-2750, 2770). Absent keys read as
+    /// before.
+    @Test func smallShellAndItemFields() throws {
+        let base = #""createdBy":"user","creationSource":"web","id":"t1","projectId":"p1","title":"T","providerInstanceId":"codex","modelSelection":{"instanceId":"codex","model":"gpt"},"runtimeMode":"full-access","interactionMode":"default","#
+            + Self.lineage + #","status":"running","hasActionableProposedPlan":false,"itemCount":0,"visibleItemCount":0,"createdAt":"2026-12-16T10:00:00Z","updatedAt":"2026-12-16T10:00:00Z""#
+        let shell = try Self.decode(ThreadShell.self, "{" + base + #","runningSubagentCount":2,"activeOrderAt":"2026-12-16T10:00:00.000Z","opens":{"openedAt":5,"scoredAt":3,"score":1.5,"picks":[]}}"#)
+        #expect(shell.runningSubagentCount == 2 && shell.activeOrderAt?.raw == "2026-12-16T10:00:00.000Z")
+        #expect(shell.opens.value?.scoredAt == 3 && shell.opens.value?.scoreTime == 3)
+        let old = try Self.decode(ThreadShell.self, "{" + base + #","opens":{"openedAt":5,"score":1,"picks":[]}}"#)
+        #expect(old.runningSubagentCount == nil && old.activeOrderAt == nil && old.opens.value?.scoreTime == 5)
+        // `scoredAt` goes back to the server only when it differs.
+        let encoded = try JSONEncoder().encode(ThreadOpens(openedAt: 5, score: 1))
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("scoredAt"))
+
+        let message = try Self.decode(TurnItem.self, #"{"id":"m1","threadId":"t1","type":"assistant_message","text":"![a](./a.png)","#
+            + #""mediaSizes":{"./a.png":{"width":640,"height":480},"./b.png":{"width":0,"height":3}},"#
+            + #""runId":null,"nodeId":null,"providerTurnId":null,"parentItemId":null,"ordinal":0,"status":"completed","updatedAt":"2026-12-16T10:00:00Z"}"#)
+        #expect(message.mediaSizes == ["./a.png": CGSize(width: 640, height: 480)])
     }
 }

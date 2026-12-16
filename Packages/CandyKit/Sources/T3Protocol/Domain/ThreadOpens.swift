@@ -11,14 +11,20 @@ public struct ThreadOpens: Codable, Hashable, Sendable {
     }
 
     public var openedAt: Double
+    /// When `score` was last brought up to date, when that differs from `openedAt`; the score decays from
+    /// `scoredAt ?? openedAt` (6316 orchestrationV2.ts:530-545, 8c1f751027). Absent before 6316.
+    public var scoredAt: Double?
     public var score: Double
     public var picks: [Pick]
 
-    public init(openedAt: Double, score: Double, picks: [Pick] = []) {
-        self.openedAt = openedAt; self.score = score; self.picks = picks
+    public init(openedAt: Double, scoredAt: Double? = nil, score: Double, picks: [Pick] = []) {
+        self.openedAt = openedAt; self.scoredAt = scoredAt; self.score = score; self.picks = picks
     }
 
-    private enum CodingKeys: String, CodingKey { case openedAt, score, picks }
+    /// The time the score is as of.
+    public var scoreTime: Double { scoredAt ?? openedAt }
+
+    private enum CodingKeys: String, CodingKey { case openedAt, scoredAt, score, picks }
 
     /// `LenientThreadOpens`: a shape this build can't read only loses its ranking, never the thread. A broken
     /// value, such as a pick past 32 UTF-16 units, reads as never opened, as T3's null does.
@@ -31,6 +37,15 @@ public struct ThreadOpens: Codable, Hashable, Sendable {
               picks.allSatisfy({ $0.query.utf16.count <= 32 && $0.at.isFinite }) else {
             self.init(openedAt: 0, score: 0); return
         }
-        self.init(openedAt: openedAt, score: score, picks: picks)
+        let scoredAt = (try? c?.decodeIfPresent(Double.self, forKey: .scoredAt)) ?? nil
+        self.init(openedAt: openedAt, scoredAt: scoredAt.flatMap { $0.isFinite ? $0 : nil }, score: score, picks: picks)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(openedAt, forKey: .openedAt)
+        try c.encodeIfPresent(scoredAt, forKey: .scoredAt)
+        try c.encode(score, forKey: .score)
+        try c.encode(picks, forKey: .picks)
     }
 }

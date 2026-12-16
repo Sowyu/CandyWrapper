@@ -33,6 +33,29 @@ struct Nightly6316StoreTests {
         #expect(!sidebarThread("t").hasPendingUserInput)
     }
 
+    /// A8: a workflow member the run's Stop ended reads as stopped, not failed, a reused answer is `cached`, and an
+    /// own `completedAt` wins over start plus duration (subagentRuntime.ts:185-227). A parked idle child reads as
+    /// waiting (orchestrationV2.ts:1207-1212).
+    @Test func workflowMembersAndParkedSubagents() throws {
+        let coordinator = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"id":"sub-1","status":"cancelled","completedAt":null,"workflow":{"name":"Review","agents":[
+          {"index":0,"label":"A","state":"failed","stopped":true,"result":"stopped"},
+          {"index":1,"label":"B","state":"completed","cached":true,"startedAt":1760090000000,"durationMs":5000,"completedAt":1760090009000},
+          {"index":2,"label":"C","state":"failed","result":"boom"}]}}
+        """#.utf8))
+        let g = try #require(SubagentWorkflowGroup(coordinator: coordinator))
+        #expect(g.unphased.map(\.status) == ["cancelled", "completed", "failed"])
+        #expect(g.unphased[0].error == nil && g.unphased[2].error == "boom")
+        #expect(g.unphased.map(\.cached) == [false, true, false])
+        #expect(g.unphased[1].completedAt?.epochMs == 1_760_090_009_000)
+
+        let parked = try #require(ProjectedSubagent(try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"id":"s","status":"idle","parked":true,"prompt":"p"}"#.utf8))))
+        #expect(parked.parked && parked.displayStatus == "waiting")
+        let idle = try #require(ProjectedSubagent(try JSONDecoder().decode(JSONValue.self, from: Data(#"{"id":"s","status":"idle"}"#.utf8))))
+        #expect(idle.displayStatus == "idle")
+    }
+
     /// B7: `minSelections` holds a multi-select answer back until enough options are checked, and on a required question
     /// text cannot stand in for them (pendingUserInput.ts:66-96).
     @Test func multiSelectNeedsItsMinimum() throws {

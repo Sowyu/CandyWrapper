@@ -21,6 +21,9 @@ public struct SubagentWorkflowGroup: Sendable, Equatable {
         public let progress: String?
         public let result: String?
         public let error: String?
+        /// A resumed run reused the answer this member recorded earlier; it did not run again, so a view shows
+        /// "Cached" in place of a duration (6316 orchestrationV2.ts:1082-1086, subagentRuntime.ts:173-178, 227).
+        public var cached = false
     }
 
     public struct Phase: Sendable, Equatable {
@@ -73,18 +76,22 @@ public struct SubagentWorkflowGroup: Sendable, Equatable {
         let members: [Member] = (workflow["agents"]?.arrayValue ?? []).compactMap { a in
             guard let index = a["index"]?.intValue, let label = a["label"]?.stringValue, let state = a["state"]?.stringValue else { return nil }
             // Every member state but queued is already a runtime status; a settled coordinator settles the rest.
+            // 6316 (b1601126ca): `stopped` with `failed` means the run's Stop ended the member, so it reads as stopped,
+            // not failed (subagentRuntime.ts:191-198).
             let memberStatus = (state == "queued" || state == "running") && Self.terminal.contains(status) ? status
-                : state == "queued" ? "pending" : state
+                : state == "queued" ? "pending" : a["stopped"]?.boolValue == true ? "cancelled" : state
             let failed = memberStatus == "failed"
             let started = a["startedAt"]?.doubleValue
             let duration = a["durationMs"]?.doubleValue
             let completed: T3Timestamp? = Self.terminal.contains(memberStatus)
-                ? (started != nil && duration != nil ? iso(started! + duration!) : coordinatorCompleted) : nil
-            return Member(id: "\(id):agent:\(index)", title: label, model: a["model"]?.stringValue, status: memberStatus,
-                          childThreadId: a["childThreadId"]?.stringValue.map { ThreadId($0) }, agentIndex: index,
-                          phaseIndex: a["phaseIndex"]?.intValue, phaseTitle: a["phaseTitle"]?.stringValue, startedAt: iso(started), completedAt: completed,
-                          progress: a["prompt"]?.stringValue, result: failed ? nil : a["result"]?.stringValue,
-                          error: failed ? a["result"]?.stringValue : nil)
+                ? (iso(a["completedAt"]?.doubleValue) ?? (started != nil && duration != nil ? iso(started! + duration!) : coordinatorCompleted)) : nil
+            var member = Member(id: "\(id):agent:\(index)", title: label, model: a["model"]?.stringValue, status: memberStatus,
+                                childThreadId: a["childThreadId"]?.stringValue.map { ThreadId($0) }, agentIndex: index,
+                                phaseIndex: a["phaseIndex"]?.intValue, phaseTitle: a["phaseTitle"]?.stringValue, startedAt: iso(started), completedAt: completed,
+                                progress: a["prompt"]?.stringValue, result: failed ? nil : a["result"]?.stringValue,
+                                error: failed ? a["result"]?.stringValue : nil)
+            member.cached = a["cached"]?.boolValue == true
+            return member
         }
         // Members seed the phase titles; the declared plan then overwrites them, since it lags the members.
         var titles: [Int: String] = [:]

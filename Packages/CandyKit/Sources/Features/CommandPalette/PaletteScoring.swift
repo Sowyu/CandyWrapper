@@ -787,11 +787,15 @@ public enum PaletteScoring {
         let earlier = (previous?.picks ?? []).filter { at - $0.at <= pickWindowMs }
         let picks = pick.isEmpty ? earlier
             : Array(([ThreadOpens.Pick(query: pick, at: at)] + earlier.filter { $0.query != pick }).prefix(threadSearchPickLimit))
-        if let previous, at - previous.openedAt < threadOpenDedupeMs {
-            return ThreadOpens(openedAt: previous.openedAt, score: previous.score, picks: picks)
+        // 6316 paletteSearch.ts:1291-1303 (8c1f751027): an open older than the newest keeps `openedAt`, and the score
+        // decays from when it was last counted, `scoredAt ?? openedAt`, so an out-of-order open still counts once.
+        let openedAt = previous.map { max($0.openedAt, at) } ?? at
+        if let previous, at - previous.scoreTime < threadOpenDedupeMs {
+            let last = previous.scoreTime
+            return ThreadOpens(openedAt: openedAt, scoredAt: last != openedAt ? last : nil, score: previous.score, picks: picks)
         }
-        let score = previous.map { $0.score * decay(at - $0.openedAt) + 1 } ?? 1
-        return ThreadOpens(openedAt: at, score: score, picks: picks)
+        let score = previous.map { $0.score * decay(at - $0.scoreTime) + 1 } ?? 1
+        return ThreadOpens(openedAt: openedAt, scoredAt: at != openedAt ? at : nil, score: score, picks: picks)
     }
 
     public struct ThreadSearchSubject {
@@ -831,7 +835,7 @@ public enum PaletteScoring {
     /// 1 for a stale, never-opened thread, about 2 for one active today, up to 2.5 for threads opened often.
     static func threadUsageBoost(_ thread: ThreadSearchSubject, now: Double) -> Double {
         let recency = thread.activityAt.map { decay(now - $0) } ?? 0
-        let opens = thread.opens.map { $0.score * decay(now - $0.openedAt) } ?? 0
+        let opens = thread.opens.map { $0.score * decay(now - $0.scoreTime) } ?? 0 // 6316 paletteSearch.ts:1359-1361
         return min(useBoostLimit, 1 + recency + 0.5 * log2(1 + opens))
     }
 
@@ -1085,8 +1089,9 @@ extension PaletteScoring {
         let local = ThreadOpenLog.localOpenedAt(thread.id) ?? 0
         let server = thread.opens.value
         // This client's own latest open counts too: the server merged it, or ignores opens.
+        // The server's score stays dated by its own `scoredAt ?? openedAt` (6316 threadSearch.ts:352-366).
         let opens = local > (server?.openedAt ?? 0)
-            ? ThreadOpens(openedAt: local, score: server?.score ?? 1, picks: server?.picks ?? []) : server
+            ? ThreadOpens(openedAt: local, scoredAt: server?.scoreTime, score: server?.score ?? 1, picks: server?.picks ?? []) : server
         return ThreadSearchSubject(id: thread.id.localId.rawValue, title: thread.title, branch: thread.branch, projectTitle: projectTitle,
                                    environmentLabel: environmentLabel, pullRequests: searchPullRequests(thread), activityAt: activity?.isFinite == true ? activity : nil, opens: opens)
     }
