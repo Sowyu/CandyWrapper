@@ -1719,6 +1719,12 @@ final class SidebarCommands {
         if let band = page as? DitherBandPage {
             strip.leadingAccessory = band.bandLeading
             strip.trailingAccessory = band.bandTrailing
+            // The thread's open right panel moved the strip's controls into its card and cut the title short at a sheet.
+            // The page has no such card; the thread panel's next layout sets these again.
+            strip.accessoryShift = .zero
+            strip.sheetStart = nil
+            strip.passThrough = nil
+            threads.panel.needsLayout = true
         } else {
             strip.leadingAccessory = threads.linkedThreads.bandTitle ?? threads.panel.titlePill
             strip.trailingAccessory = threads.panel.header.pill
