@@ -171,7 +171,7 @@ final class BitbucketCredentialsView: DSView, SettingsGroupRow {
         tokenLabel.lineHeight = 16
         email.setAccessibilityLabel("Atlassian account email")
         accessToken.setAccessibilityLabel("Access token")
-        for f in [accessToken, apiToken] { f.inset = 9 }
+        for f in [accessToken, apiToken] { f.inset = 10 }
         apiToken.setAccessibilityLabel("API token")
         accessToken.onChange = { [weak self] _ in self?.sync() }
         apiToken.onChange = { [weak self] _ in self?.sync() }

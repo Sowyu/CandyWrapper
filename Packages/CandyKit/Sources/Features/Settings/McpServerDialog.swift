@@ -274,6 +274,7 @@ final class McpServerFormView: DSView {
         }
         if v.sensitive {
             let s = SecureInputView(placeholder: placeholder)
+            s.inset = 10
             s.text = v.value
             s.onChange = setValue
             value = s

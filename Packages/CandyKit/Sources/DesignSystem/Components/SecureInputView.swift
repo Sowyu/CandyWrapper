@@ -119,7 +119,7 @@ public final class SecureInputView: DSView, NSTextFieldDelegate {
     }
     /// DraftInput: the value when focus leaves or on Return.
     public var onCommit: (@MainActor (String) -> Void)?
-    /// Inline padding: 12 for the default size, 9 for `size="sm"` (T3 `px-[calc(--spacing(2.5)-1px)]` plus the border).
+    /// Where the text starts, border included: 12 for the default size, 10 for `size="sm"` (T3 `px-[calc(--spacing(2.5)-1px)]` plus the border).
     public var inset: CGFloat = 12 { didSet { needsLayout = true } }
     /// `font="mono"`.
     public var monospaced = false { didSet { field.font = monospaced ? DSFont.mono(14) : DSFont.ui(14); applyPlaceholder() } }
@@ -165,7 +165,8 @@ public final class SecureInputView: DSView, NSTextFieldDelegate {
             eye.frame = NSRect(x: bounds.width - 4 - 24, y: (bounds.height - 24) / 2, width: 24, height: 24)
             trailing = 4 + 24 + 8
         }
-        let frame = NSRect(x: inset, y: (bounds.height - h) / 2, width: max(0, bounds.width - inset - trailing), height: h)
+        // NSTextFieldCell draws its text 2pt inside its frame.
+        let frame = NSRect(x: inset - 2, y: (bounds.height - h) / 2, width: max(0, bounds.width - inset - trailing + 4), height: h)
         field.frame = frame
         plainField?.frame = frame
     }
