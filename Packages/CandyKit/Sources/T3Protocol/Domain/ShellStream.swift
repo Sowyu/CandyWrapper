@@ -54,7 +54,11 @@ public struct ShellHttpSnapshot: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case projectIdentities }
 
+    /// 6316 sends it compact when asked (`OrchestrationV2ShellHttpSnapshot`, orchestrationV2.ts:2962-2974).
     public init(from decoder: Decoder) throws {
+        let decoder = ShellWire.isCompact(decoder)
+            ? try ShellWire.expanded(decoder) { _ in .snapshot(key: nil, emptyArrays: ["projects", "threads", "archivedThreads"]) }
+            : decoder
         snapshot = try ShellSnapshot(from: decoder)
         projectIdentities = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .projectIdentities)
     }
@@ -81,18 +85,57 @@ public struct OlderSettledCursor: Codable, Hashable, Sendable {
     public init(settledAt: String, threadId: ThreadId? = nil) { self.settledAt = settledAt; self.threadId = threadId }
 }
 
+/// `orchestration.getThreadFamily` (`OrchestrationV2ThreadFamily`, 6316 orchestrationV2.ts:4604-4615).
 public struct ShellThreadRead: Codable, Hashable, Sendable {
     public var snapshotSequence: Int
     public var threads: [ThreadShell]
     public init(snapshotSequence: Int, threads: [ThreadShell]) { self.snapshotSequence = snapshotSequence; self.threads = threads }
+
+    private enum CodingKeys: String, CodingKey { case snapshotSequence, threads }
+
+    public init(from decoder: Decoder) throws {
+        let decoder = ShellWire.isCompact(decoder) ? try ShellWire.expanded(decoder) { _ in .snapshot(key: nil, emptyArrays: ["threads"]) } : decoder
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshotSequence = try c.decode(Int.self, forKey: .snapshotSequence)
+        threads = try c.decode([ThreadShell].self, forKey: .threads)
+    }
 }
 
+/// `orchestration.getOlderSettledThreads` (`OrchestrationV2OlderSettledThreadsPage`, 6316 orchestrationV2.ts:4686-4698).
 public struct OlderSettledPage: Codable, Hashable, Sendable {
     public var snapshotSequence: Int
     public var threads: [ThreadShell]
     public var counts: [OlderSettledThreads.Count]
     public init(snapshotSequence: Int, threads: [ThreadShell], counts: [OlderSettledThreads.Count] = []) {
         self.snapshotSequence = snapshotSequence; self.threads = threads; self.counts = counts
+    }
+
+    private enum CodingKeys: String, CodingKey { case snapshotSequence, threads, counts }
+
+    public init(from decoder: Decoder) throws {
+        let decoder = ShellWire.isCompact(decoder)
+            ? try ShellWire.expanded(decoder) { _ in .snapshot(key: nil, emptyArrays: ["threads", "counts"]) } : decoder
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshotSequence = try c.decode(Int.self, forKey: .snapshotSequence)
+        threads = try c.decode([ThreadShell].self, forKey: .threads)
+        counts = try c.decode([OlderSettledThreads.Count].self, forKey: .counts)
+    }
+}
+
+/// The flags every shell read sends (6316 client-runtime shell.ts:1177-1179, threadFamilies.ts:115-116,
+/// olderSettledThreads.ts:267-268, orchestration.ts:246-264). A 5258 server ignores them and sends full rows.
+public enum ShellWireFlags {
+    public static let payload: [String: JSONValue] = ["compactShell": .bool(true), "compactIds": .bool(true)]
+    /// `subscribeShell` also takes `cursor` heartbeats and `thread.patched` deltas.
+    public static let subscription: [String: JSONValue] = payload.merging(["acceptShellDeltas": .bool(true)]) { $1 }
+
+    /// `orchestration.getArchivedShellSnapshot` read as raw JSON, expanded to full rows
+    /// (`OrchestrationV2ArchivedShellSnapshot`, 6316 orchestrationV2.ts:4466-4478).
+    public static func expandedArchive(_ json: JSONValue) -> JSONValue {
+        guard json["ids"] != nil || json["compactShell"] != nil else { return json }
+        var json = json
+        ShellWire.expand(&json, .snapshot(key: nil, emptyArrays: ["projects", "threads"]))
+        return json
     }
 }
 
@@ -115,10 +158,11 @@ public struct ShellOmissions: Codable, Hashable, Sendable {
         if omitOlderSettled { result["omitOlderSettled"] = .bool(true) }
         return result
     }
+    /// Always asks for the compact wire (6316 environmentHttp.ts:775-785, shellSnapshotHttp.ts:61-62); 5258 ignores it.
     public var snapshotPath: String {
         var url = URLComponents()
         url.path = "/api/orchestration/shell"
-        if !payload.isEmpty { url.queryItems = payload.keys.sorted().map { URLQueryItem(name: $0, value: "1") } }
+        url.queryItems = payload.merging(ShellWireFlags.payload) { $1 }.keys.sorted().map { URLQueryItem(name: $0, value: "1") }
         return url.string ?? url.path
     }
 }
@@ -143,23 +187,40 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
     case projectRemoved(sequence: Int, projectId: ProjectId)
     case threadUpdated(sequence: Int, location: ShellLocation?, thread: ThreadShell)
     case threadRemoved(sequence: Int, location: ShellLocation?, threadId: ThreadId)
+    /// 6316 `thread.patched` (orchestrationV2.ts:2999-3005), sent with `acceptShellDeltas`: each key replaces that field of
+    /// the row, `null` included. The values stay raw until the reducer applies them to the row it holds.
+    case threadPatched(sequence: Int, location: ShellLocation?, threadId: ThreadId, patch: [String: JSONValue])
+    /// Also 6316's `cursor` heartbeat (orchestrationV2.ts:2991-2994), which only moves the resume cursor.
     case unknown(kind: String, sequence: Int?)
 
     public var sequence: Int? {
         switch self {
         case .snapshot, .synchronized: nil
         case .projectUpdated(let s, _), .projectRemoved(let s, _): s
-        case .threadUpdated(let s, _, _), .threadRemoved(let s, _, _): s
+        case .threadUpdated(let s, _, _), .threadRemoved(let s, _, _), .threadPatched(let s, _, _, _): s
         case .unknown(_, let s): s
         }
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, snapshot, resolvedRepositoryIdentityRoots, sequence, project, projectId
-        case location, thread, threadId
+        case location, thread, threadId, patch
     }
 
+    /// `withCompactShellStreamItemWire` (orchestrationV2.ts:3043-3058): a compact snapshot's `ids` sit on the item.
     public init(from decoder: Decoder) throws {
+        guard ShellWire.isCompact(decoder) else { try self.init(fields: decoder); return }
+        try self.init(fields: ShellWire.expanded(decoder) { raw in
+            switch raw["kind"]?.stringValue {
+            case "snapshot": .snapshot(key: "snapshot", emptyArrays: ["projects", "threads", "archivedThreads"])
+            case "thread.updated": .thread(key: "thread")
+            case "project.updated": .project(key: "project")
+            default: nil
+            }
+        })
+    }
+
+    private init(fields decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
@@ -187,6 +248,12 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
                 sequence: try c.decode(Int.self, forKey: .sequence),
                 location: try c.decodeIfPresent(ShellLocation.self, forKey: .location),
                 threadId: try c.decode(ThreadId.self, forKey: .threadId))
+        case "thread.patched":
+            self = .threadPatched(
+                sequence: try c.decode(Int.self, forKey: .sequence),
+                location: try c.decodeIfPresent(ShellLocation.self, forKey: .location),
+                threadId: try c.decode(ThreadId.self, forKey: .threadId),
+                patch: try c.decode([String: JSONValue].self, forKey: .patch))
         default:
             self = .unknown(kind: kind, sequence: try? c.decodeIfPresent(Int.self, forKey: .sequence))
         }
@@ -219,6 +286,12 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
             try c.encode(sequence, forKey: .sequence)
             try c.encodeIfPresent(location, forKey: .location)
             try c.encode(threadId, forKey: .threadId)
+        case .threadPatched(let sequence, let location, let threadId, let patch):
+            try c.encode("thread.patched", forKey: .kind)
+            try c.encode(sequence, forKey: .sequence)
+            try c.encodeIfPresent(location, forKey: .location)
+            try c.encode(threadId, forKey: .threadId)
+            try c.encode(patch, forKey: .patch)
         case .unknown(let kind, let sequence):
             try c.encode(kind, forKey: .kind)
             try c.encodeIfPresent(sequence, forKey: .sequence)

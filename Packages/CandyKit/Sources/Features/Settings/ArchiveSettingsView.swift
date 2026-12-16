@@ -26,6 +26,7 @@ public struct ArchivedSnapshot: Equatable, Sendable {
 
     public init(environmentId: String, _ json: JSONValue) {
         self.environmentId = environmentId
+        let json = ShellWireFlags.expandedArchive(json)
         projects = (json["projects"]?.arrayValue ?? []).compactMap { p in
             guard let id = p["id"]?.stringValue else { return nil }
             return Project(id: id, title: p["title"]?.stringValue ?? "", workspaceRoot: p["workspaceRoot"]?.stringValue ?? "",
@@ -133,7 +134,7 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
             var next: [String: ArchivedSnapshot] = [:]
             var failure: String?
             for id in ids {
-                do { next[id] = ArchivedSnapshot(environmentId: id, try await request(id, "orchestration.getArchivedShellSnapshot", .object([:]))) }
+                do { next[id] = ArchivedSnapshot(environmentId: id, try await request(id, "orchestration.getArchivedShellSnapshot", .object(ShellWireFlags.payload))) }
                 catch { failure = failure ?? "\(error)" }
             }
             guard let self else { return }

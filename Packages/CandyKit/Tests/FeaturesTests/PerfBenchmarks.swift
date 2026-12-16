@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Testing
-import T3Protocol
+@testable import T3Protocol
 import T3Store
 @testable import Features
 
@@ -113,6 +113,65 @@ private func bigSnapshot(threads count: Int) -> ShellSnapshot {
     return SidebarPreview.snapshot(projects: projects, threads: threads)
 }
 
+/// `shell` as T3's full wire sends it: every key of the row, nulls and defaults written out.
+private func shellWireFull(_ shell: ShellSnapshot) -> JSONValue {
+    guard case .object(var body) = try! JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(shell)) else { return .null }
+    ShellWire.mutateRows(&body, "threads") { ShellWire.expandThread(&$0, allNullKeys: true) }
+    ShellWire.mutateRows(&body, "projects", ShellWire.expandProject)
+    return .object(body)
+}
+
+/// The encode half of T3's `withCompactShellWire` for a snapshot body (orchestrationV2ShellWire.ts:215-301, 421-507).
+private func shellWireCompact(_ full: JSONValue) -> JSONValue {
+    guard case .object(var body) = full else { return full }
+    let nullKeys = Set(ShellWire.threadNullKeys)
+    let defaults = Dictionary(uniqueKeysWithValues: ShellWire.threadValueDefaults)
+    ShellWire.mutateRows(&body, "threads") { row in
+        let id = row["id"], instance = row["modelSelection"]?["instanceId"]
+        let baseline = row["settledAt"] == .null || row["settledAt"] == nil ? row["createdAt"] : row["settledAt"]
+        if row["providerInstanceId"] == instance { row["providerInstanceId"] = nil }
+        if row["visibleItemCount"] == row["itemCount"] { row["visibleItemCount"] = nil }
+        if row["updatedAt"] == baseline { row["updatedAt"] = nil }
+        for key in Array(row.keys) {
+            if nullKeys.contains(key), row[key] == .null { row[key] = nil }
+            if let value = defaults[key], row[key] == value { row[key] = nil }
+            if ShellWire.threadEmptyArrayKeys.contains(key), row[key] == .array([]) { row[key] = nil }
+        }
+        if case .object(var lineage)? = row["lineage"] {
+            if lineage["parentThreadId"] == .null { lineage["parentThreadId"] = nil }
+            if lineage["relationshipToParent"] == .null { lineage["relationshipToParent"] = nil }
+            if lineage["rootThreadId"] == id { lineage["rootThreadId"] = nil }
+            row["lineage"] = lineage.isEmpty ? nil : .object(lineage)
+        }
+    }
+    ShellWire.mutateRows(&body, "projects") { row in
+        if row["defaultModelSelection"] == .null { row["defaultModelSelection"] = nil }
+        if row["scripts"] == .array([]) { row["scripts"] = nil }
+        if row["updatedAt"] == row["createdAt"] { row["updatedAt"] = nil }
+    }
+    // Strings seen twice or more become indexes into `ids`.
+    var counts: [String: Int] = [:]
+    func visit(_ row: [String: JSONValue], _ keys: [String]) {
+        for key in keys { if case .string(let s)? = row[key], s.count >= 2 { counts[s, default: 0] += 1 } }
+        for key in ["instanceId", "model"] { if case .string(let s)? = row["modelSelection"]?[key], s.count >= 2 { counts[s, default: 0] += 1 } }
+    }
+    for row in body["threads"]?.arrayValue ?? [] { if case .object(let o) = row { visit(o, ShellWire.threadInternKeys) } }
+    for row in body["projects"]?.arrayValue ?? [] { if case .object(let o) = row { visit(o, ShellWire.projectInternKeys) } }
+    var ids: [JSONValue] = [], index: [String: Int] = [:]
+    func ref(_ value: inout JSONValue?) {
+        guard case .string(let s)? = value, (counts[s] ?? 0) >= 2 else { return }
+        let n = index[s] ?? { ids.append(.string(s)); index[s] = ids.count - 1; return ids.count - 1 }()
+        value = .number(Double(n))
+    }
+    ShellWire.mutateRows(&body, "threads") { row in
+        for key in ShellWire.threadInternKeys { ref(&row[key]) }
+        ShellWire.mutateObject(&row, "modelSelection") { ref(&$0["instanceId"]); ref(&$0["model"]) }
+    }
+    ShellWire.mutateRows(&body, "projects") { row in for key in ShellWire.projectInternKeys { ref(&row[key]) } }
+    body["ids"] = .array(ids)
+    body["compactShell"] = .bool(true)
+    return .object(body)
+}
 
 // MARK: Synthetic huge thread
 
@@ -789,6 +848,64 @@ struct PerfBenchmarks {
         }
         #expect(shown?.threads.first { $0.id == row.id.scoped(to: "env") }?.updatedAt == row.updatedAt)
         #expect(merged.lastActivityOnly)
+    }
+
+    /// The HTTP shell of 500 threads as 6316 sends it without and with `compactShell=1&compactIds=1` (perf doc P6): parse
+    /// and decode, as `EnvironmentHTTP.get` does. The full body carries every key T3's shell row has, nulls included.
+    @Test func shellSnapshotDecode() throws {
+        let full = shellWireFull(bigSnapshot(threads: 500))
+        let compact = shellWireCompact(full)
+        let fullBytes = try JSONEncoder().encode(full), compactBytes = try JSONEncoder().encode(compact)
+        #expect(try JSONValue(parsing: compactBytes).decode(as: ShellHttpSnapshot.self).snapshot
+                == JSONValue(parsing: fullBytes).decode(as: ShellHttpSnapshot.self).snapshot)
+        var decoded: ShellHttpSnapshot?
+        try measure("shell_snapshot_decode_500", runs: 9, extra: ["threads": 500, "bytes": fullBytes.count]) {
+            decoded = try JSONValue(parsing: fullBytes).decode(as: ShellHttpSnapshot.self)
+        }
+        try measure("shell_snapshot_decode_500_compact", runs: 9, extra: ["threads": 500, "bytes": compactBytes.count]) {
+            decoded = try JSONValue(parsing: compactBytes).decode(as: ShellHttpSnapshot.self)
+        }
+        #expect(decoded?.snapshot.threads.count == 500)
+    }
+
+    /// 50 changes to one of 500 threads as full `thread.updated` rows (5258, and 6316 without `acceptShellDeltas`) and as
+    /// `thread.patched` deltas: parse, decode and reduce each item, the work each shell item costs before the merge.
+    @Test func shellRowAgainstPatch() throws {
+        let snapshot = bigSnapshot(threads: 500)
+        let row = shellWireFull(ShellSnapshot(schemaVersion: 1, snapshotSequence: 0, threads: [snapshot.threads[250]]))["threads"]![0]!
+        func frames(_ patch: Bool) throws -> [Data] {
+            try (1...50).map { n in
+                let stamp = JSONValue.string(T3Timestamp(Date(timeIntervalSince1970: 1_800_000_000 + Double(n))).raw)
+                var item: [String: JSONValue] = ["sequence": .number(Double(snapshot.snapshotSequence + n)), "location": .string("active")]
+                if patch {
+                    item["kind"] = .string("thread.patched")
+                    item["threadId"] = row["id"]
+                    item["patch"] = .object(["updatedAt": stamp, "itemCount": .number(Double(n)), "visibleItemCount": .number(Double(n))])
+                } else {
+                    guard case .object(var thread) = row else { throw CancellationError() }
+                    thread["updatedAt"] = stamp; thread["itemCount"] = .number(Double(n)); thread["visibleItemCount"] = .number(Double(n))
+                    item["kind"] = .string("thread.updated")
+                    item["thread"] = .object(thread)
+                }
+                return try JSONEncoder().encode(JSONValue.object(item))
+            }
+        }
+        for (name, items) in [("shell_row_update_500", try frames(false)), ("shell_row_patch_500", try frames(true))] {
+            var last: ShellSnapshot?
+            try measure(name, runs: 9, extra: ["threads": 500, "items": 50]) {
+                var reducer = ShellReducer(snapshot: snapshot)
+                for data in items { reducer.apply([try JSONValue(parsing: data).decode(as: ShellStreamItem.self)]) }
+                last = reducer.snapshot
+            }
+            #expect(last?.threads[250].itemCount == 50)
+            // The main-thread share: `ShellSession.receive` decodes each item on the main actor, the store reduces off it.
+            let parsed = try items.map { try JSONValue(parsing: $0) }
+            var decoded: ShellStreamItem?
+            try measure(name + "_decode", runs: 9, inner: 10, extra: ["items": 50]) {
+                for value in parsed { decoded = try value.decode(as: ShellStreamItem.self) }
+            }
+            #expect(decoded?.sequence != nil)
+        }
     }
 
     /// The sidebar at the M10 load's 1,580 threads with the settled shelf open: a hinted one-thread rename, a

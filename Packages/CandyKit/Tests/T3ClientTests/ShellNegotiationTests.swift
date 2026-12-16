@@ -104,7 +104,7 @@ struct ShellNegotiationTests {
         let tasks = await s.startShell()
         #expect(await eventually { s.shellRequests.count == 1 })
         #expect(s.clock.sleepCount == 0, "a known config starts no deadline")
-        #expect(await s.driver.loads == ["/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1"])
+        #expect(await s.driver.loads == ["/api/orchestration/shell?compactIds=1&compactShell=1&omitIdleSubagents=1&omitOlderSettled=1"])
         #expect(s.shellRequests.first?.payload == .object([
             "omitIdleSubagents": .bool(true), "omitOlderSettled": .bool(true),
             "requestCompletionMarker": .bool(true), "afterSequence": .number(7),
@@ -142,7 +142,7 @@ struct ShellNegotiationTests {
         #expect(s.shellRequests.isEmpty)
         s.clock.advance(by: .milliseconds(1))
         #expect(await eventually { s.shellRequests.count == 1 })
-        #expect(await s.driver.loads == ["/api/orchestration/shell"])
+        #expect(await s.driver.loads == ["/api/orchestration/shell?compactIds=1&compactShell=1"])
         #expect(s.shellRequests.first?.payload == .object(["afterSequence": .number(7)]))
         #expect(await s.driver.negotiation?.negotiated == false)
         await s.stop(tasks)

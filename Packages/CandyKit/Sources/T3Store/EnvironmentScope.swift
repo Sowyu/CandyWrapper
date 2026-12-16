@@ -121,7 +121,9 @@ public struct MergedShell: Sendable {
 
     public init() {}
 
-    public mutating func set(_ snapshot: ShellSnapshot, environmentId env: String) {
+    /// `activityOnly` names unscoped threads known to have moved only activity fields since the last `set` (from 6316
+    /// patch keys, `ShellChangeSet.threadsActivityOnly`): those skip the row comparison.
+    public mutating func set(_ snapshot: ShellSnapshot, environmentId env: String, activityOnly: Set<ThreadId> = []) {
         guard let oldRaw = raw[env], let oldScoped = scoped[env] else {
             raw[env] = snapshot
             scoped[env] = EnvironmentScope.scope(snapshot, environmentId: env)
@@ -142,7 +144,9 @@ public struct MergedShell: Sendable {
         out.threads = Self.rescope(snapshot.threads, oldRaw.threads, oldScoped.threads, &count) { item, old in
             let scoped = EnvironmentScope.scope(item, env)
             changed.insert(scoped.id)
-            if !structural, old.map({ ShellTick.classify(before: $0, after: item) }) != .activity { structural = true }
+            if !structural, old.map({ activityOnly.contains(item.id) || ShellTick.classify(before: $0, after: item) == .activity }) != true {
+                structural = true
+            }
             return scoped
         }
         let threadsRescoped = count

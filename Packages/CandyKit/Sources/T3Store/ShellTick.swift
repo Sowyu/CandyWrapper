@@ -26,6 +26,19 @@ public enum ShellTick {
         return cleared(before) == cleared(after) ? .activity : .structural
     }
 
+    /// The same answer for a 6316 `thread.patched` from its keys alone, without comparing rows: the keys are the fields
+    /// that changed.
+    public static func classify(before: ThreadShell, patchKeys: some Sequence<String>) -> Kind {
+        for key in patchKeys {
+            switch key {
+            case "latestVisibleMessage", "itemCount", "visibleItemCount": continue
+            case "updatedAt" where !before.latestRunCompletedAt.isAbsent: continue
+            default: return .structural
+            }
+        }
+        return .activity
+    }
+
     /// The row with the activity fields set to fixed values, as `ThreadReduction.growsStreamingText` clears text.
     private static func cleared(_ row: ThreadShell) -> ThreadShell {
         var row = row

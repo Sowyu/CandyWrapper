@@ -10,6 +10,9 @@ public struct ShellChangeSet: Sendable, Equatable {
     public var threadsInserted: Set<ThreadId> = []
     public var threadsUpdated: Set<ThreadId> = []
     public var threadsRemoved: Set<ThreadId> = []
+    /// Updated threads whose every change here was a `thread.patched` of activity fields only (`ShellTick`): their row
+    /// moved, nothing else about them did. A subset of `threadsUpdated`.
+    public var threadsActivityOnly: Set<ThreadId> = []
     /// The batch held a `synchronized` marker: the initial snapshot and replay are complete.
     public var synchronized = false
     public var metadataChanged = false
@@ -23,10 +26,15 @@ public struct ShellChangeSet: Sendable, Equatable {
 
     /// Folds a later change set into this one, as if both batches were one.
     public mutating func merge(_ later: ShellChangeSet) {
+        // A thread stays activity-only when neither batch changed it any other way.
+        let otherwise = threadsInserted.union(threadsUpdated).union(threadsRemoved).subtracting(threadsActivityOnly)
+            .union(later.threadsInserted.union(later.threadsUpdated).union(later.threadsRemoved).subtracting(later.threadsActivityOnly))
+        let activityOnly = threadsActivityOnly.union(later.threadsActivityOnly).subtracting(otherwise)
         Self.fold(&projectsInserted, &projectsUpdated, &projectsRemoved,
                   later.projectsInserted, later.projectsUpdated, later.projectsRemoved)
         Self.fold(&threadsInserted, &threadsUpdated, &threadsRemoved,
                   later.threadsInserted, later.threadsUpdated, later.threadsRemoved)
+        threadsActivityOnly = activityOnly.intersection(threadsUpdated)
         synchronized = synchronized || later.synchronized
         metadataChanged = metadataChanged || later.metadataChanged
     }
@@ -123,6 +131,23 @@ public enum ShellReduction {
             next.archivedThreads.removeAll { $0.id == thread.id }
         case .threadRemoved(_, _, let threadId):
             next.threads.removeAll { $0.id == threadId }
+            next.archivedThreads.removeAll { $0.id == threadId }
+        case .threadPatched(_, let location, let threadId, let patch):
+            // shellReducer.ts:192-215 at 6316. An archive patch takes the thread out of both lists.
+            guard location == .active else {
+                next.threads.removeAll { $0.id == threadId }
+                next.archivedThreads.removeAll { $0.id == threadId }
+                break
+            }
+            // T3 drops a patch for a thread it doesn't hold, cursor included. So does one whose values don't decode,
+            // as an undecodable item is dropped.
+            guard let index = next.threads.firstIndex(where: { $0.id == threadId }),
+                  let patched = try? next.threads[index].patched(patch) else { return snapshot }
+            if patched == next.threads[index] {
+                next.snapshotSequence = sequence
+                return next
+            }
+            next.threads[index] = patched
             next.archivedThreads.removeAll { $0.id == threadId }
         case .snapshot, .synchronized, .unknown:
             return snapshot
@@ -236,6 +261,9 @@ public struct ShellReducer: Sendable {
         var touchedProjects = Set<ProjectId>()
         var touchedThreads = Set<ThreadId>()
         var changes = ShellChangeSet()
+        // Per thread: whether every change in this batch was a patch of activity fields only.
+        var activity: [ThreadId: Bool] = [:]
+        var activityKnown = true
 
         for item in items {
             switch item {
@@ -293,6 +321,36 @@ public struct ShellReducer: Sendable {
                 }
                 touchedThreads.insert(threadId)
                 if let current = snapshot { snapshot = ShellReduction.applyShellStreamEvent(current, item) }
+            case .threadPatched(let sequence, let location, let threadId, let patch):
+                guard let current = snapshot, sequence > current.snapshotSequence else { break }
+                let index = current.threads.firstIndex { $0.id == threadId }
+                snapshot = ShellReduction.applyShellStreamEvent(current, item)
+                if location != .active {
+                    // Leaves the shell like `thread.removed`.
+                    changedAt[threadId] = sequence
+                    countsInvalidatedAt = sequence
+                    touchedThreads.insert(threadId)
+                    activity[threadId] = false
+                    break
+                }
+                // An unknown thread, a value that doesn't decode or a patch that changes nothing.
+                // A patch keeps the row in its place.
+                guard let index, let after = snapshot?.threads[index], after.id == threadId else { break }
+                let previous = current.threads[index]
+                guard after != previous else { break }
+                changedAt[threadId] = sequence
+                touchedThreads.insert(threadId)
+                if let cut = current.olderSettled,
+                   Self.isOlderSettled(previous, before: cut.before) || Self.isOlderSettled(after, before: cut.before) {
+                    countsInvalidatedAt = sequence
+                }
+                activity[threadId] = (activity[threadId] ?? true) && ShellTick.classify(before: previous, patchKeys: patch.keys) == .activity
+            }
+            switch item {
+            case .snapshot: activityKnown = false
+            case .threadUpdated(_, _, let thread): activity[thread.id] = false
+            case .threadRemoved(_, _, let id): activity[id] = false
+            default: break
             }
         }
 
@@ -301,6 +359,9 @@ public struct ShellReducer: Sendable {
         Self.diff(touchedThreads, beforeDisplay?.threads ?? [], displaySnapshot?.threads ?? [],
                   &changes.threadsInserted, &changes.threadsUpdated, &changes.threadsRemoved)
         if before?.olderSettled != snapshot?.olderSettled { changes.metadataChanged = true }
+        if activityKnown {
+            changes.threadsActivityOnly = Set(activity.compactMap { $0.value && changes.threadsUpdated.contains($0.key) ? $0.key : nil })
+        }
         return changes
     }
 

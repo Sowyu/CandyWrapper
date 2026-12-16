@@ -2,7 +2,7 @@
 //
 // Usage: swift record.swift <baseURL> <tokenFile> <outFile> <scenario> [pairingToken]
 //   tokenFile   bearer token cache for this (sandbox) server; created on first pairing.
-//   scenario    basic | turn | turn2 | threads | composer | requests | queue | git | settings | issues | side-chat | nightly5258 | nightly6316
+//   scenario    basic | turn | turn2 | threads | composer | requests | queue | git | settings | issues | side-chat | nightly5258 | nightly6316 | shellwire6316
 // Secrets (access token, ws ticket, pairing token) and the account email are
 // redacted when the transcript is written.
 import Foundation
@@ -56,7 +56,11 @@ func jsonObject(_ data: Data) -> Any {
 }
 
 func http(_ method: String, _ path: String, headers: [String: String] = [:], body: Data? = nil, contentType: String? = nil) async throws -> (Int, Any) {
-    var req = URLRequest(url: baseURL.appendingPathComponent(path))
+    // A query stays a query: `appendingPathComponent` would escape its `?`.
+    let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
+    var url = baseURL.appendingPathComponent(parts[0])
+    if parts.count == 2 { url = URL(string: url.absoluteString + "?" + parts[1])! }
+    var req = URLRequest(url: url)
     req.httpMethod = method
     for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
     if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -734,6 +738,66 @@ case "nightly6316":
         (e["type"] as? String) == "run.updated" && ["completed", "failed", "interrupted"].contains(payload(e)["status"] as? String ?? "")
     })
     await pause(2)
+
+case "shellwire6316":
+    // P6 of nightly-diff-6316-perf.md: the same shell changes seen by a full and a compact subscription, and every
+    // shell read in both forms. One tiny haiku turn for activity patches.
+    let repo = ProcessInfo.processInfo.environment["DEMO_REPO"]!
+    let compact: [String: Any] = ["compactShell": true, "compactIds": true]
+    _ = try await http("GET", "api/orchestration/shell", headers: auth)
+    _ = try await http("GET", "api/orchestration/shell?compactShell=1&compactIds=1", headers: auth)
+    try await request("orchestration.subscribeShell", ["requestCompletionMarker": true])
+    try await request("orchestration.subscribeShell", ["requestCompletionMarker": true, "compactShell": true, "compactIds": true,
+                                                       "acceptShellDeltas": true])
+    await pause(1)
+    let projectId = uuid()
+    try await request("projects.mutate", ["type": "project.create", "commandId": uuid(), "projectId": projectId,
+                                         "title": "shellwire-demo", "workspaceRoot": repo])
+    await pause(1)
+    let threadId = uuid(), otherId = uuid()
+    for (id, title) in [(threadId, "Patched thread"), (otherId, "Archived thread")] {
+        try await request("orchestration.dispatchCommand", [
+            "type": "thread.create", "createdBy": "user", "creationSource": "web", "commandId": uuid(),
+            "threadId": id, "projectId": projectId, "title": title,
+            "modelSelection": ["instanceId": "claudeAgent", "model": "claude-haiku-5-5"],
+            "runtimeMode": "full-access", "interactionMode": "default", "branch": NSNull(), "worktreePath": NSNull(),
+        ])
+        await pause(1.5)
+    }
+    try await request("orchestration.dispatchCommand", ["type": "thread.metadata.update", "commandId": uuid(), "threadId": threadId,
+                                                        "title": "Renamed thread", "branch": "feature/shellwire"])
+    await pause(1.5)
+    try await request("orchestration.dispatchCommand", ["type": "thread.pin", "commandId": uuid(), "threadId": threadId])
+    await pause(1.5)
+    try await request("orchestration.dispatchCommand", ["type": "thread.metadata.update", "commandId": uuid(), "threadId": threadId,
+                                                        "branch": NSNull()])
+    await pause(1.5)
+    try await request("orchestration.subscribeThread", ["threadId": threadId, "requestCompletionMarker": true,
+                                                        "acceptBoundedSnapshot": true, "acceptCompactTurnItems": true])
+    await pause(0.5)
+    try await request("orchestration.dispatchCommand", [
+        "type": "message.dispatch", "createdBy": "user", "creationSource": "web", "commandId": uuid(),
+        "threadId": threadId, "messageId": uuid(), "text": "Reply with one word: hi",
+        "attachments": [] as [Any], "titleSeed": "hi", "dispatchMode": ["type": "start_immediately"],
+    ])
+    _ = await waitFor("turn completion", timeout: 180, { e in
+        (e["type"] as? String) == "run.updated" && ["completed", "failed", "interrupted"].contains(payload(e)["status"] as? String ?? "")
+    })
+    await pause(2)
+    try await request("orchestration.dispatchCommand", ["type": "thread.settle", "commandId": uuid(), "threadId": threadId])
+    await pause(1.5)
+    try await request("orchestration.dispatchCommand", ["type": "thread.archive", "commandId": uuid(), "threadId": otherId])
+    await pause(2)
+    for flags in [[:], compact] {
+        try await request("orchestration.getThreadFamily", ["threadId": threadId].merging(flags) { $1 })
+        try await request("orchestration.getOlderSettledThreads", ["before": ["settledAt": "2999-01-01T00:00:00.000Z"], "limit": 50]
+            .merging(flags) { $1 })
+        try await request("orchestration.getArchivedShellSnapshot", flags)
+        await pause(1)
+    }
+    _ = try await http("GET", "api/orchestration/shell", headers: auth)
+    _ = try await http("GET", "api/orchestration/shell?compactShell=1&compactIds=1", headers: auth)
+    print("threadId \(threadId) otherId \(otherId) projectId \(projectId)")
 
 case "settings":
     // The WP7.7b settings pages' reads: config (settings, providers, capabilities), source control discovery,
