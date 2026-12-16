@@ -4,7 +4,7 @@ import DesignSystem
 /// The settings pages in T3's nav order (settingsSearch.ts `SETTINGS_SECTION_LABELS`, SettingsSidebarNav.tsx
 /// icons). "Project" only shows while a project scope is chosen (`isSettingsOverviewVisible`).
 public enum SettingsSection: String, CaseIterable, Sendable {
-    case general, appearance, chat, diffs, keybindings, voice, snapShots, providers, threads, browser, devices, scheduledTasks, projects, sourceControl, worktrees, connections, access, maintenance, beta, about, archive
+    case general, appearance, chat, diffs, keybindings, voice, snapShots, providers, tools, threads, browser, devices, scheduledTasks, projects, sourceControl, worktrees, connections, access, maintenance, beta, about, archive
     case integrations, storage
     /// CandyWrapper's own: the Redesign switch and every Redesign-only setting. Its other experiments sit in Labs.
     case redesign
@@ -29,6 +29,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .voice: "Voice"
         case .snapShots: RedesignCopy.word("SnapShots", "Snapshots")
         case .providers: "Providers"
+        case .tools: "Tools"
         case .integrations: "Integrations"
         case .scheduledTasks: "Scheduled tasks"
         case .sourceControl: "Source control & issues"
@@ -60,6 +61,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .voice: .volume2 // The default nav draws lucide `mic` (`micIcon`); Redesign uses this.
         case .snapShots: .camera
         case .providers: .bot
+        case .tools: .plug // SettingsSidebarNav.tsx:114
         case .integrations: .blocks
         case .scheduledTasks: .calendarClock
         case .sourceControl: .gitBranch
@@ -98,7 +100,8 @@ public enum SettingsSection: String, CaseIterable, Sendable {
     /// only for a project scope (`isSettingsOverviewVisible`).
     static let defaultNavGroups: [(label: String?, sections: [SettingsSection])] = [
         (nil, [.general, .appearance, .chat, .diffs, .keybindings, .voice, .snapShots]),
-        ("Agents", [.providers, .threads, .browser, .devices, .scheduledTasks]),
+        // 6316 puts Tools after Providers (settingsSearch.ts:158-167), shown only while `showsTools`.
+        ("Agents", [.providers, .tools, .threads, .browser, .devices, .scheduledTasks]),
         ("Code", [.projects, .sourceControl, .worktrees]),
         ("Connections", [.connections, .access]),
         (nil, [.maintenance, .beta, .about, .archive, .redesign]),
@@ -108,7 +111,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
     /// Code: repositories, their diffs and pull requests, worktrees. System: upkeep, previews, then About last.
     static let redesignNavGroups: [(label: String?, sections: [SettingsSection])] = [
         ("App", [.general, .appearance, .redesign, .keybindings, .chat, .voice, .snapShots]),
-        ("Agents", [.providers, .threads, .archive, .scheduledTasks, .browser, .devices]),
+        ("Agents", [.providers, .tools, .threads, .archive, .scheduledTasks, .browser, .devices]),
         ("Code", [.projects, .sourceControl, .diffs, .worktrees]),
         ("Connections", [.connections, .access]),
         ("System", [.maintenance, .beta, .about]),
@@ -193,6 +196,10 @@ public final class SettingsSidebarView: DSView {
     /// A project is picked in the scope: the nav lists Project first.
     public var showsProject = false {
         didSet { guard showsProject != oldValue else { return }; needsLayout = true }
+    }
+    /// Tools while an environment has MCP servers to manage or the gateway on (`useHasMcpGatewayEnvironment`).
+    public var showsTools = false {
+        didSet { guard showsTools != oldValue else { return }; needsLayout = true }
     }
     public var onSelect: ((SettingsSection) -> Void)?
     public var onBack: (() -> Void)?
@@ -538,6 +545,7 @@ public final class SettingsSidebarView: DSView {
             }
             for section in group.sections {
                 let row: NSView? = dither ? concernRows[section] : items[section]
+                if section == .tools, !showsTools || isSearching { row?.isHidden = true; continue }
                 row?.frame = NSRect(x: 8, y: y, width: max(0, bounds.width - 16), height: dither ? 28 : 32)
                 y += dither ? 30 : 36
             }

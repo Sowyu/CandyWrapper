@@ -111,6 +111,8 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
             .init(.general, scope: true, [G("project-defaults", "New threads", rows: ["default-model", "fallback-model", "default-permissions"]),
                                           G("text-generation", nil, rows: ["text-generation-model", "prompt-suggestions", "thread-title-instructions", "title-rewrite-model"])]),
             .init(.providers),
+            // 6316's Tools page: the environment's MCP servers, beside the agents that use them.
+            .init(.tools, scope: true),
         ]
         case .threads: return [
             .init(.general, scope: true, [G("organization", "Sidebar", rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf",
@@ -162,7 +164,7 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         case .appearance: .appearance
         case .keybindings, .voice: .keyboard
         case .snapShots, .integrations: .tools
-        case .providers: .models
+        case .providers, .tools: .models
         case .scheduledTasks: .scheduledTasks
         case .sourceControl: .git
         case .storage: .advanced

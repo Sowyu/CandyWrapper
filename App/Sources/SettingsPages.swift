@@ -272,6 +272,7 @@ extension SettingsController {
         case .licenses: SettingsOpenSourceLicensesView(context: c)
         case .voice: VoiceSettingsView(context: c)
         case .scheduledTasks: ScheduledTasksSettingsView(context: c)
+        case .tools: ToolsSettingsView(context: c)
         case .redesign: RedesignSettingsView(context: c)
         case .beta: BetaSettingsView(context: c)
         default: SnapShotSettingsView(context: c)
@@ -306,6 +307,7 @@ extension SettingsController {
             }
         }
         nav.showsProject = pageContext.scope.selection.project != nil
+        nav.showsTools = pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
         updateScheduledTaskWatch()
         pageContext.didChange()
         page.header.restore.isEnabled = !changedSettingLabels().isEmpty
@@ -403,6 +405,7 @@ extension SettingsController {
         a.hasAgentFeedbackEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("agentFeedback")
         }
+        a.hasMcpGatewayEnvironment = pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
         // 6316 useAvailableSettingsSearchItems.ts:60-65: a connected environment honors Fast worktree checkout.
         a.hasFastWorktreeCheckoutEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("fastWorktreeCheckout")

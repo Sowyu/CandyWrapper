@@ -116,6 +116,7 @@ extension SettingsSearch {
         .item(SettingsSearchItem(id: "provider-auto-update", title: "Automatically update provider CLIs", to: .providers, flags: [.providerSettingsOnly])),
         .item(SettingsSearchItem(id: "provider-health-check-interval", title: "Health check interval", to: .providers, searchTerms: ["refresh availability versions auth state models background probes seconds off"], flags: [.providerSettingsOnly])),
         .item(SettingsSearchItem(id: "scheduled-tasks", title: "Scheduled tasks", to: .scheduledTasks)),
+        .item(SettingsSearchItem(id: "mcp-servers", title: "MCP servers", to: .tools, scope: .environment, searchTerms: ["tools mcp server add edit remove sign in sign out oauth gateway connector token revoke", "import mcp servers claude codex grok cursor kiro antigravity config"], flags: [.mcpGatewayOnly])),
         .item(SettingsSearchItem(id: "agent-browser-access", title: "Agent browser access", to: .browser, scope: .projectDefaults, searchTerms: ["allow disable enable open drive preview tools sessions project override"])),
         .item(SettingsSearchItem(id: "agent-device-access", title: "Agents can use devices", to: .devices, targetId: "devices", searchTerms: ["allow simulator emulator ios android drive tools sessions"])),
         .item(SettingsSearchItem(id: "device-hub", title: "Use devices", to: .devices, targetId: "devices", searchTerms: ["device hub simulator emulator ios android install start version"])),

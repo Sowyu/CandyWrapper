@@ -94,7 +94,7 @@ STRING = r'"(?:[^"\\]|\\.)*"'
 FLAGS = ["desktopOnly", "macOnly", "windowsOnly", "cloudOnly", "environmentOnly", "providerSettingsOnly",
          "macProviderSettingsOnly", "localBackendManagementOnly", "localEnvironmentOnly", "wslAvailableOnly",
          "managedTunnelOnly", "secondary", "requiresThreadAutoSettlement", "peerLinksOnly", "primaryEnvironmentOnly",
-         "fastWorktreeCheckoutOnly", "textGeneratorsOnly", "releaseChannelOnly", "secretsFeatureOnly", "agentFeedbackOnly"]
+         "fastWorktreeCheckoutOnly", "textGeneratorsOnly", "releaseChannelOnly", "secretsFeatureOnly", "agentFeedbackOnly", "mcpGatewayOnly"]
 PATHS = {"/settings/chat": "chat", "/settings/diffs": "diffs", "/settings/threads": "threads",
          "/settings/browser": "browser", "/settings/devices": "devices", "/settings/worktrees": "worktrees",
          "/settings/access": "access", "/settings/maintenance": "maintenance", "/settings/labs": "beta", "/settings/about": "about",
@@ -103,7 +103,7 @@ PATHS = {"/settings/chat": "chat", "/settings/diffs": "diffs", "/settings/thread
          "/settings/keybindings": "keybindings", "/settings/snap-shot": "snapShots", "/settings/providers": "providers",
          "/settings/integrations": "integrations", "/settings/scheduled-tasks": "scheduledTasks",
          "/settings/source-control": "sourceControl", "/settings/storage": "storage", "/settings/connections": "connections", "/settings/beta": "beta",
-         "/settings/archived": "archive"}
+         "/settings/archived": "archive", "/settings/tools": "tools"}
 
 # CandyWrapper's own rows that 4928's catalog no longer lists, each placed after the T3 item it followed: the Cursor
 # Keychain switch shown to servers that still send the setting.
@@ -134,7 +134,7 @@ CANDY_ITEMS = [
 ]
 
 # Pages CandyWrapper doesn't have yet: voice dictation and the secrets store. Their rows stay out of search.
-UNPORTED_PATHS = {"/settings/voice", "/settings/secrets", "/settings/tools"}
+UNPORTED_PATHS = {"/settings/voice", "/settings/secrets"}
 # 4928 rows CandyWrapper doesn't draw yet, so a search never lands on a page without them. Remove an id when its row lands.
 UNPORTED_IDS = {"screen-reader-announcements", "keep-awake-while-agents-work", "ghq-clone-layout", "welcome-page", "text-generators",
                 "device-sources",
