@@ -131,7 +131,7 @@ public final class GeneralSettingsView: SettingsPageBase {
         let trigger = ButtonView("", variant: .outline, size: .sm).menuTrigger()
         trigger.trailingIcon = .chevronDown
         trigger.justifiesBetween = true
-        trigger.frame.size.width = 176  // `sm:w-44`
+        trigger.fixedWidth = 176  // `sm:w-44`
         let r = row("navigation-entries",
                     detail: "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.", control: trigger)
         let slot = ResetSlot(label: "")

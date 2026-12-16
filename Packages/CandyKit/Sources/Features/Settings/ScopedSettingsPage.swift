@@ -66,6 +66,55 @@ final class SettingsGroupNote: DSView, SettingsGroupRow {
     override func layout() { super.layout(); text.frame = NSRect(x: 16, y: paddingY, width: max(0, bounds.width - 32), height: bounds.height - 2 * paddingY) }
 }
 
+/// `SettingsUnavailableGroup` (settingsLayout.tsx:282-300 at 6316): `bg-muted/20 py-1.5`, a warning info note
+/// (`px-4 py-2 text-xs leading-relaxed`, the icon `mt-0.5 size-3.5`), then the rows with no dividers between them
+/// and their titles and descriptions at opacity 64%. The group divides it from its neighbours as one row.
+final class SettingsUnavailableGroup: DSView, SettingsGroupRow {
+    private let icon = IconView(name: .info, size: 14, strokeColor: Themed.color(\.warning))
+    private let text = TextBlockView()
+    let rows: [any SettingsGroupRow]
+
+    init(_ message: String, rows: [any SettingsGroupRow]) {
+        self.rows = rows
+        super.init(frame: .zero)
+        wantsLayer = true
+        text.text = message
+        text.font = DSFont.ui(12)
+        text.lineHeight = 19.5
+        text.color = Themed.color(\.mutedForeground)
+        [icon, text].forEach(addSubview)
+        for row in rows {
+            (row as? SettingsRowView)?.dimsText = true
+            addSubview(row)
+        }
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        layer?.backgroundColor = Themed.color(\.muted, 0.2).cgColor(in: self)
+    }
+
+    private func textHeight(_ width: CGFloat) -> CGFloat { text.height(forWidth: max(0, width - 32 - 22)) }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        6 + 8 + textHeight(width) + 8 + rows.filter { !$0.isHidden }.reduce(0) { $0 + $1.height(forWidth: width) } + 6
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let th = textHeight(w)
+        icon.frame = NSRect(x: 16, y: 6 + 8 + 2, width: 14, height: 14)
+        text.frame = NSRect(x: 16 + 22, y: 6 + 8, width: max(0, w - 32 - 22), height: th)
+        var y = 6 + 8 + th + 8
+        for row in rows where !row.isHidden {
+            let h = row.height(forWidth: w)
+            row.frame = NSRect(x: 0, y: y, width: w, height: h)
+            y += h
+        }
+    }
+}
+
 /// `SettingsScopeNotice`: an alert with the message and one outline button per target (`AlertAction flex-wrap`).
 final class SettingsScopeNoticeView: DSView, SettingsGroupRow {
     private let box = BoxView()

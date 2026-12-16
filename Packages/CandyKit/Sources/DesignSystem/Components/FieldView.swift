@@ -261,7 +261,8 @@ public enum FieldStyles {
             let ring = state.invalid
                 ? Themed.color(light: \.destructive, 0.16, dark: \.destructive, 0.24)
                 : Themed.color(\.ring, 0.24)
-            box.shadows.insert(BoxShadow(spread: 3, color: ring), at: 0)
+            // has-focus-visible:ring-inset since 6316 (input.tsx:64, textarea.tsx, number-field.tsx:34).
+            box.shadows.insert(BoxShadow(spread: 3, color: ring, inset: true), at: 0)
         }
         return box
     }

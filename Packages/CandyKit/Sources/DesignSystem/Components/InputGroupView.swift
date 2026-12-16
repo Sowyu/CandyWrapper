@@ -184,7 +184,7 @@ public final class InputGroupView: DSView {
             }
             if s.focused {
                 let ring = s.invalid ? Themed.color(light: \.destructive, 0.16, dark: \.destructive, 0.24) : Themed.color(\.ring, 0.24)
-                box.shadows = [BoxShadow(spread: 3, color: ring)]
+                box.shadows = [BoxShadow(spread: 3, color: ring, inset: true)] // ring-inset (input-group.tsx:8 at 6316)
             }
         case .popover:
             // ponytail: dropdown-glass as a flat 83.6% popover fill without backdrop blur, same as Button glass

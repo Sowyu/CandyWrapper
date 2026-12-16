@@ -26,12 +26,7 @@ final class BrowserSettingsPage: ScopedSettingsPage {
         let list = BrowserProfileList(context: context, bindings: bindings)
         profileList = list
         profiles.footer = list
-        let links = take("browser-link-target")
-        // This copy needs more space than the old fixed 160pt trigger.
-        if let control = links.control {
-            control.frame.size.width = 200
-            links.control = control
-        }
+        let links = take("browser-link-target")  // `sm:w-40` truncates the label (IntegrationsSettings.tsx:727 at 6316)
         let floating = take("browser-auto-show-floating-preview")
         let engine = take("browser-search-engine")
         let custom = (bindings.anchor("browser") as! SettingsSectionView).group.rows.compactMap { $0 as? SettingsRowView }.first { $0.title == "Custom search URL" }!
@@ -40,17 +35,19 @@ final class BrowserSettingsPage: ScopedSettingsPage {
         advanced = folded
         folded.onToggle = { [weak self] in self?.onHeightChange?() }
         let recordings = [take("browser-recording-frame-rate"), take("browser-recording-key-presses"), take("browser-recording-mouse-presses")]
+        // The original binder refreshes its group after hidden rows change. Its new owner keeps the rows.
+        // Clear it before anything adopts them: clearing removes the rows from whatever holds them.
+        (bindings.anchor("browser") as? SettingsSectionView)?.group.rows = []
         var browsing: [any SettingsGroupRow] = [profiles, links, floating, engine, custom, folded]
         var recordingRows: [any SettingsGroupRow] = recordings
         if !context.desktopAvailable {
-            browsing.insert(SettingsGroupNote("Only available in the desktop app.", size: 12), at: 0)
-            recordingRows.insert(SettingsGroupNote("Only available in the desktop app.", size: 12), at: 0)
+            // IntegrationsSettings.tsx:1694-1721 at 6316: one unavailable group around the desktop-only rows.
+            browsing = [SettingsUnavailableGroup("Only available in the desktop app.", rows: [profiles, links, floating]), engine, custom, folded]
+            recordingRows = [SettingsUnavailableGroup("Only available in the desktop app.", rows: recordings)]
         }
         for row in [profiles, links, floating] + advancedRows + recordings {
             desktopControls += Self.controls(in: row)
         }
-        // The original binder refreshes its group after hidden rows change. Its new owner keeps the rows.
-        (bindings.anchor("browser") as? SettingsSectionView)?.group.rows = []
         body = [section("browser-agent-access", "Agent access", [access]), section("browser", "Browsing", browsing),
                 section("browser-recordings", "Recordings", recordingRows)]
         refresh()
