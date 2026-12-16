@@ -361,6 +361,8 @@ final class ThreadSession {
                 for anchor in runId == nil ? Array(anchors.prefix(2)) : anchors {
                     if await store.reaches(target) { break }
                     let (ok, reload) = await Self.loadDeferredWork([anchor.rawValue], store: store, http: http, token: token)
+                    // `attach` cancelled this load and already let go of it; `historyLoad` may be a newer one.
+                    if Task.isCancelled { return }
                     if reload {
                         self?.historyLoad = nil
                         self?.reloadWithoutDeferredTurns()
@@ -369,7 +371,7 @@ final class ThreadSession {
                     expanded = expanded || ok
                 }
                 if await store.reaches(target) || (expanded && runId == nil && anchors.count > 2) {
-                    self?.historyLoad = nil
+                    if !Task.isCancelled { self?.historyLoad = nil }
                     return
                 }
             }
