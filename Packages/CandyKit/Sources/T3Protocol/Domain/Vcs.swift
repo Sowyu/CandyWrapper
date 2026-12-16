@@ -297,6 +297,19 @@ public enum VcsRPC {
 
     public static func cwd(_ cwd: String) -> JSONValue { .object(["cwd": .string(cwd)]) }
 
+    /// `subscribeVcsStatus` for a watcher that reads only the branch and counts: no remote refresh loop, and
+    /// `workingTree.files` arrives empty with `filesOmitted` (git.ts:123-129, a439804003 #48480;
+    /// VcsStatusBroadcaster.ts:325-341 at 6316). Older servers ignore the flag and send the files.
+    public static func summaryStatusInput(cwd: String) -> JSONValue {
+        .object(["cwd": .string(cwd), "includeRemote": .bool(false), "omitWorkingTreeFiles": .bool(true)])
+    }
+
+    /// `vcs.refreshStatus` when a subscription already delivers the status, so the reply leaves the body out
+    /// (rpc.ts:2066-2074 at 6316).
+    public static func refreshStatusWithoutResult(cwd: String) -> JSONValue {
+        .object(["cwd": .string(cwd), "omitResult": .bool(true)])
+    }
+
     /// `vcs.listRefs`: the query rides only when non-empty, the cursor only past the first page.
     public static func listRefsInput(cwd: String, query: String = "", cursor: Int? = nil, limit: Int = refPageLimit) -> JSONValue {
         var o: [String: JSONValue] = ["cwd": .string(cwd), "limit": .number(Double(limit))]

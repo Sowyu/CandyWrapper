@@ -32,7 +32,8 @@ final class SidebarCheckoutStatus {
             return
         }
         guard let shell = environments.session(environmentId) else { return }
-        let payload: JSONValue = .object(["cwd": .string(cwd), "includeRemote": .bool(false)])
+        // Only the branch is read here, so the working tree's file list stays on the server.
+        let payload = VcsRPC.summaryStatusInput(cwd: cwd)
         let task = shell.supervisor.subscribe(VcsRPC.subscribeStatus, payload: { payload }, handler: { [weak self] event in
             guard case .value(let json) = event else { return }
             await MainActor.run { self?.apply(key, json) }
