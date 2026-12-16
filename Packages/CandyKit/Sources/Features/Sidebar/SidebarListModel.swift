@@ -79,7 +79,7 @@ public struct SidebarRowModel: Equatable, Sendable {
     /// The one-line row's title takes 500 and the full text color: the thread waits on the user or has output
     /// they haven't read.
     var needsUser: Bool {
-        isUnread || isWoke || topStatus == .input || topStatus == .request || topStatus == .approval
+        isUnread || isWoke || topStatus == .input || topStatus == .action || topStatus == .request || topStatus == .approval
     }
 
     /// What the one-line row shows before the age. Color only where the thread needs the user; a finished thread shows
@@ -95,7 +95,7 @@ public struct SidebarRowModel: Equatable, Sendable {
         switch topStatus {
         case .working, .waiting: return .working
         case .input: return .glyph(.messageCircleQuestion, .info)
-        case .request: return .glyph(.userRound, .info)
+        case .action, .request: return .glyph(.userRound, .info)
         case .approval: return .glyph(.shieldQuestion, .warning)
         case .limited: return .glyph(.circleAlert, .warning)
         case .failed: return .glyph(.circleAlert, .error)
@@ -126,6 +126,7 @@ public struct SidebarRowModel: Equatable, Sendable {
         case .waiting: "Waiting"
         case .approval: "Approval"
         case .input: "Input"
+        case .action: "Needs you"
         case .request: "Request"
         case .limited: "Limited"
         case .failed: "Failed"
@@ -921,7 +922,8 @@ public enum SidebarListBuilder {
             id: shell.id, variant: variant, action: action, section: section, title: shell.title,
             projectLabel: group?.label ?? project?.title, projectTitle: project?.title, projectIcon: project.map(ProjectIconSource.init),
             status: status,
-            topStatus: SidebarModel.resolveSidebarV2TopStatus(status: status, isUnread: isUnread, isWoke: isWoke),
+            topStatus: SidebarModel.resolveSidebarV2TopStatus(status: status, isUnread: isUnread, isWoke: isWoke,
+                                                              waitsOnlyOnUserAction: t.waitsOnlyOnUserAction),
             isGoal: shell.goal?.status == .active,
             isUnread: isUnread, isWoke: isWoke, isPinned: shell.pinnedAt != nil,
             recedes: SidebarModel.shouldRecedeSidebarThread(status: status, isUnread: isUnread, isWoke: isWoke,

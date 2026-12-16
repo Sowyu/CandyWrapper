@@ -129,7 +129,8 @@ final class SidebarGroupHeaderRowView: SidebarRowBase {
         pullCount.setAccessibilityLabel("Pull requests: \(pullCount.text)")
         count.text = h.countLabel
         if let top = h.status, let glyph = SB.statusIcon(top) {
-            status.set(glyph, color: SB.groupStatus(top))
+            // The default themes take T3's `TopStatusIcon` (SidebarThreadGroup.tsx:416); Redesign keeps its outlines.
+            if quiet { status.set(glyph, color: SB.groupStatus(top)) } else { status.set(status: top, color: SB.groupStatus(top)) }
             status.isHidden = false
         } else {
             status.set(nil, color: .clear)

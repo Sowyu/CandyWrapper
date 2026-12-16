@@ -26,9 +26,11 @@ enum SB {
         case .working: workingColor
         case .waiting: c(\.mutedForeground)
         case .approval: c(\.warningForeground)
-        case .input: base("indigo-600", "indigo-300")
+        case .input, .action: base("indigo-600", "indigo-300")
         case .request: GuestColors.foreground
-        case .limited, .woke: warningColor
+        case .limited: warningColor
+        // 6316 #55660: Woke is info blue, as Working is (SidebarThreadRow.tsx:791-795).
+        case .woke: workingColor
         case .failed: errorColor
         case .done: successColor
         }
@@ -50,12 +52,28 @@ enum SB {
         switch s {
         case .working: .circleDashed
         case .input: .messageCircleQuestion
+        case .action: .userRound
         case .request: .userRound
         case .approval: .shieldQuestion
         case .failed, .limited: .circleAlert
         case .done: .circleCheck
         case .woke: .alarmClock
         case .waiting: .circleDotDashed
+        }
+    }
+
+    /// `TOP_STATUS_ICONS` (6316 SidebarThreadRow.tsx:700-711, #55647): the statuses that ask for something are filled;
+    /// working and waiting stay outlines. The default themes only.
+    static func filledStatusIcon(_ s: SidebarTopStatus) -> FilledGlyph? {
+        switch s {
+        case .working, .waiting: nil
+        case .input: .circleHelp
+        case .action: .userAlert
+        case .request: .user
+        case .approval: .shieldAlert
+        case .failed, .limited: .circleAlert
+        case .done: .circleCheck
+        case .woke: .alarmClock
         }
     }
 
@@ -281,6 +299,7 @@ final class RowActionButton: ControlView {
         addSubview(icon)
         if let label { label.lineHeight = 16; addSubview(label) }
         setAccessibilityLabel(accessibility)
+        baseAccessibility = accessibility
         if label == nil { setTooltip(accessibility) }
         restyle()
     }
@@ -290,6 +309,8 @@ final class RowActionButton: ControlView {
     override func layout() {
         super.layout()
         icon.frame = NSRect(x: padding, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
+        // `size-3`.
+        filled?.frame = NSRect(x: padding + (iconSize - 12) / 2, y: (bounds.height - 12) / 2, width: 12, height: 12)
         label?.frame = NSRect(x: padding + iconSize + 4, y: (bounds.height - 16) / 2, width: ceil(label!.textWidth) + 1, height: 16)
     }
 
@@ -305,9 +326,32 @@ final class RowActionButton: ControlView {
     }
     override func updateLayer() { restyle() }
 
+    /// The Snooze button on a Woke row (6316 SidebarThreadRow.tsx:505-531, #55660): a filled alarm in info blue,
+    /// "Woke from snooze", whose menu leads with Dismiss.
+    var wokeAlarm = false {
+        didSet {
+            guard wokeAlarm != oldValue else { return }
+            if wokeAlarm, filled == nil {
+                let v = FilledGlyphView(.alarmClock, color: SB.status(.woke))
+                addSubview(v)
+                filled = v
+            }
+            filled?.isHidden = !wokeAlarm
+            icon.isHidden = wokeAlarm
+            let text = wokeAlarm ? "Woke from snooze" : baseAccessibility
+            setAccessibilityLabel(text)
+            setTooltip(text)
+            needsLayout = true
+            restyle()
+        }
+    }
+    private var filled: FilledGlyphView?
+    private var baseAccessibility = ""
+
     private func restyle() {
-        let color = state.hovered ? SB.c(\.foreground) : SB.c(\.mutedForeground)
+        let color = wokeAlarm ? SB.status(.woke) : state.hovered ? SB.c(\.foreground) : SB.c(\.mutedForeground)
         icon.strokeColor = color
+        filled?.color = color
         label?.color = color
     }
 }
@@ -782,7 +826,8 @@ final class SidebarCardRowView: SidebarRowBase {
             let color = capyRow && top == .done ? SB.c(\.sidebarMutedForeground) : SB.status(top)
             statusLabel.text = r.statusLabel ?? ""
             statusLabel.color = color
-            statusIcon.set(SB.statusIcon(top), color: color)
+            // Redesign keeps its outline glyphs; the default themes take T3's filled ones, 14px on every row kind.
+            if capyRow { statusIcon.set(SB.statusIcon(top), color: color) } else { statusIcon.set(status: top, color: color) }
             duration.text = (r.status == .working || r.status == .waiting) ? r.workingStartedMs.map {
                 // `toServerClock` (SidebarThreadRow.tsx WorkingDurationLabel, #36420): host timestamps, host clock.
                 SidebarModel.formatWorkingDurationLabel(elapsedMs: Double(ServerClock.toServerClock(r.id.environmentId, nowMs) - $0)) } ?? "" : ""
@@ -823,7 +868,11 @@ final class SidebarCardRowView: SidebarRowBase {
         if let v = rollingDuration, v.isHidden == rolls { v.isHidden = !rolls }
         if workingGrid.isHidden == grid { workingGrid.isHidden = !grid }
         HoverReveal.fade([workingGrid], visible: !showActions)
-        let woke = r.topStatus == .woke
+        let isWoke = r.topStatus == .woke
+        // 6316 (#55660): the default themes dismiss Woke from the Snooze button's menu, which turns into the blue
+        // alarm, and the Woke label fades on hover like any status. Redesign keeps its clickable label.
+        snoozeButton.wokeAlarm = isWoke && !capyRow
+        let woke = isWoke && capyRow
         wokeButton.isHidden = !woke || lift != nil
         if !woke { statusLabel.isUnderlined = false }
         // The status label and the actions cross-fade over 150 ms (`transition-opacity`, Sidebar.tsx:2027,2094);
@@ -916,7 +965,8 @@ final class SidebarCardRowView: SidebarRowBase {
         case .glyph(let icon, let tone):
             statusIcon.set(icon, color: Self.quietTone(tone))
         case .woke:
-            statusIcon.set(.alarmClock, color: SB.c(\.warning))
+            // Blue, as T3 6316 made Woke (#55660).
+            statusIcon.set(.alarmClock, color: SB.c(\.info))
         case .working, .none:
             break
         }
@@ -1014,7 +1064,7 @@ final class SidebarCardRowView: SidebarRowBase {
             let lw = ceil(statusLabel.textWidth)
             statusLabel.frame = NSRect(x: sx - lw, y: top + 2, width: lw + 1, height: 16)
             sx -= lw
-            if statusIcon.icon != nil { statusIcon.frame = NSRect(x: sx - 4 - 16, y: top + 2, width: 16, height: 16); sx -= 20 }
+            if statusIcon.shows { statusIcon.frame = NSRect(x: sx - 4 - 16, y: top + 2, width: 16, height: 16); sx -= 20 }
         }
         if !wokeButton.isHidden { wokeButton.frame = NSRect(x: sx, y: top, width: statusRight - sx, height: 20) }
         if wokeBeside { slotLeft = sx }
@@ -1126,7 +1176,7 @@ final class SidebarCardRowView: SidebarRowBase {
             statusLabel.frame = NSRect(x: sx - lw, y: mid - 8, width: lw + 1, height: 16)
             sx -= lw + gap
         }
-        if statusIcon.icon != nil {
+        if statusIcon.shows {
             statusIcon.frame = NSRect(x: sx - 16, y: mid - 8, width: 16, height: 16)
             if !wokeButton.isHidden { wokeButton.frame = statusIcon.frame.insetBy(dx: -2, dy: -2) }
             sx -= 16 + gap
@@ -1163,15 +1213,58 @@ extension SidebarCardRowView: NSViewToolTipOwner {
 final class StatusIconSlot: NSView {
     private(set) var icon: IconName?
     private var view: IconView?
+    private var filled: FilledGlyphView?
+    /// Something shows, outline or filled.
+    var shows: Bool { icon != nil || filled?.isHidden == false }
+    override var isFlipped: Bool { true }
+
+    /// Set by `set(status:)`: the glyph is 14px whatever the slot's size. Redesign's own glyphs fill the slot.
+    private var fixedSize = false
+
     func set(_ name: IconName?, color: NSColor) {
+        set(name, color: color, fixed: false)
+    }
+
+    private func set(_ name: IconName?, color: NSColor, fixed: Bool) {
+        if fixedSize != fixed { fixedSize = fixed; needsLayout = true }
+        filled?.isHidden = true
         if name != icon {
             view?.removeFromSuperview()
             view = name.map { IconView(name: $0, size: 16) }
-            if let view { view.frame = bounds; view.autoresizingMask = [.width, .height]; addSubview(view) }
+            if let view { view.frame = bounds; view.autoresizingMask = [.width, .height]; addSubview(view); needsLayout = true }
             icon = name
         }
         view?.strokeColor = color
     }
+
+    /// The default themes' `TopStatusIcon` (6316 SidebarThreadRow.tsx:700-722): one 14px glyph on every row kind,
+    /// centered in the slot and lifted half a pixel; the statuses that ask for something are filled.
+    func set(status: SidebarTopStatus?, color: NSColor) {
+        guard let status else { set(nil, color: .clear); return }
+        if let glyph = SB.filledStatusIcon(status) {
+            set(nil, color: .clear, fixed: true)
+            let v = filled ?? {
+                let v = FilledGlyphView(glyph, color: color)
+                addSubview(v)
+                filled = v
+                return v
+            }()
+            v.glyph = glyph
+            v.color = color
+            v.isHidden = false
+        } else {
+            set(SB.statusIcon(status), color: color, fixed: true)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        // `size-3.5 -translate-y-[0.5px]`.
+        let r = NSRect(x: (bounds.width - 14) / 2, y: (bounds.height - 14) / 2 - 0.5, width: 14, height: 14)
+        filled?.frame = r
+        if let view { view.frame = fixedSize ? r : bounds }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -1373,10 +1466,11 @@ final class SidebarSlimRowView: SidebarRowBase {
             wokeIcon.strokeColor = tone
         } else if woke {
             // A wake can land straight in the settled tail, so the pill shows there too (Sidebar.tsx:1871-1873).
+            // Info blue since 6316 (#55660, SidebarThreadRow.tsx:791-795).
             time.text = "Woke"
-            time.color = SB.c(\.warningForeground)
+            time.color = SB.status(.woke)
             time.font = SB.font(12, .medium)
-            wokeIcon.strokeColor = SB.c(\.warningForeground)
+            wokeIcon.strokeColor = SB.status(.woke)
         } else if isOutline {
             // Outline rows show no time: a status stands as its icon alone (SidebarThreadRow.tsx:2020-2040).
             time.text = ""
@@ -1457,7 +1551,9 @@ final class SidebarSlimRowView: SidebarRowBase {
             addSubview(slot)
             outlineStatus = slot
         }
-        if let top, let glyph = SB.statusIcon(top) { outlineStatus?.set(glyph, color: SB.status(top)) }
+        if let top, let glyph = SB.statusIcon(top) {
+            if r.dither { outlineStatus?.set(glyph, color: SB.status(top)) } else { outlineStatus?.set(status: top, color: SB.status(top)) }
+        }
         outlineStatus?.isHidden = top == nil || state.hovered || isKeyboardFocused || lift != nil
     }
 
@@ -1798,7 +1894,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
     /// `size-3 text-sidebar-muted-foreground`, labelled "Pinned".
     private let folderPin = IconView(name: .pin, size: 12)
     private let dot = CALayer()
-    private let newThread = RowActionButton(icon: .squarePen, size: 14, accessibility: "New thread in project")
+    /// A plus since 6316 (#44842, SidebarProjectFolderHeader.tsx:220).
+    private let newThread = RowActionButton(icon: .plus, size: 14, accessibility: "New thread in project")
     var onNewThread: ((String) -> Void)?
     var onProjectMenu: ((String, NSEvent, NSView) -> Void)?
     private var expanded = true
@@ -1844,10 +1941,13 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
         label.lineHeight = folderStyle ? 20 : 16
         label.color = folderStyle ? SB.c(\.sidebarForeground, 0.9) : SB.c(hovered ? \.sidebarForeground : \.sidebarMutedForeground)
         count.color = SB.c(\.sidebarMutedForeground, folderStyle ? 1 : 0.6)
-        layer?.cornerRadius = folderStyle ? 8 : 0
-        layer?.backgroundColor = folderStyle && hovered ? SB.c(\.sidebarRowHover).cgColor(in: self) : nil
-        layer?.borderWidth = folderStyle && isKeyboardFocused ? 2 : 0
-        layer?.borderColor = SB.c(\.ring).cgColor(in: self)
+        // A thread dragged over another project's folder (6316 Sidebar.tsx:2037-2135, #53170): the row hover fill and a
+        // 1pt inset ring in the primary at 70%.
+        let dropTarget = h.folder && isFileDragOver
+        layer?.cornerRadius = folderStyle || dropTarget ? 8 : 0
+        layer?.backgroundColor = folderStyle && hovered || dropTarget ? SB.c(\.sidebarRowHover).cgColor(in: self) : nil
+        layer?.borderWidth = folderStyle && isKeyboardFocused ? 2 : dropTarget ? 1 : 0
+        layer?.borderColor = (dropTarget && !isKeyboardFocused ? SB.c(\.primary, 0.7) : SB.c(\.ring)).cgColor(in: self)
         count.text = "\(h.count)"
         count.isHidden = h.folder && (h.expanded || hovered || h.count == 0)
         newThread.isHidden = !h.folder || !hovered

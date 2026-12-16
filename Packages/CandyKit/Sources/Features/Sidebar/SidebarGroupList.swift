@@ -75,7 +75,8 @@ extension SidebarListBuilder {
             let status = SidebarModel.resolveSidebarRowStatus(t, lastVisitedAt: visited)
             let unread = status == .ready && SidebarModel.hasUnseenCompletion(latestRun: t.latestRun, lastVisitedAt: visited)
             guard let rank = ThreadGroups.headingRank(status, unread: unread), best == nil || rank < best!.rank else { continue }
-            let top = SidebarModel.resolveSidebarV2TopStatus(status: status, isUnread: unread, isWoke: false) ?? .done
+            let top = SidebarModel.resolveSidebarV2TopStatus(status: status, isUnread: unread, isWoke: false,
+                                                             waitsOnlyOnUserAction: t.waitsOnlyOnUserAction) ?? .done
             best = (top, rank)
         }
         return best?.status
