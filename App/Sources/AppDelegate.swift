@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ditherTabs: DitherTabsController?
     private var settings: SettingsController?
     private var sidebarCommands: SidebarCommands?
+    private var hostPressure: HostPressureController?
     private var t3Connect: T3ConnectController?
     private var shortcuts: Shortcuts?
     private var palette: PaletteCommands?
@@ -558,6 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.panel.model.onFrameShortcut = { [weak shortcuts] stroke in shortcuts?.run(stroke) }
         let guestShare = GuestShareController(environments: environments, threads: threads)
         commands.guestShare = guestShare
+        hostPressure = HostPressureController(environments: environments, composer: threads.composer, button: sidebar.hostPressureButton)
         let handoffs = ThreadHandoffController(environments: environments, threads: threads)
         handoffs.openConnections = { [weak settings] in settings?.open(); settings?.show(.connections) }
         commands.handoffs = handoffs

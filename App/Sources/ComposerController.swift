@@ -683,10 +683,16 @@ final class ComposerController {
             // Hub snapshots never ride in a config snapshot; keep the last ones.
             let themes = config.environmentThemes
             let sources = config.usageLimitSources
+            let pressure = config.hostPressure
             config = snapshot
             config.usageLimitSources = sources
             config.environmentThemes = themes
+            config.hostPressure = pressure
         case .environmentThemesUpdated(let themes): config.environmentThemes = themes
+        case .hostPressureUpdated(let pressure):
+            guard config.hostPressure != pressure else { return }
+            config.hostPressure = pressure
+            refreshComposer = false
         case .usageLimitSourcesUpdated(let sources): config.usageLimitSources = sources
         case .providerStatuses(let providers):
             guard config.providers != providers else { return }

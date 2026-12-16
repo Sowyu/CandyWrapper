@@ -24,7 +24,7 @@ public actor ServerConfigFeed {
     // t3code-fast-load-5b35402623). Unknown events pass through without growing the replay cache.
     private static let updateTypes = [
         "keybindingsUpdated", "providerStatuses", "settingsUpdated",
-        "environmentThemesUpdated", "usageLimitSourcesUpdated",
+        "environmentThemesUpdated", "usageLimitSourcesUpdated", "hostPressureUpdated",
     ]
 
     /// The deadlines in `initialConfig(generation:within:)` sleep with this; tests step it by hand.
@@ -61,6 +61,11 @@ public actor ServerConfigFeed {
             // Opt out only when the descriptor promises on-demand refresh replies (environment.ts:106).
             if await supervisor.serverCapabilities.contains("providerWorkspaceSnapshotsOnDemand") {
                 fields["workspaceSnapshotsOnDemand"] = .bool(true)
+            }
+            // Machine load warnings (6316 rpc.ts:2541): only when advertised, since an older server's clients
+            // reject the event (ws.ts:2704). Events arrive only when a level changes.
+            if await supervisor.serverCapabilities.contains("hostPressure") {
+                fields["hostPressure"] = .bool(true)
             }
             return .object(fields)
         }, handler: { [weak self] event in

@@ -1,0 +1,227 @@
+import AppKit
+import DesignSystem
+import T3Protocol
+
+/// `SidebarHostPressureWarning` (SidebarHostPressureWarning.tsx:47-332 at 6316): one warning icon in the sidebar's
+/// footer row while a connected machine is stalling, so warnings never shift the thread list. Its popover explains the
+/// problem, lists the heaviest agents, and hides the notice until it clears, for an hour or until tomorrow.
+// ponytail: agents are names and usage only; T3's links to their threads and Force stop come when someone asks
+public enum HostPressureWarning {
+    /// One machine with warnings showing, most actionable first.
+    public struct Strained: Equatable {
+        public var environmentId: String
+        public var label: String
+        public var pressure: HostPressure
+        public var kinds: [HostPressure.Kind]
+        public init(environmentId: String, label: String, pressure: HostPressure, kinds: [HostPressure.Kind]) {
+            self.environmentId = environmentId; self.label = label; self.pressure = pressure; self.kinds = kinds
+        }
+    }
+
+    /// Overload covers CPU and storage stalls, which share one title.
+    static func titleGroup(_ kind: HostPressure.Kind) -> HostPressure.Kind { kind == .io ? .cpu : kind }
+
+    /// The icon's tooltip and label: the one machine's first problem, or a count.
+    public static func title(_ strained: [Strained]) -> String {
+        if strained.count == 1, let only = strained.first, let kind = only.kinds.first { return kindTitle(kind, only.label) }
+        let count = strained.count
+        let groups = Set(strained.compactMap { $0.kinds.first.map(titleGroup) })
+        if groups.count > 1 { return "\(count) machines need attention" }
+        switch groups.first {
+        case .memory?: return "\(count) machines are low on memory"
+        case .disk?: return "\(count) machines are almost out of disk space"
+        default: return "\(count) machines are overloaded"
+        }
+    }
+
+    public static func kindTitle(_ kind: HostPressure.Kind, _ name: String?) -> String {
+        switch kind {
+        case .memory: name.map { "\($0) is low on memory" } ?? "Low on memory"
+        case .disk: name.map { "\($0) is almost out of disk space" } ?? "Almost out of disk space"
+        case .cpu, .io: name.map { "\($0) is overloaded" } ?? "Machine overloaded"
+        }
+    }
+
+    /// Without one machine's reading, the disk text leaves out the free space.
+    public static func explanation(_ kind: HostPressure.Kind, _ pressure: HostPressure?, bytes: (Double) -> String) -> String {
+        switch kind {
+        case .memory:
+            if let macOS = pressure?.macOS { return macOSMemoryMessage(macOS, bytes: bytes) }
+            return "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest."
+        case .disk:
+            guard let free = pressure?.diskFreeBytes else { return "Agents fail once the disk is full. Remove worktrees you no longer need." }
+            return "\(bytes(free)) left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+        case .cpu: return "Work waits for a free CPU most of the time, so agents and builds run slowly."
+        case .io: return "Work waits on disk reads and writes most of the time, so agents run slowly."
+        }
+    }
+
+    /// `macOSMemoryMessage` (hostPressureDismissals.ts).
+    public static func macOSMemoryMessage(_ memory: HostPressure.MacOSMemory, bytes: (Double) -> String) -> String {
+        guard let agentBytes = memory.agentBytes else { return "macOS can include local agents and their tools in T3 Code’s memory total." }
+        return "Local agents and their tools use about \(bytes(agentBytes)). macOS can include this in T3 Code’s memory total."
+    }
+
+    /// `hostPressureAgentUsage`: memory or cores, whichever the server ranked by.
+    public static func usage(_ agent: HostPressure.Agent, rankedByMemory: Bool, bytes: (Double) -> String) -> String {
+        guard !rankedByMemory, let cores = agent.cpuCores else { return bytes(agent.memoryBytes) }
+        let n = cores.rounded() == cores ? String(Int(cores)) : String(format: "%g", cores)
+        return cores == 1 ? "\(n) core" : "\(n) cores"
+    }
+}
+
+/// The footer's warning button: `SidebarMenuButton size="icon"` with `TriangleAlertIcon` in `text-warning-foreground`.
+public final class SidebarHostPressureButton: DSView {
+    /// A "Dismiss notice" choice, for the kinds the popover showed.
+    public var onHide: ((HostPressureDismissal.Hide) -> Void)?
+    public private(set) var strained: [HostPressureWarning.Strained] = []
+    private let button = SidebarMenuButtonView("", size: .icon)
+    private let glyph = IconView(name: .triangleAlert, size: 16)
+    private var popup: OpenPopup?
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addSubview(button)
+        button.addSubview(glyph)
+        button.action = { [weak self] in self?.togglePopover() }
+        isHidden = true
+        restyle()
+    }
+
+    public func update(_ strained: [HostPressureWarning.Strained]) {
+        guard strained != self.strained else { return }
+        self.strained = strained
+        if isHidden != strained.isEmpty {
+            isHidden = strained.isEmpty
+            superview?.needsLayout = true
+        }
+        let title = strained.isEmpty ? "" : HostPressureWarning.title(strained)
+        button.setAccessibilityLabel(title)
+        button.setTooltip(title)
+        if strained.isEmpty { closePopover() }
+    }
+
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    private func restyle() { glyph.strokeColor = Themed.color(\.warningForeground) }
+
+    public override func layout() {
+        super.layout()
+        button.frame = bounds
+        glyph.frame = NSRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16)
+    }
+
+    // MARK: Popover (`PopoverPopup side="top" align="end" padding="compact" width="md"`)
+
+    func togglePopover() {
+        if popup != nil { closePopover(); return }
+        guard !strained.isEmpty, let host = popupHost else { return }
+        let body = HostPressurePopoverView(strained, canHideUntilClear: HostPressureDismissal.canHideUntilClear(strained.map(\.pressure)))
+        body.onHide = { [weak self] choice in
+            self?.closePopover()
+            self?.onHide?(choice)
+        }
+        popup = host.open(PopoverView(content: body, padding: .compact, width: .md), trigger: button,
+                          placement: PopupPlacement(side: .top, align: .end, sideOffset: 4), motion: .popover)
+        popup?.onClose = { [weak self] in self?.popup = nil }
+    }
+
+    func closePopover() {
+        guard let open = popup else { return }
+        popup = nil
+        window.map { PopupHost.host(for: $0).close(open, returnFocus: false) }
+    }
+
+    /// The open popover's lines, for tests.
+    var popoverTexts: [String]? { ((popup?.content as? PopoverView)?.content as? HostPressurePopoverView)?.texts }
+}
+
+/// The popover's body, 296pt wide (`width="md"` less `px-3`): the explanations, each machine's agents, then the
+/// "Dismiss notice" group.
+final class HostPressurePopoverView: DSView {
+    var onHide: ((HostPressureDismissal.Hide) -> Void)?
+    private(set) var texts: [String] = []
+    private var rows: [(NSView, CGFloat)] = []
+    private let width: CGFloat = 320 - 24
+
+    init(_ strained: [HostPressureWarning.Strained], canHideUntilClear: Bool) {
+        super.init(frame: .zero)
+        let bytes = DiagnosticsFormat.bytes
+        let fg = Themed.color(\.popoverForeground)
+        let muted = Themed.color(\.mutedForeground)
+        /// `title` is `PopoverTitle`'s `font-semibold`; the text block holds Redesign's chrome at 500.
+        func text(_ s: String, size: CGFloat, medium: Bool = false, title: Bool = false, color: NSColor, line: CGFloat, gap: CGFloat) {
+            let t = TextBlockView(s, font: DSFont.ui(size, weight: title ? .semibold : medium ? .medium : .regular), lineHeight: line, color: color)
+            add(t, height: t.height(forWidth: width), gap: gap)
+            texts.append(s)
+        }
+        func explain(_ kinds: [HostPressure.Kind], _ pressure: HostPressure?, _ name: String?) {
+            for (i, kind) in kinds.enumerated() {
+                let first = i == 0
+                if first || HostPressureWarning.titleGroup(kinds[i - 1]) != HostPressureWarning.titleGroup(kind) {
+                    text(HostPressureWarning.kindTitle(kind, name), size: 14, title: true, color: fg, line: 20, gap: first ? 0 : 12)
+                }
+                text(HostPressureWarning.explanation(kind, pressure, bytes: bytes), size: 11, color: muted, line: 16, gap: 4)
+            }
+        }
+        func agents(_ entry: HostPressureWarning.Strained) {
+            for (i, agent) in entry.pressure.heaviestAgents.enumerated() {
+                let row = DSView()
+                let name = LabelView(agent.threadId == nil ? "\(agent.agent) (shared)" : agent.agent, font: DSFont.ui(12), color: fg)
+                name.lineHeight = 16
+                name.truncates = true
+                let use = LabelView(HostPressureWarning.usage(agent, rankedByMemory: entry.pressure.rankedByMemory, bytes: bytes),
+                                    font: DSFont.ui(12).monospacedDigits, color: muted)
+                use.lineHeight = 16
+                let uw = ceil(use.textWidth)
+                use.frame = NSRect(x: width - uw, y: 0, width: uw, height: 16)
+                name.frame = NSRect(x: 0, y: 0, width: max(0, width - uw - 8), height: 16)
+                row.addSubview(name)
+                row.addSubview(use)
+                add(row, height: 16, gap: i == 0 ? 8 : 4)
+                texts.append(name.text + " " + use.text)
+            }
+        }
+        if strained.count == 1, let only = strained.first {
+            explain(only.kinds, only.pressure, only.label)
+            agents(only)
+        } else {
+            let kinds = HostPressure.Kind.allCases.filter { kind in strained.contains { $0.kinds.contains(kind) } }
+            explain(kinds, nil, nil)
+            for entry in strained {
+                add(SeparatorView(), height: 1, gap: 12)
+                text(entry.label, size: 12, medium: true, color: fg, line: 16, gap: 8)
+                if kinds.count > 1 {
+                    var seen: [String] = []
+                    for t in entry.kinds.map({ HostPressureWarning.kindTitle($0, nil) }) where !seen.contains(t) { seen.append(t) }
+                    text(seen.joined(separator: " · "), size: 11, color: muted, line: 16, gap: 2)
+                }
+                if entry.kinds.contains(.memory), let macOS = entry.pressure.macOS {
+                    text(HostPressureWarning.macOSMemoryMessage(macOS, bytes: bytes), size: 11, color: muted, line: 16, gap: 4)
+                }
+                agents(entry)
+            }
+        }
+        // `mt-3 border-t pt-2`, "Dismiss notice", then `-mx-2 mt-1` ghost compact buttons.
+        add(SeparatorView(), height: 1, gap: 12)
+        text("Dismiss notice", size: 12, color: muted, line: 16, gap: 8)
+        var choices: [(HostPressureDismissal.Hide, IconName, String)] = []
+        if canHideUntilClear { choices.append((.untilClear, .circleCheck, "Until it clears")) }
+        choices += [(.hour, .clock, "For 1 hour"), (.tomorrow, .calendarClock, "Until tomorrow")]
+        for (i, choice) in choices.enumerated() {
+            let b = ButtonView(choice.2, icon: choice.1, variant: .ghost, size: .compact)
+            b.justifiesBetween = true // the label is `me-auto`
+            b.action = { [weak self] in self?.onHide?(choice.0) }
+            add(b, height: 28, gap: i == 0 ? 4 : 0, inset: -8)
+            texts.append(choice.2)
+        }
+    }
+
+    private func add(_ view: NSView, height: CGFloat, gap: CGFloat, inset: CGFloat = 0) {
+        let y = (rows.last.map { $0.0.frame.maxY } ?? 0) + (rows.isEmpty ? 0 : gap)
+        view.frame = NSRect(x: inset, y: y, width: width - 2 * inset, height: height)
+        addSubview(view)
+        rows.append((view, height))
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: width, height: rows.last.map { $0.0.frame.maxY } ?? 0) }
+}
