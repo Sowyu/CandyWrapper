@@ -73,6 +73,8 @@ public struct SidebarRowModel: Equatable, Sendable {
     public var dither = false
     /// Redesign's one-line row (Settings > Redesign > Sidebar rows): the title, then the status and the age.
     public var oneLine = false
+    /// A member row under a thread group's heading (6316 SidebarThreadRow.tsx:1845-2115, variant `outline`).
+    public var groupOutline: SidebarGroupOutline? = nil
 
     /// The one-line row's title takes 500 and the full text color: the thread waits on the user or has output
     /// they haven't read.
@@ -202,8 +204,53 @@ public struct SidebarProjectHeaderModel: Equatable, Sendable {
     /// The Pinned section, with a pin for its icon.
     public var isPinned = false
     public var folder = false
+    /// A folder whose project is pinned shows a pin after its name (6316 SidebarProjectFolderHeader.tsx:165, #55602).
+    public var folderPinned = false
     public var dot: FolderDot? = nil
     public enum FolderDot: String, Sendable { case attention, failed, unread, working }
+}
+
+/// Where a member row sits in its group: the connector stops at the last one, and brightens while the group holds
+/// the open thread. `tint` is the group icon's color while Labs' tint is on.
+public struct SidebarGroupOutline: Equatable, Sendable {
+    public var groupId: String
+    public var last: Bool
+    public var active: Bool
+    public var tint: String?
+    public init(groupId: String, last: Bool, active: Bool, tint: String? = nil) {
+        self.groupId = groupId; self.last = last; self.active = active; self.tint = tint
+    }
+}
+
+/// A thread group's heading (6316 SidebarThreadGroup.tsx:266-571, threadListLayout.ts:646-708).
+public struct SidebarGroupHeaderModel: Equatable, Sendable {
+    public var groupId: String
+    public var section: SidebarSection
+    public var group: ThreadGroup
+    /// The listed members, in list order, for the menu and a heading drag.
+    public var memberIds: [ThreadId]
+    /// The shelf shows only some of the group's loaded members, so the count reads "N+".
+    public var partial = false
+    public var collapsed: Bool
+    /// The group holds the open thread.
+    public var active: Bool
+    /// Collapsed only: the most urgent member's status, which takes the count's place.
+    public var status: SidebarTopStatus?
+    public var pullRequestCount = 0
+    /// In Snoozed, the wake label every member shares; the member rows then drop theirs.
+    public var sharedWakeLabel: String?
+    /// The group icon's color while Labs' tint is on and the icon has one.
+    public var tint: String?
+    public var dither = false
+
+    /// `group:<section>:<id>`: a group listed in two sections has a heading in each.
+    public var key: String { "group:\(section.rawValue):\(groupId)" }
+    public var name: String { group.name }
+    public var count: Int { memberIds.count }
+    public var countLabel: String { "\(count)\(partial ? "+" : "")" }
+    public var icon: ProjectIconSource? {
+        ProjectIconSource.override(group.icon).map { ProjectIconSource(title: group.name, workspaceRoot: "", override: $0) }
+    }
 }
 
 /// The environments the merged shell spans: the primary (this machine), labels and machine kinds
@@ -304,6 +351,8 @@ public enum SidebarItem: Equatable, Sendable {
     case scopeEmpty(String)
     /// Dither (after Capy): a project's own section over its unpinned threads, collapsible.
     case projectHeader(SidebarProjectHeaderModel)
+    /// A thread group's heading over its member rows.
+    case groupHeader(SidebarGroupHeaderModel)
 
     public var key: String {
         switch self {
@@ -316,13 +365,15 @@ public enum SidebarItem: Equatable, Sendable {
         case .emptyText, .noProjects, .scopeEmpty: "empty"
         case .settledEmpty: "settled-empty"
         case .projectHeader(let h): "project:\(h.key)"
+        case .groupHeader(let h): h.key
         }
     }
 
     /// Kind for view recycling.
     var kind: Kind {
         switch self {
-        case .row(let r): r.variant == .card ? .card : .slim
+        // A group's member rows are T3's one-row `outline` variant, drawn by the slim row.
+        case .row(let r): r.variant == .card && (r.groupOutline == nil || r.dither) ? .card : .slim
         case .shelfHeader: .shelf
         case .showMore: .showMore
         case .draft: .draft
@@ -332,6 +383,7 @@ public enum SidebarItem: Equatable, Sendable {
         case .noProjects, .scopeEmpty: .noProjects
         case .settledEmpty: .settledEmpty
         case .projectHeader: .projectHeader
+        case .groupHeader: .groupHeader
         }
     }
 
@@ -344,7 +396,7 @@ public enum SidebarItem: Equatable, Sendable {
     static let sectionHeaderHeight: CGFloat = 37
     static let sectionLabelCentre: CGFloat = 22
 
-    enum Kind: CaseIterable { case card, slim, shelf, showMore, draft, divider, searchResult, emptyText, noProjects, projectHeader, settledEmpty }
+    enum Kind: CaseIterable { case card, slim, shelf, showMore, draft, divider, searchResult, emptyText, noProjects, projectHeader, groupHeader, settledEmpty }
 
     /// Rows the keyboard can land on.
     var isFocusable: Bool { kind != .divider && kind != .emptyText }
@@ -354,6 +406,8 @@ public enum SidebarItem: Equatable, Sendable {
         switch self {
         // Dither (after Capy): a two-line card, title then a small meta line.
         case .row(let r) where r.dither && r.oneLine: SidebarItem.oneLineHeight
+        // An outline row always keeps its meta line: `py-1.5`, the 24pt title line, `mt-0.5` and the 16pt line.
+        case .row(let r) where r.groupOutline != nil && !r.dither: 54
         case .row(let r): r.variant == .card ? (r.dither ? 48 : (!r.hasMetaLine ? 64 : 82))
             : r.folderMultiline && r.hasMetaLine ? 54 : 36
         case .draft: 82 // `li py-0.5` around `h-[4.875rem]`
@@ -366,6 +420,8 @@ public enum SidebarItem: Equatable, Sendable {
         // `py-6 gap-2`: the line, then the `py-1 text-2xs` bordered button (16 + 8 + 2).
         case .noProjects, .scopeEmpty: 24 + 16 + 8 + 26 + 24
         case .projectHeader(let h): h.folder ? 32 : SidebarItem.sectionHeaderHeight
+        // `h-9 pt-1`: a 4pt gap over the 32pt heading. Redesign: one of its project sections' headers.
+        case .groupHeader(let h): h.dither ? SidebarItem.sectionHeaderHeight : 36
         // The state view's inline size: a 16pt icon line over its action, 8 above and below.
         case .settledEmpty: 8 + 20 + 8 + 24 + 8
         }
@@ -453,6 +509,13 @@ public struct SidebarListState: Equatable, Sendable {
     public var projectOrder: [String] = []
     /// Per environment, the thread tags it hides while its `hideTaggedThreads` is on (T3 4928 #29053).
     public var hiddenThreadTags: [String: Set<String>] = [:]
+    /// Environments whose server has Labs' Thread groups on (`threadGroupsEnabled`, 6316 settings.ts:1608). Threads on
+    /// the others list as if ungrouped, as T3's shell reader drops their `group` (cr/state/threadShell.ts:522).
+    public var threadGroupEnvironments: Set<String> = []
+    /// Group collapse keys toggled away from how their section starts (`ThreadGroups.collapseKey`).
+    public var toggledGroupKeys: Set<String> = []
+    /// Labs' `sidebarThreadGroupTint`: a group and its rows take its icon color's tint.
+    public var groupTint = false
 
     public init(activeThreadId: ThreadId? = nil) { self.activeThreadId = activeThreadId }
 
@@ -472,6 +535,7 @@ public struct SidebarListState: Equatable, Sendable {
             && a.projectSortOrder == b.projectSortOrder && a.projectOrder == b.projectOrder
             && a.hiddenThreadTags == b.hiddenThreadTags && a.titleTypings == b.titleTypings
             && a.pendingSync == b.pendingSync
+            && a.threadGroupEnvironments == b.threadGroupEnvironments && a.toggledGroupKeys == b.toggledGroupKeys && a.groupTint == b.groupTint
     }
 }
 
@@ -493,6 +557,12 @@ public enum SidebarListBuilder {
         var threadShells: [ThreadShell]
         var olderCuts: [String: OlderSettledThreads] = [:]
         var unscopedOlderCut: OlderSettledThreads?
+        /// `SidebarListState.threadGroupEnvironments`.
+        var groupEnvironments: Set<String> = []
+        /// The thread's group while its machine has groups on.
+        func group(_ t: SidebarThread) -> ThreadGroup? {
+            t.shell.group == nil ? nil : ThreadGroups.effectiveGroup(t.shell, enabledEnvironments: groupEnvironments)
+        }
         var hiddenSettledCount: Int {
             let cuts = olderCuts.isEmpty ? unscopedOlderCut.map { ["": $0] } ?? [:] : olderCuts
             return cuts.reduce(0) { total, entry in
@@ -525,10 +595,13 @@ public enum SidebarListBuilder {
             let threads = snapshot.threads.filter { $0.archivedAt == nil && $0.deletedAt == nil }
                 .map { SidebarThread($0, pendingSubagentRequest: requests[$0.id], launching: state.launchingThreadIds.contains($0.id)) }
             let returns = state.inboxReturns
+            let groupEnvironments = state.threadGroupEnvironments
+            self.groupEnvironments = groupEnvironments
             shelves = SidebarModel.buildShelves(threads, scopedProjectIds: scopedIds, capabilities: state.capabilities, nowMs: nowMs,
                                                 workingShelf: state.workingShelfEnabled && !state.usesProjectFolders,
                                                 sortActiveBySend: state.usesProjectFolders, returnedAt: { returns?.returnedAt($0) },
-                                                isWorking: { returns?.isWorking($0) ?? SidebarModel.isThreadWorking($0) })
+                                                isWorking: { returns?.isWorking($0) ?? SidebarModel.isThreadWorking($0) },
+                                                grouped: { ThreadGroups.effectiveGroup($0.shell, enabledEnvironments: groupEnvironments) != nil })
         }
     }
 
@@ -619,7 +692,10 @@ public enum SidebarListBuilder {
     }
 
     static func threadItems(_ ctx: Context, state: SidebarListState, nowMs: Int64, cache: SidebarListCache? = nil) -> [SidebarItem] {
-        let shelves = ctx.shelves
+        // Thread groups (6316): one pass over the sorted shelves, so the cache's incremental shelves stay as they are.
+        let shelves = ctx.groupEnvironments.isEmpty ? ctx.shelves
+            : SidebarModel.groupShelves(ctx.shelves, sortActiveBySend: state.usesProjectFolders, group: ctx.group)
+        let groups = !ctx.groupEnvironments.isEmpty
         func row(_ t: SidebarThread, _ section: SidebarSection) -> SidebarItem {
             guard let cache else { return .row(rowModel(t, section: section, ctx: ctx, state: state, nowMs: nowMs)) }
             return .row(cache.row(t, section: section, ctx: ctx, state: state, nowMs: nowMs))
@@ -630,11 +706,18 @@ public enum SidebarListBuilder {
             let byId = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let first = hold.order.compactMap { byId[$0] }
             let placed = Set(first.map(\.id))
-            return first + threads.filter { !placed.contains($0.id) }
+            let ordered = first + threads.filter { !placed.contains($0.id) }
+            // A pending reorder can split a group, so its members are put back together (threadListLayout.ts:1274-1286).
+            return groups ? ThreadGroups.adjacent(ordered, groupsFirst: section == .active, group: ctx.group) : ordered
+        }
+        func section(_ threads: [SidebarThread], _ section: SidebarSection, loaded: [SidebarThread]? = nil) -> [SidebarItem] {
+            groups ? groupedRows(threads, section: section, loaded: loaded, ctx: ctx, state: state, nowMs: nowMs, row: row)
+                : threads.map { row($0, section) }
         }
         var items: [SidebarItem] = []
         if state.usesProjectFolders {
-            items += held(shelves.pinned, .pinned).map { row($0, .pinned) }
+            // Folders never show group headings; Pinned still groups (threadListLayout.ts:1312).
+            items += section(held(shelves.pinned, .pinned), .pinned)
             items += folderSections(held(shelves.active, .active), ctx: ctx, state: state) { row($0, .active) }
         } else if state.dither {
             // Dither (after Capy): Pinned is a section like the projects, above them.
@@ -643,16 +726,20 @@ public enum SidebarListBuilder {
                 let expanded = !state.collapsedProjects.contains(pinnedSectionKey)
                 items.append(.projectHeader(SidebarProjectHeaderModel(key: pinnedSectionKey, label: "Pinned", projectTitle: "",
                                                                       projectIcon: nil, count: pinned.count, expanded: expanded, isPinned: true)))
-                for t in pinned where expanded || t.id == state.activeThreadId {
-                    guard case .row(var model) = row(t, .pinned) else { continue }
+                for item in section(pinned.filter { expanded || $0.id == state.activeThreadId }, .pinned) {
+                    guard case .row(var model) = item else { items.append(item); continue }
                     model.inProjectSection = true; model.folderMultiline = state.boringSidebarMultilineRows
                     items.append(.row(model))
                 }
             }
-            items += projectSections(held(shelves.active, .active), ctx: ctx, state: state) { row($0, .active) }
+            // Redesign lists each Active group as its own section, above the projects.
+            let active = held(shelves.active, .active)
+            let (groupItems, rest) = groups ? ditherGroupSections(active, ctx: ctx, state: state, nowMs: nowMs, row: row) : ([], active)
+            items += groupItems
+            items += projectSections(rest, ctx: ctx, state: state) { row($0, .active) }
         } else {
-            items += held(shelves.pinned, .pinned).map { row($0, .pinned) }
-            items += held(shelves.active, .active).map { row($0, .active) }
+            items += section(held(shelves.pinned, .pinned), .pinned)
+            items += section(held(shelves.active, .active), .active)
         }
         if !shelves.working.isEmpty {
             let expanded = state.workingExpanded
@@ -663,8 +750,9 @@ public enum SidebarListBuilder {
         if !shelves.snoozed.isEmpty {
             let expanded = state.snoozedExpanded
             items.append(.shelfHeader(.snoozed, label: expanded ? "Snoozed" : "Snoozed (\(shelves.snoozed.count))", expanded: expanded, count: shelves.snoozed.count))
-            // A collapsed shelf still renders the open thread (Sidebar.tsx:3027-3032).
-            items += shelves.snoozed.filter { expanded || $0.id == state.activeThreadId }.map { row($0, .snoozed) }
+            // A collapsed shelf still renders the open thread (Sidebar.tsx:3027-3032), with no group heading.
+            items += expanded ? section(shelves.snoozed, .snoozed)
+                : shelves.snoozed.filter { $0.id == state.activeThreadId }.map { row($0, .snoozed) }
         }
         if !items.isEmpty || !shelves.settled.isEmpty || ctx.hiddenSettledCount > 0 {
             let expanded = state.settledExpanded
@@ -677,7 +765,9 @@ public enum SidebarListBuilder {
                    let hidden = shelves.settled.first(where: { $0.id == active }) {
                     shown.append(hidden) // the open route thread is always appended (Sidebar.tsx:2968-2984)
                 }
-                items += shown.map { row($0, .settled) }
+                // A group's shown members list together under one heading, at its newest member's place (threadList.ts:396).
+                items += groups ? section(ThreadGroups.adjacent(shown, group: ctx.group), .settled, loaded: shelves.settled)
+                    : shown.map { row($0, .settled) }
                 let hiddenCount = shelves.settled.count + ctx.hiddenSettledCount - shown.count
                 if hiddenCount > 0 { items.append(.showMore(count: min(hiddenCount, settledPageCount))) }
             } else {
@@ -738,6 +828,7 @@ public enum SidebarListBuilder {
                 projectTitle: group.representative.title, projectIcon: ProjectIconSource(group.representative),
                 count: hidden.count, expanded: expanded, folder: true)
             header.dot = folderDot(hidden, visits: state.localVisits)
+            header.folderPinned = group.pinned
             return [.projectHeader(header)] + list.filter { expanded || $0.id == state.activeThreadId }.map {
                 guard case .row(var model) = row($0) else { return row($0) }
                 model.inProjectSection = true; model.folderMultiline = state.boringSidebarMultilineRows
@@ -875,6 +966,7 @@ public enum SidebarListBuilder {
     /// `snoozeWakeLabel` (packages/client-runtime/src/state/threadSettled.ts:310-319).
     /// Counts clock minutes, so a one-hour snooze reads "1h" rather than "2h" (T3 4928 threadSettled.ts, #36785).
     public static func snoozeWakeLabel(wakeMs: Int64, nowMs: Int64) -> String {
+        if SnoozePresets.isIndefinite(wakeMs) { return "∞" }
         if wakeMs <= nowMs { return "now" }
         let minutes = max(1, Int(floorDiv(wakeMs, 60_000) - floorDiv(nowMs, 60_000)))
         if minutes < 60 { return "\(minutes)m" }

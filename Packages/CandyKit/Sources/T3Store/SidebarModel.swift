@@ -585,7 +585,8 @@ public enum SidebarModel {
     public static func buildShelves(
         _ threads: [SidebarThread], scopedProjectIds: Set<ProjectId>? = nil, capabilities: Capabilities,
         nowMs: Int64, workingShelf: Bool = false, sortActiveBySend: Bool = false, returnedAt: (ThreadId) -> Int64? = { _ in nil },
-        isWorking: (SidebarThread) -> Bool = SidebarModel.isThreadWorking
+        isWorking: (SidebarThread) -> Bool = SidebarModel.isThreadWorking,
+        grouped: (SidebarThread) -> Bool = { $0.shell.group != nil }
     ) -> Shelves {
         var shelves = Shelves()
         for thread in filterSidebarV2VisibleThreads(threads, scopedProjectIds: scopedProjectIds) {
@@ -596,7 +597,8 @@ public enum SidebarModel {
             switch section {
             case .pinned: shelves.pinned.append(thread)
             case .active, .working:
-                if workingShelf, isWorking(thread) { shelves.working.append(thread) } else { shelves.active.append(thread) }
+                // A group stays in place while its members work, so its threads never wait in Working (6316 threadList.ts:249-257).
+                if workingShelf, !grouped(thread), isWorking(thread) { shelves.working.append(thread) } else { shelves.active.append(thread) }
             case .snoozed: shelves.snoozed.append(thread)
             case .settled: shelves.settled.append(thread)
             }
@@ -609,6 +611,24 @@ public enum SidebarModel {
         shelves.snoozed = sortSnoozedThreads(shelves.snoozed)
         shelves.settled = sortSettledThreads(shelves.settled)
         return shelves
+    }
+
+    /// The sorted shelves with thread groups placed (6316 threadList.ts:262-275): a pinned member keeps its group in
+    /// Pinned, and each shelf lists a group's members together, Active and Snoozed with the group blocks first. The
+    /// boring sidebar's folders (`sortActiveBySend`) keep flat rows. Settled stays in settled order; the list gathers
+    /// each shown page's groups. One pass over the shelves, so the list cache keeps the sorted ones and runs this.
+    // ponytail: members take their block's place by adjacency, not T3's inherited order keys (threadSort.ts:324-400);
+    // port `groupMemberKeys` if a group's place drifts from T3's after drags
+    public static func groupShelves(_ shelves: Shelves, sortActiveBySend: Bool = false,
+                                    group: (SidebarThread) -> ThreadGroup? = { $0.shell.group }) -> Shelves {
+        guard shelves.pinned.contains(where: { group($0) != nil }) || shelves.active.contains(where: { group($0) != nil })
+                || shelves.snoozed.contains(where: { group($0) != nil }) else { return shelves }
+        var out = shelves
+        ThreadGroups.placePinned(pinned: &out.pinned, active: &out.active, group: group)
+        out.pinned = ThreadGroups.adjacent(out.pinned, group: group)
+        if !sortActiveBySend { out.active = ThreadGroups.adjacent(out.active, groupsFirst: true, group: group) }
+        out.snoozed = ThreadGroups.adjacent(out.snoozed, groupsFirst: true, group: group)
+        return out
     }
 
     /// Soonest wake first, ties in input order (Sidebar.tsx:2874-2879).

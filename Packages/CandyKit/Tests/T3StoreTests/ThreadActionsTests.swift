@@ -248,12 +248,20 @@ struct SnoozeTests {
     @Test func weekdayMorningOffersEveryPreset() {
         // Wednesday 10:00.
         let presets = SnoozePresets.resolve(now: Date(timeIntervalSince1970: 1_791_367_200), calendar: calendar, locale: locale)
-        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "at:monday:09:00"])
-        #expect(presets.map(\.label) == ["In 1 hour", "In 3 hours", "This evening", "Tomorrow", "Next week"])
+        // 6316 threadSettled.ts:392-397 (#39122): Indefinitely always ends the list, with no time.
+        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "at:monday:09:00", "indefinite"])
+        #expect(presets.map(\.label) == ["In 1 hour", "In 3 hours", "This evening", "Tomorrow", "Next week", "Indefinitely"])
         #expect(presets.map(\.iso) == ["2026-10-07T11:00:00.000Z", "2026-10-07T13:00:00.000Z", "2026-10-07T18:00:00.000Z",
-                                       "2026-10-08T09:00:00.000Z", "2026-10-12T09:00:00.000Z"])
+                                       "2026-10-08T09:00:00.000Z", "2026-10-12T09:00:00.000Z", "9999-12-31T23:59:59.000Z"])
         // ICU puts a narrow no-break space before AM and PM, as Chromium's Intl does.
-        #expect(presets.map(\.whenLabel) == ["11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM"])
+        #expect(presets.map(\.whenLabel) == ["11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM", ""])
+    }
+
+    /// An indefinite snooze reads "∞" and sets no wake deadline (6316 threadSettled.ts:216-218, 432).
+    @Test func indefiniteSnoozeHasNoWake() {
+        let ms = SnoozePresets.indefiniteMs
+        #expect(SnoozePresets.indefiniteUntil.epochMs == ms)
+        #expect(SnoozePresets.isIndefinite(ms) && !SnoozePresets.isIndefinite(ms - 1))
     }
 
     @Test func lateAfternoonKeepsThisEveningUntilItPasses() {
@@ -265,7 +273,7 @@ struct SnoozeTests {
     @Test func sundayHasNoSeparateNextWeek() {
         // Sunday 10:00: tomorrow and next week are both Monday 9:00.
         let presets = SnoozePresets.resolve(now: Date(timeIntervalSince1970: 1_791_712_800), calendar: calendar, locale: locale)
-        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00"])
+        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "indefinite"])
     }
 
     @Test func blockedOrQueuedThreadsCannotSnooze() {
@@ -300,10 +308,72 @@ struct ThreadActionMenuTests {
         s.canRewriteTitle = true
         let items = ThreadActionMenu.items(s)
         #expect(items.map(\.id) == ["new-thread-on-branch", "pin", "settle", "snooze", "rename", "rewrite-title", "mark-unread",
-                                    "filter-by-project", "auto-settle", "copy", "project-settings", "archive", "delete"])
+                                    "filter-by-project", "auto-settle", "copy-thread", "copy", "project-settings", "archive", "delete"])
         #expect(items.first { $0.id == "filter-by-project" }?.label == "Filter by demo")
-        #expect(items.first { $0.id == "copy" }?.children.map(\.id) == ["copy-path", "copy-branch", "copy-thread", "copy-thread-id"])
-        #expect(items.filter(\.separatorBefore).map(\.id) == ["rename", "copy", "archive"])
+        // 6316 threadActionMenu.logic.ts:676-688: Copy link, then Thread ID, Branch and Path under Copy other.
+        #expect(items.first { $0.id == "copy" }?.label == "Copy other")
+        #expect(items.first { $0.id == "copy" }?.children.map(\.id) == ["copy-thread-id", "copy-branch", "copy-path"])
+        #expect(items.filter(\.separatorBefore).map(\.id) == ["rename", "copy-thread", "archive"])
+    }
+
+    /// 6316 `buildSidebarThreadMenuItems` (threadActionMenu.logic.ts:360-524): four blocks, short labels, and no
+    /// New thread on branch, Filter, Auto-settle or Project settings.
+    @Test func sidebarRowMenuIsTheTrimmedOne() {
+        var s = ThreadActionMenu.State()
+        s.branch = "main"
+        s.projectFilter = (label: "demo", isActive: false)
+        s.canRewriteTitle = true
+        let items = ThreadActionMenu.sidebarItems(s)
+        #expect(items.map(\.id) == ["pin", "snooze", "settle", "mark-unread", "rename", "rewrite-title", "copy-thread", "copy", "archive", "delete"])
+        #expect(items.map(\.label) == ["Pin", "Snooze", "Settle", "Mark unread", "Rename…", "Rewrite title", "Copy link", "Copy other",
+                                       "Archive", "Delete…"])
+        #expect(items.filter(\.separatorBefore).map(\.id) == ["rename", "copy-thread", "archive"])
+        s.confirmsDelete = false
+        #expect(ThreadActionMenu.sidebarItems(s).last?.label == "Delete")
+    }
+
+    /// One Organize entry shows alone; two make the submenu. Groups appear only with `grouped` set.
+    @Test func sidebarRowMenuOrganizesGroups() {
+        var s = ThreadActionMenu.State()
+        s.grouped = false
+        #expect(ThreadActionMenu.sidebarItems(s).contains { $0.id == "group" && $0.label == "Add to group…" })
+        s.grouped = true
+        let organize = ThreadActionMenu.sidebarItems(s).first { $0.id == "organize" }
+        #expect(organize?.children.map(\.label) == ["Move to group…", "Remove from group"])
+        #expect(organize?.disabled == false)
+        s.canShareWithGuest = true
+        #expect(ThreadActionMenu.sidebarItems(s).contains { $0.id == "share-guest" && $0.label == "Share with guest…" })
+        s.canOperate = false
+        let locked = ThreadActionMenu.sidebarItems(s).first { $0.id == "organize" }
+        #expect(locked?.disabled == true && locked?.children.allSatisfy(\.disabled) == true)
+    }
+
+    /// The header menu lists the groups to join, then New group…; with none it offers the dialog alone.
+    @Test func headerMenuGroupItems() {
+        let docs = ThreadGroup(id: "g1", name: "Docs", icon: nil)
+        #expect(ThreadActionMenu.groupItems(grouped: false, groups: []).map(\.label) == ["Add to group…"])
+        let items = ThreadActionMenu.groupItems(grouped: true, groups: [docs])
+        #expect(items.map(\.id) == ["groups", "ungroup"])
+        #expect(items[0].label == "Move to group" && items[0].children.map(\.id) == ["group:g1", "group"])
+        #expect(items[0].children.last?.separatorBefore == true)
+        var s = ThreadActionMenu.State()
+        #expect(!ThreadActionMenu.items(s).contains { $0.id.hasPrefix("group") })
+        s.grouped = false
+        #expect(ThreadActionMenu.items(s).map(\.id).firstIndex(of: "group") == ThreadActionMenu.items(s).map(\.id).firstIndex(of: "snooze").map { $0 + 1 })
+    }
+
+    /// 6316 `canMarkLatestRunUnread` (#44026): a completed run that was not stopped.
+    @Test func markUnreadSkipsStoppedRuns() {
+        var t = thread("t") {
+            $0.latestRunId = RunId("r"); $0.status = .idle
+            $0.latestRunCompletedAt = .value("2026-12-01T00:00:00.000Z")
+        }
+        #expect(ThreadActionMenu.canMarkLatestRunUnread(t))
+        t.status = .interrupted
+        #expect(!ThreadActionMenu.canMarkLatestRunUnread(t))
+        t.status = .idle
+        t.latestRunCompletedAt = .null
+        #expect(!ThreadActionMenu.canMarkLatestRunUnread(t))
     }
 
     @Test func stateFlipsLabels() {
@@ -337,6 +407,7 @@ struct ThreadActionMenuTests {
         #expect(items.first { $0.id == "mark-unread" }?.disabled == false)
         #expect(items.first { $0.id == "settle" }?.disabled == true)
         #expect(items.first { $0.id == "copy" }?.children.allSatisfy { !$0.disabled } == true)
+        #expect(items.first { $0.id == "copy-thread" }?.disabled == false)
     }
 
     /// 5258 threadActionMenu.logic.ts:224-226 (#41365): no Mark unread before a run completes or while one runs.

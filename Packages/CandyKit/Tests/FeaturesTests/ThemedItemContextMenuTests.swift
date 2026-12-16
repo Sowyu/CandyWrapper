@@ -22,8 +22,8 @@ struct ThemedItemContextMenuTests {
         var chosen: [String] = []
         let items = ThemedItemContextMenu.items(source) { chosen.append($0) }
         #expect(titles(items) == ["New thread on main", "Pin thread", "Un-settle thread", "Snooze", "—", "Rename thread",
-                                  "Rewrite title", "Mark unread", "Filter by Sandbox", "Auto-settle behavior", "—", "Copy",
-                                  "Project settings", "—", "Archive thread", "Delete"])
+                                  "Rewrite title", "Mark unread", "Filter by Sandbox", "Auto-settle behavior", "—", "Copy link",
+                                  "Copy other", "Project settings", "—", "Archive thread", "Delete"])
         let rows = items.filter { if case .separator = $0.kind { false } else { true } }
         // Every leaf fires its own id; submenus carry their children.
         for (row, item) in zip(rows, source) {

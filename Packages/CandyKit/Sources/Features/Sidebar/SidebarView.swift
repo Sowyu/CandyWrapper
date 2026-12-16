@@ -30,6 +30,9 @@ public struct SidebarActions {
     public var pin: (ThreadId) -> Void = { _ in }
     public var archive: (ThreadId) -> Void = { _ in }
     public var moreMenu: (ThreadId, NSView) -> Void = { _, _ in }
+    /// A thread group heading's menu (6316 SidebarThreadGroup.tsx:462-568): right click passes the event, the ⋯ button
+    /// passes nil and itself as the view.
+    public var groupMenu: (SidebarGroupHeaderModel, NSEvent?, NSView) -> Void = { _, _, _ in }
     /// The undo notice's button (`undoLatestThreadAction`).
     public var undo: () -> Void = {}
     /// The footer's Back on a utility page (SidebarChrome.tsx:203-210).
@@ -170,6 +173,7 @@ public final class SidebarContentView: DSView {
     static let workingExpandedKey = "sidebar.workingExpanded"
 
     static let collapsedProjectsKey = "sidebar.dither.collapsedProjects"
+    static let toggledGroupsKey = "sidebar.toggledThreadGroups"
 
     /// A Dither section dropped before `before` (nil: the end). The order on screen becomes the stored manual order,
     /// and the setting turns to Manual, as T3 only drags projects in Manual (LegacySidebar.tsx:3330-3346).
@@ -331,6 +335,16 @@ public final class SidebarContentView: DSView {
                                       forKey: Self.collapsedProjectsKey)
         }
         state.collapsedProjects = Set(UserDefaults.standard.stringArray(forKey: Self.collapsedProjectsKey) ?? [])
+        // T3's `t3code:sidebar:collapsed-groups` (SidebarThreadGroup.tsx:142-176): keys toggled away from how their
+        // section starts, newest last, at most 200.
+        list.onToggleGroup = { [weak self] h in
+            guard let self else { return }
+            let toggled = ThreadGroups.toggle(UserDefaults.standard.stringArray(forKey: Self.toggledGroupsKey) ?? [], h.section, h.groupId)
+            UserDefaults.standard.set(toggled, forKey: Self.toggledGroupsKey)
+            self.state.toggledGroupKeys = Set(toggled)
+        }
+        list.onGroupMenu = { [weak self] h, event, view in self?.actions.groupMenu(h, event, view) }
+        state.toggledGroupKeys = Set(UserDefaults.standard.stringArray(forKey: Self.toggledGroupsKey) ?? [])
         state.projectOrder = SidebarProjectOrder.stored
         list.projectSectionKey = { [weak self] id in
             guard let self, let snapshot = self.snapshot, let thread = snapshot.threads.first(where: { $0.id == id }) else { return nil }
@@ -357,6 +371,9 @@ public final class SidebarContentView: DSView {
         filterMonogram.isHidden = true
         search.onChange = { [weak self] in self?.setSearchQuery($0) }
         search.onCommand = { [weak self] in self?.searchCommand($0) ?? false }
+        reloadSearchHistory()
+        search.onClearHistory = { [weak self] in self?.storeSearchHistory([]) }
+        search.onClear = { [weak self] in self?.rememberSearch() }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Threads")
         applyStage()
@@ -373,7 +390,7 @@ public final class SidebarContentView: DSView {
     /// The client settings `applyClientSettings` reads; a change to any of them redraws the list.
     static let listSettingKeys: Set<String> = ["sidebarProjectGroupingMode", "sidebarProjectGroupingOverrides", "boringSidebarEnabled",
                                                 "boringSidebarMultilineRows", "sidebarWorkingShelfEnabled", "sidebarProjectSortOrder",
-                                                "redesignSidebarRows"]
+                                                "redesignSidebarRows", "sidebarThreadGroupTint"]
 
     /// `selectProjectGroupingSettings`.
     static func projectGrouping(_ c: ClientSettings) -> SidebarModel.ProjectGrouping {
@@ -391,6 +408,7 @@ public final class SidebarContentView: DSView {
         state.boringSidebarEnabled = c.bool("boringSidebarEnabled")
         state.boringSidebarMultilineRows = c.bool("boringSidebarMultilineRows")
         state.redesignOneLineRows = c.string("redesignSidebarRows") == "one"
+        state.groupTint = c.bool("sidebarThreadGroupTint")
         let working = c.bool("sidebarWorkingShelfEnabled")
         if state.workingShelfEnabled != working {
             // Off resets the tracker; on starts from a fresh baseline (`inboxReturns.observe(null)`).
@@ -704,8 +722,28 @@ public final class SidebarContentView: DSView {
     }
 
     public func clearSearch() {
+        rememberSearch()
         search.text = ""
         setSearchQuery("")
+    }
+
+    /// Where recent searches live. The app sets it at launch; nil keeps none, so test renders never show the button.
+    @MainActor public static var searchHistoryDefaults: UserDefaults?
+
+    public func reloadSearchHistory() {
+        search.history = SearchQueryHistory.read(Self.searchHistoryDefaults?.array(forKey: SearchQueryHistory.defaultsKey))
+    }
+
+    /// 6316 Sidebar.tsx:1672-1694: the query counts as a search once a result opens, the search clears, or Return
+    /// finds nothing.
+    func rememberSearch() {
+        storeSearchHistory(SearchQueryHistory.remember(search.history, searchQuery))
+    }
+
+    private func storeSearchHistory(_ history: [String]) {
+        guard let defaults = Self.searchHistoryDefaults, history != search.history else { return }
+        search.history = history
+        defaults.set(history, forKey: SearchQueryHistory.defaultsKey)
     }
 
     func setSearchHighlight(_ index: Int, scroll: Bool) {
@@ -721,8 +759,9 @@ public final class SidebarContentView: DSView {
         list.items.reduce(0) { n, item in if case .searchResult = item { n + 1 } else { n } }
     }
 
+    /// `selectThreadSearchResult` (6316 Sidebar.tsx:1679-1689, #30278): the results stay, so the next one is a click away.
     func selectSearchResult(_ id: ThreadId) {
-        clearSearch()
+        rememberSearch()
         state.activeThreadId = id
         actions.openThread(id)
     }
@@ -733,6 +772,7 @@ public final class SidebarContentView: DSView {
         guard isSearching else { return false }
         if selector == #selector(NSResponder.cancelOperation(_:)) { clearSearch(); return true }
         let n = searchResultCount
+        if n == 0, selector == #selector(NSResponder.insertNewline(_:)) { rememberSearch() }
         guard n > 0 else { return false }
         switch selector {
         case #selector(NSResponder.moveDown(_:)): setSearchHighlight((searchHighlight + 1) % n, scroll: true)
@@ -1072,7 +1112,7 @@ public final class SidebarContentView: DSView {
         if let threads = snapshot?.threads {
             for i in threads.indices {
                 guard threads[i].archivedAt == nil, let wake = threads[i].snoozedUntil?.epochMs,
-                      wake > ms else { continue }
+                      wake > ms, !SnoozePresets.isIndefinite(wake) else { continue }
                 earliestWake = min(earliestWake ?? wake, wake)
             }
         }

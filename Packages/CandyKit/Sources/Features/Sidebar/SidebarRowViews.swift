@@ -528,6 +528,39 @@ class SidebarRowBase: ControlView {
     // The list owns keyboard focus; rows never take it from a click.
     override var acceptsFirstResponder: Bool { false }
 
+    /// A tinted group's wash behind a member row (6316 SidebarThreadRow.tsx:1876-1884): through the 1pt gap above, rounded
+    /// at the bottom of the last member. A row lifted on its own drops it, since it can land in another group.
+    private var groupTintLayer: CAShapeLayer?
+    static let outlineTintRadius: CGFloat = 6
+
+    override func layout() {
+        super.layout()
+        layoutGroupTint()
+    }
+
+    private func layoutGroupTint() {
+        guard case .row(let r)? = item, let outline = r.groupOutline, let color = outline.tint, lift == nil else {
+            groupTintLayer?.isHidden = true
+            return
+        }
+        let tint = groupTintLayer ?? CAShapeLayer()
+        if groupTintLayer == nil {
+            tint.actions = ["fillColor": NSNull(), "path": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+            layer?.insertSublayer(tint, at: 0)
+            groupTintLayer = tint
+        }
+        clipsToBounds = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tint.isHidden = false
+        tint.fillColor = SB.groupTint(color, quiet: r.dither).cgColor(in: self)
+        // One pt up into the gap above, so heading and rows read as one block; only the last row rounds its bottom.
+        tint.frame = bounds
+        let radius = r.dither ? RedesignTokens.Radius.control : Self.outlineTintRadius
+        tint.path = SB.tintPath(CGRect(x: 0, y: -1, width: bounds.width, height: bounds.height + 1), top: 0, bottom: outline.last ? radius : 0)
+        CATransaction.commit()
+    }
+
     /// Thread rows open the thread menu (Sidebar.tsx:1410-1415); other rows have none.
     final var onContextMenu: (@MainActor (ThreadId, NSEvent) -> Void)?
     override func rightMouseDown(with event: NSEvent) {
@@ -1237,6 +1270,12 @@ final class SidebarSlimRowView: SidebarRowBase {
     /// The two-line folder row's meta line (`folder-multiline`, SidebarThreadRow.tsx:1266-1325 at 4928), built on the
     /// first such row so one-line rows never make it.
     private var meta: MetaLine?
+    /// A group member's connector and its status icon, which stands alone in the time slot (`outline`, 6316
+    /// SidebarThreadRow.tsx:1885-1905, 2020-2040). Built on the first member row.
+    private var connector: SidebarGroupConnector?
+    private var outlineStatus: StatusIconSlot?
+    /// The row is a group member drawn as T3's `outline` row; Redesign keeps its own rows under the section.
+    private var isOutline: Bool { row.map { $0.groupOutline != nil && !$0.dither } ?? false }
 
     /// `mt-0.5 flex items-center gap-1.5 text-secondary-label text-xs`: the environment's machine and label, then
     /// the terminal, pull request and issue, then the agents at the end (T3 5258 SidebarThreadRow.tsx:1284-1302).
@@ -1338,11 +1377,15 @@ final class SidebarSlimRowView: SidebarRowBase {
             time.color = SB.c(\.warningForeground)
             time.font = SB.font(12, .medium)
             wokeIcon.strokeColor = SB.c(\.warningForeground)
+        } else if isOutline {
+            // Outline rows show no time: a status stands as its icon alone (SidebarThreadRow.tsx:2020-2040).
+            time.text = ""
         } else {
             time.text = r.inProjectSection ? r.statusLabel ?? r.timeLabel : r.timeLabel
             time.color = unsettle && !hovered && DesignGeometry.usesClassic(self) ? SB.c(\.secondaryLabel, 0.7) : SB.c(\.secondaryLabel)
             time.font = SB.tabular(12)
         }
+        configureOutline(r, woke: woke)
         wokeIcon.isHidden = !(woke || (!DesignGeometry.usesClassic(self) && r.snoozeLabel != nil)) || lift != nil
         wokeButton.isHidden = !woke || lift != nil
         if !woke { time.isUnderlined = false }
@@ -1397,8 +1440,29 @@ final class SidebarSlimRowView: SidebarRowBase {
         needsLayout = true
     }
 
+    private func configureOutline(_ r: SidebarRowModel, woke: Bool) {
+        guard isOutline else {
+            connector?.layer.isHidden = true
+            outlineStatus?.isHidden = true
+            return
+        }
+        if connector == nil {
+            let c = SidebarGroupConnector()
+            layer?.addSublayer(c.layer)
+            connector = c
+        }
+        let top = r.isPendingSync || r.snoozeLabel != nil || woke ? nil : r.topStatus
+        if top != nil, outlineStatus == nil {
+            let slot = StatusIconSlot()
+            addSubview(slot)
+            outlineStatus = slot
+        }
+        if let top, let glyph = SB.statusIcon(top) { outlineStatus?.set(glyph, color: SB.status(top)) }
+        outlineStatus?.isHidden = top == nil || state.hovered || isKeyboardFocused || lift != nil
+    }
+
     private func configureMeta(_ r: SidebarRowModel) {
-        guard r.folderMultiline else {
+        guard r.folderMultiline || isOutline else {
             meta?.views.forEach { $0.isHidden = true }
             return
         }
@@ -1424,16 +1488,20 @@ final class SidebarSlimRowView: SidebarRowBase {
         let h = quiet ? SidebarItem.rowFill : bounds.height
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        surface.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        // An outline row sits `ps-5` in, its connector in the column left of the surface (`start-3 w-2`).
+        let outline = isOutline, indent: CGFloat = outline ? 20 : 0
+        surface.frame = NSRect(x: indent, y: 0, width: w - indent, height: h)
         CATransaction.commit()
-        let multiline = row?.folderMultiline == true, metaShown = multiline && row?.hasMetaLine == true
+        connector?.update(outline ? row?.groupOutline : nil, x: 12, height: h, color: SB.c(\.sidebarForeground), in: self)
+        // The outline row always keeps its meta line, so the provider icon stays under the title (SidebarThreadRow.tsx:1789-1791).
+        let multiline = row?.folderMultiline == true || outline, metaShown = multiline && (row?.hasMetaLine == true || outline)
         // The two-line row's title line is `h-6` under `py-1.5`; the one-line row centers in its height.
         let lineHeight: CGFloat = metaShown ? 36 : h
         // Redesign's Snoozed shelf: on the Settled cards' columns (`SidebarCardRowView`), the icon 8pt in and the
         // title 8pt after it. Project folders keep their own.
         let shelf = row?.dither == true && row?.inProjectSection != true
         let inset: CGFloat = shelf ? 8 : 10
-        var x: CGFloat = inset
+        var x: CGFloat = outline ? indent + 12 : inset
         monogram.frame = NSRect(x: x, y: (lineHeight - 16) / 2, width: 16, height: 16)
         x += 16 + (shelf ? 8 : 10)
         let tw = ceil(time.textWidth)
@@ -1448,6 +1516,11 @@ final class SidebarSlimRowView: SidebarRowBase {
             if wokeBeside { timeRight = b.frame.minX }
         }
         var slot = lift == nil ? max(32, w - inset - timeRight + pill) : lift?.verb == nil ? -10 : dropBadge?.preferredWidth ?? 0 // `min-w-8`
+        // An outline row has no `min-w-8` slot; its status icon or the hover controls take their own room.
+        if outline, lift == nil {
+            let hovered = state.hovered || isKeyboardFocused
+            slot = hovered ? max(0, w - inset - (actionButton?.frame.minX ?? w - inset)) : outlineStatus?.isHidden == false ? 14 : tw > 0 ? pill : -10
+        }
         if let a = archiveButton, let b = actionButton, row?.action == .unsettle {
             let aw = a.preferredWidth
             a.frame = NSRect(x: b.frame.minX - aw, y: b.frame.minY, width: aw, height: 24)
@@ -1462,7 +1535,11 @@ final class SidebarSlimRowView: SidebarRowBase {
             wokeButton.frame = NSRect(x: timeRight - pill, y: (lineHeight - 20) / 2, width: pill, height: 20)
         }
         var right = slotX - 10
-        if let meta, metaShown { layoutMeta(meta, width: w) }
+        if let meta, metaShown { layoutMeta(meta, width: w, start: outline ? indent + 12 : 36) }
+        if let status = outlineStatus, outline {
+            status.frame = NSRect(x: w - inset - 14, y: (lineHeight - 14) / 2, width: 14, height: 14)
+            if !status.isHidden { right = min(right, status.frame.minX - 10) }
+        }
         // `{title}{pin}{terminal}{issueBadge}{prBadge}` in a `gap-2.5` row.
         if !metaShown, !prBadge.isHidden {
             let pw = prBadge.preferredWidth
@@ -1486,7 +1563,7 @@ final class SidebarSlimRowView: SidebarRowBase {
     }
 
     /// Lays out the meta line at `y = 32`: `py-1.5`, the 24pt title line, then `mt-0.5`.
-    private func layoutMeta(_ meta: MetaLine, width w: CGFloat) {
+    private func layoutMeta(_ meta: MetaLine, width w: CGFloat, start: CGFloat = 36) {
         let stack = meta.provider.preferredWidth
         let y: CGFloat = 32, right = w - 10
         // `ml-auto inline-flex gap-1`: the agents at the end.
@@ -1502,7 +1579,7 @@ final class SidebarSlimRowView: SidebarRowBase {
             prBadge.frame = NSRect(x: trailing - 6 - pw, y: y, width: pw, height: 16); trailing = prBadge.frame.minX
         }
         if !terminal.isHidden { terminal.frame = NSRect(x: trailing - 6 - 14, y: y + 1, width: 14, height: 14); trailing = terminal.frame.minX }
-        var x: CGFloat = 36 // `ps-9`, under the title
+        var x: CGFloat = start // `ps-9`, under the title; an outline row's `ps-3`
         if !meta.glyph.isHidden { meta.glyph.frame = NSRect(x: x, y: y + 1, width: 14, height: 14); x += 14 + 6 }
         meta.label.frame = NSRect(x: x, y: y, width: max(0, trailing - 6 - x), height: 16)
     }
@@ -1718,6 +1795,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
     private let label = LabelView("", font: SB.font(12, .medium), color: SB.c(\.sidebarMutedForeground))
     private let count = LabelView("", font: SB.tabular(12), color: SB.c(\.sidebarMutedForeground, 0.6))
     private let chevron = IconView(name: .chevronRight, size: 12)
+    /// `size-3 text-sidebar-muted-foreground`, labelled "Pinned".
+    private let folderPin = IconView(name: .pin, size: 12)
     private let dot = CALayer()
     private let newThread = RowActionButton(icon: .squarePen, size: 14, accessibility: "New thread in project")
     var onNewThread: ((String) -> Void)?
@@ -1728,7 +1807,10 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
         super.init(frame: frameRect)
         label.lineHeight = 16
         count.lineHeight = 16
-        [icon, pinIcon, label, count, chevron, newThread].forEach(addSubview)
+        [icon, pinIcon, label, folderPin, count, chevron, newThread].forEach(addSubview)
+        folderPin.setAccessibilityElement(true)
+        folderPin.setAccessibilityRole(.image)
+        folderPin.setAccessibilityLabel("Pinned")
         dot.cornerRadius = 3
         dot.actions = ["backgroundColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(dot)
@@ -1778,6 +1860,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
         case nil: break
         }
         pinIcon.strokeColor = SB.c(\.sidebarMutedForeground)
+        folderPin.isHidden = !(h.folder && h.folderPinned)
+        folderPin.strokeColor = SB.c(\.sidebarMutedForeground)
         chevron.strokeColor = SB.c(\.sidebarMutedForeground)
         chevron.setRotation(h.expanded ? 90 : 0, motion: window == nil ? .none : .ease(0.15))
         chevron.alphaValue = h.folder || hovered || !h.expanded ? 1 : 0
@@ -1802,7 +1886,11 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
             let dotRight = count.isHidden ? chevron.frame.minX - 10 : count.frame.minX - 10
             dot.frame = CGRect(x: dotRight - 6, y: mid - 3, width: 6, height: 6)
             newThread.frame = NSRect(x: bounds.width - 48, y: mid - 12, width: 24, height: 24)
-            let right = !dot.isHidden ? dot.frame.minX - 10 : !count.isHidden ? count.frame.minX - 10 : chevron.frame.minX - 10
+            var right = !dot.isHidden ? dot.frame.minX - 10 : !count.isHidden ? count.frame.minX - 10 : chevron.frame.minX - 10
+            if !folderPin.isHidden {
+                folderPin.frame = NSRect(x: right - 12, y: mid - 6, width: 12, height: 12)
+                right = folderPin.frame.minX - 10
+            }
             label.frame = NSRect(x: 36, y: mid - 10, width: max(0, right - 36), height: 20)
             return
         }
@@ -1823,7 +1911,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
             count.frame.origin.x = bounds.width - 30 - cw
             dot.frame = CGRect(x: bounds.width - 42 - cw, y: mid - 3, width: 6, height: 6)
             newThread.frame = NSRect(x: bounds.width - 48, y: mid - 12, width: 24, height: 24)
-            label.frame.size.width = max(0, bounds.width - 92)
+            label.frame.size.width = max(0, bounds.width - 92 - (folderPin.isHidden ? 0 : 22))
+            folderPin.frame = NSRect(x: label.frame.maxX + 10, y: (mid - 6).rounded(), width: 12, height: 12)
         }
     }
 }

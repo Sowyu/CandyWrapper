@@ -30,6 +30,7 @@ struct SidebarLeftoverLogicTests {
                                         "Archive (2)", "Delete (3)"])
         #expect(items.first { $0.id == "archive" }?.separatorBefore == true)
         #expect(items.first { $0.id == "snooze" }?.children.last?.id == "snooze:custom")
+        #expect(items.first { $0.id == "snooze" }?.children.contains { $0.label == "Indefinitely" } == true)
         #expect(items.last?.destructive == true)
         // Nothing pinned: no Unpin. All settled: Unsettle instead of a greyed Settle. Nothing regeneratable: the disabled
         // "Regenerating…" row. A blocked thread: no Snooze. Every thread running: Archive greys out.

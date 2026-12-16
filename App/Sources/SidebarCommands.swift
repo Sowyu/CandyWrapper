@@ -147,6 +147,12 @@ final class SidebarCommands {
             self.threads.acknowledgeWake(id, at: wake)
         }
         sidebar.actions.contextMenu = { [weak self] id, event, view in self?.showThreadMenu(id, event: event, view: view) }
+        sidebar.actions.groupMenu = { [weak self] h, event, view in self?.showGroupMenu(h, event: event, view: view) }
+        // Recent thread searches (6316 #45130) are kept in this app's defaults, so test apps keep their own.
+        if SidebarContentView.searchHistoryDefaults == nil {
+            SidebarContentView.searchHistoryDefaults = .standard
+            sidebar.reloadSearchHistory()
+        }
         sidebar.actions.searchResultMenu = { [weak self] id, event, view in self?.showThreadMenu(id, event: event, view: view, fromSearch: true) }
         sidebar.actions.pin = { [weak self] in self?.pin($0) }
         sidebar.actions.archive = { [weak self] in self?.archive($0) }
@@ -879,18 +885,21 @@ final class SidebarCommands {
         var state = menuState(thread, group: group, presets: presets)
         if rename == nil {
             let row = sidebar.shownItems.lazy.compactMap { if case .row(let r) = $0, r.id == id { r } else { nil } }.first
-            state.projectFilter = group.map { (label: $0.label, isActive: sidebar.state.projectScopeKeys.contains($0.key)) }
             state.isSettled = row?.section == .settled
         }
         state.canShareWithGuest = guestShare?.canShare(thread.id.environmentId) ?? false
         state.canRename = !fromSearch
-        let items = ThreadActionMenu.removing(Self.unbuiltMenuItems, from: ThreadActionMenu.items(state))
+        // 6316 (#53110): a sidebar row gets the trimmed row menu; Redesign reorders the full list its own way, and the
+        // thread header keeps the full one.
+        let dither = ThemeRuntime.isDither(dark: view.effectiveAppearance.isDark)
+        let built = rename == nil && !dither ? ThreadActionMenu.sidebarItems(state) : ThreadActionMenu.items(state)
+        let items = ThreadActionMenu.removing(Self.unbuiltMenuItems, from: built)
         let choose: @MainActor (String) -> Void = { [weak self, weak sidebar] choice in
             if choice == "rename", let rename { rename(); return }
             if choice == "open-new-tab" { sidebar?.onOpenInNewTab?(id); return }
             self?.perform(choice, id: id, thread: thread, group: group, presets: presets)
         }
-        if ThemeRuntime.isDither(dark: view.effectiveAppearance.isDark) {
+        if dither {
             // Dither (after Capy): the themed menu with icons and key hints. The thread header's menu has no new tab to offer.
             let built = DitherThreadMenu.items(items, presets: presets, openInNewTab: rename == nil && sidebar.onOpenInNewTab != nil, choose: choose)
             let point = anchor ?? view.convert(event.locationInWindow, from: nil)
@@ -923,8 +932,14 @@ final class SidebarCommands {
         state.isRegeneratingTitle = thread.titleRegeneration != nil || deeperRenames[thread.id] != nil
         state.canRewriteTitle = deeperRenameModel(thread.id) != nil
         state.isRunning = !SidebarModel.runtimeCanArchive(presented.runtime)
-        state.hasCompletedRun = thread.latestRunCompletedAt.value != nil
+        state.hasCompletedRun = ThreadActionMenu.canMarkLatestRunUnread(thread)
         state.snoozePresets = presets
+        state.confirmsDelete = ClientSettingsStore.shared.current.bool("confirmThreadDelete")
+        // Group items only where the thread's machine has Labs' Thread groups on (6316 threadActionMenu.logic.ts:413-423).
+        if groupsEnabled(thread) {
+            state.grouped = thread.group != nil
+            state.groups = ThreadGroups.joinable(groupedThreads, targets: [thread])
+        }
         if let env = thread.id.environmentId, let config = threads.composer.config(env) {
             state.canTurnIntoProject = ProjectCommands.canTurnIntoProject(
                 worktreePath: thread.worktreePath, projectRoot: snapshot?.projects.first { $0.id == thread.projectId }?.workspaceRoot,
@@ -1004,7 +1019,102 @@ final class SidebarCommands {
             copy(id.localId.rawValue, title: "Thread ID copied")
         case "archive": archive(id)
         case "share-guest": if let window { guestShare?.present(id, in: window) }
-        default: break
+        case "group": addToGroup([thread])
+        case "ungroup": setGroup([thread], nil)
+        default:
+            if choice.hasPrefix("group:"), let target = ThreadGroups.listed(groupedThreads).first(where: { "group:\($0.id)" == choice }) {
+                setGroup([thread], target)
+            }
+        }
+    }
+
+    // MARK: Thread groups (6316 ThreadGroupDialog.tsx:117-283, SidebarThreadGroup.tsx:462-568)
+
+    /// Labs' Thread groups is on for the thread's machine.
+    private func groupsEnabled(_ thread: ThreadShell) -> Bool {
+        sidebar?.state.threadGroupEnvironments.contains(thread.id.environmentId ?? "") ?? false
+    }
+
+    /// Threads on machines with groups on, which is where groups can be listed and joined.
+    private var groupedThreads: [ThreadShell] { (snapshot?.threads ?? []).filter(groupsEnabled) }
+
+    private func addToGroup(_ targets: [ThreadShell]) {
+        guard let window else { return }
+        ThreadGroupDialog.presentAdd(in: window, groups: ThreadGroups.joinable(groupedThreads, targets: targets)) { [weak self] group in
+            if let group { self?.setGroup(targets, group) }
+        }
+    }
+
+    /// One `thread.group.set` per thread on its own machine, with the group the client read, and one toast if any fail.
+    private func setGroup(_ targets: [ThreadShell], _ group: ThreadGroup?) {
+        guard checkThreadOperations(targets) else { return }
+        Task {
+            var failure: Error?
+            for t in targets where t.group != group {
+                do { _ = try await environments.dispatch(t.id, ThreadCommands.setGroup(t.id.localId, group, expected: t.group)) } catch {
+                    failure = failure ?? error
+                }
+            }
+            if let failure {
+                let message = (failure as? RPCClientError)?.typedError?.message
+                toast("Some threads could not be updated", message ?? "Check the connection and try again.", .error)
+            }
+        }
+    }
+
+    /// The heading's menu. "New thread in group" is left out until drafts carry a group.
+    func showGroupMenu(_ h: SidebarGroupHeaderModel, event: NSEvent?, view: NSView) {
+        let all = (snapshot?.threads ?? []).filter { $0.archivedAt == nil && $0.group?.id == h.groupId && groupsEnabled($0) }
+        guard !all.isEmpty else { return }
+        let shown = all.filter { h.memberIds.contains($0.id) }
+        let presets = SnoozePresets.resolve(now: Date(), presets: snoozeSettings(all[0].id))
+        var items: [ThreadMenuItem] = []
+        if h.section == .pinned || h.section == .active {
+            items.append(h.section == .pinned ? ThreadMenuItem("unpin", "Unpin group") : ThreadMenuItem("pin", "Pin group"))
+        }
+        items.append(h.section == .settled ? ThreadMenuItem("unsettle", "Reopen group") : ThreadMenuItem("settle", "Settle group"))
+        if h.section == .snoozed {
+            items.append(ThreadMenuItem("unsnooze", "Wake group"))
+        } else {
+            let ms = nowMs
+            let can = shown.allSatisfy { SidebarModel.canSnooze(presented($0), nowMs: ms) }
+            var children = presets.map { ThreadMenuItem("snooze:\($0.id)", $0.label, detail: $0.whenLabel) }
+            children.append(ThreadMenuItem("snooze:custom", "Custom…", separatorBefore: true))
+            items.append(ThreadMenuItem("snooze", "Snooze group", disabled: !can, children: children))
+        }
+        items.append(ThreadMenuItem("edit-group", "Edit group", separatorBefore: true))
+        items.append(ThreadMenuItem("ungroup", "Ungroup threads"))
+        let point = event.map { view.convert($0.locationInWindow, from: nil) } ?? NSPoint(x: 0, y: view.bounds.maxY)
+        ThemedItemContextMenu.show(items, in: view, at: point) { [weak self] choice in
+            self?.performGroup(choice, h, all: all, shown: shown, presets: presets)
+        }
+    }
+
+    private func performGroup(_ choice: String, _ h: SidebarGroupHeaderModel, all: [ThreadShell], shown: [ThreadShell], presets: [SnoozePreset]) {
+        guard checkThreadOperations(all) else { return }
+        let snoozeAll: @MainActor (Date) -> Void = { [weak self] wake in for t in shown { self?.snooze(t.id, until: wake) } }
+        switch choice {
+        // Last to first, so the members land in their order (useThreadActions.ts:1040-1052).
+        case "pin": for t in shown.reversed() where t.pinnedAt == nil { pin(t.id) }
+        case "unpin":
+            let pinned = all.filter { $0.pinnedAt != nil }
+            confirm("Unpin group \"\(h.name)\"?\nThis will move the group's threads out of your pinned section.") { [weak self] in
+                for t in pinned { self?.unpin(t.id) }
+            }
+        case "settle": for t in shown where t.settledOverride != .settled { settle(t.id, navigates: false) }
+        case "unsettle": for t in shown { unsettle(t.id) }
+        case "unsnooze": for t in shown { unsnooze(t.id) }
+        case "snooze:custom": requestCustomSnooze(then: snoozeAll)
+        case "edit-group":
+            guard let window else { return }
+            ThreadGroupDialog.presentEdit(in: window, group: h.group, memberCount: all.count) { [weak self] group in
+                if let group { self?.setGroup(all, group) }
+            }
+        case "ungroup":
+            guard let window else { return }
+            ThreadGroupDialog.presentDissolve(in: window) { [weak self] ok in if ok { self?.setGroup(all, nil) } }
+        default:
+            if let preset = presets.first(where: { "snooze:\($0.id)" == choice }) { snoozeAll(preset.snoozedUntil) }
         }
     }
 
@@ -1145,9 +1255,22 @@ final class SidebarCommands {
                                                canSnooze: selected.allSatisfy { SidebarModel.canSnooze(SidebarThread($0, pendingSubagentRequest: requests[$0.id]), nowMs: ms) },
                                                titleSupportedCount: selected.count, titleActionableCount: regeneratable.count,
                                                canOperate: selected.allSatisfy { environments.canOperate($0.id.environmentId) },
-                                               archivableCount: archivable.count, snoozePresets: presets)
+                                               archivableCount: archivable.count, snoozePresets: presets,
+                                               groups: selected.allSatisfy(groupsEnabled)
+                                                   ? (anyGrouped: selected.contains { $0.group != nil },
+                                                      joinable: ThreadGroups.joinable(groupedThreads, targets: selected)) : nil)
         ThemedItemContextMenu.show(items, in: view, at: view.convert(event.locationInWindow, from: nil)) { [weak self] choice in
-            self?.performBulk(choice, selected: selected, pinned: pinned, settling: settling, regeneratable: regeneratable, presets: presets)
+            guard let self else { return }
+            // 6316 Sidebar.tsx:2978-3095: the selection joins, leaves or makes a group in one go.
+            switch choice {
+            case "group": self.sidebar?.clearSelection(); self.addToGroup(selected); return
+            case "ungroup": self.sidebar?.clearSelection(); self.setGroup(selected, nil); return
+            default:
+                if choice.hasPrefix("group:"), let target = ThreadGroups.listed(self.groupedThreads).first(where: { "group:\($0.id)" == choice }) {
+                    self.sidebar?.clearSelection(); self.setGroup(selected, target); return
+                }
+            }
+            self.performBulk(choice, selected: selected, pinned: pinned, settling: settling, regeneratable: regeneratable, presets: presets)
         }
     }
 

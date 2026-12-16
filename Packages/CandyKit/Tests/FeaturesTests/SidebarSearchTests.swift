@@ -79,8 +79,9 @@ struct SidebarSearchTests {
         #expect(c.searchHighlight == 0)
         c.setSearchHighlight(2, scroll: false)
         #expect(c.searchCommand(#selector(NSResponder.insertNewline(_:))))
-        #expect(opened == ThreadId("r6") && !c.isSearching && c.state.activeThreadId == ThreadId("r6"))
-        #expect(!keys(c).contains { $0.hasPrefix("search:") })
+        // 6316 #30278 (Sidebar.tsx:1679-1689): the results stay after a result opens.
+        #expect(opened == ThreadId("r6") && c.isSearching && c.state.activeThreadId == ThreadId("r6"))
+        #expect(keys(c).count == 5)
         c.setSearchText("rename")
         #expect(c.searchCommand(#selector(NSResponder.cancelOperation(_:))))
         #expect(!c.isSearching && c.search.text.isEmpty)

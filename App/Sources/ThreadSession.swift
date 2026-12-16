@@ -815,6 +815,11 @@ final class ThreadController {
             // Threads with a hidden tag leave the sidebar while the environment hides them (T3 4928 #29053).
             let tags = SidebarModel.hiddenThreadTags(settings: config.settings.raw)
             if sidebar.state.hiddenThreadTags[env] != tags { sidebar.state.hiddenThreadTags[env] = tags }
+            // Labs' Thread groups is a per-machine server setting (T3 6316 settings.ts threadGroupsEnabled).
+            let groups = config.settings.raw["threadGroupsEnabled"]?.boolValue == true
+            if sidebar.state.threadGroupEnvironments.contains(env) != groups {
+                if groups { sidebar.state.threadGroupEnvironments.insert(env) } else { sidebar.state.threadGroupEnvironments.remove(env) }
+            }
         }
         lineage = ThreadLineageController(panel: panel)
         repositories = RepositorySectionsController(panel: panel, sidebar: sidebar, environments: environments, git: git)

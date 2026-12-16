@@ -199,6 +199,12 @@ public enum RedesignTokens {
         public static let quiet: CGFloat = 0.72
     }
 
+    /// A tinted thread group's wash (Labs' `sidebarThreadGroupTint`): quieter than T3's 8% and 10%, so the quiet rows
+    /// stay quiet and the hue reads as a hint.
+    public enum GroupTint {
+        public static func alpha(dark: Bool) -> CGFloat { dark ? 0.08 : 0.06 }
+    }
+
     /// The message rail's strips on the plain ground.
     public enum Rail {
         /// The muted color's strength in a resting strip, the least that keeps 3:1 on the ground (ThreadMinimapHoverTests).

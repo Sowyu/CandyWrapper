@@ -4,13 +4,14 @@ import T3Store
 
 /// Dither's thread menu (after Capy's row menu): the same actions as T3's `ThreadActionMenu`, reordered with an icon on
 /// every row and single-key hints. Settle and Snooze lead, then the thread's own actions, then Mark as unread, Archive
-/// and Delete. Capy's Share is T3's Share with guest; Move to, Tags and Copy link have nothing behind them here, so they are left out.
+/// and Delete. Capy's Share is T3's Share with guest; Tags has nothing behind it here, so it is left out.
 @MainActor
 public enum DitherThreadMenu {
     /// The leading group, the middle group in this order, and the closing group. Ids not listed (none today) join the middle.
     static let leading: [String] = ["settle", "unsettle", "snooze", "unsnooze"]
-    static let middle: [String] = ["open-new-tab", "pin", "unpin", "rename", "rewrite-title", "copy", "new-thread-on-branch",
-                                   "share-guest", "filter-by-project", "turn-into-project", "auto-settle", "project-settings", "hands-off"]
+    static let middle: [String] = ["open-new-tab", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
+                                   "new-thread-on-branch", "share-guest", "filter-by-project", "move-workspace", "turn-into-project", "auto-settle",
+                                   "project-settings", "hands-off"]
     static let closing: [String] = ["mark-unread", "archive", "delete"]
 
     static let keys: [String: String] = ["settle": "S", "unsettle": "S", "snooze": "Z", "unsnooze": "Z",
@@ -20,6 +21,7 @@ public enum DitherThreadMenu {
         "pin": .pin, "unpin": .pinOff, "rename": .squarePen, "rewrite-title": .pencilLine, "copy": .copy,
         "new-thread-on-branch": .gitBranchPlus, "filter-by-project": .listFilter, "turn-into-project": .folderPlus, "auto-settle": .circleCheck,
         "project-settings": .settings, "share-guest": .userPlus, "mark-unread": .mail, "archive": .archive, "delete": .trash2,
+        "groups": .layers, "group": .layers, "ungroup": .unlink2, "copy-thread": .link, "move-workspace": .folder,
     ]
     /// Capy's shorter labels; the rest keep T3's.
     static let titles: [String: String] = ["settle": "Settle", "unsettle": "Un-settle", "unsnooze": "Wake", "pin": "Pin",

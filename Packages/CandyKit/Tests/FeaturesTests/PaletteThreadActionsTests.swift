@@ -18,13 +18,13 @@ struct PaletteThreadActionsTests {
         // Rename and Project settings have their own palette rows; the rest keep the menu's order.
         #expect(values == ["thread-action:new-thread-on-branch", "thread-action:pin", "thread-action:settle", "thread-action:snooze",
                            "thread-action:rewrite-title", "thread-action:mark-unread", "thread-action:auto-settle",
-                           "thread-action:copy", "thread-action:archive", "thread-action:delete"])
+                           "thread-action:copy-thread", "thread-action:copy", "thread-action:archive", "thread-action:delete"])
         let settle = entries[2]
         #expect(settle.title == "Settle thread" && settle.icon == .circleCheck && settle.shortcutCommand == "thread.settle")
         #expect(entries[4].shortcutCommand == "thread.regenerateTitle" && entries[4].description == ThreadActionMenu.rewriteTitleTooltip)
-        guard case .submenu(let copy) = entries[7].action else { Issue.record("Copy is a submenu"); return }
-        #expect(copy.addonIcon == .copy && copy.groups.first?.label == "Copy")
-        #expect(copy.groups.first?.items.map(\.value) == ["thread-action:copy-path", "thread-action:copy-branch", "thread-action:copy-thread", "thread-action:copy-thread-id"])
+        guard case .submenu(let copy) = entries[8].action else { Issue.record("Copy other is a submenu"); return }
+        #expect(copy.addonIcon == .copy && copy.groups.first?.label == "Copy other")
+        #expect(copy.groups.first?.items.map(\.value) == ["thread-action:copy-thread-id", "thread-action:copy-branch", "thread-action:copy-path"])
         if case .run(let run, let keepOpen) = settle.action { run(); #expect(!keepOpen) }
         #expect(ran == ["settle"])
     }

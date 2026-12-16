@@ -108,6 +108,10 @@ public struct ClientSettings: Equatable, Sendable {
         "proactivePanelsEnabled": SettingSpec(.bool, .bool(false)),
         "showSkillsInSlashMenu": SettingSpec(.bool, .bool(true)),
         "boringSidebarEnabled": SettingSpec(.bool, .bool(false)),
+        // 6316 Labs (contracts/settings.ts:574, LabsSettingsPanel.tsx:197-204, 237-255): tint thread groups with their
+        // icon color, and pop threads out into their own windows.
+        "sidebarThreadGroupTint": SettingSpec(.bool, .bool(false)),
+        "threadPopoutWindowsEnabled": SettingSpec(.bool, .bool(false)),
         // #26463 (contracts settings.ts at 4928): folder threads on two lines in the boring sidebar.
         "boringSidebarMultilineRows": SettingSpec(.bool, .bool(false)),
         // 6316 Labs (contracts/settings.ts:542, :574, :607): the one-time warning (#54902), thread pop-out windows and
@@ -247,6 +251,8 @@ public struct ServerSettingsValues: Equatable, Sendable {
         // Settings > Beta's Linked environments (settings.ts:1209 at 3814); servers before 3814 don't send it, and 6316
         // dropped it: links are always on there (#52140, PeerLinks.offered).
         "linkedEnvironmentsEnabled": SettingSpec(.bool, .bool(false)),
+        // Labs' Thread groups (6316 contracts/settings.ts:1608, patch 2339), per machine; servers before 6316 don't send it.
+        "threadGroupsEnabled": SettingSpec(.bool, .bool(false)),
         "backgroundActivity": SettingSpec(.any, BackgroundActivity.defaultSettings),
         "backgroundActivityProfile": SettingSpec(.literals(["balanced", "performance", "battery-saver"]), .string("balanced")),
         "automaticGitFetchInterval": SettingSpec(.any, .number(30_000)),
