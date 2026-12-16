@@ -137,7 +137,9 @@ struct PanelsFidelityTests {
         var sent: [JSONValue] = []
         view.onRespond = { sent.append($0) }
         view.configure(approval, threadId: "t", enabled: true)
-        let accept = try #require(view.subviews.compactMap { $0 as? ThreadStatusLineAction }.first { $0.label.text == "Approve" })
+        // The buttons sit in the card since 6316 (#53224).
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        let accept = try #require(all(view).compactMap { $0 as? ButtonView }.first { $0.title == "Approve" })
         accept.performAction()
         #expect(sent.count == 1)
         #expect(sent[0]["threadId"] == .string("t"))

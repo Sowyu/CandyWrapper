@@ -114,8 +114,9 @@ struct RightPanelTabDragTests {
         var hidden: [String] = []
         let shown = panel.panelState.active?.id
         panel.onRightPanelHide = { hidden.append($0.id) }
-        panel.toggleRightPanel()
-        panel.toggleRightPanel()
+        panel.hideRightPanel()
+        #expect(!panel.rightPanelOpen)
+        panel.mutatePanel { $0.toggleVisibility(); return [] }
         #expect(hidden == [shown])
         #expect(panel.rightPanelMaximized)
         var state = panel.panelState
