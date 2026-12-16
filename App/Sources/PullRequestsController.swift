@@ -109,6 +109,8 @@ final class PullRequestDetailBinding {
             view.onAction = { [weak self] action, method in self?.perform(action, mergeMethod: method) }
             view.onComment = { [weak self] body in self?.comment(body) }
             view.onReview = { [weak self] verdict, body, comments in self?.review(verdict, body: body, comments: comments) }
+            // The header's two-click Approve: an empty approving review (PullRequestDetailActions.tsx:594-622 at 6316).
+            view.onApprove = { [weak self] done in self?.review("approve", body: "", comments: [], done: done) }
             view.onCommit = { [weak self] oid in self?.commit = oid; self?.patchKey = nil; self?.loadCode() }
             view.onSetViewed = { [weak self] paths, viewed in self?.setViewed(paths, viewed) }
             view.onCheckout = { [weak self] _ in self?.toast("Check out is not in CandyWrapper yet", "Use the copied command from the header.", .info) }
@@ -576,14 +578,16 @@ final class PullRequestDetailBinding {
     }
 
     /// `PullRequestReviewForm.submit`: the verdict, the summary and the pending line comments in one request.
-    private func review(_ verdict: String, body: String, comments: [PullRequestReviewCommentDraft]) {
-        guard let shell, let ref = reference else { return }
+    private func review(_ verdict: String, body: String, comments: [PullRequestReviewCommentDraft],
+                        done: (@MainActor (Bool) -> Void)? = nil) {
+        guard let shell, let ref = reference else { done?(false); return }
         let provider = view.detail?.provider, shown = showing, composer = view.composer, head = view.shownHeadSha
         Task { [weak self] in
             do {
                 _ = try await shell.supervisor.request("pullRequests.submitReview", payload: PullRequestPayloads.submitReview(ref, verdict: verdict, body: body, comments: comments,
                                                                                                                          expectedHeadSha: head))
                 composer?.reviewSubmitted(body: body, comments: comments)
+                done?(true)
                 guard let self else { return }
                 if let composer, self.view.composer === composer { self.view.closeComposer() }
                 self.toast(PullRequestWriteLogic.reviewSent(verdict, provider: provider), nil, .success)
@@ -591,6 +595,7 @@ final class PullRequestDetailBinding {
             } catch {
                 // The draft is kept.
                 composer?.reviewPending = false
+                done?(false)
                 // A refusal usually means new commits, so show what the host has now (PullRequestComposer.tsx:200).
                 if let self, self.stillShows(shown) { self.reload(invalidate: false) }
                 // PullRequestReviewForm.tsx (#22382): the host's reason, or the hint when it gave none.

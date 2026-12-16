@@ -672,7 +672,73 @@ public final class PullRequestDetailView: DSView {
             break
         }
         if let primary { headerBox.addSubview(primary) }
+        rebuildApprove(d, primaryControl: control)
         needsLayout = true
+    }
+
+    /// Approves from the header (`PullRequestApproveAction`, 6316 PullRequestDetailActions.tsx:478-700, #53235);
+    /// `done` says whether the host took it. Nil hides the control.
+    public var onApprove: ((@escaping @MainActor (Bool) -> Void) -> Void)?
+    private var approveControl: NSView?
+    private var approvePending = false
+    /// The head the header approved, which reads "You approved" until the activity says so or the head moves.
+    private var approvedHead: String??
+
+    private func rebuildApprove(_ d: PullRequestDetail, primaryControl: String?) {
+        approveControl?.removeFromSuperview()
+        approveControl = nil
+        let review = PullRequestDetailLogic.viewerReview(d, activityLoaded: !activityPending && activityError == nil)
+        if let held = approvedHead, held != d.headSha || review == "approved" { approvedHead = nil }
+        guard let review, onApprove != nil else { return }
+        // `emphasized`: the merge controls own the header's filled button when they show.
+        let variant: ButtonView.Variant = primaryControl == "merge" || primaryControl == "enable-auto-merge" || stackLeadsWithAutoMerge
+            ? .outline : .default
+        let key = reviewKey ?? d.url
+        let store = PullRequestReviewStore.shared
+        if !store.comments(key).isEmpty || !store.summary(key).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // A started draft is finished in the composer, so one-click approve never leaves it behind.
+            let b = ButtonView("Finish review", icon: .messageSquare, variant: variant, size: .xs)
+            b.iconSize = 14
+            b.setTooltip("Finish review")
+            b.action = { [weak self] in self?.showComposer() }
+            approveControl = b
+        } else if review == "approved" || approvedHead != nil {
+            let badge = BadgeView("You approved", variant: .outline, size: .control, icon: .check)
+            badge.setAccessibilityLabel("You approved")
+            approveControl = badge
+        } else {
+            let isArmed = !approvePending && inlineConfirm.isArmed("approve-review", slot: "header")
+            let label = approvePending ? "Approving..." : isArmed ? "Confirm approve?" : "Approve"
+            let b = ButtonView(label, icon: .check, variant: variant, size: .xs)
+            b.iconSize = 14
+            b.reservedTitles = ["Approve"]
+            b.isEnabled = !approvePending
+            b.setAccessibilityLabel(label)
+            b.setTooltip(label)
+            let head = d.headSha
+            b.action = { [weak self, weak b] in
+                guard let self else { return }
+                let confirmed = self.inlineConfirm.press("approve-review", slot: "header",
+                                                         contains: { [weak self] e in InlineActionConfirm.hits(e, self?.approveControl) },
+                                                         onDisarm: { [weak self] in self?.rebuildActions() })
+                guard confirmed else {
+                    b?.title = "Confirm approve?"
+                    b?.setAccessibilityLabel("Confirm approve?")
+                    self.needsLayout = true
+                    return
+                }
+                self.approvePending = true
+                self.rebuildActions()
+                self.onApprove? { [weak self] ok in
+                    guard let self else { return }
+                    self.approvePending = false
+                    if ok { self.approvedHead = .some(head) }
+                    self.rebuildActions()
+                }
+            }
+            approveControl = b
+        }
+        if let approveControl { headerBox.addSubview(approveControl) }
     }
 
     // MARK: Menus and dialogs
@@ -1228,6 +1294,11 @@ public final class PullRequestDetailView: DSView {
             if let from = primaryWidthFrom, from != pw { (primary as? ButtonView)?.animateWidth(from: from) }
             primaryWidthFrom = nil
             r -= pw + 4
+        }
+        // Approve sits before the merge slot (PullRequestDetailPanel.tsx at 6316, #53235).
+        if let approveControl {
+            let aw = ceil(approveControl.intrinsicContentSize.width)
+            approveControl.frame = NSRect(x: r - aw, y: 2, width: aw, height: 24); r -= aw + 4
         }
         if !stackMergeButton.isHidden {
             let sw = ceil(stackMergeButton.intrinsicContentSize.width)

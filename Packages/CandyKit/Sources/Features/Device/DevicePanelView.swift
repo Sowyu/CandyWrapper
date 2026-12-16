@@ -20,6 +20,13 @@ public final class DevicePanelView: DSView {
     public var onOpen: ((DevicePanelDevice) -> Void)?
     public var onSelect: ((DevicePanelDevice) -> Void)?
     public var onClose: ((DevicePanelDevice) -> Void)?
+    /// Powers off simulators and emulators (DevicePanel.tsx:174-198). The caller clears `stopping` as each settles.
+    public var onStop: (([DevicePanelDevice]) -> Void)?
+    public var stopping: Set<String> = [] { didSet { if stopping != oldValue { apply(state, thread: thread, selected: selectedKey) } } }
+    private var thread = ""
+    private var selectedKey: String?
+    private let stopAll = ButtonView("Stop all devices", variant: .outline, size: .sm)
+    private var stopButtons: [ButtonView] = []
     public var onButton: ((String) -> Void)?
     public var onAction: (([String: JSONValue]) -> Void)?
     private let heading = LabelView("Devices", font: DSFont.ui(14, weight: .medium))
@@ -37,8 +44,13 @@ public final class DevicePanelView: DSView {
     public override init(frame: NSRect) {
         super.init(frame: frame)
         message.alignment = .center
-        [empty, heading, message, refresh, setup, agent, done, viewer, tools].forEach(addSubview)
+        [empty, heading, message, refresh, stopAll, setup, agent, done, viewer, tools].forEach(addSubview)
         refresh.action = { [weak self] in self?.onRefresh?() }
+        stopAll.action = { [weak self] in
+            guard let self else { return }
+            let devices = Self.stoppable(state?.devices ?? []).filter { !stopping.contains($0.key) }
+            if !devices.isEmpty { onStop?(devices) }
+        }
         empty.refresh.action = { [weak self] in self?.onRefresh?() }
         setup.action = { [weak self] in self?.onConfigure?(["enabled": .bool(true)]) }
         agent.action = { [weak self] in guard let self else { return }; self.onConfigure?(["agentAccessEnabled": .bool(!(self.state?.agentAccessEnabled ?? false))]) }
@@ -47,9 +59,17 @@ public final class DevicePanelView: DSView {
         apply(nil, thread: "", selected: nil)
     }
     public func showError(_ text: String) { empty.isHidden = true; message.text = text; message.isHidden = false }
+    /// `stoppable` (DevicePanel.tsx:117): a physical phone has no power-off.
+    public static func stoppable(_ devices: [DevicePanelDevice]) -> [DevicePanelDevice] { devices.filter { $0.booted && !$0.physical } }
+    /// A device row: its name, version, `Physical` for a real phone (DevicePanel.tsx:415), and the action the row takes.
+    public static func rowTitle(_ device: DevicePanelDevice) -> String {
+        "\(device.name) · \(device.version)\(device.physical ? " · Physical" : "") · \(device.booted ? "Open" : "Start")"
+    }
     public func apply(_ state: DevicePanelState?, thread: String, selected: String?) {
         self.state = state
+        self.thread = thread; selectedKey = selected
         rows.forEach { $0.removeFromSuperview() }; rows = []
+        stopButtons.forEach { $0.removeFromSuperview() }; stopButtons = []
         hostRows.forEach { $0.removeFromSuperview() }; hostRows = []
         rail.forEach { $0.removeFromSuperview() }; rail = []
         let sessions = state?.sessions.filter { $0.threadId == thread } ?? []
@@ -85,9 +105,18 @@ public final class DevicePanelView: DSView {
             if !setupNeeded {
                 for device in state.devices {
                     let isOpen = opened.contains { $0.key == device.key }
-                    let row = ButtonView(isOpen ? device.name : "\(device.name) · \(device.version) · \(device.booted ? "Open" : "Start")", variant: active?.key == device.key ? .secondary : .ghost, size: .sm)
+                    let row = ButtonView(isOpen ? device.name : Self.rowTitle(device), variant: active?.key == device.key ? .secondary : .ghost, size: .sm)
                     row.action = { [weak self] in if isOpen { self?.onSelect?(device) } else { self?.onOpen?(device) } }
+                    row.isEnabled = !stopping.contains(device.key)
                     rows.append(row); addSubview(row)
+                    // DevicePanel.tsx:419-440: a running simulator or emulator gets its own Stop.
+                    let stop = ButtonView(nil, icon: .square, variant: .outline, size: .iconSm)
+                    stop.setAccessibilityLabel("Stop \(device.name)")
+                    stop.setTooltip("Stop")
+                    stop.isHidden = !(device.booted && !device.physical)
+                    stop.isEnabled = !stopping.contains(device.key)
+                    stop.action = { [weak self] in self?.onStop?([device]) }
+                    stopButtons.append(stop); addSubview(stop)
                 }
             }
         } else { message.text = "Finding devices…" }
@@ -137,6 +166,10 @@ public final class DevicePanelView: DSView {
         }
         if !hostRows.isEmpty { empty.isHidden = true; message.isHidden = true }
         refresh.isHidden = !empty.isHidden
+        // DevicePanel.tsx:498-507: beside Refresh while the picker shows and something can be stopped.
+        let stoppable = Self.stoppable(state?.devices ?? [])
+        stopAll.isHidden = refresh.isHidden || !viewer.isHidden || setupNeeded || stoppable.isEmpty
+        stopAll.isEnabled = !stoppable.allSatisfy { stopping.contains($0.key) }
         if let toolsDrawer { addSubview(toolsDrawer, positioned: .above, relativeTo: nil) }
         needsLayout = true
     }
@@ -160,11 +193,18 @@ public final class DevicePanelView: DSView {
             let width = max(0, bounds.width - 32), height = row.height(forWidth: max(1, bounds.width - 32))
             row.frame = NSRect(x: 16, y: y, width: width, height: height); y += height + 8
         }
-        for row in rows { row.frame = NSRect(x: 16, y: y, width: max(0, bounds.width - 32), height: 28); y += 30 }
+        for (row, stop) in zip(rows, stopButtons) {
+            let stopW: CGFloat = stop.isHidden ? 0 : 28 + 6
+            row.frame = NSRect(x: 16, y: y, width: max(0, bounds.width - 32 - stopW), height: 28)
+            stop.frame = NSRect(x: bounds.width - 16 - 28, y: y, width: 28, height: 28)
+            y += 30
+        }
         viewer.frame = NSRect(x: 16, y: y + 8, width: max(0, bounds.width - 72), height: max(0, bounds.height - y - 58))
         for (i, button) in rail.enumerated() { button.frame = NSRect(x: bounds.width - 44, y: y + 12 + CGFloat(i) * 36, width: 28, height: 28) }
         message.frame = NSRect(x: 24, y: max(y + 16, bounds.height / 2 - 65), width: max(0, bounds.width - 48), height: 130)
-        refresh.frame = NSRect(x: max(16, (bounds.width - 150) / 2), y: bounds.height - 42, width: 150, height: 28)
+        let pairW: CGFloat = stopAll.isHidden ? 150 : 150 + 8 + 140
+        refresh.frame = NSRect(x: max(16, (bounds.width - pairW) / 2), y: bounds.height - 42, width: 150, height: 28)
+        stopAll.frame = NSRect(x: refresh.frame.maxX + 8, y: refresh.frame.minY, width: 140, height: 28)
         setup.frame = NSRect(x: 24, y: 48, width: min(250, bounds.width - 48), height: 28)
         agent.frame = setup.frame
         toolsDrawer?.frame = NSRect(x: max(0, bounds.width - 320), y: 40, width: min(320, bounds.width), height: max(0, bounds.height - 40))

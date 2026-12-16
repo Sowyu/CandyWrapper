@@ -751,11 +751,11 @@ public final class ThreadPanelView: DSView {
         case .none: break
         case .pullRequest: onProactivePullRequest?()
         case .diff:
-            // The panel opens on Changes (`selectGitScope(activeThreadRef, "branch")`, ChatView.tsx:5828-5833);
+            // The panel opens on the scope picked last (`selectDefaultScope`, 6316 useProactivePanels.ts:268);
             // without git scopes, on the finished turn.
             var next = panelState; next.open(.diff)
             setPanelState(next, animated: true); onPanelChange?(next, [])
-            if diffPanel.selectsGitScopes { diffPanel.selectGitScope(.branch) }
+            if diffPanel.selectsGitScopes { diffPanel.selectGitScope(DiffPanelView.defaultScope) }
             else if let run = latest?.id { diffPanel.open(runId: run, filePath: nil) }
         }
     }
@@ -1420,10 +1420,10 @@ public final class ThreadPanelView: DSView {
         header.toggles[2].isPressed = open
         placePanelToggles()
         if focusLeaves { window?.makeFirstResponder(header.toggles[2]) }
-        // The panel asks for a diff only while it shows. Generic openings show Changes; a timeline click
-        // opens its own turn instead (ChatView.tsx:2304-2313).
+        // The panel asks for a diff only while it shows. Generic openings show the scope picked last
+        // (`selectDefaultScope`, 6316 useRightPanelActions.ts:173-178); a timeline click opens its own turn instead.
         if open, state.active?.kind == .diff {
-            if !diffWasShown, !explicitDiffOpen { diffPanel.selectGitScope(.branch) }
+            if !diffWasShown, !explicitDiffOpen { diffPanel.selectGitScope(DiffPanelView.defaultScope) }
             diffPanel.setSummaries(summaries)
         }
         needsLayout = true

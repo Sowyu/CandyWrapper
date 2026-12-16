@@ -57,7 +57,12 @@ public final class ThreadPullRequestsListView: DSView {
         emptyText.text = "Pull requests the agent opens from this thread land here. Link one yourself from a URL or a number."
         linkButton.iconSize = 14
         emptyButton.iconSize = 14
-        [scroll, footerLabel, linkButton, emptyIcon, emptyTitle, emptyText, emptyButton].forEach(addSubview)
+        [scroll, footerLabel, linkButton, emptyIcon, emptyTitle, emptyText, emptyButton, sortButton].forEach(addSubview)
+        sortButton.iconSize = 14
+        sortButton.isHidden = true
+        sortButton.setAccessibilityLabel("Sort pull requests")
+        sortButton.setTooltip("Sort pull requests")
+        sortButton.action = { [weak self] in self?.showSortMenu() }
         issuesHeading.lineHeight = 16
         pullRequestsHeading.lineHeight = 16
         headingRule.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -73,13 +78,43 @@ public final class ThreadPullRequestsListView: DSView {
         }
     }
 
+    /// `t3code.linkedPullRequestsSort` (6316 ThreadPullRequestsPanel.tsx:101, 547), Recently updated until picked.
+    static let sortKey = "t3code.linkedPullRequestsSort"
+    var sort: ThreadPullRequests.Sort {
+        get { UserDefaults.standard.string(forKey: Self.sortKey).flatMap(ThreadPullRequests.Sort.init(rawValue:)) ?? .updated }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Self.sortKey) }
+    }
+    /// `Sort pull requests` (:677-690), shown with more than one chain.
+    private let sortButton = ButtonView("Sort", icon: .arrowDownUp, variant: .outline, size: .micro)
+
+    private func showSortMenu() {
+        let items = ThreadPullRequests.Sort.allCases.map { option in
+            var item = MenuItem(option.label, icon: Self.sortIcon(option), kind: .radio(option == sort))
+            item.action = { [weak self] in
+                guard let self else { return }
+                self.sort = option
+                self.lines = ThreadPullRequests.sorted(ThreadPullRequests.lines(self.shownLinks), by: option)
+                self.rows.values.forEach { $0.removeFromSuperview(); self.rowPool.append($0) }
+                self.rows = [:]
+                self.needsLayout = true
+            }
+            return item
+        }
+        MenuPopupView.show(items, from: sortButton, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4, fallbackAxisSide: .none))
+    }
+
+    static func sortIcon(_ s: ThreadPullRequests.Sort) -> IconName {
+        switch s { case .ready: .listChecks; case .blocked: .userLock; case .updated: .clock; case .number: .hash }
+    }
+
     public func set(_ links: [ThreadPullRequestLink], nowMs: Int64) {
         let shown = ThreadPullRequests.visible(links)
         self.nowMs = nowMs
         if shown != shownLinks {
             shownLinks = shown
-            lines = ThreadPullRequests.lines(shown)
+            lines = ThreadPullRequests.sorted(ThreadPullRequests.lines(shown), by: sort)
         }
+        sortButton.isHidden = Set(lines.map(\.chain)).count < 2
         // Keep the mounted views on refresh; only the viewport ever owns rows.
         for (index, row) in rows where lines.indices.contains(index) {
             configure(row, at: index)
@@ -146,7 +181,13 @@ public final class ThreadPullRequestsListView: DSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         let footer: CGFloat = 36
-        scroll.frame = NSRect(x: 0, y: 0, width: w, height: max(0, h - footer))
+        // The sort menu's row (`pt-1`) over the list, at its end.
+        let sortRow: CGFloat = sortButton.isHidden || scroll.isHidden ? 0 : 28
+        if sortRow > 0 {
+            let bw = ceil(sortButton.intrinsicContentSize.width)
+            sortButton.frame = NSRect(x: w - 12 - bw, y: 6, width: bw, height: 20)
+        }
+        scroll.frame = NSRect(x: 0, y: sortRow, width: w, height: max(0, h - footer - sortRow))
         document.frame = NSRect(x: 0, y: 0, width: scroll.bounds.width,
                                 height: max(scroll.bounds.height, 12 + issuesHeight + CGFloat(lines.count) * PullRequestRowView.panelHeight))
         issuesHeading.isHidden = issues.isEmpty

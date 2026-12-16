@@ -270,6 +270,8 @@ public enum ThreadPullRequests {
         public var stackSize: Int?
         /// A host's native stack ("stack") rather than a base-branch chain ("chain").
         public var native = false
+        /// Which chain the line is part of (`chainKey`), so a sort moves a stack as one.
+        public var chain = 0
     }
 
     public static func lines(_ links: [ThreadPullRequestLink]) -> [Line] {
@@ -277,10 +279,68 @@ public enum ThreadPullRequests {
             let l = a.element.layers.map(activity).max() ?? 0, r = b.element.layers.map(activity).max() ?? 0
             return l != r ? l > r : a.offset < b.offset
         }.map(\.element)
-        return ordered.flatMap { chain in
+        return ordered.enumerated().flatMap { index, chain in
             chain.layers.enumerated().map { Line(link: $0.element, depth: chain.depths[$0.offset], stackSize: $0.offset == 0 && chain.layers.count > 1 ? chain.layers.count : nil,
-                                                 native: chain.native) }
+                                                 native: chain.native, chain: index) }
         }
+    }
+
+    /// `LINKED_PULL_REQUEST_SORTS` (6316 client-runtime threadPullRequests.ts:61, #56038).
+    public enum Sort: String, CaseIterable, Sendable {
+        case ready, blocked, updated, number
+        /// `LINKED_SORT_OPTIONS` (ThreadPullRequestsPanel.tsx:103-113, pullRequestListOptions.ts:55-58).
+        public var label: String {
+            switch self { case .ready: "Merge readiness"; case .blocked: "Blocked on me"; case .updated: "Recently updated"; case .number: "Number" }
+        }
+    }
+
+    /// `pullRequestAuthorPriority` (threadPullRequests.ts:42-50): what needs its author first.
+    static func authorPriority(_ s: PullRequestSnapshot?) -> Int {
+        guard let s else { return 4 }
+        if s.state != .open { return 6 }
+        if s.mergeability == "conflicting" { return 0 }
+        if s.reviewDecision == "changes-requested" { return 1 }
+        if s.checksState == "failing" { return 2 }
+        if s.isDraft { return 3 }
+        if s.checksState == "passing" && s.reviewDecision == "approved" { return 5 }
+        return 4
+    }
+
+    /// `pullRequestMergeReadinessTier` (:52-59): what can merge first.
+    static func readinessTier(_ s: PullRequestSnapshot?) -> Int {
+        guard let s else { return 2 }
+        if s.mergeability == "conflicting" { return 4 }
+        if s.state != .open { return 3 }
+        if s.isDraft { return 2 }
+        if s.checksState == "passing" && s.reviewDecision == "approved" { return 0 }
+        if s.checksState == "passing" { return 1 }
+        return 2
+    }
+
+    /// `sortPullRequestListLines` (:66-98): stacks move whole, by their best line; Number groups by repository.
+    // ponytail: ranks from the link's synced snapshot; T3 reads live statuses for Ready and Blocked
+    // (`linkedLiveStatusesAtom`). Read them when a stale snapshot sorts a pull request wrong.
+    public static func sorted(_ lines: [Line], by sort: Sort) -> [Line] {
+        guard sort != .updated else { return lines }
+        func rank(_ line: Line) -> Int {
+            switch sort {
+            case .number: line.link.number
+            case .blocked: authorPriority(line.link.snapshot)
+            default: readinessTier(line.link.snapshot)
+            }
+        }
+        var stacks: [[Line]] = []
+        for line in lines {
+            if let last = stacks.last?.first, last.chain == line.chain { stacks[stacks.count - 1].append(line) } else { stacks.append([line]) }
+        }
+        return stacks.enumerated().map { index, stack in
+            (stack: stack, index: index, rank: stack.map(rank).min() ?? 0,
+             repository: sort == .number ? "\(stack[0].link.host)/\(stack[0].link.repository)" : "")
+        }.sorted { l, r in
+            if l.repository != r.repository { return l.repository < r.repository }
+            if l.rank != r.rank { return l.rank < r.rank }
+            return l.index < r.index
+        }.flatMap(\.stack)
     }
 
     /// `threadPullRequestLinkMode`: `multiple` with `threadPullRequests`, `single` with
