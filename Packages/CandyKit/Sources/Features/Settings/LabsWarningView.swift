@@ -41,6 +41,17 @@ final class LabsWarningView: DSView {
         restyle()
     }
 
+    /// `autoFocus` on `I understand` (LabsSettingsPanel.tsx:111), after the click or search that opened the page has
+    /// settled its own focus.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isHiddenOrHasHiddenAncestor else { return }
+            self.window?.makeFirstResponder(self.accept)
+        }
+    }
+
     private var isDither: Bool { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }

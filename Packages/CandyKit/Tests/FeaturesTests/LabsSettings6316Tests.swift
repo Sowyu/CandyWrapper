@@ -114,6 +114,18 @@ struct LabsSettings6316Tests {
         #expect(ComposerImageIO.fallbackSides(longSide: 1000, resize: false) == [1000, 750, 550])
     }
 
+    /// `I understand` has the keyboard when the warning appears (LabsSettingsPanel.tsx:111).
+    @Test func warningFocusesAccept() async throws {
+        let page = BetaSettingsView(context: context(accepted: false))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        page.frame = NSRect(x: 0, y: 0, width: 800, height: 700)
+        window.contentView?.addSubview(page)
+        for _ in 0..<50 where window.firstResponder !== page.warning.accept { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(window.firstResponder === page.warning.accept)
+        window.close()
+    }
+
     @Test func warningTextIsT3s() {
         #expect(LabsWarningView.title == "Labs features are not stable")
         #expect(LabsWarningView.paragraphs.first?.hasPrefix("Everything in Labs is still being built.") == true)
