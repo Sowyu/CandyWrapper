@@ -5,12 +5,17 @@ import T3Protocol
 /// `ThreadHandoffDialog` (ThreadHandoffDialog.tsx:45-200 at 6316): "Continue on another machine". It asks the thread's
 /// environment for the linked machines, lists them as radios with why one can't take the thread, asks for a project
 /// when the machine wants one, and moves the thread with "Move to <machine>". The move outlasts the dialog; the
-/// thread's banner shows how it goes.
-// ponytail: the project picker lists only the server's `projectChoices`; T3 also offers projects synced from that
-// machine and "Add project and move", add them when a move without choices comes up
+/// thread's banner shows how it goes. The project picker adds the projects already on that machine, and with none to
+/// pick "Add project and move" adds the thread's project there first (`useHandoffProject`).
 public final class ThreadHandoffDialog: DialogView {
     /// Move to the machine, with the picked project when it asked for one. The owner closes the dialog first.
     public var onMove: (@MainActor (ThreadHandoffOption, ProjectId?) -> Void)?
+    /// "Add project and move": the owner closes the dialog, adds the thread's project to the machine, then moves.
+    public var onCloneAndMove: (@MainActor (ThreadHandoffOption) -> Void)?
+    /// For a machine that wants a project: the projects there, the thread's repository key, whether it can be added.
+    public var projects: (@MainActor (_ environmentId: String) -> (synced: [HandoffProjectPick.Synced], sourceKey: String?, canClone: Bool))? {
+        didSet { sync() }
+    }
     /// "Link one in Settings": the owner opens Settings' connections and closes the dialog.
     public var onOpenSettings: (@MainActor () -> Void)?
 
@@ -32,7 +37,8 @@ public final class ThreadHandoffDialog: DialogView {
         cancel.action = { [weak self] in self?.onClose?() }
         move.action = { [weak self] in
             guard let self, let chosen = self.chosen else { return }
-            self.onMove?(chosen, self.needsProject ? self.project : nil)
+            if self.pick.offersClone { self.onCloneAndMove?(chosen); return }
+            self.onMove?(chosen, self.needsProject ? self.pick.projectId : nil)
         }
         body.onPick = { [weak self] id in self?.picked = id; self?.project = nil; self?.sync() }
         body.onProject = { [weak self] id in self?.project = id; self?.sync() }
@@ -55,15 +61,19 @@ public final class ThreadHandoffDialog: DialogView {
 
     var chosen: ThreadHandoffOption? { ThreadHandoffOption.defaultTarget(options, preferred: picked) }
     var needsProject: Bool { chosen?.projectSelectionRequired == true }
+    private(set) var pick = HandoffProjectPick()
 
     private func sync() {
         let chosen = chosen
         body.selected = chosen?.environmentId
-        body.projectChoices = needsProject ? chosen?.projectChoices ?? [] : []
-        body.project = project
-        move.title = chosen.map { "Move to \($0.label)" } ?? "Move thread"
-        let projectPicked = body.projectChoices.contains { $0.id == project }
-        move.isEnabled = chosen != nil && (!needsProject || projectPicked)
+        let projects = chosen.flatMap { c in needsProject ? self.projects?(c.environmentId) : nil }
+        pick = HandoffProjectPick.resolve(needsProject: needsProject, projectChoices: chosen?.projectChoices, synced: projects?.synced ?? [],
+                                          sourceKey: projects?.sourceKey, picked: project,
+                                          canClone: projects?.canClone == true && onCloneAndMove != nil)
+        body.projectChoices = pick.candidates
+        body.project = pick.projectId
+        move.title = pick.offersClone ? "Add project and move" : chosen.map { "Move to \($0.label)" } ?? "Move thread"
+        move.isEnabled = chosen != nil && (!needsProject || pick.projectId != nil || pick.offersClone)
         body.invalidateIntrinsicContentSize()
         invalidateIntrinsicContentSize()
         needsLayout = true

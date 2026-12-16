@@ -31,6 +31,8 @@ struct SubagentCardPresentation {
     /// A workflow member in the opening block (`WorkflowMemberRow`, WorkflowOpeningBlock.tsx:107-203): no status
     /// beside the title, and no detail line when the member has nothing to say.
     var memberRow = false
+    /// A resumed workflow reused this member's earlier answer.
+    var cached = false
 
     init(_ p: ProjectedTurnItem, live: JSONValue? = nil) {
         self.init(title: p.item.title, fallbackStatus: p.item.status.rawValue, driver: p.string("driver"),
@@ -74,6 +76,7 @@ struct SubagentCardPresentation {
         }
         title = m.title
         memberRow = true
+        cached = m.cached
         let settled = ["completed", "failed", "cancelled", "interrupted"].contains(m.status)
         let raw = settled ? m.error ?? m.result ?? m.progress : m.progress
         let plain = raw?.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -142,9 +145,10 @@ struct SubagentCardPresentation {
     /// The status in its own column right of the text: only beside a detail, and never for a plain completed card.
     var showsStatusBesideTitle: Bool { !memberRow && detail != nil && (event != nil || status != "completed") }
     /// `SubagentElapsed` from the record, or the event's time.
-    func trailing(now: Int64) -> String { event?.timestamp ?? elapsed(now: now) }
+    /// A cached workflow member reads "Cached" in place of a duration (`WorkflowMemberElapsed`, AgentElapsed.tsx:80-94 at 6316).
+    func trailing(now: Int64) -> String { event?.timestamp ?? (cached ? SubagentWorkflowGroup.cachedLabel : elapsed(now: now)) }
     /// Ticks only for a live card about a running agent.
-    var ticks: Bool { event == nil && ThreadRelationships.isWorkActive(liveStatus) && startedAt != nil }
+    var ticks: Bool { event == nil && !cached && ThreadRelationships.isWorkActive(liveStatus) && startedAt != nil }
     func elapsed(now: Int64) -> String {
         ThreadRelationships.subagentElapsedMs(status: liveStatus, startedAt: startedAt, completedAt: completedAt, nowMs: now)
             .map { ThreadRelationships.elapsed(seconds: Double($0) / 1000) } ?? ""

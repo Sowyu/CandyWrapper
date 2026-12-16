@@ -46,13 +46,14 @@ final class ThreadLineageWorkflowMemberView: ControlView {
         restyle()
     }
 
-    var ticks: Bool { ThreadRelationships.isWorkActive(member.status) && member.startedAt != nil }
+    var ticks: Bool { !member.cached && ThreadRelationships.isWorkActive(member.status) && member.startedAt != nil }
     func elapsedMs(_ nowMs: Int64) -> Int64? {
         ThreadRelationships.subagentElapsedMs(status: member.status, startedAt: member.startedAt, completedAt: member.completedAt, nowMs: nowMs)
     }
 
     func tick(nowMs: Int64) {
-        let text = member.startedAt == nil ? "" : elapsedMs(nowMs).map { ThreadRelationships.elapsed(seconds: Double($0) / 1000) } ?? ""
+        // A cached member reads "Cached" in place of a duration (ThreadLineageWorkflowRow.tsx:110-114 at 6316).
+        let text = member.cached ? SubagentWorkflowGroup.cachedLabel : member.startedAt == nil ? "" : elapsedMs(nowMs).map { ThreadRelationships.elapsed(seconds: Double($0) / 1000) } ?? ""
         guard text != elapsed.text else { return }
         elapsed.text = text
         elapsed.isHidden = text.isEmpty

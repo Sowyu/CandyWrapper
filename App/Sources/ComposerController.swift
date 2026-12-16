@@ -6918,8 +6918,9 @@ extension ComposerController {
 
     /// `useForceStopThread` (useForceStopThread.ts:17-64): the run that ignored Stop rides along, so a Force stop left
     /// open can't hit a newer run; `releasing` and `shared` say what kept running.
-    private func forceStop(_ threadId: ThreadId, runId: RunId) {
-        guard forceStopping == nil, let supervisor = environments.session(threadId.environmentId)?.supervisor else { return }
+    /// The machine load popover sends no run (SidebarHostPressureWarning.tsx:325), and `done` re-enables its button.
+    func forceStop(_ threadId: ThreadId, runId: RunId?, done: (@MainActor () -> Void)? = nil) {
+        guard forceStopping == nil, let supervisor = environments.session(threadId.environmentId)?.supervisor else { done?(); return }
         forceStopping = threadId
         updateThreadBanners()
         Task { [weak self] in
@@ -6941,7 +6942,14 @@ extension ComposerController {
             }
             self?.forceStopping = nil
             self?.updateThreadBanners()
+            done?()
         }
+    }
+
+    /// `useForceStopThread`'s `canForceStop` for any machine: it advertises `threadForceStop` and this session may
+    /// operate there (useForceStopThread.ts:20-26).
+    func canForceStop(_ environmentId: String) -> Bool {
+        config(environmentId)?.capabilities.contains(ForceStopThread.capability) == true && environments.canOperate(environmentId)
     }
 
     /// The background work line's Stop: it sends what the composer's Stop sends.

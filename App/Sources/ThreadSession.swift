@@ -657,6 +657,8 @@ final class ThreadController {
     private(set) var git: GitController!
     private(set) var clones: ProjectCloneController!
     private(set) var addToMachine: AddProjectToMachineController!
+    /// The machines the open thread's move card offered to link, with their addresses, by environment id.
+    private var handoffLinkMachines: [String: LinkableMachine] = [:]
     private(set) var scripts: ProjectScriptsController!
     private(set) var files: FilesController!
     private(set) var pullRequests: ThreadPullRequestsController!
@@ -1224,6 +1226,45 @@ final class ThreadController {
             } catch {
                 return (error as? RPCClientError)?.typedError?.message ?? "The thread could not be moved."
             }
+        }
+        // Linking a machine from the card (HandoffRequestCard.tsx:94-185 at 6316): `useLinkableMachines` reads the
+        // thread machine's links, then `handoffLinkCandidates` keeps connected, unlinked machines with an address,
+        // where this session may mint a code (access:write) and may link here (`peerLinks.link` needs access:write).
+        panel.model.handoffLinkTargets = { [weak self] in
+            guard let self, let env = self.openThreadId?.environmentId, self.environments.canCreateGuestShare(env) else { return [] }
+            let links = (try? PeerLinkSummary.list(try await self.environments.request(env, "peerLinks.list", .object([:])))) ?? []
+            let linked = Set(links.filter { $0.status != .expired }.map(\.environmentId))
+            let machines = PeerLinkDialog.machines(self.environments, hostId: env, primaryLabel: nil, linked: linked,
+                                                   reported: { [weak self] in self?.composer.config($0)?.directEndpoints ?? [] })
+                .filter { !$0.linked && $0.connected && !$0.urls.isEmpty && $0.canMint }
+            self.handoffLinkMachines = Dictionary(machines.map { ($0.environmentId, $0) }) { a, _ in a }
+            return machines.map { HandoffRequest.LinkTarget(environmentId: $0.environmentId, label: $0.label) }
+        }
+        panel.model.linkAndAnswerHandoff = { [weak self] item, target, access, projectId in
+            guard let self, let env = self.openThreadId?.environmentId, let machine = self.handoffLinkMachines[target.environmentId],
+                  let url = machine.urls.first else { return "The thread could not be moved." }
+            guard let code = await PeerLinkDialog.mintPairingCode(self.environments, on: machine.environmentId, access: access, toast: nil) else {
+                return "Could not get a pairing code from \(machine.label)."
+            }
+            var input: [String: JSONValue] = ["url": .string(url), "pairingCode": .string(code), "access": .string(access),
+                                              "expectedEnvironmentId": .string(machine.environmentId), "expectedLabel": .string(machine.label)]
+            if machine.urls.count > 1 { input["alternateUrls"] = .array(machine.urls.dropFirst().map(JSONValue.string)) }
+            do {
+                _ = try await self.environments.request(env, "peerLinks.link", .object(input))
+            } catch {
+                return PeerLinkDialog.message(error, fallback: "Could not link the environment.")
+            }
+            self.onPeerLinksChanged?(env)
+            return await self.panel.model.answerHandoffRequest?(item, machine.environmentId, projectId)
+        }
+        // `useHandoffProject` (useHandoffProject.tsx:15-89): the target's projects, the thread's repository, and
+        // whether its project can be added there.
+        panel.model.handoffProjects = { [weak self] target in
+            self?.handoffProjects(source: self?.openThreadProject(), target: target) ?? ([], nil, false)
+        }
+        panel.model.cloneProjectForHandoff = { [weak self] target, onReady in
+            guard let self, let source = self.openThreadProject() else { return }
+            self.addToMachine.openForHandoff(source, targetEnvironmentId: target, onReady: onReady)
         }
         lineage.providers = { [weak composer] env in composer?.providers(env) ?? [] }
         lineage.selectedModel = { [weak composer] in composer?.selectedModel }
@@ -1925,6 +1966,23 @@ final class ThreadController {
 
     /// The thread the panel shows, nil on a draft (the route's thread in T3).
     var openThreadId: ThreadId? { panel.isDraft ? nil : session?.threadId }
+    /// The open thread's project, from the shell.
+    func openThreadProject() -> ProjectShell? { openThreadId.flatMap(project(of:)) }
+    func project(of threadId: ThreadId) -> ProjectShell? {
+        guard let snapshot = sidebar?.snapshot, let thread = snapshot.threads.first(where: { $0.id == threadId }) else { return nil }
+        return snapshot.projects.first { $0.id == thread.projectId }
+    }
+
+    /// `useHandoffProject`'s inputs for moving `source`'s thread to `target`: the projects there, the repository key,
+    /// and whether the project can be added there (useHandoffProject.tsx:22-62 at 6316).
+    func handoffProjects(source: ProjectShell?, target: String) -> (synced: [HandoffProjectPick.Synced], sourceKey: String?, canClone: Bool) {
+        let synced = (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == target }.map {
+            HandoffProjectPick.Synced(ThreadHandoffProjectChoice(id: $0.id.localId, title: $0.title, workspaceRoot: $0.workspaceRoot),
+                                      canonicalKey: $0.repositoryIdentity?.canonicalKey)
+        }
+        let canClone = source.map { addToMachine.targets(for: $0).contains { $0.environmentId == target } } ?? false
+        return (synced, source?.repositoryIdentity?.canonicalKey, canClone)
+    }
 
     /// Rewrite title's typing effect per thread; the open thread's shows on its header.
     var titleTypings: [ThreadId: TitleTyping.Phase] = [:] { didSet { syncTitleTyping() } }

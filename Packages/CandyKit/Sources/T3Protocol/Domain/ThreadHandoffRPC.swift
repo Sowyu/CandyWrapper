@@ -77,6 +77,41 @@ public struct ThreadHandoffOption: Decodable, Hashable, Sendable {
     }
 }
 
+/// `useHandoffProject` (useHandoffProject.tsx:15-89 at 6316) without its views: which projects a machine that wants one
+/// offers, which one is picked, and whether "Add project and move" clones the thread's project there instead.
+public struct HandoffProjectPick: Equatable, Sendable {
+    /// A project already on the target machine, with its repository's `canonicalKey`.
+    public struct Synced: Equatable, Sendable {
+        public var choice: ThreadHandoffProjectChoice
+        public var canonicalKey: String?
+        public init(_ choice: ThreadHandoffProjectChoice, canonicalKey: String?) { self.choice = choice; self.canonicalKey = canonicalKey }
+    }
+
+    public var candidates: [ThreadHandoffProjectChoice] = []
+    public var projectId: ProjectId?
+    /// No project picked or matched, and the thread's project can be cloned onto the target.
+    public var offersClone = false
+
+    public init() {}
+
+    /// The server's choices, then the target's synced projects it left out. Without server choices, the one synced
+    /// project from the same repository is picked for the user (:30-48).
+    public static func resolve(needsProject: Bool, projectChoices: [ThreadHandoffProjectChoice]?, synced: [Synced],
+                               sourceKey: String?, picked: ProjectId?, canClone: Bool) -> HandoffProjectPick {
+        var pick = HandoffProjectPick()
+        guard needsProject else { return pick }
+        if let projectChoices {
+            pick.candidates = projectChoices + synced.map(\.choice).filter { s in !projectChoices.contains { $0.id == s.id } }
+        } else {
+            pick.candidates = synced.map(\.choice)
+        }
+        let matches = sourceKey != nil && projectChoices == nil ? synced.filter { $0.canonicalKey == sourceKey } : []
+        pick.projectId = pick.candidates.first { $0.id == picked }?.id ?? (matches.count == 1 ? matches[0].choice.id : nil)
+        pick.offersClone = pick.projectId == nil && canClone
+        return pick
+    }
+}
+
 /// The `handoff_request` turn item (6316 orchestrationV2.ts:2121-2150): an agent asks to move its thread.
 public struct HandoffRequest: Hashable, Sendable {
     public var environmentId: String?
@@ -116,17 +151,38 @@ public struct HandoffRequest: Hashable, Sendable {
     /// (HandoffRequestCard.tsx:106-114).
     public struct Choice: Equatable, Sendable {
         public var target: ThreadHandoffOption?
+        /// A machine the thread's machine isn't linked to yet: Move links them first.
+        public var toLink: LinkTarget?
         public var suggestedProject: ProjectId?
         public var needsProject: Bool
-        public init(target: ThreadHandoffOption?, suggestedProject: ProjectId?, needsProject: Bool) {
-            self.target = target; self.suggestedProject = suggestedProject; self.needsProject = needsProject
+        public init(target: ThreadHandoffOption?, toLink: LinkTarget? = nil, suggestedProject: ProjectId?, needsProject: Bool) {
+            self.target = target; self.toLink = toLink; self.suggestedProject = suggestedProject; self.needsProject = needsProject
         }
+        public var targetEnvironmentId: String? { toLink?.environmentId ?? target?.environmentId }
+        public var targetLabel: String? { toLink?.label ?? target?.label }
     }
 
-    public func choice(_ options: [ThreadHandoffOption], picked: String?) -> Choice {
-        let target = ThreadHandoffOption.requestTarget(options, wanted: picked ?? environmentId)
-        let suggested = target != nil && target?.environmentId == environmentId ? projectId : nil
-        return Choice(target: target, suggestedProject: suggested, needsProject: suggested == nil && target?.projectSelectionRequired == true)
+    /// A machine this client is connected to and knows an address for, which the thread's machine has no link to
+    /// (`handoffLinkCandidates`, handoffRequest.ts:51-59). Whether the session may link it is the app's check.
+    public struct LinkTarget: Hashable, Sendable {
+        public var environmentId: String
+        public var label: String
+        public init(environmentId: String, label: String) { self.environmentId = environmentId; self.label = label }
+    }
+
+    /// `HANDOFF_LINK_DEFAULT_ACCESS` (handoffRequest.ts:49).
+    public static let linkDefaultAccess = "approval-required"
+
+    /// `linkable` leaves out machines `options` already lists (HandoffRequestCard.tsx:98-114). A machine to link always
+    /// needs a project, unless it is the agent's own pick and the agent named one.
+    public func choice(_ options: [ThreadHandoffOption], picked: String?, linkable: [LinkTarget] = []) -> Choice {
+        let wanted = picked ?? environmentId
+        let toLink = linkable.first { l in l.environmentId == wanted && !options.contains { $0.environmentId == l.environmentId } }
+        let target = toLink == nil ? ThreadHandoffOption.requestTarget(options, wanted: wanted) : nil
+        let env = toLink?.environmentId ?? target?.environmentId
+        let suggested = env != nil && env == environmentId ? projectId : nil
+        return Choice(target: target, toLink: toLink, suggestedProject: suggested,
+                      needsProject: suggested == nil && (toLink != nil || target?.projectSelectionRequired == true))
     }
 
     /// `local`: the item is the thread's own, not one a fork inherited.

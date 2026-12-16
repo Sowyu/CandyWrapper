@@ -26,6 +26,9 @@ public struct SubagentWorkflowGroup: Sendable, Equatable {
         public var cached = false
     }
 
+    /// `workflowMemberCachedLabel` (client-runtime state/subagentRuntime.ts:176-180 at 6316).
+    public static let cachedLabel = "Cached"
+
     public struct Phase: Sendable, Equatable {
         public let index: Int
         public let title: String

@@ -547,6 +547,15 @@ struct RedesignBaselineTests {
             let mcpCard = McpSignInCard6316Tests.card()
             try capture("thread-mcp-sign-in-card", mcpCard, mcpCard.frame.size)
             try capture("thread-mcp-turn-off", McpSignInCard6316Tests.offerLine(), NSSize(width: 520, height: 24))
+            // Moving a thread (6316): a machine to link with a project there, one with none ("Add project and move"),
+            // the machine load popover's thread links and Force stop, and a workflow member's Cached.
+            for projectsThere in [true, false] {
+                let card = try Moving6316Tests.card(projectsThere: projectsThere)
+                try capture(projectsThere ? "thread-handoff-link-card" : "thread-handoff-add-project-card", card, card.frame.size)
+            }
+            let pressure = Moving6316Tests.pressurePopover()
+            try capture("sidebar-host-pressure-agents", pressure, pressure.frame.size)
+            try capture("lineage-workflow-cached", try Moving6316Tests.cachedMember(), NSSize(width: 300, height: 32))
             let simlock = Simlock6316Tests.editorDialog()
             simlock.frame = NSRect(x: 0, y: 0, width: 512, height: 2000)
             simlock.layoutSubtreeIfNeeded()
@@ -559,7 +568,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 238)
+        #expect(count == 246)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
