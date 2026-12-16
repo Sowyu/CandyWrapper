@@ -862,6 +862,9 @@ final class AssistantMessageRowView: TimelineRowView {
         markdown.onCiteSelection = m.streaming ? nil : { [weak model = context.model] selection, anchor in
             model?.onCiteSelection?(m.id.rawValue, selection, anchor)
         }
+        markdown.onAskInSideChat = m.streaming || context.model?.onAskSelectionInSideChat == nil ? nil : { [weak model = context.model] selection in
+            model?.onAskSelectionInSideChat?(m.id.rawValue, selection)
+        }
         markdown.document = document
         meta.isHidden = !showMeta
         meta.configure(m, projected: projected, showCopy: showCopy, streaming: copyStreaming, now: context.now(), fork: context.forkAction(projected), reply: context.replyAction(m, projected: projected))

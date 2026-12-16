@@ -280,6 +280,8 @@ public final class ThreadViewModel {
     /// "Fork from this response" on an assistant message: its source thread (local id) and run.
     public var inlineSkills: [ServerProviderSkill] = []
     public var onCiteSelection: ((String, AssistantSelectionText, AssistantSelectionAnchor) -> Void)?
+    /// "Ask in side chat" from a selection: the message id and the selection. Nil where side chats can't start.
+    public var onAskSelectionInSideChat: ((String, AssistantSelectionText) -> Void)?
     /// The inspector's Roll back on a ready checkpoint (V2ItemInspector.tsx:367-386).
     public var onRollbackCheckpoint: (@MainActor (_ checkpointId: String, _ scopeId: String) -> Void)?
 

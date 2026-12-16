@@ -109,8 +109,19 @@ public final class AssistantCitationCommentEditorView: DSView {
     let input = TextareaView(placeholder: "Add an optional comment...")
     private let error = TextBlockView("Comments can contain up to 8,000 characters.", font: DSFont.ui(12), lineHeight: 16,
                                       color: Themed.color(\.destructive))
-    let cancel = ButtonView("Cancel", variant: .outline, size: .xs)
+    // Cancel `ghost-muted`, Save primary with its `↵` hint, Send `outline` with `⌘↵`, gap 6
+    // (AssistantCitationCommentEditor.tsx:240-308 at 6316, #51933).
+    let cancel = ButtonView("Cancel", variant: .ghostMuted, size: .xs)
     let save = ButtonView("Save", size: .xs)
+    let send = ButtonView("Send", variant: .outline, size: .xs)
+    private let saveHint = LabelView("↵", font: DSFont.ui(12), color: Themed.color(\.primaryForeground, 0.7))
+    private let sendHint = LabelView("⌘↵", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+    /// "Discard your comment?" with Discard and Keep editing, after Escape or Cancel on a changed comment.
+    private let discardNote = LabelView("Discard your comment?", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+    let discard = ButtonView("Discard", variant: .destructiveOutline, size: .xs)
+    let keepEditing = ButtonView("Keep editing", size: .xs)
+    private let original: String
+    private(set) var confirmingDiscard = false { didSet { update() } }
     var onSave: ((String) -> Void)?
     var onSaveAndSend: ((String) -> Void)?
     var onCancel: (() -> Void)?
@@ -118,16 +129,26 @@ public final class AssistantCitationCommentEditorView: DSView {
     var onHeightChange: (() -> Void)?
 
     public init(comment: String?) {
+        original = comment ?? ""
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 100))
         input.bare = true
         input.text = comment ?? ""
         input.setAccessibilityLabel("Comment on selected text")
         input.setAccessibilityHelp("Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.")
         error.isHidden = true
-        [input, error, cancel, save].forEach(addSubview)
-        cancel.action = { [weak self] in self?.onCancel?() }
+        save.accessory = saveHint
+        send.accessory = sendHint
+        save.setTooltip("Save to composer (↵)")
+        send.setTooltip("Save and send (⌘↵)")
+        [input, error, cancel, save, send, discardNote, discard, keepEditing].forEach(addSubview)
+        cancel.action = { [weak self] in self?.cancelPressed() }
         save.action = { [weak self] in self?.submit(send: false) }
-        input.onChange = { [weak self] _ in self?.update() }
+        send.action = { [weak self] in self?.submit(send: true) }
+        discard.action = { [weak self] in self?.onCancel?() }
+        keepEditing.action = { [weak self] in self?.resumeEditing() }
+        input.onChange = { [weak self] _ in
+            if self?.confirmingDiscard == true { self?.confirmingDiscard = false } else { self?.update() }
+        }
         // Tab from the comment lands on Save, so Enter can't discard a fresh citation through Cancel
         // (`tabIndex={-1}` on Cancel, AssistantCitationCommentEditor.tsx:120-121 at 4928, #37579).
         input.onCommand = { [weak self] selector in
@@ -139,10 +160,36 @@ public final class AssistantCitationCommentEditorView: DSView {
 
     var tooLong: Bool { input.text.utf16.count > Self.maxComment }
 
+    /// `assistantCitationCommentChanged`: the trimmed comment differs from the one the chip had.
+    var changed: Bool {
+        input.text.trimmingCharacters(in: .whitespacesAndNewlines) != original.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `confirmDiscard`: a changed comment asks first, with Keep editing focused. False when there is nothing to lose.
+    func confirmDiscard() -> Bool {
+        guard changed else { return false }
+        confirmingDiscard = true
+        window?.makeFirstResponder(keepEditing)
+        return true
+    }
+
+    private func cancelPressed() { if !confirmDiscard() { onCancel?() } }
+
+    private func resumeEditing() {
+        confirmingDiscard = false
+        window?.makeFirstResponder(input)
+    }
+
     private func update() {
         error.isHidden = !tooLong
         save.isEnabled = !tooLong
         save.title = tooLong ? "Shorten comment" : "Save"
+        save.setTooltip(tooLong ? nil : "Save to composer (↵)")
+        // Send is offered only while the comment fits, and Save's hint only beside it.
+        send.isHidden = tooLong || confirmingDiscard
+        save.accessory = tooLong ? nil : saveHint
+        for v in [cancel, save] as [NSView] { v.isHidden = confirmingDiscard }
+        for v in [discardNote, discard, keepEditing] as [NSView] { v.isHidden = !confirmingDiscard }
         input.isInvalid = tooLong
         invalidateIntrinsicContentSize()
         needsLayout = true
@@ -157,10 +204,13 @@ public final class AssistantCitationCommentEditorView: DSView {
     /// `onKeyDown` on the textarea: Enter without Shift submits, unless an input method is composing.
     func handle(_ key: PopupKey) -> Bool {
         switch key {
-        case .escape: onEscape?(); return true
+        case .escape:
+            if confirmingDiscard { resumeEditing() } else if !confirmDiscard() { onEscape?() }
+            return true
         case .enter:
             let flags = NSApp.currentEvent?.modifierFlags ?? []
-            guard !flags.contains(.shift), !input.hasMarkedText else { return false }
+            // Option-Enter is not a submit (#50206); the discard question takes Return on its focused button.
+            guard !confirmingDiscard, !flags.contains(.shift), !flags.contains(.option), !input.hasMarkedText else { return false }
             submit(send: flags.contains(.command) || flags.contains(.control))
             return true
         default: return false
@@ -179,9 +229,16 @@ public final class AssistantCitationCommentEditorView: DSView {
         input.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h)
         error.frame = NSRect(x: 0, y: h + 4, width: bounds.width, height: max(0, eh - 4))
         let y = h + eh + 8
-        let sw = save.intrinsicContentSize.width, cw = cancel.intrinsicContentSize.width
-        save.frame = NSRect(x: bounds.width - sw, y: y, width: sw, height: 24)
-        cancel.frame = NSRect(x: save.frame.minX - 8 - cw, y: y, width: cw, height: 24)
+        // Right aligned, gap 6 (`gap-1.5`); the discard question's pair keeps `gap-2` with its note at the left.
+        var x = bounds.width
+        let row: [ButtonView] = confirmingDiscard ? [keepEditing, discard] : [send, save, cancel].filter { !$0.isHidden }
+        for b in row {
+            let w = b.intrinsicContentSize.width
+            x -= w
+            b.frame = NSRect(x: x, y: y, width: w, height: 24)
+            x -= confirmingDiscard ? 8 : 6
+        }
+        discardNote.frame = NSRect(x: 0, y: y + 4, width: max(0, x), height: 16)
     }
 }
 

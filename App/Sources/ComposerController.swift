@@ -1618,6 +1618,12 @@ final class ComposerController {
         return true
     }
 
+    /// Puts `text` in a thread's saved draft before its composer shows it (a side chat opened from a selection).
+    func seedPrompt(_ threadKey: String, _ text: String) {
+        prompts[threadKey] = text
+        scheduleSave()
+    }
+
     private func hasUserContent(_ session: DraftSession, prompt: String) -> Bool {
         DraftProjectMove.hasUserContent(prompt: prompt, attachmentCount: draftAttachments[session.draftId]?.count ?? 0)
     }

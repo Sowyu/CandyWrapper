@@ -1186,9 +1186,11 @@ public final class MarkdownView: DSView {
     public var onCiteSelection: ((AssistantSelectionText, AssistantSelectionAnchor) -> Void)? {
         didSet { if onCiteSelection == nil { clearAssistantSelection() } }
     }
+    /// "Ask in side chat" on the selection (#50871); nil leaves Cite alone.
+    public var onAskInSideChat: ((AssistantSelectionText) -> Void)?
     private var selectionAnchor: Int?
     private var assistantRange: NSRange?
-    private var citeButton: ButtonView?
+    private var citeButton: AssistantSelectionToolbar?
     public override var acceptsFirstResponder: Bool { onCiteSelection != nil }
 
     private var selectionBoxes: [(box: MarkdownTextBox, origin: CGPoint, offset: Int)] {
@@ -1270,7 +1272,7 @@ public final class MarkdownView: DSView {
         if thumbDrag != nil { thumbDrag = nil; return }
         guard let range = assistantRange, let captured = AssistantSelectionText.capture(selectionText, range: range) else { return }
         let tooLong = captured.text.utf16.count > 8000
-        let button = AssistantSelectionToolbar.button(tooLong: tooLong)
+        let button = AssistantSelectionToolbar(tooLong: tooLong, sideChat: onAskInSideChat != nil)
         let point = convert(event.locationInWindow, from: nil), size = button.intrinsicContentSize
         let last = lastLineRect(range)
         // The pointer anchors the button only when it let go on the selected text; past it (a drag that ended in the
@@ -1280,10 +1282,12 @@ public final class MarkdownView: DSView {
         // following click lands (`immediateMultiClick`, 5258 lib/selectionActions.ts:57-62,143, #33221).
         let onText = event.clickCount < 2 && selectedLineRects(range).contains { $0.insetBy(dx: -8, dy: -8).contains(point) }
         let preferred = onText || last == nil ? NSPoint(x: point.x + 8, y: point.y + 8) : NSPoint(x: last!.maxX, y: last!.maxY + 4)
-        button.frame = NSRect(x: max(0, min(preferred.x, bounds.width - size.width)),
-                              y: max(0, min(preferred.y, bounds.height - size.height)), width: size.width, height: size.height)
+        // The card's left edge is the message's, so every selection in a reply shows it in one column
+        // (`anchorLeft`, AssistantSelectionToolbar.tsx:203-206 at 6316); only its height follows the selection.
+        button.frame = NSRect(x: 0, y: max(0, min(preferred.y, bounds.height - size.height)), width: size.width, height: size.height)
         let anchor = AssistantSelectionAnchor(view: self, rect: last ?? NSRect(origin: point, size: .zero))
-        button.action = { [weak self] in self?.clearAssistantSelection(); self?.onCiteSelection?(captured, anchor) }
+        button.cite.action = { [weak self] in self?.clearAssistantSelection(); self?.onCiteSelection?(captured, anchor) }
+        button.askInSideChat?.action = { [weak self] in self?.clearAssistantSelection(); self?.onAskInSideChat?(captured) }
         citeButton?.removeFromSuperview(); citeButton = button; addSubview(button)
     }
     /// The selection as copied: `selectionText` with each formula's TeX in place of its placeholder.
@@ -1341,7 +1345,7 @@ public final class MarkdownView: DSView {
     }
     public override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { clearAssistantSelection(); return }
-        if event.keyCode == 48, let citeButton, citeButton.isEnabled { window?.makeFirstResponder(citeButton); return }
+        if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c", let range = assistantRange {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(copiedText(range), forType: .string)
