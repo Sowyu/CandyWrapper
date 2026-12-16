@@ -36,4 +36,24 @@ struct PullRequestResolvedFoldTests {
         #expect(list.placedAnnotationIds.contains("thread:r"))
         #expect(button.expanded)
     }
+
+    /// #49890, #50011: a reply or comment edit in progress survives the card being built again.
+    @Test func unsentReplyAndEditSurviveANewCard() {
+        PullRequestReviewThreadCardView.unsentDrafts = [:]
+        defer { PullRequestReviewThreadCardView.unsentDrafts = [:] }
+        let t = PullRequestReviewThread(id: "t", path: "a.ts", line: 1, side: "right", isResolved: false, isOutdated: false,
+                                        comments: [PullRequestThreadComment(id: "c1", author: PullRequestActor(login: "me"), body: "old", createdAt: "2026-10-11T00:00:01Z")])
+        let noop = PullRequestReviewThreadActions(reply: { _, _, _ in }, setResolved: { _, _ in }, loadMore: { _, _, _ in }, editComment: { _, _, _ in }, react: { _, _, _, _ in })
+        let make = { PullRequestReviewThreadCardView(thread: t, canReply: true, canResolve: false, canReact: false, canEdit: { _ in true },
+                                                     actions: noop, cwd: "/", nowMs: 0, draftKey: "pr\u{1f}t") }
+        let first = make()
+        first.replyButton.action?()
+        first.replyBox.text = "on it"
+        first.replyBox.onChange?("on it")
+        first.commentViews.first?.onEdit?()
+        first.commentViews.first?.onDraftChange?("new words")
+        let second = make()
+        #expect(!second.replyBox.isHidden && second.replyBox.text == "on it")
+        #expect(second.commentViews.first?.editor?.textarea.text == "new words")
+    }
 }

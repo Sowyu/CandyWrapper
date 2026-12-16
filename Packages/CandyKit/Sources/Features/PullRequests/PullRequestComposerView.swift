@@ -11,6 +11,7 @@ public final class PullRequestReviewStore {
     static let storageKey = "t3code:pull-request-review-drafts:v1"
     public private(set) var drafts: [String: [PullRequestReviewCommentDraft]] = [:]
     public private(set) var summaries: [String: String] = [:]
+    public private(set) var commentBodies: [String: String] = [:]
     private let defaults: UserDefaults?
 
     /// `defaults` nil keeps the drafts in memory only.
@@ -38,6 +39,16 @@ public final class PullRequestReviewStore {
     }
     public func clear(_ key: String) { drafts[key] = nil; changed() }
     public func setSummary(_ key: String, _ body: String) { summaries[key] = body; changed() }
+    /// The unsent comment lives here, not in the form, so leaving the pull request keeps it (#49137,
+    /// pullRequestReviewStore.ts:101-112 at 6316).
+    public func commentBody(_ key: String) -> String { commentBodies[key] ?? "" }
+    public func setCommentBody(_ key: String, _ body: String) { commentBodies[key] = body.isEmpty ? nil : body; changed() }
+    /// A form reopened while the post ran is editable, so only the exact text that went is dropped.
+    public func clearCommentBody(_ key: String, submitted: String) {
+        guard commentBodies[key] == submitted else { return }
+        commentBodies[key] = nil
+        changed()
+    }
     /// Only the exact summary the host accepted goes (line 78): a revision typed meanwhile is new work.
     public func clearSummary(_ key: String, submitted: String) {
         guard summaries[key] == submitted else { return }
@@ -60,6 +71,9 @@ public final class PullRequestReviewStore {
         for (key, body) in json["summaries"]?.objectValue ?? [:] {
             if let body = body.stringValue { summaries[key] = body }
         }
+        for (key, body) in json["commentBodies"]?.objectValue ?? [:] {
+            if let body = body.stringValue { commentBodies[key] = body }
+        }
     }
 
     private func persist() {
@@ -67,6 +81,7 @@ public final class PullRequestReviewStore {
         let json = JSONValue.object([
             "drafts": .object(drafts.mapValues { .array($0.map(\.stored)) }),
             "summaries": .object(summaries.mapValues { .string($0) }),
+            "commentBodies": .object(commentBodies.mapValues { .string($0) }),
         ])
         defaults.set(json.utf8, forKey: Self.storageKey)
     }
@@ -97,6 +112,7 @@ public final class PullRequestComposerView: DSView {
     /// "Close with comment" asks first: one press relabels it "Confirm close?" (PullRequestCommentForm.tsx:116-139).
     private let closeConfirm = InlineActionConfirm()
     private var closeArmed = false
+    private var submittedComment: String?
     private let commentButton = ButtonView("Comment", icon: .send, variant: .outline, size: .xs)
     private let verdictSelect: SelectView?
     private let submit = ButtonView("Submit review", variant: .default, size: .xs)
@@ -150,6 +166,7 @@ public final class PullRequestComposerView: DSView {
         reviewBox.placeholder = summaryRequired && verdicts.contains("request-changes")
             ? "Summarize your review (required to request changes)" : "Summarize your review (optional)"
         reviewBox.text = store.summary(reviewKey)
+        commentBox.text = store.commentBody(reviewKey)
         followUpButton?.iconSize = 14
         commentButton.iconSize = 14
         // The longest label holds the close button's width, so the confirming click lands on it.
@@ -171,7 +188,7 @@ public final class PullRequestComposerView: DSView {
         }
         close.action = { [weak self] in self?.onClose?() }
         discard.action = { [weak self] in guard let self else { return }; self.store.clear(self.reviewKey) }
-        commentBox.onChange = { [weak self] _ in self?.update() }
+        commentBox.onChange = { [weak self] text in guard let self else { return }; self.store.setCommentBody(self.reviewKey, text) }
         reviewBox.onChange = { [weak self] text in guard let self else { return }; self.store.setSummary(self.reviewKey, text) }
         commentBox.onCommand = { [weak self] sel in self?.commandEnter(sel, submit: { self?.sendComment("comment") }) ?? false }
         commentButton.action = { [weak self] in self?.sendComment("comment") }
@@ -223,11 +240,17 @@ public final class PullRequestComposerView: DSView {
         let trimmed = commentBox.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, commentSubmitting == nil, !actionPending else { return }
         commentSubmitting = action
+        submittedComment = commentBox.text
         if action == "comment" { onComment?(trimmed) } else { onCommentAction?(trimmed, action) }
     }
 
-    /// The comment landed: the box empties (CommentForm lines 80-83).
-    public func commentPosted() { commentBox.text = ""; commentSubmitting = nil }
+    /// The comment landed: the box empties (CommentForm lines 80-83), unless it was edited meanwhile.
+    public func commentPosted() {
+        if let submittedComment { store.clearCommentBody(reviewKey, submitted: submittedComment) }
+        submittedComment = nil
+        commentBox.text = store.commentBody(reviewKey)
+        commentSubmitting = nil
+    }
 
     private func sendReview() {
         guard !reviewPending, let v = selectedVerdict else { return }

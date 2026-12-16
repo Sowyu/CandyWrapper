@@ -153,4 +153,31 @@ extension IssueListLogicTests {
         m.hiddenProjects = ["a:p1", "a:p2"]
         #expect(m.filterCount == 1)
     }
+
+    /// #46405: an unsent comment stays with its issue when you leave and come back, and a post
+    /// that lands after you moved on drops only the text that went.
+    @Test @MainActor func unsentCommentStaysWithItsIssue() {
+        IssueCommentComposerView.drafts = [:]
+        let c = IssueCommentComposerView()
+        c.draftKey = "https://github.com/o/r/issues/1"
+        c.box.text = "first"
+        c.box.onChange?("first")
+        c.draftKey = "https://github.com/o/r/issues/2"
+        #expect(c.box.text.isEmpty)
+        c.draftKey = "https://github.com/o/r/issues/1"
+        #expect(c.box.text == "first")
+        var sent: String?
+        c.onSubmit = { sent = $0 }
+        c.submit()
+        #expect(sent == "first")
+        c.posted()
+        #expect(c.box.text.isEmpty && IssueCommentComposerView.drafts.isEmpty)
+        c.box.text = "third"
+        c.box.onChange?("third")
+        c.submit()
+        IssueCommentComposerView.drafts["https://github.com/o/r/issues/1"] = "third, edited"
+        c.posted()
+        #expect(IssueCommentComposerView.drafts["https://github.com/o/r/issues/1"] == "third, edited")
+        IssueCommentComposerView.drafts = [:]
+    }
 }

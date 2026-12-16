@@ -179,8 +179,24 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
     private let cwd: String
     private let nowMs: Int64
     private var expanded: Bool
-    private var replying = false
-    private var editingId: String?
+    /// An open reply or comment edit, kept outside the card so a card built again after a refresh or
+    /// a return to the pull request shows it (#49890, #50011, PullRequestReviewAnnotation.tsx:46-66 at 6316).
+    struct Unsent {
+        var text = ""
+        var open = false
+        var edit: (id: String, text: String)?
+        var isEmpty: Bool { text.isEmpty && !open && edit == nil }
+    }
+    static var unsentDrafts: [String: Unsent] = [:]
+    private let draftKey: String
+    private var unsent: Unsent {
+        get { Self.unsentDrafts[draftKey] ?? Unsent() }
+        set { Self.unsentDrafts[draftKey] = newValue.isEmpty ? nil : newValue }
+    }
+    private var replying: Bool {
+        get { unsent.open }
+        set { unsent.open = newValue }
+    }
     private var loaded: (comments: [PullRequestThreadComment], cursor: String?)?
     private var busy = false
 
@@ -192,16 +208,17 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
     /// Add to chat (4928 PullRequestReviewAnnotation.tsx:349-358), handed every comment loaded so far.
     private let chat = ButtonView("Add to chat", icon: .messageSquarePlus, variant: .ghost, size: .xs)
     public var onAddToChat: ((PullRequestReviewThread) -> Void)? { didSet { needsLayout = true } }
-    private var commentViews: [PullRequestThreadCommentView] = []
+    private(set) var commentViews: [PullRequestThreadCommentView] = []
     private let loadMore = ButtonView("Load more comments", variant: .ghost, size: .xs)
-    private let replyButton = ButtonView("Reply", variant: .ghost, size: .xs)
-    private let replyBox = TextareaView(size: .sm)
+    let replyButton = ButtonView("Reply", variant: .ghost, size: .xs)
+    let replyBox = TextareaView(size: .sm)
     private let replyCancel = ButtonView("Cancel", variant: .ghost, size: .xs)
     private let replySend = ButtonView("Reply", variant: .default, size: .xs)
 
     public init(thread: PullRequestReviewThread, canReply: Bool, canResolve: Bool, canReact: Bool,
                 canEdit: @escaping (PullRequestThreadComment) -> Bool, actions: PullRequestReviewThreadActions, cwd: String, nowMs: Int64,
-                startsExpanded: Bool? = nil, lineBreaks: Bool = false, emoji: Bool = false) {
+                startsExpanded: Bool? = nil, lineBreaks: Bool = false, emoji: Bool = false, draftKey: String? = nil) {
+        self.draftKey = draftKey ?? thread.id
         self.lineBreaks = lineBreaks
         self.emoji = emoji
         self.thread = thread
@@ -231,7 +248,8 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
         replyButton.action = { [weak self] in self?.replying = true; self?.rebuild(); DispatchQueue.main.async { self?.window?.makeFirstResponder(self?.replyBox) } }
         replyCancel.action = { [weak self] in self?.replying = false; self?.rebuild() }
         replySend.action = { [weak self] in self?.sendReply() }
-        replyBox.onChange = { [weak self] _ in self?.updateButtons(); self?.onResize?() }
+        replyBox.text = unsent.text
+        replyBox.onChange = { [weak self] text in self?.unsent.text = text; self?.updateButtons(); self?.onResize?() }
         replyBox.onCommand = { [weak self] sel in
             guard let self else { return false }
             if sel == #selector(NSResponder.cancelOperation(_:)) { self.replying = false; self.rebuild(); return true }
@@ -272,14 +290,15 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
         guard !body.isEmpty, !busy else { return }
         busy = true
         updateButtons()
+        let sent = replyBox.text
         actions.reply(thread.id, body) { [weak self] ok in
             guard let self else { return }
             self.busy = false
             if ok {
                 // The mutation returns no comment: reopen the cursor so the reply stays reachable.
                 if let l = self.loaded { self.loaded = (l.comments, l.cursor ?? self.thread.nextCommentsCursor) }
-                self.replyBox.text = ""
-                self.replying = false
+                if self.unsent.text == sent { self.unsent.text = ""; self.replying = false }
+                self.replyBox.text = self.unsent.text
             }
             self.rebuild()
         }
@@ -295,9 +314,11 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
         resolve.title = thread.isResolved ? "Unresolve" : "Resolve"
         commentViews.forEach { $0.removeFromSuperview() }
         commentViews = expanded ? comments.map { c in
-            let v = PullRequestThreadCommentView(c, cwd: cwd, nowMs: nowMs, canReact: canReact, canEdit: canEdit(c), editing: editingId == c.id, lineBreaks: lineBreaks, emoji: emoji)
-            v.onEdit = { [weak self] in self?.editingId = c.id; self?.rebuild() }
-            v.onCancel = { [weak self] in self?.editingId = nil; self?.rebuild() }
+            let editing = unsent.edit.flatMap { $0.id == c.id ? $0.text : nil }
+            let v = PullRequestThreadCommentView(c, cwd: cwd, nowMs: nowMs, canReact: canReact, canEdit: canEdit(c), editing: editing, lineBreaks: lineBreaks, emoji: emoji)
+            v.onEdit = { [weak self] in self?.unsent.edit = (c.id, c.body); self?.rebuild() }
+            v.onCancel = { [weak self] in self?.unsent.edit = nil; self?.rebuild() }
+            v.onDraftChange = { [weak self] text in self?.unsent.edit = (c.id, text) }
             v.onSave = { [weak self] body in
                 guard let self else { return }
                 v.editor?.saving = true
@@ -306,7 +327,8 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
                     v.editor?.saving = false
                     if ok {
                         if let l = self.loaded { self.loaded = (PullRequestWriteLogic.editThreadComment(l.comments, id: c.id, body: body), l.cursor) }
-                        self.editingId = nil
+                        // A rebuilt card may hold newer words than the ones this save sent.
+                        if let e = self.unsent.edit, e.id == c.id, e.text == body { self.unsent.edit = nil }
                         self.rebuild()
                     }
                 }
@@ -414,13 +436,14 @@ final class PullRequestThreadCommentView: DSView, FocusWithinObserver {
     var onEdit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onSave: ((String) -> Void)?
+    var onDraftChange: ((String) -> Void)?
     var onResize: (() -> Void)?
     /// `PullRequestEditButton` in `article.group` (PullRequestReviewAnnotation.tsx:261,295): the pencil fades
     /// in while the comment is hovered or holds keyboard focus.
     private var hover: HoverGroup?
     private var focusWithin = false
 
-    init(_ c: PullRequestThreadComment, cwd: String, nowMs: Int64, canReact: Bool, canEdit: Bool, editing: Bool, lineBreaks: Bool = false,
+    init(_ c: PullRequestThreadComment, cwd: String, nowMs: Int64, canReact: Bool, canEdit: Bool, editing: String?, lineBreaks: Bool = false,
          emoji: Bool = false) {
         super.init(frame: .zero)
         avatar.actor = c.author
@@ -433,14 +456,15 @@ final class PullRequestThreadCommentView: DSView, FocusWithinObserver {
         body.setMarkdown(emoji ? GitHubEmoji.expandMarkdown(c.body) : c.body, preservesLineBreaks: lineBreaks)
         edit.iconSize = 12
         edit.setAccessibilityLabel("Edit comment")
-        edit.isHidden = !canEdit || editing
+        edit.isHidden = !canEdit || editing != nil
         edit.action = { [weak self] in self?.onEdit?() }
         edit.alphaValue = 0
         hover = HoverGroup(self) { [weak self] _ in self?.revealEdit() }
         [avatar, login, time, reactions, body, edit].forEach(addSubview)
-        if editing {
-            let e = PullRequestMarkdownEditorView(value: c.body, label: "Edit comment", cwd: cwd)
+        if let editing {
+            let e = PullRequestMarkdownEditorView(value: editing, label: "Edit comment", cwd: cwd)
             e.lineBreaks = lineBreaks
+            e.onDraftChange = { [weak self] text in self?.onDraftChange?(text) }
             e.onCancel = { [weak self] in self?.onCancel?() }
             e.onSave = { [weak self] text in self?.onSave?(text) }
             e.onResize = { [weak self] in self?.onResize?() }

@@ -218,6 +218,24 @@ struct PullRequestWriteTests {
         #expect(store.summary(key) == "draft")
         store.clearSummary(key, submitted: "draft")
         #expect(store.summary(key).isEmpty)
+        // #49137: the unsent comment is the store's, and only the exact text that went is dropped.
+        store.setCommentBody(key, "lgtm")
+        store.clearCommentBody(key, submitted: "lg")
+        #expect(store.commentBody(key) == "lgtm")
+        store.clearCommentBody(key, submitted: "lgtm")
+        #expect(store.commentBody(key).isEmpty && store.commentBodies.isEmpty)
+    }
+
+    /// #49137: leaving the pull request drops the composer view, and the next one shows the unsent comment.
+    @Test @MainActor func unsentCommentSurvivesLeaving() throws {
+        let store = PullRequestReviewStore()
+        var d = try PullRequestFixtures.detail()
+        d.state = "open"
+        let first = PullRequestComposerView(detail: d, reviewKey: "k", store: store)
+        first.commentBox.text = "half a thought"
+        first.commentBox.onChange?("half a thought")
+        let second = PullRequestComposerView(detail: d, reviewKey: "k", store: store)
+        #expect(second.commentBox.text == "half a thought")
     }
 
     /// #42090: drafts and summaries come back after a relaunch; entries that fail the schema are dropped.
@@ -229,7 +247,9 @@ struct PullRequestWriteTests {
         let c = PullRequestReviewCommentDraft(id: store.nextId(), path: "b", oldPath: "a", position: .context(oldLine: 2, newLine: 3, side: "left"), body: "why")
         store.add("k", c)
         store.setSummary("k", "summary")
+        store.setCommentBody("k", "unsent")
         let reopened = PullRequestReviewStore(defaults: defaults)
+        #expect(reopened.commentBody("k") == "unsent")
         #expect(reopened.comments("k") == [c])
         #expect(reopened.summary("k") == "summary")
         defaults.set(Data(#"{"drafts":{"k":[{"id":"x","path":"a","body":"b","position":{"kind":"added"}}],"j":[]},"summaries":{"k":1}}"#.utf8),
