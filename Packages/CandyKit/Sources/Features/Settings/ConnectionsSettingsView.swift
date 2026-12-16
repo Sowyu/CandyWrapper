@@ -12,8 +12,12 @@ public struct ConnectionsPageModel: Equatable {
         public var machine: String
         public var rows: [HostRow]
         public var permissions: Permissions?
-        /// The header's ⋯ menu (`More actions for this machine`) with the Icon submenu.
+        /// The header's ⋯ menu (`More actions for this machine`): Pin, the Icon submenu, Rename… (ConnectionsSettings.tsx:1337-1376).
         public var iconMenu: IconMenu?
+        /// Pinned state when this machine is a saved environment, nil when it isn't, which leaves Pin out.
+        public var pinned: Bool?
+        /// Why `Rename…` can't save, or nil.
+        public var renameBlocked: String?
         public init(label: String, machine: String, rows: [HostRow], permissions: Permissions? = nil, iconMenu: IconMenu? = nil) {
             self.label = label; self.machine = machine; self.rows = rows; self.permissions = permissions; self.iconMenu = iconMenu
         }
@@ -246,9 +250,22 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
         b.iconSize = 14
         b.setAccessibilityLabel("More actions for this machine")
         b.action = { [weak self, weak b] in
-            guard let self, let b, let menu = self.model.thisMachine?.iconMenu, let id = self.primaryId else { return }
-            let item = Self.iconMenuItem(menu) { [weak self] kind in self?.actions.setIcon(id, kind) }
-            MenuPopupView.show([item], from: b, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
+            guard let self, let b, let machine = self.model.thisMachine, let id = self.primaryId else { return }
+            var items: [MenuItem] = []
+            if let pinned = machine.pinned {
+                items.append(MenuItem(pinned ? "Unpin" : "Pin", icon: pinned ? .pinOff : .pin) { [weak self] in
+                    self?.actions.setPinned(id, !pinned)
+                })
+            }
+            if let menu = machine.iconMenu {
+                items.append(Self.iconMenuItem(menu) { [weak self] kind in self?.actions.setIcon(id, kind) })
+            }
+            let label = machine.label, blocked = machine.renameBlocked
+            items.append(MenuItem("Rename…", icon: .pencil) { [weak self] in
+                guard let self else { return }
+                self.presentRename(id: id, label: label, blocked: blocked)
+            })
+            MenuPopupView.show(items, from: b, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
         }
         return b
     }()
@@ -373,7 +390,7 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
             glyph.color = Themed.color(\.foreground, 0.7)
             glyph.kind = m.machine
             if section.icon !== glyph { section.icon = glyph }
-            section.headerAction = m.iconMenu == nil ? nil : machineMore
+            section.headerAction = primaryId == nil ? nil : machineMore
             var next: [String: SettingsRowView] = [:]
             var rows: [any SettingsGroupRow] = []
             for r in m.rows {
@@ -677,9 +694,12 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
     }
 
     func presentRename(_ env: ConnectionsPageModel.Environment) {
+        presentRename(id: env.id, label: env.label, blocked: env.renameBlocked)
+    }
+
+    func presentRename(id: String, label: String, blocked: String?) {
         guard let window else { return }
-        let id = env.id
-        EnvironmentRenameDialog.present(in: window, label: env.label, blocked: env.renameBlocked) { [weak self] name, done in
+        EnvironmentRenameDialog.present(in: window, label: label, blocked: blocked) { [weak self] name, done in
             guard let self else { return done(false) }
             self.actions.rename(id, name, done)
         }

@@ -483,6 +483,15 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         return "\(organization)'s policy does not allow \(label)."
     }
 
+    /// "Managed by {organization}." when the policy locks `path`, sits inside a locked setting or holds one
+    /// (`isManagedSettingPath`, 6316 contracts managedPolicy.ts:163-172), else nil.
+    public func managedLock(_ path: String) -> String? {
+        guard let policy = managedPolicy, let organization = policy["organization"]?.stringValue else { return nil }
+        let locked = (policy["lockedSettings"]?.arrayValue ?? []).compactMap(\.stringValue)
+        guard locked.contains(where: { $0 == path || $0.hasPrefix(path + ".") || path.hasPrefix($0 + ".") }) else { return nil }
+        return "Managed by \(organization)."
+    }
+
     public init(providers: [ServerProvider], settings: ServerThreadDefaults = ServerThreadDefaults(), keybindings: [ResolvedKeybindingRule] = [],
                 capabilities: Set<String> = [], keybindingsConfigPath: String? = nil) {
         self.providers = providers
