@@ -498,7 +498,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 210)
+        #expect(count == 214)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
