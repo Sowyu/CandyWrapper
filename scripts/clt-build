@@ -34,6 +34,12 @@ case "$mode" in
       print -u2 "app build failed, full log in $log"; exit 1
     fi
     rm -f "$log"
+    # swiftc takes whatever is in the folder; Xcode builds only what its project lists.
+    missing=()
+    for f in App/Sources/*.swift; do grep -qF "/* ${f:t} in Sources */" CandyWrapper.xcodeproj/project.pbxproj || missing+=("${f:t}"); done
+    if (( ${#missing} )); then
+      print -u2 "not in the Xcode project: $missing. Run ~/CandyWrapper-research/tools/xcodegen/bin/xcodegen and commit the project."; exit 1
+    fi
     print "app build ok (type-checked without Xcode)" ;;
   app)
     task="$2"; out="$3"; app="$out/CandyWrapper.app"
