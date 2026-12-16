@@ -15,9 +15,9 @@ import T3Store
         let v = RecentThreadListView()
         v.rows = [
             .init(title: "Fix the login redirect", projectTitle: "candy-wrapper", projectIcon: nil, environmentLabel: "This Mac",
-                  status: nil, statusLabel: nil, current: true, timeLabel: "now"),
+                  status: nil, statusLabel: nil, current: true, timeLabel: "now", providers: ["claudeAgent", "codex"]),
             .init(title: "Ask me which port to use", projectTitle: "zen-browser", projectIcon: nil, environmentLabel: "Mini",
-                  status: .input, statusLabel: "Input", current: false, timeLabel: "6m"),
+                  status: .input, statusLabel: "Input", current: false, timeLabel: "6m", providers: ["codex"]),
             .init(title: "Write a short story", projectTitle: "demo-repo", projectIcon: nil, environmentLabel: nil,
                   status: nil, statusLabel: nil, current: false, timeLabel: "2h"),
         ]
@@ -34,6 +34,24 @@ import T3Store
         let expected: CGFloat = 233 // 8 + 28 + 3 rows of 48 + 8 + the 45 footer
         #expect(v.intrinsicContentSize.height == expected)
         #expect(v.accessibilityValue() as? String == "Ask me which port to use, zen-browser, Mini, Input, 2 of 3")
+    }
+
+    /// The provider stack ends each row's second line and the machine name stops before it
+    /// (RecentThreadSwitcher.tsx:429-436); a row with no providers shows none.
+    @Test func providerStackEndsTheSecondLine() throws {
+        let v = Self.list()
+        v.frame = NSRect(x: 0, y: 0, width: 576, height: v.intrinsicContentSize.height)
+        v.layoutSubtreeIfNeeded()
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let rows = all(v).compactMap { $0 as? RecentThreadListView.RowView }
+        try #require(rows.count == 3)
+        for row in rows { row.layoutSubtreeIfNeeded() }
+        let first = rows[0]
+        #expect(!first.providers.isHidden && first.providers.preferredWidth > 0)
+        #expect(first.providers.frame.maxX == first.bounds.width - 8)
+        #expect(first.providers.frame.minY == 26)
+        #expect(rows[2].providers.isHidden)
+        #expect(SidebarListBuilder.providerStack(history: ["codex", "claudeAgent"], current: "claudeAgent") == ["claudeAgent", "codex"])
     }
 
     @Test func renders() throws {

@@ -138,7 +138,9 @@ final class RecentThreadsController {
             return RecentThreadListView.Row(
                 title: shell.title, projectTitle: project?.title, projectIcon: project.map(ProjectIconSource.init),
                 environmentLabel: row?.environmentLabel, status: row?.topStatus, statusLabel: row?.statusLabel,
-                current: index == 0 && !state.covered, timeLabel: row?.timeLabel ?? "")
+                current: index == 0 && !state.covered, timeLabel: row?.timeLabel ?? "",
+                providers: row?.providers ?? SidebarListBuilder.providerStack(history: (shell.providerInstanceHistory ?? []).map(\.rawValue),
+                                                                              current: shell.runtimeInstanceId))
         }
     }
 

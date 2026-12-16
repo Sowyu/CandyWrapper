@@ -1043,5 +1043,5 @@ public enum SidebarListBuilder {
 
 extension ThreadShell {
     /// `thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId` (Sidebar.tsx:1354).
-    var runtimeInstanceId: String { modelSelection.instanceId.rawValue.isEmpty ? providerInstanceId.rawValue : modelSelection.instanceId.rawValue }
+    public var runtimeInstanceId: String { modelSelection.instanceId.rawValue.isEmpty ? providerInstanceId.rawValue : modelSelection.instanceId.rawValue }
 }
