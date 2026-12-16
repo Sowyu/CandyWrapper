@@ -98,6 +98,7 @@ final class PullRequestDetailBinding {
             view.onTab = { [weak self] tab in if tab == .code { self?.loadCode() } }
             view.onRetry = { [weak self] in self?.reload(invalidate: false) }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
+            view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
             view.onLoadNewCommits = { [weak self] sha in self?.loadNewCommits(sha) }
             view.onOpenURL = { [weak self] url in if let u = SafeExternalURL.parse(url) { self?.openURL(u) } }
             view.onCopy = { [weak self] text, label in
@@ -199,6 +200,7 @@ final class PullRequestDetailBinding {
         view.linkedThreadsFailed = false
         view.maintainerEditsChoice = nil
         view.maintainerEditsSaving = false
+        view.workflowRuns = []
         // `usePullRequestDefaultMergeMethodResolver`: the project's override over the environment's setting.
         view.projectDefaultMergeMethod = Self.serverSettings?(environmentId).flatMap {
             ProjectSettings.resolve($0, projectId: target.projectId).settings["pullRequestMergeMethod"].stringValue
@@ -239,6 +241,22 @@ final class PullRequestDetailBinding {
         detail = nil
     }
 
+    /// PullRequestSummaryTab.tsx:1101-1114: the item is the detail's URL and the reference, its host from the URL
+    /// when the reference has none.
+    private func readWorkflowRuns(_ d: PullRequestDetail, gen: Int) {
+        guard let target else { return }
+        var pr = PullRequestRef(projectId: target.projectId, host: target.host ?? URL(string: d.url)?.host,
+                                repository: target.repository, number: target.number).json
+        if pr["host"] == nil { pr.removeValue(forKey: "host") }
+        let input = WorkflowsRPC.aboutInput(subject: d.url, pullRequest: .object(pr))
+        let environments = environments
+        Task { [weak self] in
+            let rows = await WorkflowRunsAboutReader.read(environments, input: input)
+            guard let self, self.generation == gen else { return }
+            self.view.workflowRuns = rows
+        }
+    }
+
     /// `refreshDetail`, or the header's Refresh (`refreshFromHost`, which invalidates the server's
     /// cache first with `pullRequests.invalidate`).
     func reload(invalidate: Bool) {
@@ -267,6 +285,7 @@ final class PullRequestDetailBinding {
                 self.loadActivity(gen: gen)
                 self.loadChangeBreakdown(gen: gen)
                 self.readLinkedThreads()
+                self.readWorkflowRuns(d, gen: gen)
                 if self.view.tab == .code { self.patchKey = nil; self.loadCode() }
             } catch {
                 guard let self, self.generation == gen else { return }

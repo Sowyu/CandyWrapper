@@ -213,6 +213,11 @@ final class Environments {
     /// access to someone outside, like a pairing link. A session not read yet, or a failed read, denies it, as T3's
     /// `permissionAtom` does (commandPermissions.ts:27-33).
     /// The same grant answers link requests and creates links (`peerLinks.*`, clientRpcPermissions.ts:64-67 at 3814).
+    /// `terminal:operate`, which saving and deleting a workflow file need (6316 clientRpcPermissions.ts:100-101). Not read
+    /// yet denies it, as `permissionAtom` does.
+    func canOperateTerminal(_ environmentId: String) -> Bool {
+        authSessions[environmentId]?.grants(AuthScopes.terminalOperate) ?? false
+    }
     func canCreateGuestShare(_ environmentId: String) -> Bool {
         authSessions[environmentId]?.grants(AuthScopes.accessWrite) ?? false
     }

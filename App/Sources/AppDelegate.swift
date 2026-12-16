@@ -161,7 +161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ask = askBeforeQuit && !installing
         askBeforeQuit = false
         var asked = false
-        if ask, let window = mainWindow, ThemeRuntime.isDither(dark: window.effectiveAppearance.isDark) {
+        // An unsaved workflow file asks before it goes, as T3's `enableBeforeUnload` does (WorkflowDefinitionEditor.tsx:259-268).
+        if sidebarCommands?.hasWorkflowDraft == true {
+            let alert = NSAlert()
+            alert.messageText = "Leave without saving?"
+            alert.informativeText = "Your changes to this file are lost."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { returnFromCancelledQuit(); return .terminateCancel }
+            asked = true
+        }
+        if ask, !asked, let window = mainWindow, ThemeRuntime.isDither(dark: window.effectiveAppearance.isDark) {
             guard confirmDitherQuit() else { returnFromCancelledQuit(); return .terminateCancel }
             asked = true
         }
@@ -299,6 +310,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         environments.onSshFailure = { [weak settings] title, message in settings?.toast(title, message, .error) }
         self.settings = settings
         let commands = SidebarCommands(sidebar: sidebar, window: window, layout: layout, environments: environments, threads: threads)
+        threads.openWorkflowRun = { [weak commands] run in commands?.openWorkflowRun(environmentId: run.environmentId, runId: run.runId) }
+        WorkflowRunsAboutReader.environmentIds = { [weak threads, environments] in
+            WorkflowsPageController.workflowEnvironmentIds(environments) { threads?.composer.config($0) }
+        }
+        WorkflowRunsAboutReader.open = { [weak commands] env, runId in commands?.openWorkflowRun(environmentId: env, runId: runId) }
         // Issues shows in the sidebar and palette once a connected server has the capability.
         let capabilityChange = threads.pullRequests.capabilities.onChange
         threads.pullRequests.capabilities.onChange = { [weak commands] in capabilityChange?(); commands?.syncIssuesEntry() }
