@@ -23,6 +23,8 @@ final class TimelinePipeline: @unchecked Sendable {
         var toolCallVisibility = "showAll"
         /// The composer's selected provider instance, for the starting row of a send the server has no run for yet.
         var startingInstanceId: String?
+        /// Child threads that wait on the user; their subagent rows always show.
+        var subagentRequests: [ThreadId: PendingSubagentRequest] = [:]
     }
 
     struct Result: Sendable {
@@ -87,6 +89,7 @@ final class TimelinePipeline: @unchecked Sendable {
         source?.expandedRunIds = request.expandedRunIds
         source?.expandedAttemptIds = request.expandedAttemptIds
         source?.expandedWorkGroupIds = request.expandedWorkGroupIds
+        source?.subagentRequests = request.subagentRequests
         source = Self.addingPending(request.pending, startingInstanceId: request.startingInstanceId, to: source)
         var changed = changedSinceShown
         changedSinceShown = []
