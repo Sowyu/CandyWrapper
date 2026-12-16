@@ -8,12 +8,13 @@ public actor ThreadSnapshotLoader {
     private let fetch: @Sendable () async throws -> ThreadDetailSnapshot
     private var attempted = false
 
-    public init(http: EnvironmentHTTP, token: String, threadId: ThreadId) {
+    /// `deferTurns` reads whether the thread still asks for deferred turns (threads.ts:1603-1612 at 6316).
+    public init(http: EnvironmentHTTP, token: String, threadId: ThreadId, deferTurns: @escaping @Sendable () async -> Bool = { true }) {
         var boundedHTTP = http
         boundedHTTP.timeout = 6
         let client = boundedHTTP
         fetch = {
-            try await client.get(ThreadHistoryRequest.boundedSnapshotPath(threadId), token: token,
+            try await client.get(ThreadHistoryRequest.boundedSnapshotPath(threadId, deferTurns: await deferTurns()), token: token,
                                  as: ThreadDetailSnapshot.self)
         }
     }

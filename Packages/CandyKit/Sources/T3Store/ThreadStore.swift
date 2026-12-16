@@ -102,10 +102,15 @@ public actor ThreadStore {
         input.acceptCompactIds = true
         // threads.ts:1676 at 6316. History pages restore the messages (`mergeRestoredHistoryMessages`).
         input.acceptPrunedOffWindowMessages = true
+        if deferTurns { input.acceptDeferredTurns = true }
         // threads.ts:1662, 1681 at 6316: deltas until they have mismatched twice.
         if textDeltaResyncs < ThreadReduction.maxTextDeltaResyncs { input.acceptTextDeltas = true }
         return input
     }
+
+    /// Off for good once the server ignored a deferred-turn cursor, as after a downgrade (`deferTurnsDisabled`,
+    /// threads.ts:541-544 at 6316). Snapshots, plain pages and the subscription stop asking for deferred turns.
+    public private(set) var deferTurns = true
 
     /// Text deltas that didn't line up with this thread's records (`deltaResyncs`, threads.ts:853-875 at 6316).
     public private(set) var textDeltaResyncs = 0
@@ -157,9 +162,20 @@ public actor ThreadStore {
     /// Whether a row is among the ones shown (`includesHistoryAnchor`, linkedThread.ts:239-244).
     public func shows(_ itemId: TurnItemId) -> Bool { reducer.projection?.visibleTurnItems.contains { $0.sourceItemId == itemId } ?? false }
 
+    /// Whether a jump's target row shows, by item or message id (`reachesTarget`, threads.ts:1052-1053 at 6316).
+    public func reaches(_ entryId: String) -> Bool {
+        reducer.projection?.visibleTurnItems.contains { $0.item.id.rawValue == entryId || $0.item.messageId?.rawValue == entryId } ?? false
+    }
+
+    /// Anchors whose fold leaves out replies or subagents, newest first (threads.ts:1058-1068 at 6316).
+    public func deferredTurnAnchors() -> [TurnItemId] {
+        (reducer.projection?.visibleTurnItems ?? []).filter { $0.item.deferredWork?.deferredTurn == true }.map(\.sourceItemId).reversed()
+    }
+
     /// Marks a load-earlier request as running and returns what to fetch, or nil.
     public func beginLoadEarlier(throughEntryId: String? = nil) -> ThreadHistoryRequest? {
-        let request = reducer.beginLoadEarlier(throughEntryId: throughEntryId)
+        var request = reducer.beginLoadEarlier(throughEntryId: throughEntryId)
+        request?.deferTurns = deferTurns
         if request != nil {
             var changes = ThreadChangeSet()
             changes.historyChanged = true
@@ -183,6 +199,12 @@ public actor ThreadStore {
     public func applyDeferredWorkPage(_ page: ThreadHistoryPage, anchorId: TurnItemId, requestCursor: String) -> ThreadReducer.DeferredWorkResult {
         let (changes, result) = reducer.applyDeferredWorkPage(page, anchorId: anchorId, requestCursor: requestCursor)
         publish(changes)
+        if result == .reloadWithoutDeferredTurns, deferTurns {
+            // The rows stay on screen until the next subscription's snapshot, asked without `deferTurns`, replaces them.
+            deferTurns = false
+            wireRestorer = ThreadWireRestorer()
+            reducer.resetForResynchronization()
+        }
         return result
     }
 
