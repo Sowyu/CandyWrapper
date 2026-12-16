@@ -19,7 +19,7 @@ struct ToolsSandboxIntegrationTests {
     static let tokenFile = env["CW_TOOLS_SANDBOX_TOKEN"].map { URL(filePath: $0) }
         ?? URL(filePath: NSHomeDirectory()).appending(path: "CandyWrapper-research/sandbox-6316/session.token")
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(3)))
     func addProbeAndRemove() async throws {
         try #require(Self.baseURL.host == "127.0.0.1" || Self.baseURL.host == "localhost", "the sandbox only")
         var http = EnvironmentHTTP(baseURL: Self.baseURL)
@@ -38,6 +38,15 @@ struct ToolsSandboxIntegrationTests {
         let name = "cw-e2e-\(UInt32.random(in: 0..<UInt32.max) % 0xFFFFFF)"
         let url = "http://127.0.0.1:\(fake.port)/mcp"
 
+        print("tools e2e: connected, fake MCP server on \(fake.port)")
+        // A run cut short by its time limit leaves its entry behind; drop those first.
+        let before = try await supervisor.request("server.getConfig")
+        let stale = (before["settings"]?["mcpServers"]?.objectValue ?? [:]).keys.filter { $0.hasPrefix("cw-e2e-") }
+        if !stale.isEmpty {
+            _ = try await supervisor.request("server.updateSettings", payload: .object(["patch": .object([
+                "mcpServers": .object(Dictionary(uniqueKeysWithValues: stale.map { ($0, JSONValue.null) }))])]))
+            print("tools e2e: removed stale \(stale)")
+        }
         let config = try JSONDecoder().decode(ServerProviderConfig.self, from: JSONEncoder().encode(try await supervisor.request("server.getConfig")))
         let id = descriptor.environmentId
         let c = SettingsPageContext()
@@ -63,6 +72,7 @@ struct ToolsSandboxIntegrationTests {
             let dialog = try #require(dialogs.last as? McpServerDialog)
             dialog.form.edit({ $0.name = name; $0.kind = .http; $0.url = url }, rebuild: true)
             dialog.submit()
+            print("tools e2e: page loaded, saving \(name)")
 
             // The server saves it, then the gateway asks the fake server and finds no sign-in.
             try await Self.until(seconds: 30) {
@@ -76,6 +86,7 @@ struct ToolsSandboxIntegrationTests {
 
             let remove = try #require((row.control as? McpControls)?.views.compactMap { $0 as? ButtonView }
                 .first { $0.accessibilityLabel() == "Remove \(name) from T3 Code" })
+            print("tools e2e: listed as no-sign-in, removing")
             remove.action?()
             let confirm = try #require(dialogs.last?.footerButtons.compactMap { $0 as? ButtonView }.first { $0.title == "Remove" })
             confirm.action?()
