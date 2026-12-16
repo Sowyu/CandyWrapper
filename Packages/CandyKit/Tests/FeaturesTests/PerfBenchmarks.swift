@@ -700,6 +700,30 @@ struct PerfBenchmarks {
         #expect(merged.merged(order: ["env"])?.threads[1_450].title == "renamed \(k)")
     }
 
+    /// A long subagent child's cost read in Redesign: the frame decoded to a projection and costed, as the whole
+    /// projection a plain `getThreadProjection` returns and as the `fields` slice 6316 serves without transcripts
+    /// (apps/server/src/orchestration-v2/../ws.ts:2999-3093). The same JSON with the transcript arrays emptied.
+    @Test func subagentCostDecode() throws {
+        let (frame, _) = try syntheticThreadFrame(copies: 300, window: 300, reply: longReply(sections: 12))
+        guard case .chunk(_, let values)? = try RPCFrame.decodeServer(frame).first,
+              case .object(var projection)? = values[0]["projection"] else { throw CancellationError() }
+        let full = try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [.object(projection)]))
+        for key in ["visibleTurnItems", "messages", "turnItems", "plans", "checkpoints", "checkpointScopes", "subagents",
+                    "runtimeRequests", "providerSessions", "providerThreads", "contextHandoffs", "contextTransfers"] where projection[key] != nil {
+            projection[key] = .array([])
+        }
+        let slice = try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [.object(projection)]))
+        var costs: [ThreadCostEstimate.Breakdown] = []
+        for (name, data) in [("subagent_cost_decode_full", full), ("subagent_cost_decode_slice", slice)] {
+            measure(name, runs: 5, extra: ["bytes": data.count]) {
+                guard case .chunk(_, let values)? = try? RPCFrame.decodeServer(data).first,
+                      let p = try? values[0].decode(as: ThreadProjection.self) else { return }
+                costs.append(ThreadCostEstimate.own(p))
+            }
+        }
+        #expect(costs.first == costs.last && costs.count == 12)
+    }
+
     /// A working thread's shell ticks: 50 `thread.updated` items that move only `updatedAt` and `latestVisibleMessage`
     /// on one of 500 threads, each through the reducer, `MergedShell.set` and `merged(order:)`, as one frame each.
     /// The T3Store half of every streaming batch (T3 bumps `updatedAt` per event, ProjectionStore.ts:1347-1361).

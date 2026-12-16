@@ -645,6 +645,8 @@ final class ThreadController {
     private(set) var gallery: ThreadImageGalleryController!
     // ponytail: kept for the session beside `subagentCosts`, a few paths per child; drop on archive if it grows
     private var subagentImages: [ThreadId: ThreadImageGallery.Collected] = [:]
+    /// The child `updatedAt` each entry of `subagentImages` was read at.
+    private var subagentImagesAt: [ThreadId: T3Timestamp] = [:]
     /// Environments whose kept images were checked against their threads this session.
     private var prunedImageEnvironments: Set<String> = []
     /// Whether the window shows a thread route; Settings and the utility pages hide the figure.
@@ -1731,32 +1733,38 @@ final class ThreadController {
     /// Reads each subagent thread under the open one that changed since its last read, nested ones included.
     /// Neither the shell nor the subagent record carries usage (orchestrationV2.ts:700-731, 1836-1928), so this
     /// takes the child's projection (`orchestration.getThreadProjection`, rpc.ts:1675-1682) when the parent opens and
-    /// when the card opens, only for children whose `updatedAt` moved. No polling.
+    /// when the card opens, only for children whose `updatedAt` moved. No polling. The cost needs only four record
+    /// slices, which a 6316 server reads without the transcript (63e3dfc951 #48483, ws.ts:2999-3093); the whole
+    /// projection is read only while the gallery shows, for the images.
     private func readSubagentCosts() {
         guard let root = costThreadId, let env = root.environmentId else { return }
         let byParent = subagentShellsByParent()
+        let images = gallery.isOpen
         var stale: [ThreadShell] = [], queue = [root], seen: Set<ThreadId> = [root]
         while let parent = queue.popLast() {
             for child in byParent[parent] ?? [] where seen.insert(child.id).inserted {
                 queue.append(child.id)
-                if subagentCosts[child.id]?.updatedAt != child.updatedAt, !readingSubagentCosts.contains(child.id) { stale.append(child) }
+                let moved = subagentCosts[child.id]?.updatedAt != child.updatedAt || (images && subagentImagesAt[child.id] != child.updatedAt)
+                if moved, !readingSubagentCosts.contains(child.id) { stale.append(child) }
             }
         }
         guard !stale.isEmpty else { return }
         readingSubagentCosts.formUnion(stale.map(\.id))
         let environments = environments
         Task { [weak self] in
-            // Two at a time: each read holds the child's whole projection while it decodes, about 80 MB at the peak for
-            // a 20 MB thread, and a parent with many long children read them all at once.
+            // Two at a time: a whole-projection read holds the child while it decodes, about 80 MB at the peak for a
+            // 20 MB thread, and a parent with many long children read them all at once. Old servers ignore `fields`
+            // and answer whole projections to the slice read too.
             await forEachBounded(stale, limit: 2, work: { child -> (ThreadId, T3Timestamp?, ThreadCostEstimate.Breakdown?, ThreadImageGallery.Collected?) in
-                let payload: JSONValue = .object(["threadId": .string(child.id.localId.rawValue)])
+                let local = child.id.localId
+                let payload: JSONValue = images ? .object(["threadId": .string(local.rawValue)]) : ThreadCostEstimate.sliceRequest(local)
                 guard let json = try? await environments.request(env, "orchestration.getThreadProjection", payload),
                       let projection = try? json.decode(as: ThreadProjection.self) else { return (child.id, nil, nil, nil) }
-                return (child.id, child.updatedAt, ThreadCostEstimate.own(projection), ThreadImageGallery.collect(projection, agent: ""))
+                return (child.id, child.updatedAt, ThreadCostEstimate.own(projection), images ? ThreadImageGallery.collect(projection, agent: "") : nil)
             }, each: { (id, at, own, images) in
                 // A failed read keeps the last good figure and retries on the next open.
                 if at == nil, let kept = self?.subagentCosts[id]?.own { self?.subagentCosts[id] = (nil, kept) } else { self?.subagentCosts[id] = (at, own) }
-                if let images { self?.subagentImages[id] = images }
+                if let images, let at { self?.subagentImages[id] = images; self?.subagentImagesAt[id] = at }
             })
             guard let self else { return }
             self.readingSubagentCosts.subtract(stale.map(\.id))

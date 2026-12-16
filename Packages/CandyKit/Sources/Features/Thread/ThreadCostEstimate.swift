@@ -170,6 +170,15 @@ public enum ThreadCostEstimate {
         }
     }
 
+    /// The `orchestration.getThreadProjection` input for a child's `own` cost: only the records it reads. A 6316 server
+    /// answers these slices without the transcript (`fields`, `omitCheckpointFiles`, orchestrationV2.ts:4547-4556;
+    /// ws.ts:2999-3093, 63e3dfc951 #48483); older servers ignore the keys and answer the whole projection.
+    public static func sliceRequest(_ threadId: ThreadId) -> JSONValue {
+        .object(["threadId": .string(threadId.rawValue),
+                 "fields": .array(["runs", "attempts", "nodes", "providerTurns"].map(JSONValue.string)),
+                 "omitCheckpointFiles": .bool(true)])
+    }
+
     /// The thread's own turns, no models when it has none. Turns on a model without a price only add to `unpricedModels`.
     public static func own(_ projection: ThreadProjection) -> Breakdown {
         let runByAttempt = Dictionary(projection.attempts.map { ($0.id.rawValue, $0.runId) }, uniquingKeysWith: { a, _ in a })
