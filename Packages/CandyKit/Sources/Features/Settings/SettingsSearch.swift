@@ -89,7 +89,8 @@ public enum SettingsSearch {
 
     /// Rows Redesign leaves out because what they change isn't on its surfaces: its menus, dialogs and composer are
     /// solid. The pages skip them and search does too.
-    public static let hiddenUnderRedesign: Set<String> = ["setting-glass-opacity"]
+    /// Redesign's one-line and two-line rows don't use the card's lines, so the row layout editor stays away.
+    public static let hiddenUnderRedesign: Set<String> = ["setting-glass-opacity", "sidebar-row-layout"]
 
     /// Search terms that name what a row controls under Redesign, where T3's terms name a surface Redesign replaced.
     static let redesignSearchTerms: [String: [String]] = [

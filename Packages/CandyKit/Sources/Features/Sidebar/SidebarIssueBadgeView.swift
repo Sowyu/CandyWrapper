@@ -10,6 +10,9 @@ public struct SidebarIssueBadge: Equatable, Sendable {
     /// The linked issues' live state from `issues.detail`, which tints and names the glyph (`useSidebarLinkedIssueState`).
     public var state: IssueState?
 
+    /// A badge with set words, for the row layout editor's sample threads.
+    init(text: String, label: String) { self.text = text; self.label = label; state = nil }
+
     public init?(_ issues: [ThreadIssueLink], state: IssueState? = nil) {
         guard let first = issues.first else { return nil }
         self.state = state
