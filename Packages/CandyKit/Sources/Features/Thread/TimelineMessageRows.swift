@@ -325,13 +325,21 @@ final class UserMessageRowView: TimelineRowView {
         markdown.onOpenFile = context.model?.openFile
         // `renderContextReference` (MessagesTimeline.tsx:2305-2345): context links draw as chips.
         let model = context.model
-        let document = context.document(item.id, text, lineBreaks: true)
-        markdown.contextChips = MarkdownContextChips.message(context: m.context, attachments: m.attachments, document: document,
-                                                             environmentId: model?.environmentId,
-                                                             environment: { model?.linkedEnvironment?($0) },
-                                                             text: text, providers: model?.providers ?? [],
-                                                             linkedLabel: { model?.linkedEnvironmentLabel?($0) },
-                                                             thread: { model?.linkedThread?(ThreadId($0)) })
+        // File quotes leave the text and follow it as cards (`splitUserMessageFileQuotes`, TimelineUserMessageRow.tsx:645,
+        // 1444-1455 at 6316). Copy still gives `text`, references included.
+        let split = FileQuote.split(text, records: FileQuote.records(m.context))
+        var document = context.document(item.id, split.text, lineBreaks: true)
+        var chips = MarkdownContextChips.message(context: m.context, attachments: m.attachments, document: document,
+                                                 environmentId: model?.environmentId,
+                                                 environment: { model?.linkedEnvironment?($0) },
+                                                 text: split.text, providers: model?.providers ?? [],
+                                                 linkedLabel: { model?.linkedEnvironmentLabel?($0) },
+                                                 thread: { model?.linkedThread?(ThreadId($0)) })
+        for quote in split.quotes {
+            chips.fileQuoteCards[quote.contextId] = quote.source
+            document.blocks.append(.paragraph([InlineRun(text: quote.label, link: URL(string: "t3-context://v1/review-comment/\(quote.contextId)"))]))
+        }
+        markdown.contextChips = chips
         if let load = model?.attachmentImage {
             markdown.contextImageLoader = { id, side in await load(id, side, true) }
         } else {

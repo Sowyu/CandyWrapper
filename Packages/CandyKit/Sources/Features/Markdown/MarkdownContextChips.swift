@@ -27,6 +27,9 @@ public struct MarkdownContextChips: Equatable {
         public var label: String, provider: String, driver: String
     }
     public var models: [String: LinkedModel] = [:]
+    /// File quotes moved out of the message's text, by context id, with the reference's Markdown that copying gives: a
+    /// paragraph holding only one of these links draws as its `FileQuoteCard` (`FileQuote`).
+    public var fileQuoteCards: [String: String] = [:]
 
     /// A known thread's shell title and its project's icon, nil when the project is unknown.
     public struct LinkedThread: Equatable, Sendable {
@@ -286,9 +289,9 @@ public struct MarkdownContextChips: Equatable {
                                            action: .openURL(pr.url), tooltip: pr.title, accessibility: "Open pull request #\(pr.number): \(pr.title)")
             }
             // UserMessageContextChips.tsx:543-600 at 6316: the chip opens UserMessageReviewCommentCard.
-            // ponytail: a file quote is a chip like any comment; T3 draws it as a card with its first two lines highlighted (`FileQuoteCard`), port it with the user message row
+            // A file quote moved out of a sent message's text draws as its card (`fileQuoteCards`); elsewhere it stays a chip.
             let kind = ReviewCommentDetailsView.isFileQuote(record) ? "File excerpt" : "Review comment"
-            return MarkdownContextChip(look: ComposerChipLook(kind: .reviewComment, label: recordLabel), action: .reviewComment(record),
+            return MarkdownContextChip(look: ComposerChipLook(kind: .reviewComment(quote: false), label: recordLabel), action: .reviewComment(record),
                                        tooltip: nil, accessibility: "\(kind), \(recordLabel). Show details")
         default:
             // ponytail: element and preview-annotation records (desktop browser only) show as unavailable; port their popovers with the browser picker
@@ -399,6 +402,8 @@ public struct MarkdownContextChip {
     /// Border box relative to the markdown view, and the label after truncation.
     public var frame: CGRect = .zero
     var label = ""
+    /// A file quote's card: `frame` is the whole card, which draws only its fill here; its text is separate items.
+    var card = false
 
     init(look: ComposerChipLook, action: Action, tooltip: String?, accessibility: String, imageAttachmentId: String? = nil) {
         self.look = look; self.action = action; self.tooltip = tooltip; self.accessibility = accessibility; self.imageAttachmentId = imageAttachmentId
