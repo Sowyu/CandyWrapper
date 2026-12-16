@@ -719,8 +719,12 @@ public enum SidebarModel {
     /// from its anchor time, newest first, in a tier ahead of every arranged key. A move then writes only the moved
     /// thread, even beside threads whose server is offline.
     public static func activeThreadSortKey(_ thread: ThreadShell) -> String {
-        if let key = thread.activeOrderKey { return key }
-        var value = impliedKeyMaxMs - min(max(activeThreadAnchorTimestampMs(thread), 0), impliedKeyMaxMs)
+        thread.activeOrderKey ?? activeOrderKey(atMs: activeThreadAnchorTimestampMs(thread))
+    }
+
+    /// `activeOrderKeyAt` (6316 client-runtime state/threadSort.ts:407-416): the implied key of a thread anchored at `ms`.
+    public static func activeOrderKey(atMs ms: Int64) -> String {
+        var value = impliedKeyMaxMs - min(max(ms, 0), impliedKeyMaxMs)
         var digits = ""
         for _ in 0..<impliedKeyWidth {
             digits.insert(Character(UnicodeScalar(UInt8(97 + value % 26))), at: digits.startIndex)

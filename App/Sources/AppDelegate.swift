@@ -588,6 +588,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let guestShare = GuestShareController(environments: environments, threads: threads)
         commands.guestShare = guestShare
         hostPressure = HostPressureController(environments: environments, composer: threads.composer, button: sidebar.hostPressureButton)
+        sidebar.hostPressureButton.threads.title = { [weak commands] env, id in commands?.shell(ThreadId(id).scoped(to: env))?.title }
+        sidebar.hostPressureButton.threads.open = { [weak settings, weak commands, weak threads] env, id in
+            settings?.close(); commands?.closeUtilityPage(); threads?.open(ThreadId(id).scoped(to: env))
+        }
+        sidebar.hostPressureButton.threads.canForceStop = { [weak threads] env in threads?.composer.canForceStop(env) ?? false }
+        sidebar.hostPressureButton.threads.forceStop = { [weak threads] env, id, done in
+            guard let threads else { done(); return }
+            threads.composer.forceStop(ThreadId(id).scoped(to: env), runId: nil, done: done)
+        }
         let handoffs = ThreadHandoffController(environments: environments, threads: threads)
         handoffs.openConnections = { [weak settings] in settings?.open(); settings?.show(.connections) }
         commands.handoffs = handoffs

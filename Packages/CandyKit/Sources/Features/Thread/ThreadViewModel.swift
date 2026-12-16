@@ -276,16 +276,32 @@ public final class ThreadViewModel {
     /// This session may move threads on the open thread's environment (`orchestration:operate`).
     public var canMoveThreads: (@MainActor () -> Bool)?
 
+    /// Machines this session may link the open thread's machine to from the card: connected here, with an address,
+    /// not linked there yet, where the session may mint a code and may link here (HandoffRequestCard.tsx:94-105).
+    public var handoffLinkTargets: (@MainActor () async -> [HandoffRequest.LinkTarget])?
+    /// "Link and move": links the thread's machine to `machine` at `access`, then accepts the request toward it; nil on
+    /// success, else the card's message (HandoffRequestCard.tsx:149-185).
+    public var linkAndAnswerHandoff: (@MainActor (TurnItem, _ machine: HandoffRequest.LinkTarget, _ access: String, _ projectId: ProjectId?) async -> String?)?
+    /// For a machine that needs a project: the projects already there, the thread's repository key, and whether the
+    /// thread's project can be added there (useHandoffProject.tsx:22-62).
+    public var handoffProjects: (@MainActor (_ target: String) -> (synced: [HandoffProjectPick.Synced], sourceKey: String?, canClone: Bool))?
+    /// "Add project and move": the add-project dialog fixed on `target`; `onReady` gets the new project once its clone
+    /// is ready, and the move follows (useHandoffProject.tsx:53-62).
+    public var cloneProjectForHandoff: (@MainActor (_ target: String, _ onReady: @escaping @MainActor (ProjectId) -> Void) -> Void)?
+
     /// A pending move request card's machines and the user's picks, by row id.
     struct HandoffCard: Equatable {
         var options: [ThreadHandoffOption]?
         var error: String?
         var picked: String?
         var project: ProjectId?
+        var linkable: [HandoffRequest.LinkTarget] = []
+        var access = HandoffRequest.linkDefaultAccess
     }
     private var handoffCards: [String: HandoffCard] = [:]
 
-    /// The card's state; the first call asks for the machines, once per card.
+    /// The card's state; the first call asks for the machines, once per card, then for machines to link once the
+    /// linked ones answered.
     func handoffCard(_ rowId: String, _ item: TurnItem) -> HandoffCard {
         if let card = handoffCards[rowId] { return card }
         handoffCards[rowId] = HandoffCard()
@@ -296,9 +312,54 @@ public final class ThreadViewModel {
                 self.handoffCards[rowId, default: .init()].options = reply.options
                 self.handoffCards[rowId, default: .init()].error = reply.error
                 self.refreshRow(rowId)
+                guard reply.error == nil, let targets = self.handoffLinkTargets else { return }
+                let linkable = await targets()
+                guard !linkable.isEmpty else { return }
+                self.handoffCards[rowId, default: .init()].linkable = linkable
+                self.refreshRow(rowId)
             }
         }
         return handoffCards[rowId]!
+    }
+
+    /// Tests and baselines: a card whose machines already answered.
+    func seedHandoffCard(_ rowId: String, _ card: HandoffCard) { handoffCards[rowId] = card }
+
+    /// The project picker's state for the card's current target.
+    func handoffProject(_ card: HandoffCard, _ choice: HandoffRequest.Choice) -> HandoffProjectPick {
+        guard choice.needsProject, let env = choice.targetEnvironmentId else { return HandoffProjectPick() }
+        let projects = handoffProjects?(env)
+        return HandoffProjectPick.resolve(needsProject: true, projectChoices: choice.target?.projectChoices, synced: projects?.synced ?? [],
+                                          sourceKey: projects?.sourceKey, picked: card.project,
+                                          canClone: projects?.canClone == true && cloneProjectForHandoff != nil)
+    }
+
+    func pickHandoffAccess(_ rowId: String, _ access: String) {
+        handoffCards[rowId, default: .init()].access = access
+        refreshRow(rowId)
+    }
+
+    /// Move: links first when the machine isn't linked yet; with "Add project and move" the clone comes first.
+    func moveHandoff(_ rowId: String, _ item: TurnItem, _ choice: HandoffRequest.Choice, projectId: ProjectId?) {
+        if let machine = choice.toLink {
+            guard let linkAndAnswerHandoff, secretStates[rowId]?.submitting != true else { return }
+            let access = handoffCards[rowId]?.access ?? HandoffRequest.linkDefaultAccess
+            secretStates[rowId] = (true, nil)
+            refreshRow(rowId)
+            Task { [weak self] in
+                let failure = await linkAndAnswerHandoff(item, machine, access, projectId)
+                guard let self else { return }
+                self.secretStates[rowId] = failure.map { (false, $0) }
+                self.refreshRow(rowId)
+            }
+        } else if let target = choice.target {
+            answerHandoff(rowId, item, target: target.environmentId, projectId: projectId)
+        }
+    }
+
+    func cloneForHandoff(_ rowId: String, _ item: TurnItem, _ choice: HandoffRequest.Choice) {
+        guard let env = choice.targetEnvironmentId, let cloneProjectForHandoff else { return }
+        cloneProjectForHandoff(env) { [weak self] projectId in self?.moveHandoff(rowId, item, choice, projectId: projectId) }
     }
 
     func pickHandoffTarget(_ rowId: String, _ environmentId: String) {

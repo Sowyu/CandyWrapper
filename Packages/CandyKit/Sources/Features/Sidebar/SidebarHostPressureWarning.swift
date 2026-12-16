@@ -5,8 +5,23 @@ import T3Protocol
 /// `SidebarHostPressureWarning` (SidebarHostPressureWarning.tsx:47-332 at 6316): one warning icon in the sidebar's
 /// footer row while a connected machine is stalling, so warnings never shift the thread list. Its popover explains the
 /// problem, lists the heaviest agents, and hides the notice until it clears, for an hour or until tomorrow.
-// ponytail: agents are names and usage only; T3's links to their threads and Force stop come when someone asks
 public enum HostPressureWarning {
+    /// What the app tells the popover about each agent row's thread (`HostPressureAgentRow`, :287-331): its title,
+    /// opening it, and Force stop where the machine offers `threadForceStop` and lets this session operate
+    /// (useForceStopThread.ts:17-27). `forceStop` calls back once the request settles.
+    @MainActor public struct Threads {
+        public var title: (_ environmentId: String, _ threadId: String) -> String? = { _, _ in nil }
+        public var open: ((_ environmentId: String, _ threadId: String) -> Void)?
+        public var canForceStop: (_ environmentId: String) -> Bool = { _ in false }
+        public var forceStop: ((_ environmentId: String, _ threadId: String, _ done: @escaping @MainActor () -> Void) -> Void)?
+        public init() {}
+    }
+
+    /// The row's name: the thread's title, else the agent, marked shared when no thread owns it (:298-300).
+    public static func agentName(_ agent: HostPressure.Agent, title: String?) -> String {
+        title ?? (agent.threadId == nil ? "\(agent.agent) (shared)" : agent.agent)
+    }
+
     /// One machine with warnings showing, most actionable first.
     public struct Strained: Equatable {
         public var environmentId: String
@@ -74,6 +89,7 @@ public enum HostPressureWarning {
 public final class SidebarHostPressureButton: DSView {
     /// A "Dismiss notice" choice, for the kinds the popover showed.
     public var onHide: ((HostPressureDismissal.Hide) -> Void)?
+    public var threads = HostPressureWarning.Threads()
     public private(set) var strained: [HostPressureWarning.Strained] = []
     private let button = SidebarMenuButtonView("", size: .icon)
     private let glyph = IconView(name: .triangleAlert, size: 16)
@@ -115,10 +131,15 @@ public final class SidebarHostPressureButton: DSView {
     func togglePopover() {
         if popup != nil { closePopover(); return }
         guard !strained.isEmpty, let host = popupHost else { return }
-        let body = HostPressurePopoverView(strained, canHideUntilClear: HostPressureDismissal.canHideUntilClear(strained.map(\.pressure)))
+        let body = HostPressurePopoverView(strained, canHideUntilClear: HostPressureDismissal.canHideUntilClear(strained.map(\.pressure)),
+                                           threads: threads)
         body.onHide = { [weak self] choice in
             self?.closePopover()
             self?.onHide?(choice)
+        }
+        body.onOpen = { [weak self] env, thread in
+            self?.closePopover()
+            self?.threads.open?(env, thread)
         }
         popup = host.open(PopoverView(content: body, padding: .compact, width: .md), trigger: button,
                           placement: PopupPlacement(side: .top, align: .end, sideOffset: 4), motion: .popover)
@@ -132,18 +153,60 @@ public final class SidebarHostPressureButton: DSView {
     }
 
     /// The open popover's lines, for tests.
-    var popoverTexts: [String]? { ((popup?.content as? PopoverView)?.content as? HostPressurePopoverView)?.texts }
+    var popoverTexts: [String]? { popoverBody?.texts }
+    var popoverBody: HostPressurePopoverView? { (popup?.content as? PopoverView)?.content as? HostPressurePopoverView }
+}
+
+/// `InlineButton` (ui/button.tsx:111-129 at 6316) in a `text-xs` line: medium weight, underlined on hover, `tone`
+/// `default` in the foreground or `muted` turning foreground on hover, and 64% while disabled.
+final class HostPressureInlineButton: ControlView {
+    let label = LabelView("", font: DSFont.ui(12, weight: .medium))
+    private let muted: Bool
+    var title: String {
+        get { label.text }
+        set { label.text = newValue; setAccessibilityLabel(newValue); needsLayout = true }
+    }
+
+    init(_ title: String, muted: Bool) {
+        self.muted = muted
+        super.init(frame: .zero)
+        scalesWhenPressed = false
+        label.lineHeight = 16
+        label.truncates = true
+        addSubview(label)
+        setAccessibilityRole(.button)
+        self.title = title
+        restyle()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    var naturalWidth: CGFloat { ceil(label.textWidth) + 1 }
+    override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    private func restyle() {
+        let hot = state.hovered && state.enabled
+        label.color = Themed.color(muted && !hot ? \.mutedForeground : \.popoverForeground)
+        label.underlineDecoration = hot || state.focusVisible ? (2, 1) : nil
+        alphaValue = state.enabled ? 1 : 0.64
+    }
+    override func layout() { super.layout(); label.frame = bounds }
+    override func resetCursorRects() { if state.enabled { addCursorRect(bounds, cursor: .pointingHand) } }
 }
 
 /// The popover's body, 296pt wide (`width="md"` less `px-3`): the explanations, each machine's agents, then the
 /// "Dismiss notice" group.
 final class HostPressurePopoverView: DSView {
     var onHide: ((HostPressureDismissal.Hide) -> Void)?
+    var onOpen: ((_ environmentId: String, _ threadId: String) -> Void)?
     private(set) var texts: [String] = []
+    /// Each agent row's Force stop, by thread, for tests.
+    private(set) var forceStops: [String: HostPressureInlineButton] = [:]
     private var rows: [(NSView, CGFloat)] = []
     private let width: CGFloat = 320 - 24
 
-    init(_ strained: [HostPressureWarning.Strained], canHideUntilClear: Bool) {
+    init(_ strained: [HostPressureWarning.Strained], canHideUntilClear: Bool, threads: HostPressureWarning.Threads = .init()) {
         super.init(frame: .zero)
         let bytes = DiagnosticsFormat.bytes
         let fg = Themed.color(\.popoverForeground)
@@ -164,21 +227,59 @@ final class HostPressurePopoverView: DSView {
             }
         }
         func agents(_ entry: HostPressureWarning.Strained) {
+            // `flex items-center gap-2 text-xs`: the name (a link to its thread when it has one), the usage, then
+            // Force stop (SidebarHostPressureWarning.tsx:301-330 at 6316).
+            let env = entry.environmentId
+            let canForceStop = threads.canForceStop(env) && threads.forceStop != nil
             for (i, agent) in entry.pressure.heaviestAgents.enumerated() {
                 let row = DSView()
-                let name = LabelView(agent.threadId == nil ? "\(agent.agent) (shared)" : agent.agent, font: DSFont.ui(12), color: fg)
-                name.lineHeight = 16
-                name.truncates = true
+                let text = HostPressureWarning.agentName(agent, title: agent.threadId.flatMap { threads.title(env, $0) })
                 let use = LabelView(HostPressureWarning.usage(agent, rankedByMemory: entry.pressure.rankedByMemory, bytes: bytes),
                                     font: DSFont.ui(12).monospacedDigits, color: muted)
                 use.lineHeight = 16
+                var right = width
+                var stopText = ""
+                if let thread = agent.threadId, canForceStop {
+                    let stop = HostPressureInlineButton("Force stop", muted: true)
+                    stop.action = { [weak stop] in
+                        guard let stop, stop.isEnabled else { return }
+                        stop.isEnabled = false
+                        stop.title = "Force stopping..."
+                        let w = stop.naturalWidth
+                        stop.frame = NSRect(x: stop.frame.maxX - w, y: 0, width: w, height: 16)
+                        threads.forceStop?(env, thread) { [weak stop] in
+                            guard let stop else { return }
+                            stop.isEnabled = true
+                            stop.title = "Force stop"
+                            let w = stop.naturalWidth
+                            stop.frame = NSRect(x: stop.frame.maxX - w, y: 0, width: w, height: 16)
+                        }
+                    }
+                    let sw = stop.naturalWidth
+                    stop.frame = NSRect(x: right - sw, y: 0, width: sw, height: 16)
+                    row.addSubview(stop)
+                    forceStops[thread] = stop
+                    right -= sw + 8
+                    stopText = " Force stop"
+                }
                 let uw = ceil(use.textWidth)
-                use.frame = NSRect(x: width - uw, y: 0, width: uw, height: 16)
-                name.frame = NSRect(x: 0, y: 0, width: max(0, width - uw - 8), height: 16)
-                row.addSubview(name)
+                use.frame = NSRect(x: right - uw, y: 0, width: uw, height: 16)
                 row.addSubview(use)
+                let nameRoom = max(0, right - uw - 8)
+                if let thread = agent.threadId {
+                    let link = HostPressureInlineButton(text, muted: false)
+                    link.action = { [weak self] in self?.onOpen?(env, thread) }
+                    link.frame = NSRect(x: 0, y: 0, width: min(link.naturalWidth, nameRoom), height: 16)
+                    row.addSubview(link)
+                } else {
+                    let name = LabelView(text, font: DSFont.ui(12), color: fg)
+                    name.lineHeight = 16
+                    name.truncates = true
+                    name.frame = NSRect(x: 0, y: 0, width: nameRoom, height: 16)
+                    row.addSubview(name)
+                }
                 add(row, height: 16, gap: i == 0 ? 8 : 4)
-                texts.append(name.text + " " + use.text)
+                texts.append(text + " " + use.text + stopText)
             }
         }
         if strained.count == 1, let only = strained.first {

@@ -48,6 +48,16 @@ final class ThreadHandoffController {
             host?.close()
             self?.start(threadId, environmentId: env, target: option, projectId: projectId)
         }
+        // "Add project and move" (ThreadHandoffDialog.tsx:180-193): the add dialog takes over, then the move starts.
+        let source = threads?.project(of: threadId)
+        dialog.onCloneAndMove = { [weak self, weak host] option in
+            host?.close()
+            guard let source else { return }
+            self?.threads?.addToMachine.openForHandoff(source, targetEnvironmentId: option.environmentId) { [weak self] projectId in
+                self?.start(threadId, environmentId: env, target: option, projectId: projectId)
+            }
+        }
+        dialog.projects = { [weak self] target in self?.threads?.handoffProjects(source: source, target: target) ?? ([], nil, false) }
         Task { [weak dialog, environments] in
             do {
                 let reply = try await environments.request(env, ThreadHandoffRPC.options, ThreadHandoffRPC.optionsInput(threadId: threadId.localId))

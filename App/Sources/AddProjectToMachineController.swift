@@ -53,11 +53,32 @@ final class AddProjectToMachineController {
 
     /// `openAddProjectToMachine` for the open draft's project.
     func open(targetEnvironmentId: String?) {
-        guard modal == nil, let window = panel.window, let draft = composer.currentDraft,
-              let project = sidebar?.snapshot?.projects.first(where: { $0.id.rawValue == draft.projectId }),
-              let sourceEnv = project.id.environmentId, let remote = AddProjectToMachine.remoteUrl(project) else { return }
-        let targets = panel.contextStrip.runOn.addTargets
-        guard !targets.isEmpty else { return }
+        guard modal == nil, let draft = composer.currentDraft,
+              let project = sidebar?.snapshot?.projects.first(where: { $0.id.rawValue == draft.projectId }) else { return }
+        present(project, targets: panel.contextStrip.runOn.addTargets, initialTargetId: targetEnvironmentId, onReady: nil)
+    }
+
+    /// The machines `project` can be added to, given every machine it is on already (`useLogicalProjectEnvironments`:
+    /// the projects from the same repository).
+    func targets(for project: ProjectShell) -> [AddProjectToMachine.Target] {
+        let key = project.repositoryIdentity?.canonicalKey
+        let on = (sidebar?.snapshot?.projects ?? []).filter { $0.id == project.id || (key != nil && $0.repositoryIdentity?.canonicalKey == key) }
+        return targets(project, projectEnvironmentIds: on.compactMap(\.id.environmentId))
+    }
+
+    /// `openAddProjectToMachine` with `onReady` (AddProjectToMachineDialog.tsx:113-114, 258-263 at 6316): the dialog
+    /// offers only `targetEnvironmentId`, waits for the clone, and hands its server project id to `onReady` instead
+    /// of opening it. A moving thread uses it for "Add project and move".
+    func openForHandoff(_ project: ProjectShell, targetEnvironmentId: String, onReady: @escaping @MainActor (ProjectId) -> Void) {
+        guard modal == nil else { return }
+        let targets = targets(for: project).filter { $0.environmentId == targetEnvironmentId }
+        present(project, targets: targets, initialTargetId: targetEnvironmentId, onReady: onReady)
+    }
+
+    private func present(_ project: ProjectShell, targets: [AddProjectToMachine.Target], initialTargetId targetEnvironmentId: String?,
+                         onReady: (@MainActor (ProjectId) -> Void)?) {
+        guard let window = panel.window, let sourceEnv = project.id.environmentId, let remote = AddProjectToMachine.remoteUrl(project),
+              !targets.isEmpty else { return }
         let source = AddProjectToMachineDialog.Source(
             label: environments.label(sourceEnv) ?? "This machine", machine: sidebarEnvironments.machine(sourceEnv),
             workspaceRoot: project.workspaceRoot, displayName: project.repositoryIdentity?.displayName ?? project.title, remoteUrl: remote)
@@ -82,6 +103,14 @@ final class AddProjectToMachineController {
             submit: { [weak self] submission in
                 guard let self else { return }
                 let projectId = try await self.add(project, submission: submission)
+                if let onReady {
+                    // `waitUntilReady`: the move needs the clone on disk (addProjectToMachine.ts:140).
+                    guard await self.clones.waitForClone(environmentId: submission.target.environmentId, projectId: projectId) != nil else {
+                        throw AddProjectToMachineDialog.Failure("Could not start the clone.")
+                    }
+                    onReady(ProjectId(projectId))
+                    return
+                }
                 // The dialog closes as this returns, then the user lands on the new machine (AddProjectToMachineDialog.tsx:184-185).
                 let id = ProjectId(EnvironmentScope.key(submission.target.environmentId, projectId))
                 Task { [weak self] in await self?.openWhenLoaded(id, source: project.id) }

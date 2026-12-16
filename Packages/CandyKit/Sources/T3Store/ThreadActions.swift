@@ -345,6 +345,28 @@ public enum PinOrderKey {
         return String(midpoint(Array(a), Array(b)))
     }
 
+    /// `orderKeysWithin` (6316 Sidebar.logic.ts:525-555): `count` keys in a row between the keys of the bounding threads,
+    /// skipping keys other threads hold. `topKey` is Active's key for now, used below a missing upper neighbor so the
+    /// top keeps room for threads coming back. Nil when a bound has no key or the keys leave no room.
+    public static func keysWithin(before: ThreadId?, after: ThreadId?, keys: [ThreadId: String], count: Int,
+                                  topKey: String? = nil) -> [String]? {
+        if let before, keys[before] == nil { return nil }
+        if let after, keys[after] == nil { return nil }
+        let lowerBound = before.flatMap { keys[$0] }, upper = after.flatMap { keys[$0] }
+        let taken = Set(keys.values)
+        var lower = lowerBound
+        if lowerBound == nil, let topKey, upper.map({ topKey < $0 }) ?? true { lower = topKey }
+        var result: [String] = []
+        while result.count < count {
+            var next = between(lower, upper)
+            while let k = next, taken.contains(k) { next = between(k, upper) }
+            guard let k = next else { return nil }
+            result.append(k)
+            lower = k
+        }
+        return result
+    }
+
     /// threadSort.ts:233-310. Materialize keyless sections, preserving keys reserved by hidden rows.
     public static func assignments(order: [ThreadId], keys: [ThreadId: String], moved: ThreadId) -> [(id: ThreadId, key: String)] {
         guard let index = order.firstIndex(of: moved) else { return [] }

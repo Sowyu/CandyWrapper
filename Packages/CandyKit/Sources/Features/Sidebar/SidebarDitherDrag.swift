@@ -15,6 +15,8 @@ struct SidebarDitherDrop: Equatable {
         case thread(SidebarDropTarget)
         /// The dragged section goes before this group, or to the end for nil.
         case group(before: String?)
+        /// A thread group with its members, within its section.
+        case threadGroup(SidebarGroupSort.Drop)
     }
     var lineY: CGFloat?
     var action: Action
@@ -130,7 +132,7 @@ final class SidebarDropLineView: DSView {
 /// One Dither drag: a thread row or a project section. The dragged rows dim, the ghost follows the pointer, and the
 /// drop line shows where they land. Leaving the list sideways turns a thread drag into thread context, as in T3.
 @MainActor final class SidebarDitherDragSession {
-    enum Subject: Equatable { case thread(ThreadId, SidebarSection), group(String) }
+    enum Subject: Equatable { case thread(ThreadId, SidebarSection), group(String), threadGroup(SidebarGroupHeaderModel, sortable: Bool) }
     let subject: Subject
     let session: NSDraggingSession
     let dimmed: Set<String>
@@ -167,6 +169,20 @@ extension SidebarListView {
         startDitherDrag(.group(header.key), item: item, ghost: ghost, dimmed: SidebarDitherDropPlanner.groupKeys(items, header.key), event: event)
     }
 
+    /// A Redesign thread group heading moved `dragDistance` from its press: the group and its rows move within the
+    /// section on a drop line (6316 SidebarThreadGroup.tsx:297-345 in Redesign's look). A group that can't be
+    /// arranged drags its members as thread context.
+    func beginDitherThreadGroupDrag(_ h: SidebarGroupHeaderModel, event: NSEvent) {
+        guard !h.memberIds.isEmpty else { return }
+        closeHoverCard()
+        let item = NSPasteboardItem()
+        item.setString(h.memberIds.map(\.rawValue).joined(separator: "\n"), forType: .sidebarThreads)
+        let ghost = SidebarThreadDragGhostView(title: h.name.isEmpty ? "Thread" : h.name, count: h.memberIds.count)
+        let sortable = (h.section == .pinned || h.section == .active) && canSortGroup?(h) == true
+        let dimmed = sortable ? Set([h.key] + h.memberIds.map { "thread:\($0.rawValue)" }) : []
+        startDitherDrag(.threadGroup(h, sortable: sortable), item: item, ghost: ghost, dimmed: dimmed, event: event)
+    }
+
     private func startDitherDrag(_ subject: SidebarDitherDragSession.Subject, item: NSPasteboardItem, ghost view: SidebarThreadDragGhostView,
                                  dimmed: Set<String>, event: NSEvent) {
         view.appearance = effectiveAppearance
@@ -192,6 +208,9 @@ extension SidebarListView {
                 if case .thread(let target)? = drop?.action, canSortDrop?(id, section, target) != true { drop = nil }
             case .group(let key):
                 drop = SidebarDitherDropPlanner.groupDrop(items: items, tops: tops, dragged: key, y: p.y)
+            case .threadGroup(let h, let sortable):
+                drop = sortable ? SidebarGroupSort.lineDrop(items, tops: tops, groupId: h.groupId, section: h.section, y: p.y)
+                    .map { SidebarDitherDrop(lineY: $0.lineY, action: .threadGroup($0.drop)) } : nil
             }
         }
         guard drop != d.drop else { return }
@@ -226,6 +245,7 @@ extension SidebarListView {
         switch (d.subject, drop.action) {
         case (.thread(let id, let section), .thread(let target)): onSortDrop?(id, section, target)
         case (.group(let key), .group(let before)): onGroupDrop?(key, before)
+        case (.threadGroup(let h, _), .threadGroup(let drop)): onGroupSortDrop?(h, drop)
         default: break
         }
     }

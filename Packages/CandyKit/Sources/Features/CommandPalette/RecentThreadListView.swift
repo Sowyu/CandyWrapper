@@ -41,7 +41,6 @@ public final class RecentThreadOverlay: DSView {
 /// Ctrl+Tab's "Recent threads" list (6316 web/components/recentThreads/RecentThreadSwitcher.tsx:232-440): the palette's
 /// surface with a heading, one row per thread and the footer hints "⌃ Release to open" and "Esc Cancel". Focus stays
 /// where it was; the owner sends the keys.
-// ponytail: rows leave out T3's provider stack at the end of the second line; add it when someone misses it
 public final class RecentThreadListView: DSView {
     public struct Row: Equatable {
         public var title: String
@@ -54,10 +53,13 @@ public final class RecentThreadListView: DSView {
         /// The thread on screen, shown as "Current" when it has no status.
         public var current: Bool
         public var timeLabel: String
+        /// The drivers that ran the thread, the current one first (`SidebarListBuilder.providerStack`).
+        public var providers: [String]
         public init(title: String, projectTitle: String?, projectIcon: ProjectIconSource?, environmentLabel: String?, machineKind: String = "server",
-                    status: SidebarTopStatus?, statusLabel: String?, current: Bool, timeLabel: String) {
+                    status: SidebarTopStatus?, statusLabel: String?, current: Bool, timeLabel: String, providers: [String] = []) {
             self.title = title; self.projectTitle = projectTitle; self.projectIcon = projectIcon; self.environmentLabel = environmentLabel
             self.machineKind = machineKind; self.status = status; self.statusLabel = statusLabel; self.current = current; self.timeLabel = timeLabel
+            self.providers = providers
         }
     }
 
@@ -210,6 +212,8 @@ public final class RecentThreadListView: DSView {
         private let dot = LabelView("·")
         private let environment = LabelView()
         private let machine: IconView
+        /// `SidebarProviderStack` at the second line's end, as in the sidebar row.
+        let providers = ProviderStackView()
 
         init(_ row: Row) {
             self.row = row
@@ -248,7 +252,9 @@ public final class RecentThreadListView: DSView {
             environment.text = row.environmentLabel ?? ""
             dot.isHidden = row.projectTitle == nil || row.environmentLabel == nil
             machine.isHidden = row.environmentLabel == nil
-            for v in [icon, title, trailing, status, meta, dot, machine, environment] as [NSView] { addSubview(v) }
+            providers.set(row.providers, dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark))
+            providers.isHidden = row.providers.isEmpty
+            for v in [icon, title, trailing, status, meta, dot, machine, environment, providers] as [NSView] { addSubview(v) }
         }
 
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -281,6 +287,13 @@ public final class RecentThreadListView: DSView {
             // Second line: the project at most 40% wide, then `·`, the machine glyph and its name.
             let lineY: CGFloat = 26
             var mx = x
+            // The provider stack ends the line; the machine's name gives way to it (`flex-1`, `gap-1.5`).
+            var lineRight = right
+            if !providers.isHidden {
+                let pw = providers.preferredWidth
+                providers.frame = NSRect(x: right - pw, y: lineY, width: pw, height: 16)
+                lineRight = providers.frame.minX - 6
+            }
             if !meta.text.isEmpty {
                 let mw = min(ceil(meta.textWidth) + 1, (right - x) * 0.4)
                 meta.frame = NSRect(x: mx, y: lineY, width: mw, height: 16)
@@ -290,7 +303,7 @@ public final class RecentThreadListView: DSView {
             if !machine.isHidden {
                 machine.frame = NSRect(x: mx, y: lineY + 1, width: 14, height: 14)
                 mx += 14 + 6
-                environment.frame = NSRect(x: mx, y: lineY, width: max(0, right - mx), height: 16)
+                environment.frame = NSRect(x: mx, y: lineY, width: max(0, lineRight - mx), height: 16)
             }
         }
     }

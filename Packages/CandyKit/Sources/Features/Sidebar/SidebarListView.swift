@@ -378,6 +378,10 @@ public final class SidebarListView: DSView {
         case .groupHeader:
             let header = SidebarGroupHeaderRowView()
             header.onMenu = { [weak self] h, event, view in self?.onGroupMenu?(h, event, view) }
+            header.onBeginHeadingDrag = { [weak self] row, h, event, press in
+                guard let self, sort == nil, ditherDrag == nil else { return }
+                if h.dither { beginDitherThreadGroupDrag(h, event: event) } else { beginGroupHeadingDrag(row, h, event: event, press: press) }
+            }
             view = header
         case .draft:
             let draft = SidebarDraftRowView()
@@ -565,6 +569,10 @@ public final class SidebarListView: DSView {
     public var canSortDrop: ((ThreadId, SidebarSection, SidebarDropTarget) -> Bool)?
     /// A drop in the list: the thread, the section it left and where it lands.
     public var onSortDrop: ((ThreadId, SidebarSection, SidebarDropTarget) -> Void)?
+    /// The heading can be picked up: every member it holds a place for can be arranged (Sidebar.tsx:4070-4076).
+    public var canSortGroup: ((SidebarGroupHeaderModel) -> Bool)?
+    /// A heading dropped in a new place in its section: write its members' keys between the drop's bounds.
+    public var onGroupSortDrop: ((SidebarGroupHeaderModel, SidebarGroupSort.Drop) -> Void)?
     /// A dragged thread may move to the folder with this header key (`canMoveThreadWorkspace` and another project on
     /// its machine). Nil leaves folder headers out of drags, as on a 5258 server.
     public var canDropOnFolder: ((ThreadId, String) -> Bool)?
