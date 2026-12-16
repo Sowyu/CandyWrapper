@@ -105,8 +105,19 @@ public final class SidebarListView: DSView {
             oldTops = oldTops.mapValues { $0 + shift }
             for (key, view) in oldVisible where indexByKey[key] == nil { view.frame.origin.y += shift }
         }
-        // Rows that left the list fade out where they were.
+        // Starting or ending a run can carry a row across the whole list, so a row moving into or out of Working
+        // fades out at its old place and in at its new one instead of sliding (6316 Sidebar.motion.ts:14-17, #51706).
         var faded = 0
+        if shouldAnimate {
+            for item in items where Self.crossesWorking(oldItems[item.key], item) {
+                oldTops[item.key] = nil
+                guard let view = oldVisible[item.key], faded < Self.maxFadedRows else { continue }
+                visible[item.key] = nil
+                faded += 1
+                fadeOut(view)
+            }
+        }
+        // Rows that left the list fade out where they were.
         for (key, view) in oldVisible where indexByKey[key] == nil {
             visible[key] = nil
             if shouldAnimate, faded < Self.maxFadedRows {
@@ -653,6 +664,12 @@ public final class SidebarListView: DSView {
     }
 
     // MARK: Motion (Sidebar.motion.ts: 150ms ease-out, transform and opacity only)
+
+    /// `crossesWorking` (6316 Sidebar.motion.ts:16-17): a thread row whose section changed to or from Working.
+    static func crossesWorking(_ from: SidebarItem?, _ to: SidebarItem) -> Bool {
+        guard case .row(let a)? = from, case .row(let b) = to, a.section != b.section else { return false }
+        return a.section == .working || b.section == .working
+    }
 
     func slide(_ view: NSView, from offset: CGFloat) {
         guard let layer = view.layer else { return }
