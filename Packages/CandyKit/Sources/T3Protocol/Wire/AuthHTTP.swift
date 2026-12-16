@@ -112,6 +112,9 @@ public struct AuthSessionState: Codable, Sendable, Equatable {
     /// Exact grant. Read this when present, even if empty (section 4.1).
     public var permissions: [String]?
     public var sessionMethod: String?
+    /// This client's own session (6316 contracts/src/auth.ts:544-545), so it tells its own workflow answers from
+    /// another client's (`isOwnWorkflowAnswer`, client-runtime workflows.ts:756-759).
+    public var sessionId: String?
     public var expiresAt: String?
 }
 

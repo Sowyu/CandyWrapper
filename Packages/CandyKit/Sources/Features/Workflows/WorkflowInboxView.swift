@@ -30,6 +30,7 @@ final class WorkflowInboxView: DSView {
     var detailError: String? { didSet { if detailError != oldValue { rebuildDetail() } } }
     var canAnswer = true { didSet { if canAnswer != oldValue { rebuildDetail() } } }
     var ownSessionId: String?
+    var agentModel: ((WorkflowThreadTarget) -> WorkflowAgentModel?)?
 
     // MARK: Outputs
 
@@ -190,6 +191,7 @@ final class WorkflowInboxView: DSView {
         feed.onCancelRun = { [weak self] in self?.onCancelRun?($0) }
         feed.onResume = { [weak self] id, done in self?.onResume?(id, done) }
         feed.onOpenThread = { [weak self] in self?.onOpenThread?($0) }
+        feed.onOpenReference = { [weak self] in self?.openLink($0) }
         feed.onRepick = { [weak self] in self?.rebuildDetail() }
         rebuild()
     }
@@ -376,6 +378,10 @@ final class WorkflowInboxView: DSView {
         builtWide = wide
         noteDetailRun()
         let m = model
+        // The item belongs to the run it opened from; another run closes it, and it stays above what rebuilds.
+        if let linked {
+            if m.selected?.runId != linkedRunId { closeLinked() } else { detailPane.addSubview(linked) }
+        }
         state?.removeFromSuperview()
         state = nil
         decision.isHidden = true
@@ -404,7 +410,9 @@ final class WorkflowInboxView: DSView {
             }
         } else if let sel = m.selected, let ask = m.ask {
             decision.isHidden = false
-            let links = WorkflowInboxLogic.links(sel, references: matchingDetail(ask.question.runId)?.references.map(\.subject) ?? [])
+            let references = matchingDetail(ask.question.runId)?.references ?? []
+            let links = WorkflowInboxLogic.links(sel, references: references.map(\.subject))
+            decision.linkStates = Dictionary(references.compactMap { r in r.state.map { ("\(r.kind):\(r.key)", $0) } }) { a, _ in a }
             decision.set(row: sel, ask: ask, kindLabel: m.kindLabel(ask.kind), answered: answered[ask.key]?.choice,
                          closedElsewhere: !m.openKeys.contains(ask.key) && answered[ask.key] == nil, pending: pending[ask.key],
                          error: errors[ask.key], armed: armed?.key == ask.key ? armed?.choice : nil, reason: reasons[ask.key] ?? "",
@@ -430,6 +438,7 @@ final class WorkflowInboxView: DSView {
         feed.canOperate = canAnswer
         feed.hidesQuestions = context != nil
         feed.ownSessionId = ownSessionId
+        feed.agentModel = agentModel
         feed.set(node: node, parent: node?.run.parentRunId.flatMap { model.nodeById[$0]?.run }, detail: matchingDetail(row.runId),
                  error: detailError, notHere: false, nowMs: clock())
     }
@@ -538,9 +547,35 @@ final class WorkflowInboxView: DSView {
     private func openLink(_ reference: WorkflowRunSubject) {
         if let thread = WorkflowInboxLogic.threadId(reference) {
             onOpenThread?(WorkflowThreadTarget(threadId: thread, environmentId: nil))
+        } else if let shown = linked, shown.reference.kind == reference.kind, shown.reference.key == reference.key {
+            // A pressed chip whose item shows closes it (`aria-pressed`).
+            closeLinked()
+        } else if let view = linkedView?(reference) {
+            closeLinked()
+            let v = WorkflowLinkedViewer(reference: reference, content: view, backTo: runLayer || model.ask == nil ? "run" : "question")
+            v.onBack = { [weak self] in self?.closeLinked() }
+            v.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
+            linked = v
+            linkedRunId = model.selected?.runId
+            detailPane.addSubview(v)
+            needsLayout = true
         } else if let url = reference.url {
             onOpenURL?(url)
         }
+    }
+
+    /// The issue or pull request open over the detail, and what shows it; the app releases its view on close.
+    public var linkedView: ((WorkflowRunSubject) -> NSView?)?
+    public var onCloseLinked: (() -> Void)?
+    private var linked: WorkflowLinkedViewer?
+    private var linkedRunId: String?
+
+    func closeLinked() {
+        guard let linked else { return }
+        linked.removeFromSuperview()
+        self.linked = nil
+        onCloseLinked?()
+        window?.makeFirstResponder(self)
     }
 
     // MARK: Keys (:716-887)
@@ -560,7 +595,7 @@ final class WorkflowInboxView: DSView {
             if event.keyCode == 121 { scroll.scrollView.scrollPageDown(nil) } else { scroll.scrollView.scrollPageUp(nil) }
             return
         case 53:
-            if armed != nil { armed = nil; rebuildDetail() } else if runLayer { closeRun() } else if !wide && reading { reading = false; rebuild() } else { onEscape?() }
+            if linked != nil { closeLinked() } else if armed != nil { armed = nil; rebuildDetail() } else if runLayer { closeRun() } else if !wide && reading { reading = false; rebuild() } else { onEscape?() }
             return
         case 36, 76: return confirm()
         default: break
@@ -693,6 +728,7 @@ final class WorkflowInboxView: DSView {
     private func layoutDetail() {
         let w = detailPane.bounds.width, h = detailPane.bounds.height
         decision.frame = detailPane.bounds
+        linked?.frame = detailPane.bounds
         if let state {
             if ThemeRuntime.isDither(dark: effectiveAppearance.isDark) { state.frame = detailPane.bounds } else {
                 let size = state.fittingSize

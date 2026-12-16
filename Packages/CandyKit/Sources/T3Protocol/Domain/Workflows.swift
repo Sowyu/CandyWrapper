@@ -113,6 +113,7 @@ public struct WorkflowDefinitionProblem: Codable, Hashable, Sendable {
     public var message: String
     public var file: String?
     public var line: Double?
+    public init(message: String, file: String? = nil, line: Double? = nil) { self.message = message; self.file = file; self.line = line }
 }
 
 /// `WorkflowDefinitionState` (:125-131): `revision` goes up whenever the file loads or is found wrong.
@@ -147,6 +148,7 @@ public struct WorkflowDefinitionFiles: Codable, Hashable, Sendable {
 public struct WorkflowDefinitionChangeResult: Codable, Hashable, Sendable {
     public var changed: Bool
     public var problems: [WorkflowDefinitionProblem]
+    public init(changed: Bool, problems: [WorkflowDefinitionProblem]) { self.changed = changed; self.problems = problems }
 }
 
 /// `WorkflowRunsSnapshot` (:177-182): newest runs first, and the questions still open.

@@ -6,7 +6,7 @@ import T3Store
 /// `FeedCard` with its `CardHead` (WorkflowRunFeed.tsx:1371-1432): a mark, the name in `text-base leading-6
 /// font-semibold`, actions at the end, a muted `text-xs` line under it `mt-0.5`, then the card's own blocks.
 final class WorkflowCardView: DSView {
-    enum Mark { case none, icon(IconName, NSColor, CGFloat), chip(String), dot }
+    enum Mark { case none, icon(IconName, NSColor, CGFloat), provider(WorkflowAgentModel), chip(String), dot }
     enum Block {
         /// `mt-3 text-sm` and `whitespace-pre-wrap`, or `mt-2 text-xs muted` when `small`.
         case text(String, top: CGFloat, small: Bool = false, color: NSColor? = nil)
@@ -24,6 +24,7 @@ final class WorkflowCardView: DSView {
 
     var onToggleMore: (() -> Void)?
     private var markIcon = IconView(name: .check, size: 14)
+    private var providerMark: NSView?
     private let chip = WorkflowChipView()
     private var mark: Mark = .none
     private let name = LabelView("", font: DSFont.ui(16, weight: .semibold), color: Themed.color(\.foreground))
@@ -50,11 +51,18 @@ final class WorkflowCardView: DSView {
         self.mark = mark
         markIcon.isHidden = true
         chip.isHidden = true
+        providerMark?.removeFromSuperview()
+        providerMark = nil
         switch mark {
         case .icon(let icon, let color, let size):
             markIcon.removeFromSuperview()
             markIcon = IconView(name: icon, size: size, strokeColor: color)
             addSubview(markIcon)
+        case .provider(let agent):
+            // `ProviderInstanceIcon size="compact"`: a 14pt glyph.
+            let v = ProviderIcon.make(driver: agent.driver, displayName: agent.displayName, size: 14, color: Themed.color(\.mutedForeground))
+            addSubview(v)
+            providerMark = v
         case .chip(let n): chip.isHidden = false; chip.name = n
         default: break
         }
@@ -142,6 +150,7 @@ final class WorkflowCardView: DSView {
         var x: CGFloat = 0
         switch mark {
         case .icon(_, _, let size): set(markIcon, NSRect(x: 0, y: (24 - size) / 2, width: size, height: size)); x = size + 8
+        case .provider: if let p = providerMark { set(p, NSRect(x: 0, y: 5, width: 14, height: 14)) }; x = 14 + 8
         case .chip: set(chip, NSRect(x: 0, y: 4, width: 16, height: 16)); x = 24
         case .dot: x = 6 + 8
         case .none: break

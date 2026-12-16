@@ -16,6 +16,8 @@ final class WorkflowRunFeedView: DSView {
     var onOpenThread: ((WorkflowThreadTarget) -> Void)?
     var canOperate = true
     var ownSessionId: String?
+    /// An agent step's provider and model from its thread's shell; nil while the shell is not known.
+    var agentModel: ((WorkflowThreadTarget) -> WorkflowAgentModel?)?
     /// `@2xl/feed`: the feed's scroll area is 672pt or wider, so what happened sits beside the timeline.
     var wide = false { didSet { if wide != oldValue { timeline.wide = wide; needsLayout = true } } }
     /// The thread the pane beside the run shows, so its step's button reads as pressed.
@@ -97,6 +99,27 @@ final class WorkflowRunFeedView: DSView {
     /// The time of the last `set`, so question cards built during it read the same clock as the rest of the feed.
     private var clockMs: Int64?
 
+    /// A reference chip pressed: the app opens the issue, pull request or thread.
+    var onOpenReference: ((WorkflowRunSubject) -> Void)?
+    private var referenceChips: [WorkflowReferenceChipView] = []
+    private var shownReferences: [WorkflowRunReference] = []
+
+    /// "What the run touched" (WorkflowRunFeed.tsx:582-597): one chip each, small when the run's title already
+    /// says its title.
+    // ponytail: no per-step chips under the shown step (:659-670) yet, add them when a run touches several items.
+    private func setReferences(_ references: [WorkflowRunReference], runTitle: String) {
+        guard references != shownReferences else { return }
+        shownReferences = references
+        referenceChips.forEach { $0.removeFromSuperview() }
+        referenceChips = references.map { r in
+            let c = WorkflowReferenceChipView(r.subject, state: r.state, small: !r.title.isEmpty && runTitle.contains(r.title))
+            c.onOpen = { [weak self] in self?.onOpenReference?(r.subject) }
+            c.setAccessibilityHelp("What the run touched")
+            addSubview(c)
+            return c
+        }
+    }
+
     func set(node: WorkflowRunNode?, parent: WorkflowRun?, detail: WorkflowRunDetail?, error: String?, notHere missing: Bool, nowMs clock: Int64) {
         clockMs = clock
         if node?.run.runId != self.node?.run.runId { picked = nil; expanded = []; busy = false; panelSignature = "" }
@@ -106,6 +129,7 @@ final class WorkflowRunFeedView: DSView {
         notHere.text = "This run is not here. This environment has no run with that link."
         for v in [partOf, title, state, stop, chip, meta, status] as [NSView] { v.isHidden = node == nil }
         guard let node else {
+            setReferences([], runTitle: "")
             hasFeed = false
             timeline.set(items: [], live: false)
             for v in [timeline, panel, pausePanel, nothing, loosePause] as [NSView] { v.isHidden = true }
@@ -125,6 +149,7 @@ final class WorkflowRunFeedView: DSView {
         stop.isEnabled = canOperate && !busy
         chip.name = run.workflow
         meta.parts = ([run.workflow] + WorkflowsPageLogic.metaLine(run, nowMs: clock)).flatMap { [$0, "·"] }.dropLast().map { $0 }
+        setReferences(detail?.run.runId == run.runId ? detail?.references ?? [] : [], runTitle: run.title)
         let rows = detail.map { d in
             WorkflowTimeline.feed(WorkflowTimeline.rows(run: run, steps: d.steps, children: node.children.map(\.run), nowMs: nowMs))
         }
@@ -346,11 +371,20 @@ final class WorkflowRunFeedView: DSView {
         a.answeredBy == nil || (a.answeredBySession != nil && a.answeredBySession == ownSessionId) ? nil : a.answeredBy
     }
 
-    /// `WorkflowBeatRow` (:1219-1361), without the agent's provider mark, model and pending approvals, which come from
-    /// the thread's shell.
-    // ponytail: agent rows lack the provider icon, model note and "waits for your approval"; join the thread
-    // shell's model and pending state from the app when a workflow's agent rows read too bare.
+    /// `WorkflowBeatRow` (:1219-1361), with the agent's provider mark and model from its thread's shell (6316
+    /// :1298-1310, 1399-1411), without the shell's pending approval and question.
+    // ponytail: agent rows lack "Asks you" and "waits for your approval" from the thread's live status; join the
+    // shell's pending state when workflows' agents start asking for approvals here.
     private func beatLine(_ b: WorkflowBeat, child: WorkflowRunNode?, asks: Bool, nowMs: Double) -> WorkflowTimelineLine {
+        let agent = b.kind == "agent" ? b.thread.flatMap { agentModel?($0) } : nil
+        let saidNothing = WorkflowTimeline.agentSummary(result: b.result, said: b.said).said == nil
+        var line = plainBeatLine(b, child: child, asks: asks, nowMs: nowMs)
+        line.lead = agent
+        line.note = b.status == "running" || saidNothing ? agent?.model : nil
+        return line
+    }
+
+    private func plainBeatLine(_ b: WorkflowBeat, child: WorkflowRunNode?, asks: Bool, nowMs: Double) -> WorkflowTimelineLine {
         let under = b.status == "running", failed = b.status == "failed"
         let needsYou = under && (asks || b.kind == "ask")
         let quietKind = ["sleep", "wait", "queue"].contains(b.kind)
@@ -402,7 +436,8 @@ final class WorkflowRunFeedView: DSView {
         case "agent":
             let summary = WorkflowTimeline.agentSummary(result: b.result, said: b.said)
             let elsewhere = b.thread?.environmentId != nil
-            let sub = [under ? "working" : nil, length, b.attempts > 1 ? WorkflowTimeline.nthTry(b.attempts) : nil,
+            let agent = b.thread.flatMap { agentModel?($0) }
+            let sub = [agent?.model, under ? "working" : nil, length, b.attempts > 1 ? WorkflowTimeline.nthTry(b.attempts) : nil,
                        elsewhere ? "on \(b.thread!.environmentId!)" : nil].compactMap { $0 }.joined(separator: " · ")
             var actions: [NSView] = []
             if let t = b.thread {
@@ -426,7 +461,7 @@ final class WorkflowRunFeedView: DSView {
                 blocks.append(.reply(start != nil && !expanded.contains(b.name) ? start! : said))
             } else { panel.onToggleMore = nil }
             if !summary.facts.isEmpty { blocks.append(.facts(summary.facts)) }
-            return (.icon(.bot, under ? Themed.color(\.infoForeground) : muted, 16), b.name, sub, actions, blocks, nil)
+            return (agent.map { .provider($0) } ?? .icon(.bot, under ? Themed.color(\.infoForeground) : muted, 16), b.name, sub, actions, blocks, nil)
         case "ask":
             if let a = WorkflowsPageLogic.answer(b.result) {
                 let who = answerWho(a)
@@ -509,6 +544,18 @@ final class WorkflowRunFeedView: DSView {
         set(chip, NSRect(x: 0, y: y, width: 16, height: 16))
         set(meta, NSRect(x: 22, y: y, width: max(0, w - 22), height: 16))
         y += 16
+        if !referenceChips.isEmpty {
+            // WorkflowRunFeed.tsx:582-597: `flex flex-wrap gap-1.5 pt-1.5`.
+            y += 6
+            var x: CGFloat = 0
+            for c in referenceChips {
+                let cw = min(c.preferredWidth, w)
+                if x > 0, x + cw > w { x = 0; y += 22 + 6 }
+                set(c, NSRect(x: x, y: y + (22 - c.height) / 2, width: cw, height: c.height))
+                x += cw + 6
+            }
+            y += 22
+        }
         if !status.isHidden {
             y += 16
             set(status, NSRect(x: 0, y: y, width: w, height: 16))
