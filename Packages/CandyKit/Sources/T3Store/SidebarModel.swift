@@ -77,7 +77,15 @@ public struct SidebarThread: Sendable, Equatable, Identifiable {
         let pending = shell.pendingRuntimeRequest
         hasPendingApprovals = pending != nil && pending?.kind != .userInput && pending?.kind != .authRefresh
         // Async questions count too, so a thread with any open question leaves Working (T3 4928 #28515).
-        hasPendingUserInput = pending?.kind == .userInput
+        // A wait only the user can finish, like a sign-in, asks for input too (6316 models.ts:356, 393).
+        hasPendingUserInput = pending?.kind == .userInput || shell.backgroundTasks.contains { $0.needsUserAction }
+    }
+
+    /// `waitsOnlyOnUserAction` (6316 client-runtime state/threadStatus.ts:58-68): input with no question to
+    /// answer, the agent waits on work only the user can finish. T3 then reads the status as `action`.
+    public var waitsOnlyOnUserAction: Bool {
+        pendingSubagentRequest != .userInput && shell.pendingRuntimeRequest?.kind != .userInput
+            && shell.backgroundTasks.contains { $0.needsUserAction }
     }
 }
 
