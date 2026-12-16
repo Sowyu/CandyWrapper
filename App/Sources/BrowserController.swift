@@ -919,7 +919,7 @@ final class BrowserController {
             }
             if self.panel.panelState.isOpen, self.panel.panelState.active?.kind == .browser {
                 self.panel.mutatePanel { $0.isOpen = false; return [] }
-            } else if let tab = self.currentState?.activeTabId {
+            } else if let tab = self.currentState?.panelBrowserTabId(panelTabId: self.panel.panelState.active?.browserTabId) {
                 self.panel.mutatePanel { $0.openBrowser(tab); return [] }
             } else {
                 self.createTab()
