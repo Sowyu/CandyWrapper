@@ -458,6 +458,22 @@ struct RedesignBaselineTests {
             selectionBar.frame.origin = NSPoint(x: 24, y: 16)
             barHolder.addSubview(selectionBar)
             try capture("selection-toolbar-read", barHolder, barHolder.frame.size)
+            // Drawing on a draft image: the toolbar with Arrow and red chosen, and a stroke, an arrow and a label.
+            let drawBar = ImageAnnotationToolbar(frame: .zero)
+            drawBar.select(.arrow)
+            drawBar.selectColor(1)
+            let drawHolder = DSView(frame: NSRect(x: 0, y: 0, width: drawBar.frame.width + 48, height: drawBar.frame.height + 48))
+            drawBar.frame.origin = NSPoint(x: 24, y: 16)
+            drawHolder.addSubview(drawBar)
+            try capture("image-annotation-toolbar", drawHolder, drawHolder.frame.size)
+            let canvas = ImageAnnotationCanvas(frame: NSRect(x: 0, y: 0, width: 240, height: 140))
+            let red = ImageAnnotation.swatches[1].color
+            canvas.append(.init(kind: .draw([CGPoint(x: 20, y: 100), CGPoint(x: 50, y: 70), CGPoint(x: 80, y: 110), CGPoint(x: 110, y: 80)]),
+                                color: ImageAnnotation.swatches[0].color, width: ImageAnnotation.strokeWidth))
+            canvas.append(.init(kind: .arrow(CGPoint(x: 130, y: 120), CGPoint(x: 220, y: 40)), color: red, width: ImageAnnotation.strokeWidth))
+            canvas.append(.init(kind: .text("Here", CGPoint(x: 20, y: 16)), color: red, width: ImageAnnotation.labelSize,
+                                outline: ImageAnnotation.labelOutline(swatch: 1)))
+            try capture("image-annotation-canvas", canvas, canvas.frame.size)
             // Settings and Usage float over the route on Redesign's solid pill surface, Settings with its nav and the
             // sign-in row pinned at its foot, Usage with a week of figures.
             let settings = SettingsPageView()
@@ -477,7 +493,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 198)
+        #expect(count == 202)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

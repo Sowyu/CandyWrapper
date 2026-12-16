@@ -5856,14 +5856,51 @@ extension ComposerController {
     private func expandDraftImage(_ id: String) {
         let images = currentAttachments.filter { $0.kind == .image }
         guard let index = images.firstIndex(where: { $0.id == id }) else { return }
-        let items = images.map { image in
-            let url = image.fileURL
-            let item = ExpandedImagePreviewView.Item(key: url.path, name: image.name, source: image.snapShotSource, cacheable: true) { side in
-                await ComposerImageIO.thumbnail(url, side: side, cover: false, measurementKey: url.path)
-            }
-            return composer.imagePreviewItem(item, for: image.id)
+        presentPreview(images.map(draftPreviewItem), index: index)
+    }
+
+    /// A draft image in the preview, with the pencil that draws on it (6316 ChatComposer.tsx:970-978).
+    private func draftPreviewItem(_ image: ComposerAttachment) -> ExpandedImagePreviewView.Item {
+        let url = image.fileURL, id = image.id
+        var item = ExpandedImagePreviewView.Item(key: url.path, name: image.name, source: image.snapShotSource, cacheable: true) { side in
+            await ComposerImageIO.thumbnail(url, side: side, cover: false, measurementKey: url.path)
         }
-        presentPreview(items, index: index)
+        item = composer.imagePreviewItem(item, for: id)
+        item.edit = .init(fileURL: url, name: image.name, mimeType: image.mimeType, directory: Self.attachmentWorkDirectory) { [weak self] saved in
+            await self?.replaceDraftImage(id, with: saved)
+        }
+        return item
+    }
+
+    /// `saveComposerImageEdit` (6316 ChatComposer.tsx:1718-1732, composerDraftStore.ts:3907-3940): the drawn copy goes
+    /// through the same preparation as a new image, then takes the old one's place under the same id and uploads again.
+    /// The old upload is deleted, and so is the old file when the composer made it.
+    private func replaceDraftImage(_ id: String, with saved: ImageAnnotation.Saved) async -> ExpandedImagePreviewView.Item? {
+        let work = Self.attachmentWorkDirectory
+        let resize = ClientSettingsStore.shared.current.bool("resizeImageAttachments")
+        guard let key = attachmentKey,
+              let p = try? await ComposerImageIO.prepare(saved.url, name: saved.name, mimeType: saved.mimeType,
+                                                         maxBytes: ComposerAttachmentRules.maxImageBytes, workDir: work, resize: resize) else {
+            try? FileManager.default.removeItem(at: saved.url)
+            return nil
+        }
+        if p.url != saved.url { try? FileManager.default.removeItem(at: saved.url) }
+        guard let old = draftAttachments[key]?.first(where: { $0.id == id }) else {
+            try? FileManager.default.removeItem(at: p.url)
+            return nil
+        }
+        release(old)
+        restoredUploads[id] = nil; unverifiedUploads.remove(id); sendVerified[id] = nil
+        if old.fileURL.deletingLastPathComponent().standardizedFileURL == work.standardizedFileURL {
+            try? FileManager.default.removeItem(at: old.fileURL)
+        }
+        updateAttachment(id, key: key) { a in
+            a.name = p.name; a.mimeType = p.mimeType; a.sizeBytes = p.sizeBytes; a.fileURL = p.url
+            a.attachmentId = nil; a.status = .uploading(0); a.dedupKey = nil
+        }
+        startUpload(id, key: key)
+        guard let updated = draftAttachments[key]?.first(where: { $0.id == id }) else { return nil }
+        return draftPreviewItem(updated)
     }
 
     /// The edited queued message's images, from their server copies.
