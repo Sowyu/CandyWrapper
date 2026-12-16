@@ -22,6 +22,8 @@ cd "$(dirname "$0")/.."
 . scripts/derived-data
 dd="${CANDY_DD:-$(derived_data "$task")}"
 scripts/preflight >&2
+# Without Xcode, the Command Line Tools build an app without its icon, enough to look at and drive.
+xcodebuild -version >/dev/null 2>&1 || exec scripts/clt-build app "$task" "$dd/Build/Products/Debug"
 # Xcode's own source control reads github.com credentials from the Keychain while it resolves Sparkle, and on
 # a Mac with no saved login that stops the build at a Keychain dialog. System git with the pinned
 # Package.resolved never asks, and netrc keeps package authorization out of the Keychain too.

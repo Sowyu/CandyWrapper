@@ -43,7 +43,11 @@ if [ "$gui_uid" != "$(id -u)" ]; then
   exit 1
 fi
 # launchctl asuser puts the app in the GUI session. env -i drops the live service's T3 variables.
-exec sudo launchctl asuser "$gui_uid" sudo -u "$user" /bin/sh -c 'echo $$ > /tmp/candywrapper-app.pid; echo $$ > "$0"; exec "$@"' "$app.pid" \
+# A shell already in that session needs no sudo to join it.
+as_gui="sudo launchctl asuser $gui_uid sudo -u $user"
+[ "$(launchctl managername)" = Aqua ] && as_gui=""
+# shellcheck disable=SC2086
+exec $as_gui /bin/sh -c 'echo $$ > /tmp/candywrapper-app.pid; echo $$ > "$0"; exec "$@"' "$app.pid" \
   env -i HOME="$HOME" USER="$user" LOGNAME="$user" LANG=en_US.UTF-8 T3CODE_TELEMETRY_ENABLED=false \
   "$home" PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin" ${CANDY_LAUNCH_TIMING:+CANDY_LAUNCH_TIMING=1} ${CANDY_STALLS:+CANDY_STALLS=1} ${CANDY_THREAD_TIMING:+CANDY_THREAD_TIMING=1} \
   ${CANDY_THREAD_CACHE:+CANDY_THREAD_CACHE="$CANDY_THREAD_CACHE"} ${CANDY_SIDEBAR_TIMING:+CANDY_SIDEBAR_TIMING="$CANDY_SIDEBAR_TIMING"} ${CANDY_THEME:+CANDY_THEME="$CANDY_THEME"} ${CANDY_CLIENT_SETTINGS:+CANDY_CLIENT_SETTINGS="$CANDY_CLIENT_SETTINGS"} ${CANDY_DEBUG_PENDING_PROVIDERS:+CANDY_DEBUG_PENDING_PROVIDERS="$CANDY_DEBUG_PENDING_PROVIDERS"} ${CANDY_DEBUG_UPDATE_CAPSULE:+CANDY_DEBUG_UPDATE_CAPSULE="$CANDY_DEBUG_UPDATE_CAPSULE"} ${CANDY_FAKE_LINEAGE:+CANDY_FAKE_LINEAGE="$CANDY_FAKE_LINEAGE"} ${CANDY_RUNTIMES:+CANDY_RUNTIMES="$CANDY_RUNTIMES"} ${CANDY_IMAGE_TIMING:+CANDY_IMAGE_TIMING=1} ${CANDY_RPC_TRACE:+CANDY_RPC_TRACE="$CANDY_RPC_TRACE"} ${CANDY_SLOW_LINK:+CANDY_SLOW_LINK="$CANDY_SLOW_LINK"} ${MallocStackLogging:+MallocStackLogging="$MallocStackLogging"} \

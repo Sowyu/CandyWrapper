@@ -1,0 +1,65 @@
+#!/bin/zsh -f
+# Type-checks or builds the app target with the Command Line Tools alone, for a Mac without Xcode.
+# scripts/check-app-build and scripts/build-test-app call it when xcodebuild is missing.
+# Usage: scripts/clt-build check                 type-check App/Sources, prints errors only
+#        scripts/clt-build app <task> <out dir>  a Debug app with its own bundle id; prints its path
+# The app is ad-hoc signed and good for looking at and driving. It has no app icon, because only Xcode's actool
+# compiles asset catalogs, and it is never a release.
+# ponytail: every run compiles all of App/Sources (about a minute); use Xcode once it is installed
+set -eu
+cd "${0:A:h}/.."
+mode="${1-}"
+sparkle="$HOME/CandyWrapper-research/tools/sparkle-2.10.0/Sparkle.xcframework/macos-arm64_x86_64"
+if [[ ! -d "$sparkle/Sparkle.framework" ]]; then
+  dir="$HOME/CandyWrapper-research/tools/sparkle-2.10.0"
+  zip="$dir/Sparkle-for-Swift-Package-Manager.zip"
+  mkdir -p "$dir"
+  curl -fsSL -o "$zip" https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-for-Swift-Package-Manager.zip
+  # The digest docs/release.md records for this asset.
+  print "17e28312b8e18ab7cdbbe09a6fb28cc55a5479ec6c371dbc07cdecd2a14fd959  $zip" | shasum -a 256 -c - >&2
+  unzip -qo "$zip" -d "$dir"
+fi
+log="$(mktemp -t cw-clt-build)"
+if ! swift build --package-path Packages/CandyKit > "$log" 2>&1; then
+  grep -E '(^|: )error: ' "$log" | sort -u || tail -n 20 "$log"
+  print -u2 "CandyKit build failed, full log in $log"; exit 1
+fi
+built="$PWD/Packages/CandyKit/.build/debug"
+flags=(-swift-version 6 -strict-concurrency=complete -target arm64-apple-macosx14.0 -sdk "$(xcrun --show-sdk-path)"
+  -module-name CandyWrapper -D DEBUG -I "$built" -F "$sparkle")
+case "$mode" in
+  check)
+    if ! swiftc -typecheck $flags App/Sources/*.swift > "$log" 2>&1; then
+      grep -E '(^|: )error: ' "$log" | sort -u
+      print -u2 "app build failed, full log in $log"; exit 1
+    fi
+    rm -f "$log"
+    print "app build ok (type-checked without Xcode)" ;;
+  app)
+    task="$2"; out="$3"; app="$out/CandyWrapper.app"
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$out/obj"
+    if ! swiftc $flags -Onone -g -j 6 -o "$app/Contents/MacOS/CandyWrapper" App/Sources/*.swift \
+        "$built"/{DesignSystem,Features,SwiftTerm,T3Client,T3Protocol,T3Store,T3Transport}.o \
+        -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks > "$log" 2>&1; then
+      grep -E 'error|Undefined|ld:' "$log" | head -n 30 >&2
+      print -u2 "app build failed, full log in $log"; exit 1
+    fi
+    rm -f "$log"
+    cp -R "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/"
+    rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+    cp -R "$built"/CandyKit_*.bundle "$app/Contents/Resources/"
+    cp -R App/Resources/Sounds/. "$app/Contents/Resources/"
+    version="$(sed -nE 's/^ *MARKETING_VERSION: "(.*)"/\1/p' project.yml)"
+    build="$(sed -nE 's/^ *CURRENT_PROJECT_VERSION: "(.*)"/\1/p' project.yml)"
+    key="$(sed -nE 's/^ *CANDY_UPDATE_PUBLIC_KEY: "(.*)"/\1/p' project.yml)"
+    # The feed URL stays empty, as in Xcode's Debug configuration, so the updater is off.
+    sed -e 's/$(DEVELOPMENT_LANGUAGE)/en/' -e 's/$(EXECUTABLE_NAME)/CandyWrapper/' -e 's/$(PRODUCT_NAME)/CandyWrapper/' \
+      -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/dev.candywrapper.test.$task/" -e "s/\$(CANDY_URL_SCHEME)/candywrapper-$task/" \
+      -e "s/\$(MARKETING_VERSION)/$version/" -e "s/\$(CURRENT_PROJECT_VERSION)/$build/" \
+      -e 's/$(CANDY_UPDATE_FEED_URL)//' -e "s|\$(CANDY_UPDATE_PUBLIC_KEY)|$key|" \
+      App/Resources/Info.plist > "$app/Contents/Info.plist"
+    codesign --force --deep --sign - "$app" 2>/dev/null
+    print "$app" ;;
+  *) print -u2 "usage: scripts/clt-build check | app <task> <out dir>"; exit 2 ;;
+esac

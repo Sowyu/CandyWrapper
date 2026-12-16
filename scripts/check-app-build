@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 . scripts/derived-data
 dd="${1-$(derived_data "$(basename "$(pwd -P)" | sed 's/^cw-//')")}"
 scripts/preflight >/dev/null || { echo "scripts/preflight failed, not building" >&2; exit 2; }
+# Without Xcode, the Command Line Tools can still type-check the app target.
+xcodebuild -version >/dev/null 2>&1 || exec scripts/clt-build check
 log="$(mktemp -t cw-check-app-build)"
 xcodebuild -scmProvider system -packageAuthorizationProvider netrc -disableAutomaticPackageResolution \
   -project CandyWrapper.xcodeproj -scheme CandyWrapper -configuration Debug -derivedDataPath "$dd" \
