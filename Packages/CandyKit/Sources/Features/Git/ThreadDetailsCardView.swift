@@ -644,7 +644,8 @@ public final class ThreadDetailsCardView: DSView {
     }
 
     private var showsRepositories: Bool {
-        repositories != nil && showsVersionControl && offersGit && density != .essential && on("gitActions")
+        // Its own item since 6316 (`show.repositories`, ThreadDetailsPanel.tsx:205).
+        repositories != nil && showsVersionControl && offersGit && density != .essential && on("repositories")
     }
     /// Hides the Version Control section (`gitCwd` is null).
     public var showsVersionControl = true { didSet { if showsVersionControl != oldValue { updateRows() } } }
@@ -677,7 +678,11 @@ public final class ThreadDetailsCardView: DSView {
     /// The items chosen in Settings or the card's context menu (`resolveThreadDetailsVisibility`, #26904).
     /// A missing id takes its default.
     public var items: [String: Bool] = [:] { didSet { if items != oldValue { updateRows() } } }
-    private func on(_ id: String) -> Bool { items[id] ?? ThreadDetailsItems.all.first { $0.id == id }?.defaultVisible ?? true }
+    private func on(_ id: String) -> Bool {
+        if let shown = items[id] { return shown }
+        if let from = ThreadDetailsItems.splitFrom[id] { return on(from) }
+        return ThreadDetailsItems.all.first { $0.id == id }?.defaultVisible ?? true
+    }
 
     /// `resolveThreadDetailsCardDensity` (threadDetailsCardLayout.ts:7-14): the richest density whose
     /// content fits `height`. T3 measures each density's content once it renders; the card knows its
@@ -813,7 +818,9 @@ public final class ThreadDetailsCardView: DSView {
     private func updateRows() {
         lineage.showsLineagePart = on("lineage")
         lineage.showsSideChats = on("sideChats")
-        runContext.isHidden = density != .full || relationsOnly || !on("environment")
+        // ponytail: one row holds the environment and the worktree, so either item shows it; split it in two like
+        // 6316's machine and workspace rows (ThreadDetailsPanel.tsx:219-233) if someone hides only one
+        runContext.isHidden = density != .full || relationsOnly || !(on("environment") || on("workspace"))
         openIn.isHidden = !showsOpenIn || density == .essential || relationsOnly || !on("openIn")
         let repo = showsVersionControl && offersGit && isRepo
         branch.isHidden = !repo || relationsOnly || !on("branch")
@@ -831,7 +838,7 @@ public final class ThreadDetailsCardView: DSView {
 
     /// The Workspace section's rows at a density: environment, Open in and scripts (ThreadDetailsPanel.tsx:170-226).
     private func workspaceRows(_ density: Density) -> Int {
-        (density == .full && on("environment") ? 1 : 0) + (showsOpenIn && density != .essential && on("openIn") ? 1 : 0) + (scriptsView != nil ? 1 : 0)
+        (density == .full && (on("environment") || on("workspace")) ? 1 : 0) + (showsOpenIn && density != .essential && on("openIn") ? 1 : 0) + (scriptsView != nil ? 1 : 0)
     }
 
     private func versionRows(_ density: Density) -> [NSView] {
