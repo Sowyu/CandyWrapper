@@ -31,7 +31,8 @@ func inputRefusal() -> String? {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let allowDemo = uiEnv["CW_UI_ALLOW_DEMO"] == "1"
     if !useHID, let pid = uiPid {
-        if NSRunningApplication(processIdentifier: pid) == nil { return "refusing input: pid \(pid) is not running" }
+        // Under load the lookup can come back nil for a live app, which stopped a text halfway (2026-12-17).
+        if NSRunningApplication(processIdentifier: pid) == nil, kill(pid, 0) != 0 { return "refusing input: pid \(pid) is not running" }
         if !allowDemo, pid == demoPid() { return "refusing input: pid \(pid) is the user's demo app; set CW_UI_ALLOW_DEMO=1 to drive it on purpose" }
         return nil
     }
