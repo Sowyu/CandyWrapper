@@ -136,7 +136,7 @@ struct McpFollowupsTests {
         var ui = TimelineRowUI(); ui.subagentRecords = [Self.record]
         let view = WorkRowView(); view.context = TimelineContext()
         view.configure(TimelineItem(row: row, ui: ui))
-        #expect(view.height(forWidth: 520) == SubagentCardLinkView.height + 8)
+        #expect(view.height(forWidth: 520) == SubagentLineView.height + 8) // one line since 6316 (V2LifecycleRow.tsx:395, 493)
         view.configure(TimelineItem(row: row))
         #expect(abs(view.height(forWidth: 520) - 36) < 0.01) // the work line, `py-0.5` and `pb-2`
     }

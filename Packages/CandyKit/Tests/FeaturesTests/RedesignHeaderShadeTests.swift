@@ -42,7 +42,7 @@ import T3Protocol
         return (y0..<y1).flatMap { y in all[(y * row + x0 * 4)..<(y * row + x1 * 4)] }
     }
 
-    @Test func rowsDrawUpThroughTheHeaderRowAndBehindTheComposer() throws {
+    @Test func rowsDrawUpThroughTheHeaderRowAndStopAtTheComposer() throws {
         for ground in Ground.allCases {
             for dark in [false, true] {
                 try Self.withRedesign(ground, dark: dark) {
@@ -59,10 +59,10 @@ import T3Protocol
                                         width: panel.readingLane.maxX - pill.maxX, height: DitherChrome.band - ThreadHeaderShadeView.edgeFade)
                     let beside = Self.pixels(top, header) != Self.pixels(end, header)
                     #expect(!header.isEmpty && beside, "\(ground) dark \(dark): no rows beside the breadcrumb")
-                    // And below the composer's top: behind it and in the strip under it (the user: not a bug).
+                    // None below the composer's top: ThreadComposerShadeView is solid there (the user, 2026-11-27).
                     let below = NSRect(x: 0, y: panel.composer.frame.minY, width: size.width, height: size.height - panel.composer.frame.minY)
                     let under = Self.pixels(top, below) != Self.pixels(end, below)
-                    #expect(under, "\(ground) dark \(dark): no rows below the composer's top")
+                    #expect(!below.isEmpty && !under, "\(ground) dark \(dark): rows below the composer's top")
                 }
             }
         }
