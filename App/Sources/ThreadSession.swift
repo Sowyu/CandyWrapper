@@ -828,6 +828,11 @@ final class ThreadController {
         repositories = RepositorySectionsController(panel: panel, sidebar: sidebar, environments: environments, git: git)
         sideChats = SideChatController(panel: panel, sidebar: sidebar, environments: environments, composer: composer)
         sideChats.parentId = { [weak self] in self?.openThreadId }
+        sideChats.subagents = { [weak lineage] in lineage?.overview }
+        sideChats.stopSubagent = { [weak lineage] row in lineage?.stopSubagent(row) }
+        sideChats.isStoppingSubagent = { [weak lineage] row in lineage?.isStopping(row) ?? false }
+        sideChats.openThread = { [weak self] id in self?.open(id) }
+        lineage.onSubagentsChange = { [weak sideChats] in sideChats?.subagentsChanged() }
         linkedThreads = LinkedThreadController(panel: panel, environments: environments)
         linkedThreads.openConnected = { [weak self] id in self?.open(id) }
         linkedThreads.addWithCode = { [weak self] host in self?.addEnvironment?(host) }

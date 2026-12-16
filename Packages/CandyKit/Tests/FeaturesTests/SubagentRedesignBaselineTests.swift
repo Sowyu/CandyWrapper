@@ -34,6 +34,16 @@ import T3Store
         return view
     }
 
+    /// A subagent tab's header (6316 SideThreadPane.tsx:69-120): running with Stop, failed, and done.
+    static let headers: [(String, SubagentPaneHeaderView.State)] = [
+        ("running", .init(title: "Audit the upload queue", driver: "codex", providerName: "Codex", status: "running",
+                          startedAt: SubagentRowsRenderTests.at(2), canStop: true, canOpenInMain: true)),
+        ("failed", .init(title: "Trace the retry path", driver: "claudeAgent", providerName: "Claude", status: "failed",
+                         startedAt: SubagentRowsRenderTests.at(2), completedAt: SubagentRowsRenderTests.at(20), canOpenInMain: true)),
+        ("done", .init(title: "Read the server logs", driver: "codex", providerName: "Codex", status: "completed",
+                       startedAt: SubagentRowsRenderTests.at(2), completedAt: SubagentRowsRenderTests.at(40), canOpenInMain: true)),
+    ]
+
     private static func theme(redesign: Bool) {
         FontRuntime.apply(.init())
         guard redesign else { ThemeRuntime.apply(ThemeRuntimeInput()); return }
@@ -74,6 +84,16 @@ import T3Store
                     }
                     let reference = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
                     try RedesignBaselineTests.compare(reference, ours, name: base)
+                }
+                for (name, state) in Self.headers {
+                    let pane = SideChatPaneView(threadId: "child-0")
+                    pane.onBackToSubagents = {}
+                    pane.apply(.init(title: state.title, isSubagent: true, subagent: state))
+                    try capture("subagent-pane-header-\(name)", pane, NSSize(width: 420, height: 48))
+                    if name == "running", redesign {
+                        pane.subagentHeader.pressStop()
+                        try capture("subagent-pane-header-armed", pane, NSSize(width: 420, height: 48))
+                    }
                 }
                 for count in Self.counts {
                     for live in [true, false] {

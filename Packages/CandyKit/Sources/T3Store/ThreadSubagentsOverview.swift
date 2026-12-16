@@ -45,6 +45,18 @@ public struct ThreadSubagentsOverview: Sendable, Equatable {
     public var liveCount: Int { rows.filter(\.active).count }
     public init() {}
 
+    /// The Subagents tab's dot (`subagentsTabStatus`, 6316 ChatView.tsx:2441-2447): an approval wins over a question,
+    /// which wins over a running subagent.
+    public var tabState: SideChats.TabState? {
+        let requests = rows.compactMap(\.request)
+        if requests.contains(.approval) { return .needsApproval }
+        if !requests.isEmpty { return .needsInput }
+        return rows.contains(where: \.active) ? .running : nil
+    }
+
+    /// The row for a child thread, a subagent tab's header data (`selectLatestSubagentsByChildThread`).
+    public func row(child: ThreadId) -> Row? { rows.first { $0.childThreadId == child } }
+
     /// `normalizeSubagentStatus` (threadSubagents.ts:252-263).
     public static func normalize(_ status: String?) -> String {
         switch status {

@@ -65,7 +65,7 @@ struct SideChatFidelityTests {
         pane.apply(.init(title: "Alpha", canAddToChat: true))
         #expect(!pane.delete.isHidden && !pane.addToChat.isHidden)
         pane.apply(.init(title: "Alpha", canAddToChat: true, isSubagent: true))
-        #expect(pane.delete.isHidden && pane.addToChat.isHidden && !pane.close.isHidden)
+        #expect(pane.delete.isHidden && pane.addToChat.isHidden && !pane.subagentHeader.close.isHidden)
     }
 
     @Test func paneSpec() throws {

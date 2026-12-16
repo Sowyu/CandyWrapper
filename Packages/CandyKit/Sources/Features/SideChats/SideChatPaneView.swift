@@ -38,12 +38,14 @@ public final class SideChatPaneView: DSView {
         /// The shell is gone and the snapshot is loaded (:174-176).
         public var deleted = false
         /// A subagent's tab: nothing here may delete its thread or hand it to the composer (6316 SideThreadPane.tsx:349-391).
-        // ponytail: only a title and Close, port SubagentPaneHeader (:69-120) for Back, status, Stop and Open in main view
         public var isSubagent = false
+        /// A subagent tab's header (`SubagentPaneHeader`), in place of the side chat's.
+        public var subagent: SubagentPaneHeaderView.State?
         public init(title: String? = nil, canAddToChat: Bool = false,
-                    canDelete: Bool = true, deleting: Bool = false, deleted: Bool = false, isSubagent: Bool = false) {
+                    canDelete: Bool = true, deleting: Bool = false, deleted: Bool = false, isSubagent: Bool = false,
+                    subagent: SubagentPaneHeaderView.State? = nil) {
             self.title = title; self.canAddToChat = canAddToChat; self.isSubagent = isSubagent
-            self.canDelete = canDelete; self.deleting = deleting; self.deleted = deleted
+            self.canDelete = canDelete; self.deleting = deleting; self.deleted = deleted; self.subagent = subagent
         }
     }
 
@@ -51,6 +53,21 @@ public final class SideChatPaneView: DSView {
     public var onAddToChat: (() -> Void)?
     public var onDelete: (() -> Void)?
     public var onClose: (() -> Void)?
+    public var onBackToSubagents: (() -> Void)?
+    public var onStopSubagent: (() -> Void)?
+    public var onOpenInMainView: (() -> Void)?
+
+    /// Built the first time the pane shows a subagent.
+    private(set) lazy var subagentHeader: SubagentPaneHeaderView = {
+        let header = SubagentPaneHeaderView()
+        header.onBack = { [weak self] in self?.onBackToSubagents?() }
+        header.onStop = { [weak self] in self?.onStopSubagent?() }
+        header.onOpenInMain = { [weak self] in self?.onOpenInMainView?() }
+        header.onClose = { [weak self] in self?.onClose?() }
+        addSubview(header)
+        return header
+    }()
+    private var hasSubagentHeader = false
 
     let titleLabel = LabelView("Side chat", font: DSFont.ui(12, weight: .medium))
     let addToChat = ButtonView("Add to chat", variant: .ghost, size: .xs)
@@ -100,6 +117,16 @@ public final class SideChatPaneView: DSView {
         titleLabel.text = state.title ?? (state.isSubagent ? "Subagent" : "Side chat")
         addToChat.isHidden = state.isSubagent
         delete.isHidden = state.isSubagent
+        // A subagent draws `SubagentPaneHeader` over the side chat's own header parts.
+        titleLabel.isHidden = state.isSubagent
+        close.isHidden = state.isSubagent
+        if state.isSubagent || hasSubagentHeader {
+            hasSubagentHeader = true
+            subagentHeader.isHidden = !state.isSubagent
+            if state.isSubagent {
+                subagentHeader.apply(state.subagent ?? .init(title: titleLabel.text, canGoBack: onBackToSubagents != nil))
+            }
+        }
         close.setAccessibilityLabel(state.isSubagent ? "Close" : "Close side chat")
         setAccessibilityLabel(state.isSubagent ? "Subagent" : "Side chat")
         deletedLabel.text = state.isSubagent ? "This thread is no longer available." : "This side chat was deleted."
@@ -127,6 +154,8 @@ public final class SideChatPaneView: DSView {
         }
         titleLabel.frame = NSRect(x: 12, y: (h - 1 - 16) / 2, width: max(0, x - 4 - 12), height: 16)
         border.frame = CGRect(x: 0, y: h - 1, width: bounds.width, height: 1)
+        border.isHidden = state.isSubagent
+        if hasSubagentHeader { subagentHeader.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h) }
         deletedLabel.frame = NSRect(x: 12, y: h + 12, width: max(0, bounds.width - 24), height: 16)
         content?.frame = NSRect(x: 0, y: h, width: bounds.width, height: max(0, bounds.height - h))
     }
@@ -154,7 +183,9 @@ public final class SideChatPaneView: DSView {
     }
 
     func clearHover() {
-        for button in [addToChat, delete, close] where button.state.hovered || button.state.active {
+        let header = hasSubagentHeader ? [subagentHeader.back, subagentHeader.stop, subagentHeader.confirmStop,
+                                          subagentHeader.openInMain, subagentHeader.close] : []
+        for button in [addToChat, delete, close] + header where button.state.hovered || button.state.active {
             var state = button.state
             state.hovered = false
             state.active = false
@@ -163,15 +194,17 @@ public final class SideChatPaneView: DSView {
     }
 }
 
-/// A side chat tab's glyph (`SideChatTabIcon`, RightPanelTabs.tsx:738-760): the message-square icon with a static
-/// 6pt dot at its top right, muted while it runs and `bg-info` while it waits on the user.
+/// A side chat tab's glyph (`SideChatTabIcon`, 6316 RightPanelTabs.tsx:848-875): the message-square icon, or the bot
+/// for a subagent and for the Subagents tab (:786-799), with a static 6pt dot at its top right, muted while it runs
+/// and `bg-info` while it waits on the user.
 final class SideChatTabIcon: DSView {
     let state: SideChats.TabState?
-    private let icon = IconView(name: .messagesSquare, size: 12, strokeColor: Themed.color(\.foreground))
+    private let icon: IconView
     private let dot = CALayer()
 
-    init(state: SideChats.TabState?) {
+    init(state: SideChats.TabState?, glyph: IconName = .messagesSquare) {
         self.state = state
+        icon = IconView(name: glyph, size: 12, strokeColor: Themed.color(\.foreground))
         super.init(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
         addSubview(icon)
         icon.frame = bounds

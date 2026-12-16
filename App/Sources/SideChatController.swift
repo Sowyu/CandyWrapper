@@ -31,6 +31,14 @@ final class SideChatController {
     /// and asks only once, so `sync` builds the pane when it can.
     private var requested: ThreadId?
     private weak var windowShortcuts: Shortcuts?
+    /// The open thread's subagents, for a subagent tab's header.
+    var subagents: () -> ThreadSubagentsOverview? = { nil }
+    var stopSubagent: (ThreadSubagentsOverview.Row) -> Void = { _ in }
+    var isStoppingSubagent: (ThreadSubagentsOverview.Row) -> Bool = { _ in false }
+    /// Opens a thread in the main view.
+    var openThread: (ThreadId) -> Void = { _ in }
+    /// Stopping a subagent with no record of the parent's, through its own run.
+    private var interrupting: Set<ThreadId> = []
 
     /// The shown tab's pane, its embedded chat, subscription and composer. The composer is a second
     /// `ComposerController` on the panel's shared drafts, so attachments, chips, `/` and drafts work as in the
@@ -46,6 +54,8 @@ final class SideChatController {
         /// The side chat's composer chords and F6, run while focus is in its pane.
         let shortcuts = Shortcuts()
         var projection: ThreadProjection?
+        /// A provider's own subagent takes no messages: this stands in for the composer, built when one shows.
+        var bar: ProviderSubagentBarView?
         var deleting = false
         init(id: ThreadId) {
             self.id = id
@@ -91,15 +101,19 @@ final class SideChatController {
     /// The tabs' titles and dots, the + menu row and the shown pane's header, after a shell or route change.
     func sync() {
         let facts = parentFacts()
-        var titles: [String: String] = [:], states: [String: SideChats.TabState] = [:]
+        var titles: [String: String] = [:], states: [String: SideChats.TabState] = [:], subagentTabs: Set<String> = []
         if let env = parentId()?.environmentId {
             for surface in panel.panelState.surfaces {
                 guard let local = surface.sideChatThreadId, let shell = shell(local.scoped(to: env)) else { continue }
-                titles[surface.id] = shell.title
+                // `selectSideChatTabTitle` (6316 RightPanelTabs.tsx:841-846).
+                let subagent = shell.lineage.sideChat != true
+                titles[surface.id] = subagent ? ThreadRelationships.subagentDisplayTitle(shell.title) : shell.title
                 states[surface.id] = SideChats.tabState(shell)
+                if subagent { subagentTabs.insert(surface.id) }
             }
         }
-        panel.setSideChatTabs(titles: titles, states: states, offered: facts.offered, disabledReason: SideChats.disabledReason(facts))
+        panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered,
+                              disabledReason: SideChats.disabledReason(facts))
         if let requested, shown?.id.localId != requested { show(requested) }
         syncPane()
     }
@@ -213,6 +227,14 @@ final class SideChatController {
         s.pane.onClose = { [weak self] in self?.panel.mutatePanel { $0.close("side-chat:" + local.rawValue) } }
         s.pane.onDelete = { [weak self] in self?.confirmDelete(id) }
         s.pane.onAddToChat = { [weak self] in self?.addToChat(id) }
+        // `onBackToSubagents` opens the Subagents tab beside this one; Open in main view closes the tab and opens the
+        // thread (6316 ChatView.tsx:3938-3939, hooks/useOpenSurfaceInMainView.ts).
+        s.pane.onBackToSubagents = { [weak self] in self?.panel.mutatePanel { $0.open(.subagents); return [] } }
+        s.pane.onOpenInMainView = { [weak self] in
+            self?.panel.mutatePanel { $0.close("side-chat:" + local.rawValue) }
+            self?.openThread(id)
+        }
+        s.pane.onStopSubagent = { [weak self] in self?.stopShownSubagent() }
         let chatComposer = ComposerController(panel: s.chat, sidebar: sidebar, environments: environments, embeddedIn: composer)
         s.composer = chatComposer
         chatComposer.showThread(id)
@@ -250,10 +272,44 @@ final class SideChatController {
         // and the parent's title, which opens nothing since the parent is the view around it.
         s.contextDivider.parentTitle = parent?.title ?? "Parent thread"
         let canOperate = environments.canOperate(env)
+        let isSubagent = sideChat.map { $0.lineage.sideChat != true } ?? false
+        var header: SubagentPaneHeaderView.State?
+        if isSubagent {
+            let overview = subagents()
+            let row = overview?.row(child: s.id.localId)
+            header = .make(shell: sideChat, row: row, providers: composer?.providers(env) ?? [], canOperate: canOperate,
+                           stopping: row.map(isStoppingSubagent) ?? false || interrupting.contains(s.id),
+                           canGoBack: overview != nil)
+        }
         s.pane.apply(.init(title: sideChat?.title, canAddToChat: sideChat?.latestUserMessageAt != nil,
                            canDelete: canOperate && sideChat != nil, deleting: s.deleting,
-                           deleted: sideChat == nil && sidebar?.snapshot != nil, isSubagent: sideChat.map { $0.lineage.sideChat != true } ?? false))
+                           deleted: sideChat == nil && sidebar?.snapshot != nil, isSubagent: isSubagent, subagent: header))
     }
+
+    /// The header's Stop: the parent's `subagent.stop` through its record, else an interrupt of the child's own run
+    /// (`resolveOverviewSubagentStopTarget`). "Could not stop subagent" on failure.
+    private func stopShownSubagent() {
+        guard let s = shown else { return }
+        if let row = subagents()?.row(child: s.id.localId), row.recordId != nil {
+            stopSubagent(row)
+            syncPane()
+            return
+        }
+        guard let run = shell(s.id)?.activeRunId, !interrupting.contains(s.id) else { return }
+        let id = s.id
+        interrupting.insert(id)
+        syncPane()
+        Task { [weak self] in
+            do { _ = try await self?.environments.dispatch(id, ThreadRelationshipCommands.interrupt(id.localId, runId: run)) } catch {
+                self?.toast("Could not stop subagent")
+            }
+            self?.interrupting.remove(id)
+            self?.syncPane()
+        }
+    }
+
+    /// The parent's subagents changed: the shown subagent's header follows.
+    func subagentsChanged() { syncPane() }
 
     /// `addToChat` (SideThreadPane.tsx:99-108 at 5258, #38323): the side chat as a thread reference in the main thread's
     /// draft. It replaced Bring back's `thread.merge_back`.

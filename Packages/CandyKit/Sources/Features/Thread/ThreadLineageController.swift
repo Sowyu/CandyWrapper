@@ -211,11 +211,31 @@ public final class ThreadLineageController {
     private func syncSubagentsPanel(_ projection: ThreadProjection, local: [ThreadShell]) {
         guard let threadId else { return }
         let view = panel.rightPanel.lazySubagents.loaded.flatMap { $0.isHidden ? nil : $0 }
-        guard view != nil || !projection.subagents.isEmpty else { panel.offerSubagentsPanel([]); return }
+        guard view != nil || !projection.subagents.isEmpty else {
+            overview = nil
+            panel.rightPanel.subagentsTabState = nil
+            panel.offerSubagentsPanel([])
+            onSubagentsChange?()
+            return
+        }
         let overview = ThreadSubagentsOverview.make(currentThreadId: threadId.localId, subagents: projection.subagents, shells: local)
+        self.overview = overview
         view?.content = .loaded(overview)
+        panel.rightPanel.subagentsTabState = overview.tabState
         panel.offerSubagentsPanel(overview.activeKeys)
+        onSubagentsChange?()
     }
+
+    /// The open thread's subagents, as the panel lists them; nil when it has none.
+    public private(set) var overview: ThreadSubagentsOverview?
+    /// `overview` changed, for a subagent tab's header.
+    public var onSubagentsChange: (() -> Void)?
+
+    /// A subagent tab's Stop (`resolvePanelSubagentStopTarget` through the panel row's `canStop`).
+    public func stopSubagent(_ row: ThreadSubagentsOverview.Row) {
+        if let id = row.recordId { stopAgent(id, child: row.childThreadId) }
+    }
+    public func isStopping(_ row: ThreadSubagentsOverview.Row) -> Bool { row.recordId.map(stoppingAgents.contains) ?? false }
 
     /// A panel row's click: a remote child opens on its environment, a local one where the setting says
     /// (`SubagentRowItem`'s `openSideThread`, ThreadSubagentsPanel.tsx:523 at 6316).
@@ -429,8 +449,16 @@ public final class ThreadLineageController {
             if panel.composer.replacement === bar { panel.composer.replacement = nil }
             return
         }
+        Self.configure(bar, projection: projection, shell: shell, providers: providers?(env) ?? [])
+        bar.onOpenParent = parent.map { p in { [weak self] in self?.open(p) } }
+        if panel.composer.replacement !== bar { panel.composer.replacement = bar }
+    }
+
+    /// The bar's provider, model, effort and status, for the main chat and for a subagent's tab in the right panel
+    /// (`sideThreadComposer`'s "read-only", 6316 client-runtime/src/sideThread.ts:37-47, ChatView.tsx:1071, 4341-4362).
+    public static func configure(_ bar: ProviderSubagentBarView, projection: ThreadProjection, shell: ThreadShell?, providers: [ServerProvider]) {
         let selection = shell?.modelSelection
-        let provider = providers?(env).first { $0.instanceId == (selection?.instanceId ?? projection.thread.providerInstanceId) }
+        let provider = providers.first { $0.instanceId == (selection?.instanceId ?? projection.thread.providerInstanceId) }
         let model = provider.flatMap { p in selection.flatMap { ThreadRelationships.resolveModel(p.models, $0.model) } }
         bar.driver = provider?.driver
         bar.providerName = provider?.displayName ?? provider?.driver ?? ""
@@ -439,8 +467,6 @@ public final class ThreadLineageController {
             ThreadRelationships.effortLabel($0, model: model, reported: ThreadRelationships.reportedSelection(projection, instanceId: $0.instanceId))
         }
         bar.status = ThreadRelationships.providerSubagentStatus(projection)
-        bar.onOpenParent = parent.map { p in { [weak self] in self?.open(p) } }
-        if panel.composer.replacement !== bar { panel.composer.replacement = bar }
     }
 
     private func open(_ local: ThreadId) {
