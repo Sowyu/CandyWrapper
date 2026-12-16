@@ -140,6 +140,7 @@ enum StressInvariants {
             let before = (input.expandedWorkGroupIds, input.expandedRunIds)
             input.expandedWorkGroupIds = groups
             for row in TimelineRows.derive(input) {
+                if let list = row.agentDisclosure { groups.insert(list.groupId) }
                 switch row.kind {
                 case .workLive(_, _, let id, _, _, _), .thinking(let id?, _, _, _, _): groups.insert(id)
                 case .workToggle(let t): groups.insert(t.groupId)
@@ -163,8 +164,19 @@ enum StressInvariants {
             default: break
             }
         }
+        // A running `/compact` shows only its compaction row, so a failed last tool has no Thinking row to open it from
+        // (MessagesTimeline.logic.ts:2823 at 6316). Only the generator gives such a run tools.
+        let unsettled = TimelineRows.unsettledRunId(input.latestRun, runningRunId: input.runningRunId)
+        let compacting = input.isWorking && input.entries.contains { $0.message.map { IdleCompaction.isCommand($0) && $0.runId == unsettled } ?? false }
+            ? unsettled : nil
+        // A stopped `/compact` that reached its compaction says so in that divider, not in an interrupt row (:2335-2346).
+        let commands = Set(input.entries.compactMap { e in e.message.flatMap { IdleCompaction.isCommand($0) ? $0.runId : nil } })
+        let dividers = Set(input.entries.compactMap { $0.work?.sourceActivityKind == "context-compaction" ? $0.work?.runId : nil })
         for entry in input.entries {
             switch entry.kind {
+            case .event(let p) where p.item.type == .runInterruptResult && p.item.runId.map { commands.contains($0) && dividers.contains($0) } == true:
+                if count[entry.id] != nil { problems.append("interrupt \(entry.id) shown beside its compaction divider") }
+            case .work(let w) where compacting != nil && w.runId == compacting: break
             case .message(let m, _) where IdleCompaction.isCommand(m) && m.runId != nil:
                 // Once it has a run, its compaction row stands in for a bare `/compact`, which no longer shows as a
                 // bubble; before that it is an ordinary message (MessagesTimeline.logic.ts:1963-1983).

@@ -405,6 +405,25 @@ private func fold(_ rows: [TimelineRow]) -> (runId: RunId, label: String, expand
         #expect(open.map(\.id).contains("w1"))
     }
 
+    /// The hidden stop request can be the first entry after the prompt, which is where the fold row sits
+    /// (MessagesTimeline.logic.ts:2300-2346 at 6316).
+    @Test func foldsAStoppedTurnThatStartsWithTheStopRequest() {
+        let request = TimelineEntry(id: "req", createdAt: "2026-01-01T00:00:01Z", kind: .event(ProjectedTurnItem(local: turnItem(
+            #"{"id":"req","type":"run_interrupt_request","runId":"r1","message":"Interrupt requested","status":"completed"}"#))))
+        let entries = [
+            user("u1", "u1", at: "2026-01-01T00:00:00Z"),
+            request,
+            work("w1", WorkLogEntry(id: "w1", createdAt: "2026-01-01T00:00:02Z", runId: "r1", label: "x", command: "ls", tone: .tool, toolLifecycleStatus: .completed)),
+            user("u2", "u2", at: "2026-01-01T00:00:11Z"),
+            assistant("a2", "a2", run: "r2", at: "2026-01-01T00:00:12Z", updated: "2026-01-01T00:00:13Z"),
+        ]
+        let result = rows(entries) {
+            $0.latestRun = TimelineLatestRun(runId: "r2", status: .completed, startedAt: "2026-01-01T00:00:11Z", completedAt: "2026-01-01T00:00:13Z")
+        }
+        #expect(result.map(\.id).contains("turn-fold:r1"))
+        #expect(!result.map(\.id).contains("w1") && !result.map(\.id).contains("req"))
+    }
+
     /// MessagesTimeline.logic.ts:2409-2436 at 4928: your back-to-back messages form one burst, and a
     /// steer under a steer drops its label. A message from another agent breaks the burst.
     @Test func marksBackToBackUserMessagesAsABurst() {

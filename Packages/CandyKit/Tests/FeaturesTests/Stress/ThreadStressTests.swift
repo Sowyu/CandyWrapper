@@ -260,6 +260,9 @@ final class ThreadStressRun {
     func toggle() {
         var choices: [() -> Void] = []
         for row in shown {
+            for id in [row.agentDisclosure?.groupId, row.agents?.groupId].compactMap({ $0 }) {
+                choices.append { self.expandedGroups.formSymmetricDifference([id]) }
+            }
             switch row.kind {
             case .turnFold(let run, _, _, _): choices.append { self.expandedRuns.formSymmetricDifference([run]) }
             case .attemptFold(_, let attempt, _, _, _): choices.append { self.expandedAttempts.formSymmetricDifference([attempt]) }

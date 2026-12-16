@@ -1219,13 +1219,6 @@ public enum TimelineRows {
                     appendViewedImages(groupId, row.createdAt, grouped)
                 }
             }
-            // The interrupt result is the marker; the request is transient bookkeeping.
-            if let event = entry.eventItem?.item {
-                // T3 3814 MessagesTimeline.logic.ts:1670-1682: the stopped compaction already has its own divider.
-                if event.type == .runInterruptRequest { continue }
-                if event.type == .runInterruptResult, let run = event.runId,
-                   compactionRuns[run] != nil, compactedRunIds.contains(run) { continue }
-            }
             if let fold = folds[entry.id] {
                 let deferred = deferredAnchors.isEmpty ? [] : deferredAnchors.filter { fold.entryIds.contains($0.entryId) && !supersededDeferredIds.contains($0.itemId) }.map(\.itemId)
                 var foldRow = TimelineRow(
@@ -1234,6 +1227,14 @@ public enum TimelineRows {
                                     deferredWorkItemIds: deferred))
                 foldRow.agents = agentsByRun[fold.runId]
                 rows.append(foldRow)
+            }
+            // The interrupt result is the marker; the request is transient bookkeeping. Both come after the fold row,
+            // which can be anchored on either (MessagesTimeline.logic.ts:2335-2346 at 6316).
+            if let event = entry.eventItem?.item {
+                if event.type == .runInterruptRequest { continue }
+                // The stopped compaction already has its own divider.
+                if event.type == .runInterruptResult, let run = event.runId,
+                   compactionRuns[run] != nil, compactedRunIds.contains(run) { continue }
             }
             if collapsed.contains(entry.id) { continue }
             if let fold = attemptFolds[entry.id] {
