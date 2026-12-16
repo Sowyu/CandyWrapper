@@ -226,6 +226,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case triangleAlert
     case type
     case undo2
+    case ungroup
     case unlink2
     case unplug
     case upload
@@ -492,6 +493,7 @@ extension IconName {
         case .triangleAlert: return "triangle-alert"
         case .type: return "type"
         case .undo2: return "undo-2"
+        case .ungroup: return "ungroup"
         case .unlink2: return "unlink-2"
         case .unplug: return "unplug"
         case .upload: return "upload"
@@ -1950,6 +1952,11 @@ extension IconName {
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M9 14 4 9l5-5")),
                 IconElement(.path(d: "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11")),
+            ])
+        case .ungroup:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.rect(x: 5, y: 4, w: 8, h: 6, rx: 1, ry: 1)),
+                IconElement(.rect(x: 11, y: 14, w: 8, h: 6, rx: 1, ry: 1)),
             ])
         case .unlink2:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

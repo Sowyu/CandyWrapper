@@ -565,6 +565,13 @@ public final class SidebarListView: DSView {
     public var canSortDrop: ((ThreadId, SidebarSection, SidebarDropTarget) -> Bool)?
     /// A drop in the list: the thread, the section it left and where it lands.
     public var onSortDrop: ((ThreadId, SidebarSection, SidebarDropTarget) -> Void)?
+    /// A dragged thread may move to the folder with this header key (`canMoveThreadWorkspace` and another project on
+    /// its machine). Nil leaves folder headers out of drags, as on a 5258 server.
+    public var canDropOnFolder: ((ThreadId, String) -> Bool)?
+    /// A thread released on a folder header: open the Move dialog with that project picked.
+    public var onFolderThreadDrop: ((ThreadId, String) -> Void)?
+    /// The folder header under a dragged thread, lit as a drop target.
+    weak var folderDropRow: SidebarRowBase?
     /// Dither's drag in flight (SidebarDitherDrag.swift), nil at rest.
     var ditherDrag: SidebarDitherDragSession?
     /// Dither: the group key of a thread's project section.
@@ -575,6 +582,7 @@ public final class SidebarListView: DSView {
     public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         if sender.draggingSource as? SidebarListView === self {
             if let d = ditherDrag { return d.drop == nil ? [] : .move }
+            if folderDropRow != nil { return .move }
             return sort.map { $0.sortable && !$0.outside } == true ? .move : []
         }
         let row = fileDropRow(sender)
@@ -591,7 +599,7 @@ public final class SidebarListView: DSView {
     public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         defer { setFileDragRow(nil); setFolderDragActive(false) }
         // The session's end commits the sort (`endSort`).
-        if sender.draggingSource as? SidebarListView === self { return sort != nil || ditherDrag?.drop != nil }
+        if sender.draggingSource as? SidebarListView === self { return sort != nil || ditherDrag?.drop != nil || folderDropRow != nil }
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }
         if let row = fileDropRow(sender), case .row(let r)? = row.item {
