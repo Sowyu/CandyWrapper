@@ -23,6 +23,7 @@ extension SettingsSearch {
         .item(SettingsSearchItem(id: "chat-width", title: "Chat width", to: .appearance, searchTerms: ["wide full width column layout messages composer monitor"])),
         .item(SettingsSearchItem(id: "html-preview-width", title: "HTML preview width", to: .appearance, searchTerms: ["wide full width inline page render chart dashboard artifact centered"])),
         .item(SettingsSearchItem(id: "thread-details-items", title: "Thread details", to: .appearance, searchTerms: ["customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window"])),
+        .item(SettingsSearchItem(id: "sidebar-row-layout", title: "Sidebar thread rows", to: .appearance, searchTerms: ["customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move"])),
         .item(SettingsSearchItem(id: "effort-display", title: "Effort display", to: .appearance, searchTerms: ["reasoning effort thinking bars graph word label level composer"])),
         .item(SettingsSearchItem(id: "math-rendering", title: "Render math", to: .appearance, searchTerms: ["latex tex katex equations formulas markdown"])),
         .item(SettingsSearchItem(id: "panel-animations", title: "Panel animations", to: .appearance)),

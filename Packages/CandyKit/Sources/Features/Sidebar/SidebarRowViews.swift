@@ -734,6 +734,15 @@ final class SidebarCardRowView: SidebarRowBase {
     let snoozeButton = RowActionButton(icon: .clock, size: 14, accessibility: "Snooze thread").menuTrigger()
     let settleButton = RowActionButton(icon: .check, size: 14, title: "Settle", accessibility: "Settle thread")
     let wokeButton = WokeDismissButton()
+    /// Items only a rearranged layout shows, made the first time one does: the branch, running subagents and a title
+    /// that wraps (6316 SidebarThreadRow.tsx:1564-1640).
+    private var branchIcon: IconView?
+    private var branchLabel: LabelView?
+    private var subagentIcon: IconView?
+    private var subagentCount: LabelView?
+    private var wrappedTitle: TextBlockView?
+    /// Tooltips of the layout's icon-only items, by tag.
+    private(set) var layoutTooltips: [NSView.ToolTipTag: String] = [:]
     var actions = SidebarRowActions()
     /// The actions hold the status slot (`static`); they keep fading out after this turns false.
     private var showsActions = false
@@ -880,7 +889,8 @@ final class SidebarCardRowView: SidebarRowBase {
         if DesignGeometry.usesClassic(self) {
             HoverReveal.fade([statusIcon, statusLabel, duration] + [rollingDuration].compactMap { $0 }, visible: !showActions || woke)
         } else {
-            HoverReveal.snap([statusIcon, statusLabel, duration], visible: !showActions || woke)
+            // A time the layout puts on a line stays there while the slot's actions show.
+            HoverReveal.snap([statusIcon, statusLabel, duration], visible: !showActions || woke || timeInline)
         }
         let snoozes = r.action == .settle && r.canSnooze
         if capyRow {
@@ -939,11 +949,217 @@ final class SidebarCardRowView: SidebarRowBase {
         terminal.count = r.terminalProcessCount
         prBadge.badge = r.pullRequestBadge
         issueBadge.badge = r.issueBadge
+        refreshLayoutItems(r)
         // Redesign says the age too, which its rows show without a word.
         setAccessibilityLabel([r.title, r.isRegeneratingTitle ? "Regenerating title" : nil, r.statusLabel, capyRow && !r.timeLabel.isEmpty ? r.timeLabel : nil, r.projectLabel]
             .compactMap { $0 }.joined(separator: ", "))
         setAccessibilitySelected(r.isActive) // `aria-current="page"` (Sidebar.logic.ts:59)
         needsLayout = true
+    }
+
+    /// The default themes' card lines, nil under Redesign.
+    private var cardLines: SidebarCardLines? { capyRow ? nil : row?.cardLines }
+    /// The layout puts the time on a line instead of the status slot.
+    private var timeInline: Bool { cardLines.map { !$0.statusInSlot } ?? false }
+
+    /// Data the row layout's items read, and which of them it shows. Views the layout leaves out are hidden; the
+    /// rarely used ones are made only when a layout first shows them.
+    private func refreshLayoutItems(_ r: SidebarRowModel) {
+        let lines = cardLines
+        func shows(_ id: SidebarRowItemId) -> Bool { lines?.shows(id) ?? true }
+        terminal.isHidden = r.terminalProcessCount == 0 || !shows(.terminals)
+        prBadge.isHidden = r.pullRequestBadge == nil || !shows(.pullRequest)
+        issueBadge.isHidden = r.issueBadge == nil || !shows(.issues)
+        provider.isHidden = !shows(.agents)
+        guard let lines else {
+            for v in [branchIcon, branchLabel, subagentIcon, subagentCount, wrappedTitle] as [NSView?] { v?.isHidden = true }
+            return
+        }
+        if !lines.shows(.projectIcon) { monogram.isHidden = true }
+        // A hidden time leaves the status alone in the slot.
+        if lines.statusInSlot && !lines.timeInSlot && r.topStatus == nil && !r.isPendingSync { duration.text = "" }
+        if let token = SidebarRowLine.allCases.lazy.compactMap({ lines[$0]?.first { $0.id == .branch } }).first,
+           r.hasContent(token) {
+            // `ThreadWorktreeIndicator` (FolderGit2, size-3.5) for a worktree; icon only shows `GitBranch` (size-3) for a
+            // plain branch (SidebarThreadRow.tsx:1581-1601).
+            let name: IconName? = r.isWorktree ? .folderGit2 : token.form == .compact ? .gitBranch : nil
+            if branchIcon?.name != name {
+                branchIcon?.removeFromSuperview()
+                branchIcon = name.map { IconView(name: $0, size: $0 == .gitBranch ? 12 : 14) }
+                if let branchIcon { addSubview(branchIcon) }
+            }
+            branchIcon?.strokeColor = SB.c(\.iconMuted)
+            branchIcon?.isHidden = false
+            let label = branchLabel ?? {
+                let l = LabelView()
+                l.font = SB.font(12); l.lineHeight = 16; l.truncation = .middle
+                addSubview(l)
+                branchLabel = l
+                return l
+            }()
+            label.text = r.branch ?? ""
+            label.color = SB.c(\.secondaryLabel)
+            label.isHidden = token.form == .compact
+        } else {
+            branchIcon?.isHidden = true
+            branchLabel?.isHidden = true
+        }
+        if lines.shows(.subagents), r.runningSubagents > 0 {
+            if subagentIcon == nil {
+                let icon = IconView(name: .bot, size: 14), count = LabelView()
+                count.font = SB.font(12); count.lineHeight = 16
+                addSubview(icon); addSubview(count)
+                subagentIcon = icon; subagentCount = count
+            }
+            subagentIcon?.strokeColor = SB.c(\.iconMuted)
+            subagentCount?.text = "\(r.runningSubagents)"
+            subagentCount?.color = SB.c(\.secondaryLabel)
+            subagentIcon?.isHidden = false; subagentCount?.isHidden = false
+        } else {
+            subagentIcon?.isHidden = true; subagentCount?.isHidden = true
+        }
+        // `line-clamp-2`; a regenerating title stays on one line (SidebarThreadRow.tsx:1386-1400).
+        if lines.titleWraps && !r.isRegeneratingTitle && r.titleTyping == nil {
+            let block = wrappedTitle ?? {
+                let b = TextBlockView()
+                b.lineHeight = 20; b.maxLines = 2
+                addSubview(b)
+                wrappedTitle = b
+                return b
+            }()
+            block.text = title.text; block.font = title.font; block.color = title.color
+            block.isHidden = r.isRenaming
+        } else {
+            wrappedTitle?.isHidden = true
+        }
+    }
+
+    /// Lays out the default themes' card from its lines (SidebarThreadRow.tsx:2176-2322): the top line from `left` to
+    /// `topEnd`, before the status slot, then the title line `mt-1` and the meta line `mt-0.5`.
+    private func layoutCardLines(_ lines: SidebarCardLines, left: CGFloat, right: CGFloat, top: CGFloat, topEnd: CGFloat) {
+        guard let r = row else { return }
+        removeAllToolTips()
+        layoutTooltips = [:]
+        let wrapsOn = lines.titleWraps ? lines.titleLine : nil
+        let topHeight: CGFloat = wrapsOn == .top ? 40 : 20
+        let middleY = top + topHeight + 4
+        let middleHeight: CGFloat = wrapsOn == .middle ? 40 : 20
+        let bottomY = (lines.middle == nil ? top + topHeight : middleY + middleHeight) + 2
+        let bottomRow: CGFloat = lines.titleLine == .bottom ? 20 : 16
+        var placed: Set<SidebarRowItemId> = []
+        var titleFrame = NSRect.zero
+        let showsWrapped = wrappedTitle?.isHidden == false
+        for (line, y, rowHeight, end) in [(SidebarRowLine.top, top, CGFloat(20), topEnd), (.middle, middleY, 20, right), (.bottom, bottomY, bottomRow, right)] {
+            guard let tokens = lines[line] else { continue }
+            var shown: [(SidebarRowToken, SidebarCardLineLayout.Item)] = []
+            for token in tokens where token.id == .spacer || r.hasContent(token) {
+                if let item = layoutItem(token, stretches: lines.titleStretches) { shown.append((token, item)) }
+            }
+            let frames = SidebarCardLineLayout.place(shown.map(\.1), from: left, to: end)
+            for ((token, _), f) in zip(shown, frames) {
+                placed.insert(token.id)
+                func centred(_ h: CGFloat, dx: CGFloat = 0, w: CGFloat? = nil) -> NSRect {
+                    NSRect(x: f.x + dx, y: y + (rowHeight - h) / 2, width: w ?? max(0, f.width - dx), height: h)
+                }
+                switch token.id {
+                case .projectIcon: monogram.frame = centred(16)
+                case .projectName: project.frame = centred(16)
+                case .title:
+                    let h: CGFloat = line == wrapsOn ? 40 : 20
+                    titleFrame = NSRect(x: f.x, y: y, width: f.width, height: 20)
+                    title.frame = titleFrame
+                    wrappedTitle?.frame = NSRect(x: f.x, y: y, width: f.width, height: h)
+                case .environment:
+                    environmentGlyph.frame = centred(14, w: 14)
+                    environment.frame = centred(16, dx: 20)
+                    if token.form == .compact, let label = r.environmentLabel {
+                        layoutTooltips[addToolTip(environmentGlyph.frame, owner: self, userData: nil)] = label
+                    }
+                case .branch:
+                    var dx: CGFloat = 0
+                    if let icon = branchIcon, !icon.isHidden {
+                        let s: CGFloat = icon.name == .gitBranch ? 12 : 14
+                        icon.frame = centred(s, w: s)
+                        dx = s + 6
+                        let branch = r.branch.map { " (\($0))" } ?? ""
+                        layoutTooltips[addToolTip(icon.frame, owner: self, userData: nil)] = r.isWorktree
+                            ? "Worktree\(branch)" : r.branch ?? ""
+                    }
+                    branchLabel?.frame = centred(16, dx: dx)
+                case .terminals: terminal.frame = centred(14)
+                case .subagents:
+                    subagentIcon?.frame = centred(14, w: 14)
+                    subagentCount?.frame = centred(16, dx: 18)
+                    let n = r.runningSubagents
+                    layoutTooltips[addToolTip(centred(16), owner: self, userData: nil)] = "\(n) subagent\(n == 1 ? "" : "s") running"
+                case .pullRequest: prBadge.frame = centred(16)
+                case .issues: issueBadge.frame = centred(16)
+                case .agents:
+                    provider.frame = centred(14)
+                    addToolTip(provider.frame, owner: self, userData: nil)
+                case .time: layoutInlineTime(x: f.x, y: y + (rowHeight - 16) / 2)
+                case .spacer: break
+                }
+            }
+        }
+        for (id, views) in [(SidebarRowItemId.projectName, [project]), (.environment, [environment, environmentGlyph]),
+                            (.branch, [branchIcon, branchLabel].compactMap { $0 }),
+                            (.subagents, [subagentIcon, subagentCount].compactMap { $0 }), (.agents, [provider])] as [(SidebarRowItemId, [NSView])]
+            where !placed.contains(id) {
+            views.forEach { $0.isHidden = true }
+        }
+        if placed.contains(.projectName) { project.isHidden = false }
+        if placed.contains(.environment) {
+            let form = [lines.top, lines.middle ?? [], lines.bottom ?? []].lazy.compactMap { $0.first { $0.id == .environment } }.first?.form
+            environmentGlyph.isHidden = false
+            environment.isHidden = form == .compact
+        }
+        if placed.contains(.agents) { provider.isHidden = false }
+        placeRenameField(r.isRenaming ? renameField : nil, over: title,
+                         frame: NSRect(x: titleFrame.minX, y: titleFrame.minY - 1, width: titleFrame.width, height: 22))
+        if showsWrapped { title.isHidden = true }
+    }
+
+    /// One item's flex behaviour (sidebarRowLayout.ts:12-28) with this row's widths; nil when it draws nothing.
+    private func layoutItem(_ token: SidebarRowToken, stretches: Bool) -> SidebarCardLineLayout.Item? {
+        func text(_ label: LabelView?, lead: CGFloat = 0) -> CGFloat { lead + ceil(label?.textWidth ?? 0) + 1 }
+        switch token.id {
+        case .spacer: return .spacer
+        case .title:
+            let natural = wrappedTitle?.isHidden == false ? .infinity : text(title)
+            return stretches ? .stretch(min: 48) : .text(natural: natural, min: 48)
+        case .projectIcon: return monogram.isHidden ? nil : .fixed(16)
+        case .projectName: return .text(natural: text(project), min: 0)
+        case .environment: return token.form == .compact ? .fixed(14) : .text(natural: text(environment, lead: 20), min: 0)
+        case .branch:
+            let icon: CGFloat = branchIcon.map { $0.isHidden ? 0 : $0.name == .gitBranch ? 12 : 14 } ?? 0
+            if token.form == .compact { return icon > 0 ? .fixed(icon) : nil }
+            return .text(natural: text(branchLabel, lead: icon > 0 ? icon + 6 : 0), min: 0)
+        case .terminals: return terminal.isHidden ? nil : .fixed(14)
+        case .subagents: return subagentIcon?.isHidden == false ? .fixed(text(subagentCount, lead: 18)) : nil
+        case .pullRequest: return prBadge.isHidden ? nil : .fixed(prBadge.preferredWidth)
+        case .issues: return issueBadge.isHidden ? nil : .fixed(issueBadge.preferredWidth)
+        case .agents: return provider.preferredWidth > 0 ? .fixed(provider.preferredWidth) : nil
+        case .time: return .fixed(inlineTimeWidth)
+        }
+    }
+
+    /// The status, or the activity time, inline on a line: `text-xs tabular-nums`, its icon `size-3.5`.
+    private var inlineTimeWidth: CGFloat {
+        var w: CGFloat = statusIcon.shows && !statusLabel.text.isEmpty ? 18 : 0
+        if !statusLabel.text.isEmpty { w += ceil(statusLabel.textWidth) + 1 }
+        if !duration.text.isEmpty { w += (statusLabel.text.isEmpty ? 0 : 4) + ceil(duration.textWidth) + 1 }
+        return w
+    }
+
+    private func layoutInlineTime(x: CGFloat, y: CGFloat) {
+        var x = x
+        if statusIcon.shows && !statusLabel.text.isEmpty { statusIcon.frame = NSRect(x: x, y: y + 1, width: 14, height: 14); x += 18 }
+        if !statusLabel.text.isEmpty {
+            let w = ceil(statusLabel.textWidth) + 1
+            statusLabel.frame = NSRect(x: x, y: y, width: w, height: 16); x += w + 4
+        }
+        if !duration.text.isEmpty { duration.frame = NSRect(x: x, y: y, width: ceil(duration.textWidth) + 1, height: 16) }
     }
 
     /// Dither (after Capy): 48pt, the icon and title on the first line with the status at its right, then the
@@ -1054,13 +1270,14 @@ final class SidebarCardRowView: SidebarRowBase {
         let wokeBeside = showsActions && !wokeButton.isHidden
         let statusRight = wokeBeside ? actionsLeft : slotRight
         var sx = statusRight
-        if !duration.text.isEmpty {
+        let inline = timeInline
+        if !duration.text.isEmpty && !inline {
             let dw = ceil(duration.textWidth)
             duration.frame = NSRect(x: sx - dw, y: top + 2, width: dw + 1, height: 16)
             rollingDuration?.frame = duration.frame
             sx -= dw + (statusLabel.text.isEmpty ? 0 : 4)
         }
-        if !statusLabel.text.isEmpty {
+        if !statusLabel.text.isEmpty && !inline {
             let lw = ceil(statusLabel.textWidth)
             statusLabel.frame = NSRect(x: sx - lw, y: top + 2, width: lw + 1, height: 16)
             sx -= lw
@@ -1075,7 +1292,8 @@ final class SidebarCardRowView: SidebarRowBase {
                 workingGrid.frame = NSRect(x: sx - 4 - 16, y: top + 2, width: 16, height: 16); sx -= 20
             }
         }
-        let restWidth = max(32, slotRight - sx) // `min-w-8`
+        // `min-w-8`, while the slot holds the time; a layout that moves the time leaves it only what it shows.
+        let restWidth = cardLines.map { !$0.timeInSlot } == true ? slotRight - sx : max(32, slotRight - sx)
         if !showsActions { slotLeft = slotRight - restWidth }
         if lift != nil {
             let bw = lift?.verb == nil ? 0 : dropBadge?.preferredWidth ?? 0
@@ -1084,6 +1302,10 @@ final class SidebarCardRowView: SidebarRowBase {
         }
         slotRight = slotLeft
         if !pin.isHidden { pin.frame = NSRect(x: slotRight - 6 - 12, y: top + 4, width: 12, height: 12); slotRight -= 18 }
+        if let lines = cardLines {
+            // ponytail: the pin stays left of the status slot, where the references have it; 6316 puts it after a leading project icon (SidebarThreadRow.tsx:2197-2203), move it when the references are recaptured
+            return layoutCardLines(lines, left: left, right: right, top: top, topEnd: slotRight - 6)
+        }
         if capy {
             // Title beside the icon, before the status slot; the meta line under it starts with the project. In a
             // section the header carries the icon and the row sits flush with it.
@@ -1205,6 +1427,7 @@ extension SidebarCardRowView: NSViewToolTipOwner {
     /// Asked only when the tooltip shows, so a resting list never builds it.
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
         guard let r = row else { return "" }
+        if let text = layoutTooltips[tag] { return text }
         return actions.providerTooltip(r.id) ?? r.providers.map(SidebarProviderUpdatePillModel.displayName).joined(separator: ", ")
     }
 }

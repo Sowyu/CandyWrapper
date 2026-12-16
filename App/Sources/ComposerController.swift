@@ -770,7 +770,10 @@ final class ComposerController {
             ThemeLibrary.shared.setEnvironmentThemes(config.environmentThemes)
         }
         environments.setIconOverride(environmentId, config.settings.environmentIcon)
-        switch event { case .snapshot, .settingsUpdated: migrateModelPreferences(environmentId); default: break }
+        switch event {
+        case .snapshot, .settingsUpdated: migrateModelPreferences(environmentId); adoptAgentSidebarRowLayout()
+        default: break
+        }
         if refreshComposer && environmentId == targetEnvironmentId { refresh() }
         if environmentId == embedded?.targetEnvironmentId { embedded?.refresh() }
         onConfigChange?(environmentId)
@@ -792,6 +795,18 @@ final class ComposerController {
         var models: [String: ModelSelection] = [:]
         for thread in snapshot.threads { models[thread.id.scoped(to: environmentId).rawValue] = thread.modelSelection }
         if pickers.store.reconcileThreadModels({ models[$0] }), environmentId == targetEnvironmentId { refresh() }
+    }
+
+    /// Applies the newest sidebar row layout an agent set on any connected server, once per set
+    /// (6316 client-runtime/threadRowLayout.ts:299-318, web useSidebarRowLayout). A 5258 server sends none.
+    private func adoptAgentSidebarRowLayout() {
+        let store = ClientSettingsStore.shared
+        let sets = serverConfigs.values.map { config in
+            let settings = ServerSettingsValues(config.settings.raw)
+            return (layout: SidebarRowLayouts.stored(settings["defaultSidebarRowLayout"]), setAt: settings.string("defaultSidebarRowLayoutSetAt"))
+        }
+        guard let newest = SidebarRowLayouts.newestAgentLayout(sets, localSetAt: store.current.string("sidebarRowLayoutSetAt")) else { return }
+        store.update(["sidebarRowLayout": SidebarRowLayouts.json(newest.layout), "sidebarRowLayoutSetAt": .string(newest.setAt)])
     }
 
     /// `sendShortcut` and `followUpBehavior` (client settings) drive the composer's Enter and follow-up rules.

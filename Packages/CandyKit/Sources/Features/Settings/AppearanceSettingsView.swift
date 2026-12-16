@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import DesignSystem
 import T3Protocol
+import T3Store
 
 /// Settings > Appearance (SettingsPanels.tsx `AppearanceSettingsPanel`, ThemeSettings.tsx `ThemeLibrary`'s
 /// mode tiles). Every row is a client setting, so the page has no scope sentence
@@ -304,7 +305,7 @@ public final class AppearanceSettingsView: SettingsPageBase {
             advanced.onHeightChange = { [weak self] in self?.onHeightChange?() }
             advancedInterface = advanced
             // AppearanceSettingsPanel.tsx:297 at 4928: Thread details follows the chat width.
-            var interface: [NSView & SettingsGroupRow] = [contrast, glass, width, htmlWidth, threadDetailsRow()]
+            var interface: [NSView & SettingsGroupRow] = [contrast, glass, width, htmlWidth, threadDetailsRow(), sidebarRowLayoutRow()]
             if ComposerDesign.uses3814(dark: effectiveAppearance.isDark) {
                 // AppearanceSettingsPanel.tsx:275-306 at 3824: the effort row sits between chat width and math.
                 interface.append(effortRow())
@@ -316,6 +317,8 @@ public final class AppearanceSettingsView: SettingsPageBase {
                                                  appIconRow(), appIconAppearanceRow()]
         // Redesign's composer uses the same model button, which reads Effort display (ComposerPickers.swift:192).
         if !modern { rows.insert(effortRow(), at: 8) }
+        // Redesign keeps its own sidebar rows, so the row layout editor shows only in the default themes.
+        if modern { rows.insert(sidebarRowLayoutRow(), at: 8) }
         // This branch also builds the default themes' partial pages, which keep every row.
         return section("appearance-interface", "Interface", modern ? rows : redesignRows(rows))
     }
@@ -370,6 +373,31 @@ public final class AppearanceSettingsView: SettingsPageBase {
             trigger?.title = "\(enabled) of \(total) on"
             trigger?.setAccessibilityLabel("Thread details: \(enabled) of \(total) on")
             slot?.isShown = !ThreadDetailsItems.isDefault(shown, redesign: redesign)
+            r?.needsLayout = true
+        })
+        return r
+    }
+
+    /// `SidebarRowLayoutRow` (6316 settings/SidebarRowLayoutRow.tsx:124-191): Customize opens the dialog, with a reset
+    /// while the layout differs from the default. AppearanceSettingsPanel.tsx:349 puts it after Thread details.
+    private func sidebarRowLayoutRow() -> SettingsRowView {
+        let customize = ButtonView("Customize", variant: .outline, size: .sm)
+        customize.frame.size.width = 160  // `sm:w-40`
+        let r = row("sidebar-row-layout", detail: "Choose what sidebar thread cards show, and where.", control: customize)
+        let slot = ResetSlot(label: "sidebar thread rows")
+        slot.tooltip = "Reset sidebar thread rows to default"
+        r.accessories = [slot]
+        slot.action = { [weak self] in
+            guard let self else { return }
+            self.context.writeClient?(SidebarRowLayoutEditor.patch(SidebarRowLayouts.default, self.client))
+        }
+        customize.action = { [weak self] in
+            guard let self else { return }
+            _ = self.context.presentDialog?(SidebarRowLayoutEditor.make(context: self.context))
+        }
+        binder.add(read: { [weak self] () -> Bool in self.map { SidebarRowLayouts.isDefault(SidebarRowLayoutEditor.layout($0.client)) } ?? true },
+                   update: { [weak slot, weak r] isDefault in
+            slot?.isShown = !isDefault
             r?.needsLayout = true
         })
         return r
