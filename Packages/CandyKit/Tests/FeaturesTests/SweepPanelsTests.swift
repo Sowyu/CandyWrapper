@@ -51,6 +51,33 @@ struct SweepPanelsTests {
         #expect(model.directoryPaths == paths)
         #expect(model.rows.filter { !$0.isDirectory }.map(\.path) == ["src/a.swift", "test/b.swift"])
     }
+    /// #43946: shift-click selects a range from the active tab, which closes as one.
+    @Test func shiftClickSelectsARangeOfTabs() {
+        let view = RightPanelView(frame: NSRect(x: 0, y: 0, width: 460, height: 500))
+        var state = RightPanelState()
+        for name in ["a", "b", "c", "d"] { state.openFile(name) }
+        state.activate("file:b")
+        view.apply(state)
+        var closed: [String] = []
+        view.onCloseSelected = { closed = $0 }
+        view.extendSelection(to: "file:d")
+        #expect(view.selectedIds == ["file:b", "file:c", "file:d"])
+        view.apply(state)
+        #expect(view.selectedIds == ["file:b", "file:c", "file:d"])
+        view.extendSelection(to: "file:a")
+        #expect(view.selectedIds == ["file:a", "file:b"])
+        #expect(view.closeSelectedTabs() && closed == ["file:a", "file:b"])
+        #expect(view.selectedIds.isEmpty && !view.closeSelectedTabs())
+        view.extendSelection(to: "file:c")
+        view.extendSelection(to: "file:b")
+        #expect(view.selectedIds.isEmpty)
+        // Another tab becoming active ends the range.
+        view.extendSelection(to: "file:c")
+        state.activate("file:d")
+        view.apply(state)
+        #expect(view.selectedIds.isEmpty)
+    }
+
     @Test func panelOverflowScrollsWithoutChangingActiveSurface() {
         let view = RightPanelView(frame: NSRect(x: 0, y: 0, width: 360, height: 500))
         var state = RightPanelState()

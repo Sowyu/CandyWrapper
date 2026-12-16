@@ -37,6 +37,8 @@ public final class PullRequestsPageContainer: DSView, DitherBandPage {
         rightPanel.onCloseToRight = { [weak self] id in self?.mutate { _ = $0.closeToRight(id) } }
         rightPanel.onCloseAll = { [weak self] in self?.mutate { _ = $0.closeAll() } }
         rightPanel.onMove = { [weak self] id, index in self?.mutate { $0.move(id, to: index) } } // _chat.pull-requests.tsx:2282-2285 in 2994
+        rightPanel.onCloseSelected = { [weak self] ids in self?.mutate { _ = $0.close(Set(ids)) } }
+        rightPanel.onMoveSelected = { [weak self] ids, target in self?.mutate { $0.move(ids, to: target) } }
     }
 
     /// Tabs a change closed, for Mod+Shift+T (`useClosedViewStore` with the page's panel ref, 5258

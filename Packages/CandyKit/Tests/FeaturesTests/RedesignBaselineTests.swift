@@ -345,6 +345,14 @@ struct RedesignBaselineTests {
             let filesError = FilesPanelView(frame: NSRect(origin: .zero, size: stateSize))
             filesError.errorText = "Reconnect to the environment and try again."
             try capture("files-error", filesError, stateSize)
+            // Three right panel tabs in a shift-click range (#43946).
+            var tabState = RightPanelState()
+            for name in ["notes.md", "main.ts", "README.md", "app.css"] { tabState.openFile(name) }
+            tabState.activate("file:main.ts")
+            let tabStrip = RightPanelView(frame: NSRect(x: 0, y: 0, width: 600, height: 44))
+            tabStrip.apply(tabState)
+            tabStrip.extendSelection(to: "file:app.css")
+            try capture("panel-tabs-selected", tabStrip, NSSize(width: 600, height: 44))
             // A sent attachment in the right panel with `Add to chat` beside Save (#47797).
             let sent = FileSurfaceView(frame: NSRect(x: 0, y: 0, width: 460, height: 120))
             sent.attachment = .init(name: "report.ts", sizeBytes: 12 * 1024, inline: true, onSave: {}, onAttach: {})
@@ -468,7 +476,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 196)
+        #expect(count == 198)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

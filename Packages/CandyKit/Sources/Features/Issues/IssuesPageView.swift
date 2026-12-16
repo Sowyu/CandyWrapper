@@ -837,7 +837,12 @@ public final class IssuesPageContainer: DSView, DitherBandPage {
         rightPanel.onCloseToRight = { [weak self] id in self?.mutate { _ = $0.closeToRight(id) } }
         rightPanel.onCloseAll = { [weak self] in self?.mutate { _ = $0.closeAll() } }
         rightPanel.onMove = { [weak self] id, index in self?.mutate { $0.move(id, to: index) } }
+        rightPanel.onCloseSelected = { [weak self] ids in self?.mutate { _ = $0.close(Set(ids)) } }
+        rightPanel.onMoveSelected = { [weak self] ids, target in self?.mutate { $0.move(ids, to: target) } }
     }
+
+    /// `rightPanel.close` takes a shift-click range of tabs first (IssuesPage.tsx at 6316, #43946).
+    public func closeSelectedTabs() -> Bool { rightPanel.closeSelectedTabs() }
 
     /// Tabs a change closed, for Mod+Shift+T (`useClosedViewStore` with the page's panel ref, 5258
     /// reopenClosedView.ts, #42875, #42745).

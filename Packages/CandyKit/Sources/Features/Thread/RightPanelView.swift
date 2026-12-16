@@ -113,6 +113,49 @@ final class RightPanelView: DSView {
     var onCloseToRight: ((String) -> Void)?
     var onCloseAll: (() -> Void)?
     var onCopyPath: ((String) -> Void)?
+    /// Close or move a shift-click range of tabs (`onCloseSelectedSurfaces`, `onMoveSurfaces`, #43946).
+    var onCloseSelected: (([String]) -> Void)?
+    var onMoveSelected: (([String], String) -> Void)?
+    /// The shift-click range: the tab active when it started and the far end (`selection`, RightPanelTabs.tsx at 6316).
+    /// It holds only while its anchor is still the active tab.
+    // ponytail: the range is kept by surface ids, not per thread, so two threads that both show diff and files keep it across a switch; add T3's selectionScope if that shows up
+    private var selection: (anchor: String, end: String)?
+    /// The selected tabs in strip order, empty without a range.
+    var selectedIds: [String] {
+        guard let (anchor, end) = selection, state.isOpen, anchor == state.activeSurfaceId,
+              let a = state.surfaces.firstIndex(where: { $0.id == anchor }),
+              let e = state.surfaces.firstIndex(where: { $0.id == end }) else { return [] }
+        return state.surfaces[min(a, e)...max(a, e)].map(\.id)
+    }
+
+    /// Shift-click: a range from the active tab, or none when it is the active tab itself.
+    func extendSelection(to id: String) {
+        guard let active = state.activeSurfaceId else { setSelectionEnd(nil); onActivate?(id); return }
+        setSelectionEnd(id == active ? nil : id)
+    }
+
+    /// `closeSelectedTabs`: false without a range, so `rightPanel.close` closes the active tab instead.
+    func closeSelectedTabs() -> Bool {
+        let ids = selectedIds
+        guard !ids.isEmpty else { return false }
+        setSelectionEnd(nil)
+        onCloseSelected?(ids)
+        return true
+    }
+
+    private func setSelectionEnd(_ id: String?) {
+        if let anchor = state.activeSurfaceId, let id { selection = (anchor, id) } else { selection = nil }
+        let selected = Set(selectedIds)
+        for (tab, surface) in zip(tabs, state.surfaces) { tab.isSelected = selected.contains(surface.id) }
+    }
+
+    /// Escape in the tab strip drops the range first (RightPanelTabs.tsx `onKeyDown`).
+    private func clearSelection() -> Bool {
+        guard !selectedIds.isEmpty else { return false }
+        setSelectionEnd(nil)
+        return true
+    }
+
     /// A tab was dragged to a new index (`onMoveSurface`). Tabs drag only while it is set: the owner must
     /// keep the new order (RightPanelTabs.tsx:130-131 in 2994).
     var onMove: ((String, Int) -> Void)?
@@ -161,13 +204,18 @@ final class RightPanelView: DSView {
         // A tab opened or closed mid-drag (an agent closing a preview) invalidates the drag's indices: drop it.
         if drag != nil, self.state.surfaces != state.surfaces { drag = nil; setAutoScroll(0) }
         self.state = state
+        let selected = selectedIds
+        if selected.isEmpty { selection = nil }
         tabs.forEach { $0.removeFromSuperview() }
         tabs = state.surfaces.map { surface in
             let favicon = browserFavicons[surface.id]
             let tab = PanelTabView(title: browserTitles[surface.id] ?? terminalTitles[surface.id] ?? sideChatTitles[surface.id] ?? surface.title, identity: icon(for: surface),
                                    tinted: surface.kind != .file && surface.kind != .pullRequest && surface.kind != .issue && favicon == nil)
             tab.isActive = surface.id == state.activeSurfaceId
-            tab.onSelect = { [weak self] in self?.onActivate?(surface.id) }
+            tab.isSelected = selected.contains(surface.id)
+            tab.onSelect = { [weak self] in self?.setSelectionEnd(nil); self?.onActivate?(surface.id) }
+            tab.onShiftSelect = { [weak self] in self?.extendSelection(to: surface.id) }
+            tab.onEscape = { [weak self] in self?.clearSelection() ?? false }
             if surface.deviceTarget != nil {
                 tab.onRename = { [weak self] value in self?.onRenameDevice?(surface.id, value) }
             }
@@ -306,6 +354,9 @@ final class RightPanelView: DSView {
             items.append(copy)
         }
         var close = MenuItem("Close"); close.action = { [weak self] in self?.onClose?(surface.id) }
+        if selectedIds.contains(surface.id) {
+            close = MenuItem("Close selected tabs"); close.action = { [weak self] in _ = self?.closeSelectedTabs() }
+        }
         var others = MenuItem("Close others", disabled: state.surfaces.count <= 1); others.action = { [weak self] in self?.onCloseOthers?(surface.id) }
         var right = MenuItem("Close to the right", disabled: index >= state.surfaces.count - 1); right.action = { [weak self] in self?.onCloseToRight?(surface.id) }
         var all = MenuItem("Close all", disabled: state.surfaces.isEmpty); all.action = { [weak self] in self?.onCloseAll?() }
@@ -338,6 +389,7 @@ final class RightPanelView: DSView {
         switch phase {
         case .began(let grab):
             guard onMove != nil else { return }
+            if !selectedIds.contains(id) { setSelectionEnd(nil) }
             drag = (index, 0, index, tabs.map { $0.frame.offsetBy(dx: stripOffset, dy: 0) }, tabs[index].frame.minX)
             dragIntent = (false, false)
             dragGrab = grab
@@ -360,7 +412,14 @@ final class RightPanelView: DSView {
             }
             CATransaction.commit()
             needsLayout = true
-            if ended.over != index { onMove?(id, ended.over); Haptics.tap(.generic) }
+            guard ended.over != index else { return }
+            // A selected tab takes the rest of the selection with it (`onMoveSurfaces`, #43946).
+            let selected = selectedIds, target = state.surfaces[ended.over].id
+            if selected.count > 1, selected.contains(id), let onMoveSelected {
+                if !selected.contains(target) { onMoveSelected(selected, target); Haptics.tap(.generic) }
+            } else {
+                onMove?(id, ended.over); Haptics.tap(.generic)
+            }
         }
     }
 
@@ -579,9 +638,15 @@ final class PanelTabView: DSView {
     private var renameInput: InputView?
     var onRename: ((String) -> Void)?
     var isActive = true { didSet { restyle() } }
+    /// In a shift-click range: `bg-primary/15 ring-1 ring-inset ring-primary/50 hover:bg-primary/20` (#43946).
+    var isSelected = false { didSet { if isSelected != oldValue { restyle() } } }
     private var hovered = false { didSet { if hovered != oldValue { close.isTabHovered = hovered; restyle() } } }
     private var tracking: NSTrackingArea?
     var onSelect: (@MainActor () -> Void)?
+    var onShiftSelect: (@MainActor () -> Void)?
+    /// Escape while the tab has focus; true when it was used.
+    var onEscape: (@MainActor () -> Bool)?
+    private var pressShift = false
     var onMenu: (@MainActor (NSEvent) -> Void)?
     var onMiddleClick: (@MainActor () -> Void)?
     /// `began` carries where the press landed in the tab; `moved` how far the pointer has gone since.
@@ -624,8 +689,9 @@ final class PanelTabView: DSView {
 
     private func restyle() {
         layer?.cornerRadius = DesignGeometry.radius(8, in: self)
-        title.color = Themed.color(isActive || hovered ? \.foreground : \.mutedForeground)
+        title.color = Themed.color(isActive || isSelected || hovered ? \.foreground : \.mutedForeground)
         tintedIdentity?.strokeColor = title.color
+        setAccessibilityValue(isActive || isSelected)
         needsDisplay = true
     }
 
@@ -637,8 +703,11 @@ final class PanelTabView: DSView {
     }
 
     override func updateLayer() {
-        let fill: NSColor? = isActive ? Themed.color(\.accent) : hovered ? Themed.color(\.accent, 0.6) : nil
+        let fill: NSColor? = isSelected ? Themed.color(\.primary, hovered ? 0.2 : 0.15)
+            : isActive ? Themed.color(\.accent) : hovered ? Themed.color(\.accent, 0.6) : nil
         layer?.backgroundColor = fill?.cgColor(in: self)
+        layer?.borderWidth = isSelected ? 1 : 0
+        layer?.borderColor = isSelected ? Themed.color(\.primary, 0.5).cgColor(in: self) : nil
     }
 
     override func updateTrackingAreas() {
@@ -673,8 +742,14 @@ final class PanelTabView: DSView {
     override func mouseExited(with event: NSEvent) { hovered = false }
     override func mouseDown(with event: NSEvent) {
         press = nil
-        if event.clickCount == 2, onRename != nil { beginRename() }
+        pressShift = event.modifierFlags.contains(.shift)
+        // A shift double-click extends the range instead of renaming a device tab.
+        if event.clickCount == 2, !pressShift, onRename != nil { beginRename() }
         else if event.modifierFlags.contains(.control) { onMenu?(event) } else { press = event.locationInWindow }
+    }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, onEscape?() == true { return }
+        super.keyDown(with: event)
     }
     override func mouseDragged(with event: NSEvent) {
         guard let press, renameInput == nil else { return }
@@ -689,7 +764,7 @@ final class PanelTabView: DSView {
     /// The title is a button (`onClick`, RightPanelTabs.tsx:1305): the tab activates on release, unless it was dragged.
     override func mouseUp(with event: NSEvent) {
         defer { press = nil; dragging = false }
-        if dragging { onDrag?(.ended) } else if press != nil { onSelect?() }
+        if dragging { onDrag?(.ended) } else if press != nil { if pressShift, let onShiftSelect { onShiftSelect() } else { onSelect?() } }
     }
     override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
     // `onAuxClick`: a middle click closes the tab.
