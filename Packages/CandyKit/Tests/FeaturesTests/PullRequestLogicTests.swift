@@ -396,6 +396,28 @@ struct LinkPullRequestLogicTests {
     }
 }
 
+/// `withObservedPullRequestMergeability` (client-runtime pullRequests.test.ts at 6316, #54666).
+struct PullRequestObservedMergeabilityTests {
+    @Test func aDetailReadSettlesTheRowsUnknownMergeability() throws {
+        var d = try PullRequestFixtures.json("detail.json").decode(as: PullRequestDetail.self)
+        d.state = "open"; d.mergeability = "conflicting"
+        let row = PullRequestListEntry(projectId: "p", repository: "pingdotgg/t3code", number: 2861, title: "t", url: d.url,
+                                       headBranch: d.headBranch, baseBranch: d.baseBranch, mergeability: "unknown",
+                                       updatedAt: "2026-09-03T08:00:00Z", environmentId: "e")
+        let other = PullRequestListEntry(projectId: "p", repository: "o/r", number: 1, title: "x", mergeability: "unknown", environmentId: "e")
+        let next = try #require(PullRequestListLogic.withObservedMergeability([row, other], environmentId: "e", detail: d))
+        #expect(next.map(\.mergeability) == ["conflicting", "unknown"])
+        // Another environment, a moved head, an older read or an unknown verdict leave the rows alone.
+        #expect(PullRequestListLogic.withObservedMergeability([row], environmentId: "f", detail: d) == nil)
+        var moved = row; moved.headBranch = "other"
+        #expect(PullRequestListLogic.withObservedMergeability([moved], environmentId: "e", detail: d) == nil)
+        var newer = row; newer.updatedAt = "2026-09-04T08:00:00Z"
+        #expect(PullRequestListLogic.withObservedMergeability([newer], environmentId: "e", detail: d) == nil)
+        var unknown = d; unknown.mergeability = "unknown"
+        #expect(PullRequestListLogic.withObservedMergeability([row], environmentId: "e", detail: unknown) == nil)
+    }
+}
+
 /// The detail fixture from fixtures/pull-requests/detail.json (shapes from T3's own tests).
 enum PullRequestFixtures {
     static var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import T3Store
 
 /// One card's lines from the sidebar row layout (6316 SidebarThreadRow.tsx:1747-1840), resolved when the row model
@@ -24,12 +25,22 @@ public struct SidebarCardLines: Equatable, Sendable {
 
     public static let `default` = resolve(SidebarRowLayouts.default) { _ in true }
 
-    public static func resolve(_ layout: SidebarRowLayout, hasContent: (SidebarRowToken) -> Bool) -> SidebarCardLines {
+    /// Under Fit a wrapped title off the top line grows to a second line only when it needs one (`titleGrows`,
+    /// SidebarThreadRow.tsx:1751-1753); the top line and Same height always reserve it.
+    public static func titleGrows(_ layout: SidebarRowLayout) -> Bool {
+        let line = layout.titleLine
+        return line != .top && !layout.keepsHeight && layout[line].contains { $0.id == .title && $0.form == .wrap }
+    }
+
+    /// `titleFitsOneLine`: whether a growing title fits on one line at the list's width; nil when unmeasured, which
+    /// reserves the second line.
+    public static func resolve(_ layout: SidebarRowLayout, titleFitsOneLine: Bool? = nil,
+                               hasContent: (SidebarRowToken) -> Bool) -> SidebarCardLines {
         let lines = SidebarRowLayouts.resolveLines(layout, hasContent: hasContent)
         let titleLine = layout.titleLine
-        let titleWraps = layout[titleLine].contains { $0.id == .title && $0.form == .wrap }
-        // Under Fit a wrapped title grows only when it needs a second line; the top line and Same height reserve it.
-        // ponytail: row heights don't follow the list width, so Fit reserves the second line too; measure the title per width if Fit's one-line wrap matters
+        // A growing title that fits draws as a one-line title.
+        let fits = titleGrows(layout) && titleFitsOneLine == true
+        let titleWraps = !fits && layout[titleLine].contains { $0.id == .title && $0.form == .wrap }
         let reserves = titleWraps
         let slotTime = layout.top.last?.id == .time ? layout.top.last : nil
         let titleStretches = !layout[titleLine].contains { $0.id == .spacer }
@@ -40,6 +51,65 @@ public struct SidebarCardLines: Equatable, Sendable {
             titleWraps: titleWraps, titleStretches: titleStretches, timeInSlot: slotTime != nil,
             statusInSlot: slotTime != nil || layout.hidden.contains { $0.id == .time },
             reservesWrappedTitle: reserves, height: CGFloat(height))
+    }
+
+    /// Whether a row's title fits one line of a card `cardWidth` wide, beside the other items on its line. Items whose
+    /// width depends on their text count as filling the line, so a doubt reserves the second line instead of clipping.
+    // ponytail: badge widths are upper estimates, measure the badges if a title that fits ever takes two lines
+    static func titleFitsOneLine(_ row: SidebarRowModel, layout: SidebarRowLayout, cardWidth: CGFloat) -> Bool {
+        var room = cardWidth - 20 // `px-2.5`
+        for token in layout[layout.titleLine] where token.id != .title && token.id != .spacer && row.hasContent(token) {
+            let width: CGFloat? = switch token.id {
+            case .projectIcon: 16
+            case .terminals: 14
+            case .agents: CGFloat(max(1, row.providers.count)) * 18
+            case .pullRequest: 72
+            case .issues: 56
+            case .subagents: 36
+            case .environment, .branch: token.form == .compact ? 14 : nil
+            default: nil
+            }
+            guard let width else { return false }
+            room -= width + SidebarCardLineLayout.gap
+        }
+        let font = DSFont.ui(14, weight: row.recedes ? .regular : .medium)
+        return ceil((row.title as NSString).size(withAttributes: [.font: font]).width) + 1 <= room
+    }
+
+    /// A folder or outline row's lines: the items that stay on the title's line, then one line under it.
+    public struct FolderLines: Equatable, Sendable {
+        public var titleLine: [SidebarRowToken]
+        /// Nil when the line folds away.
+        public var meta: [SidebarRowToken]?
+    }
+
+    /// Folder and outline rows draw the title themselves (6316 SidebarThreadRow.tsx:1754-1797): the title's line keeps
+    /// its other items and every other line joins one line under it, without the project, the title and the time. An
+    /// outline row ends that line with its pull request and provider icon, and always keeps it.
+    public static func folder(_ layout: SidebarRowLayout, outline: Bool,
+                              hasContent: (SidebarRowToken) -> Bool) -> FolderLines {
+        let visible: [SidebarRowLine] = [.top, .middle, .bottom]
+        let titleLine = layout.titleLine
+        func endsOutline(_ t: SidebarRowToken) -> Bool { outline && (t.id == .pullRequest || t.id == .agents) }
+        func withoutFolderItems(_ tokens: [SidebarRowToken]) -> [SidebarRowToken] {
+            tokens.filter { ![.projectIcon, .projectName, .title, .time].contains($0.id) && !endsOutline($0) }
+        }
+        let all = visible.flatMap { layout[$0] }
+        let ends = [SidebarRowItemId.pullRequest, .agents].flatMap { id in all.filter { endsOutline($0) && $0.id == id } }
+        var lines = SidebarRowLayout()
+        lines.middle = withoutFolderItems(layout[titleLine])
+        lines.bottom = withoutStraySpacers(visible.filter { $0 != titleLine }.flatMap { withoutFolderItems(layout[$0]) } + ends)
+        lines.keepLines = layout.keepsHeight || outline ? [.bottom] : []
+        let resolved = SidebarRowLayouts.resolveLines(lines, hasContent: hasContent)
+        return FolderLines(titleLine: resolved.middle ?? [], meta: resolved.bottom)
+    }
+
+    /// `withoutStraySpacers` (SidebarThreadRow.tsx:995-1004): no spacer at either end or after another spacer.
+    static func withoutStraySpacers(_ tokens: [SidebarRowToken]) -> [SidebarRowToken] {
+        tokens.enumerated().filter { i, t in
+            t.id != .spacer || i > 0 && i < tokens.count - 1 && tokens[i - 1].id != .spacer
+                && tokens[(i + 1)...].contains { $0.id != .spacer }
+        }.map(\.1)
     }
 
     /// The tokens of a visible line.

@@ -3,7 +3,7 @@ import Testing
 @testable import Features
 
 /// Typing undo in the composer behaves like a plain macOS text view: one step per burst, chips and list
-/// edits as a unit. The editor sits in a window so it gets the window's undo manager, as in the app.
+/// edits as a unit. The editor sits in a window, as in the app, and keeps its own undo manager per draft.
 @MainActor struct ComposerUndoTests {
     private func host(rich: Bool, fixedClock: Bool = true) -> (NSWindow, ComposerEditor) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -34,7 +34,7 @@ import Testing
         RunLoop.main.run(mode: .default, before: Date())
     }
 
-    /// Edit > Undo: the action goes up the responder chain from the editor to the window's undo manager.
+    /// Edit > Undo: the action goes up the responder chain and stops at the editor, which owns the history.
     private func undo(_ editor: ComposerEditor) {
         #expect(editor.tryToPerform(Selector(("undo:")), with: nil))
         RunLoop.main.run(mode: .default, before: Date())
@@ -50,8 +50,9 @@ import Testing
         editor.setText("draft")
         type(" more words", into: editor)
         #expect(editor.expandedText == "draft more words")
-        #expect(editor.undoManager === window.undoManager)
-        #expect(window.undoManager?.canUndo == true)
+        // The editor keeps its own history so each draft can keep one (#54197).
+        #expect(editor.undoManager !== window.undoManager)
+        #expect(editor.undoManager?.canUndo == true)
         undo(editor)
         #expect(editor.expandedText == "draft")
         redo(editor)
@@ -105,7 +106,7 @@ import Testing
         editor.setText("")
         type("hello there", into: editor)
         editor.setText(next)
-        #expect(window.undoManager?.canUndo == false)
+        #expect(editor.undoManager?.canUndo == false)
         type(" typed", into: editor)
         undo(editor)
         #expect(editor.expandedText == next)
@@ -140,7 +141,7 @@ import Testing
         editor.setSelectedRange(NSRange(location: 1, length: 0))
         editor.viewDidChangeEffectiveAppearance()
         #expect(editor.selectedRange() == NSRange(location: 1, length: 0))
-        #expect(window.undoManager?.canUndo == true)
+        #expect(editor.undoManager?.canUndo == true)
         undo(editor)
         #expect(editor.expandedText == "")
         window.contentView = nil
@@ -178,6 +179,24 @@ import Testing
         #expect(editor.expandedText != "- a")
         undo(editor)
         #expect(editor.expandedText == "- a")
+        window.contentView = nil
+    }
+
+    /// Switching chats keeps each draft's undo history while its text is unchanged (#54197, composerDraftHistory.ts at 6316).
+    @Test func aChatSwitchKeepsEachDraftsHistory() {
+        let (window, editor) = host(rich: false)
+        editor.showDraft("one", key: "a")
+        type(" more", into: editor)
+        editor.showDraft("two", key: "b")
+        #expect(editor.undoManager?.canUndo == false)
+        editor.showDraft("one more", key: "a")
+        undo(editor)
+        #expect(editor.expandedText == "one")
+        // A draft changed elsewhere meanwhile starts fresh.
+        type(" again", into: editor)
+        editor.showDraft("two", key: "b")
+        editor.showDraft("changed", key: "a")
+        #expect(editor.undoManager?.canUndo == false)
         window.contentView = nil
     }
 }

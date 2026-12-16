@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import T3Protocol
+import T3Store
 
 /// `SidebarHostPressureWarning` (SidebarHostPressureWarning.tsx:47-332 at 6316): one warning icon in the sidebar's
 /// footer row while a connected machine is stalling, so warnings never shift the thread list. Its popover explains the
@@ -75,6 +76,23 @@ public enum HostPressureWarning {
     public static func macOSMemoryMessage(_ memory: HostPressure.MacOSMemory, bytes: (Double) -> String) -> String {
         guard let agentBytes = memory.agentBytes else { return "macOS can include local agents and their tools in T3 Code’s memory total." }
         return "Local agents and their tools use about \(bytes(agentBytes)). macOS can include this in T3 Code’s memory total."
+    }
+
+    /// `useThreadHostPressureNote` (SidebarThreadHostPressure.tsx:14-33): each culprit thread's note on a connected
+    /// machine, keyed by the scoped thread id.
+    public static func threadNotes(_ pressures: [(environmentId: String, pressure: HostPressure)],
+                                   bytes: (Double) -> String) -> [ThreadId: String] {
+        var notes: [ThreadId: String] = [:]
+        for (env, pressure) in pressures {
+            for agent in pressure.heaviestAgents {
+                guard let id = agent.threadId, pressure.culprit(threadId: id) != nil else { continue }
+                let use = usage(agent, rankedByMemory: pressure.rankedByMemory, bytes: bytes)
+                notes[ThreadId(id).scoped(to: env)] = pressure.rankedByMemory
+                    ? "Using \(use) while this machine is low on memory. Stopping it helps the rest."
+                    : "Using \(use) while this machine is overloaded. Stopping it helps the rest."
+            }
+        }
+        return notes
     }
 
     /// `hostPressureAgentUsage`: memory or cores, whichever the server ranked by.

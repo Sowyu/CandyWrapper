@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 import T3Protocol
+import T3Store
 @testable import Features
 
 /// The sidebar's machine load warning (SidebarHostPressureWarning.tsx:47-332 at 6316).
@@ -22,6 +23,20 @@ struct SidebarHostPressureTests {
         var busy = mini
         busy.kinds = [.io]
         #expect(HostPressureWarning.title([mini, busy]) == "2 machines are overloaded")
+    }
+
+    @Test func rowsMarkTheHeaviestThreadsOnlyWhileMemoryOrCPUStrains() {
+        // A full disk names no culprit (resourceTelemetry.ts:110-121).
+        #expect(HostPressureWarning.threadNotes([("a", Self.full)], bytes: DiagnosticsFormat.bytes).isEmpty)
+        var memory = Self.full
+        memory.memory = .severe
+        let notes = HostPressureWarning.threadNotes([("a", memory)], bytes: DiagnosticsFormat.bytes)
+        #expect(notes == [ThreadId("t1").scoped(to: "a"): "Using 3.00 GB while this machine is low on memory. Stopping it helps the rest."])
+        var cpu = HostPressure(cpu: .severe, heaviestAgents: [.init(threadId: "t2", agent: "codex", memoryBytes: 1, cpuCores: 2)])
+        #expect(HostPressureWarning.threadNotes([("b", cpu)], bytes: DiagnosticsFormat.bytes).values.first
+                == "Using 2 cores while this machine is overloaded. Stopping it helps the rest.")
+        cpu.cpu = .elevated
+        #expect(HostPressureWarning.threadNotes([("b", cpu)], bytes: DiagnosticsFormat.bytes).isEmpty)
     }
 
     @Test func popoverExplainsListsAgentsAndOffersHides() {

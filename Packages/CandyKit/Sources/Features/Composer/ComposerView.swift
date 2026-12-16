@@ -253,6 +253,8 @@ public final class ComposerView: DSView {
         get { editor.expandedText }
         set { editor.setText(newValue) }
     }
+    /// Shows a draft's text with that draft's own undo history (`ComposerEditor.showDraft`).
+    public func showDraft(_ text: String, key: String?) { editor.showDraft(text, key: key) }
     /// The caret as a UTF-16 offset into `text`.
     public var expandedCaret: Int {
         get { editor.expandedCaret }

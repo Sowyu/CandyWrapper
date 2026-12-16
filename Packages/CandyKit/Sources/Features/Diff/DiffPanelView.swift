@@ -23,6 +23,7 @@ public final class DiffPanelView: DSView {
             summaries = []
             selectedRunId = nil
             requestedRunId = nil
+            openedFile = nil
             list.setDiff(UnifiedDiff(""))
             fileTree.model = FileTreeModel(); fileTree.changes = [:]
             searchMatches = []; searchIndex = 0
@@ -400,6 +401,17 @@ public final class DiffPanelView: DSView {
     /// A run asked for before its summary arrived.
     private var requestedRunId: RunId?
     private var pendingFile: String?
+    /// The file `open(runId:filePath:)` revealed, kept while its turn shows: the `turn` selection's `filePath`
+    /// (diffPanelStore.ts:30-35 at 6316).
+    private var openedFile: String?
+    /// What `thread.copyReference` copies on this tab (copyThreadReference.ts:272-296 at 6316): the revealed file's
+    /// path while a turn shows, the SHA while one commit shows, else nothing and the thread is copied.
+    public var copyReference: (value: String, isCommit: Bool)? {
+        if toolCallTarget != nil { return nil }
+        if case .commit(let sha)? = gitScope, !sha.trimmingCharacters(in: .whitespaces).isEmpty { return (sha, true) }
+        if gitScope == nil, let file = openedFile, !file.trimmingCharacters(in: .whitespaces).isEmpty { return (file, false) }
+        return nil
+    }
     private var loadTask: Task<Void, Never>?
     private var hasDiff = false
 
@@ -590,6 +602,7 @@ public final class DiffPanelView: DSView {
         if let runId, known == nil { requestedRunId = runId } // its summary is still on the way
         let target = known ?? summaries.first?.runId
         pendingFile = filePath
+        openedFile = filePath
         let fromGit = gitScope != nil
         gitScope = nil
         if target != selectedRunId || !hasDiff || fromGit {

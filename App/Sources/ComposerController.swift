@@ -1701,7 +1701,8 @@ final class ComposerController {
     private func loadPrompt() {
         attachmentsTargetChanged()
         composer.resetPromptHistory()
-        composer.text = queuedEdit?.text ?? draftKey.flatMap { prompts[$0] } ?? ""
+        // A queued edit is its own text, so it keeps no draft's undo history.
+        composer.showDraft(queuedEdit?.text ?? draftKey.flatMap { prompts[$0] } ?? "", key: queuedEdit == nil ? draftKey : nil)
         pickers.prompt = composer.text
         loadComposerPeerLinks()
         refresh()

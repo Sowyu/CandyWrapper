@@ -24,6 +24,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case box
     case brain
     case bug
+    case building
     case calendar
     case calendarArrowDown
     case calendarArrowUp
@@ -197,6 +198,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case shieldOff
     case shieldQuestion
     case shoppingBag
+    case shuffle
     case slidersHorizontal
     case smartphone
     case smilePlus
@@ -291,6 +293,7 @@ extension IconName {
         case .box: return "box"
         case .brain: return "brain"
         case .bug: return "bug"
+        case .building: return "building"
         case .calendar: return "calendar"
         case .calendarArrowDown: return "calendar-arrow-down"
         case .calendarArrowUp: return "calendar-arrow-up"
@@ -464,6 +467,7 @@ extension IconName {
         case .shieldOff: return "shield-off"
         case .shieldQuestion: return "shield-question"
         case .shoppingBag: return "shopping-bag"
+        case .shuffle: return "shuffle"
         case .slidersHorizontal: return "sliders-horizontal"
         case .smartphone: return "smartphone"
         case .smilePlus: return "smile-plus"
@@ -646,6 +650,20 @@ extension IconName {
                 IconElement(.path(d: "M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517")),
                 IconElement(.path(d: "M6 18a4 4 0 0 1-2-7.464")),
                 IconElement(.path(d: "M6.003 5.125a4 4 0 0 0-2.526 5.77")),
+            ])
+        case .building:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M12 10h.01")),
+                IconElement(.path(d: "M12 14h.01")),
+                IconElement(.path(d: "M12 6h.01")),
+                IconElement(.path(d: "M16 10h.01")),
+                IconElement(.path(d: "M16 14h.01")),
+                IconElement(.path(d: "M16 6h.01")),
+                IconElement(.path(d: "M8 10h.01")),
+                IconElement(.path(d: "M8 14h.01")),
+                IconElement(.path(d: "M8 6h.01")),
+                IconElement(.path(d: "M9 22v-3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3")),
+                IconElement(.rect(x: 4, y: 2, w: 16, h: 20, rx: 2, ry: 2)),
             ])
         case .bug:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
@@ -1768,6 +1786,14 @@ extension IconName {
                 IconElement(.path(d: "M16 10a4 4 0 0 1-8 0")),
                 IconElement(.path(d: "M3.103 6.034h17.794")),
                 IconElement(.path(d: "M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z")),
+            ])
+        case .shuffle:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "m18 14 4 4-4 4")),
+                IconElement(.path(d: "m18 2 4 4-4 4")),
+                IconElement(.path(d: "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22")),
+                IconElement(.path(d: "M2 6h1.972a4 4 0 0 1 3.6 2.2")),
+                IconElement(.path(d: "M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45")),
             ])
         case .slidersHorizontal:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

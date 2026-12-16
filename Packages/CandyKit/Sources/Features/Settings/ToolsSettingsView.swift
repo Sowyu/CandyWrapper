@@ -5,8 +5,7 @@ import T3Protocol
 /// Settings > Tools (6316 web/components/settings/ToolsSettingsPanel.tsx:88-400): servers that need attention, a project's
 /// own servers, the environment's servers with Add, Edit and Remove, the servers the agents load from their own configs,
 /// and the tool approvals Codex remembers. Secrets stay in the server's own fields and never reach a row.
-// ponytail: no managed-policy locks (`ManagedControl`) and no agent logos in the From column; add them when CandyWrapper
-// reads managed policies or has a driver logo helper the settings pages share.
+// ponytail: the agent filter lists names without logos, since SelectView options carry no views; add them if SelectView grows icons
 public final class ToolsSettingsView: ScopedSettingsPage {
     private(set) var data: McpGatewayServers?
     private var error: String?
@@ -30,6 +29,14 @@ public final class ToolsSettingsView: ScopedSettingsPage {
     }
 
     var environment: SettingsScopeEnvironment? { context.scope.representative }
+    /// "Managed by {organization}." for a setting the environment's managed policy locks (ToolsSettingsPanel.tsx:178-181).
+    private func locked(_ path: String) -> String? { environment.flatMap { context.configs[$0.id]?.managedLock(path) } }
+    /// Add is locked only when the whole `mcpServers` setting is.
+    private var addLocked: String? {
+        guard let config = environment.flatMap({ context.configs[$0.id] }),
+              (config.managedPolicy?["lockedSettings"]?.arrayValue ?? []).contains(.string("mcpServers")) else { return nil }
+        return config.managedLock("mcpServers")
+    }
     private var settings: [String: JSONValue]? { environment?.settings?.raw }
     private var projectScoped: Bool { context.scope.isProjectScope }
     private var projects: [SettingsScopeProject.Member] {
@@ -131,7 +138,7 @@ public final class ToolsSettingsView: ScopedSettingsPage {
             add.isEnabled = canEdit
             add.action = { [weak self] in self?.presentServerDialog(.add) }
             if let editDisabledReason { TooltipController.attach(to: add, text: editDisabledReason) }
-            main.headerAction = add
+            main.headerAction = McpControls.locked(add, reason: addLocked)
         }
         sections.append(main)
         if canManage, let raw { sections.append(agentSection(env: env, settings: raw, configs: configs, canSwitch: raw.isEmpty == false && !projectScoped,
@@ -198,6 +205,15 @@ public final class ToolsSettingsView: ScopedSettingsPage {
                 remove.setAccessibilityLabel("Remove \(f.name) from T3 Code")
                 remove.action = { [weak self] in self?.confirmRemove(f.name, source: source, env: env.id) }
                 controls.append(remove)
+            }
+            // The Remove control locks with the setting that defines the server (ToolsSettingsPanel.tsx:205-211).
+            let path = switch f.definedBy {
+            case .agent: "disabledAgentMcpServers"
+            case .project: "projectSettingsOverrides.\(f.projectId ?? "").mcpServers.\(f.name)"
+            case .settings: "mcpServers.\(f.name)"
+            }
+            if source != nil, let remove = controls.last {
+                controls[controls.count - 1] = McpControls.locked(remove, reason: locked(path))
             }
             if !controls.isEmpty { row.control = McpControls(controls, gap: 12) }
             return row
@@ -288,20 +304,25 @@ public final class ToolsSettingsView: ScopedSettingsPage {
             signInNext = nil
             if offersSignIn { DispatchQueue.main.async { [weak self] in self?.signIn(s.name, env: env, projectId: projectId) } }
         }
+        let lock = locked(project.map { "projectSettingsOverrides.\($0.projectId).mcpServers.\(s.name)" } ?? "mcpServers.\(s.name)")
+        row.lockedReason = lock
         if let config {
+            var edits: [NSView] = []
             if project == nil {
                 let edit = ButtonView(icon: .pencil, variant: .ghost, size: .iconSm)
                 edit.isEnabled = canEdit
                 edit.setAccessibilityLabel("Edit \(s.name)")
                 edit.action = { [weak self] in self?.presentServerDialog(.edit(name: s.name, config: config)) }
-                controls.append(edit)
+                edits.append(edit)
             }
             let remove = ButtonView(icon: .trash2, variant: .ghost, size: .iconSm)
             remove.isEnabled = canEdit
             remove.setAccessibilityLabel("Remove \(s.name) from T3 Code")
             let source: McpRemoval.Source = project.map { .project($0.projectId, label: $0.workspaceRoot, config.transport) } ?? .settings(config.transport)
             remove.action = { [weak self] in self?.confirmRemove(s.name, source: source, env: env) }
-            controls.append(remove)
+            edits.append(remove)
+            // `EditControl` wraps Edit and Remove together (ToolsSettingsPanel.tsx:875-898).
+            controls.append(lock == nil ? McpControls(edits, gap: 6) : McpControls.locked(McpControls(edits, gap: 6), reason: lock))
         } else {
             controls.append(McpSpacer(width: 28))
         }
@@ -385,7 +406,7 @@ public final class ToolsSettingsView: ScopedSettingsPage {
                 add.action = { [weak self] in
                     self?.presentServerDialog(.importing(name: McpServerNames.suggest(server.name, taken: names), server: server))
                 }
-                row.control = add
+                row.control = McpControls.locked(add, reason: addLocked)
             }
             return row
         }
@@ -734,6 +755,25 @@ final class McpServerRowView: DSView, SettingsGroupRow {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// A managed policy locks this server: `BuildingIcon size-3.5` after the name, the reason in its tooltip
+    /// (ToolsSettingsPanel.tsx:922-935).
+    private var lock: IconView?
+    var lockedReason: String? {
+        didSet {
+            lock?.removeFromSuperview()
+            lock = lockedReason.map { reason in
+                let v = IconView(name: .building, size: 14, strokeColor: Themed.color(\.mutedForeground))
+                v.setAccessibilityElement(true)
+                v.setAccessibilityRole(.image)
+                v.setAccessibilityLabel(reason)
+                addSubview(v)
+                TooltipController.attach(to: v, text: reason)
+                return v
+            }
+            needsLayout = true
+        }
+    }
+
     func height(forWidth width: CGFloat) -> CGFloat { 8 + 20 + 2 + 20 + 8 }
 
     override func updateLayer() {
@@ -758,11 +798,13 @@ final class McpServerRowView: DSView, SettingsGroupRow {
         let textWidth = max(0, right - 16)
         icon.frame = NSRect(x: 16, y: 8 + 2, width: 16, height: 16)
         let nameX: CGFloat = 16 + 16 + 8
+        let lockWidth: CGFloat = lock == nil ? 0 : 14 + 8
         let noteWidth = noteLabel.map { ceil($0.textWidth) + 1 + 8 + 6 } ?? 0
-        let nameWidth = min(ceil(name.textWidth) + 1, max(0, right - nameX - noteWidth - 8))
+        let nameWidth = min(ceil(name.textWidth) + 1, max(0, right - nameX - noteWidth - lockWidth - 8))
         name.frame = NSRect(x: nameX, y: 8, width: nameWidth, height: 20)
+        lock?.frame = NSRect(x: nameX + nameWidth + 8, y: 8 + 3, width: 14, height: 14)
         if let noteLabel {
-            let x = nameX + nameWidth + 8
+            let x = nameX + nameWidth + lockWidth + 8
             dot.frame = CGRect(x: x, y: 8 + 6, width: 8, height: 8)
             noteLabel.frame = NSRect(x: x + 14, y: 8, width: max(0, min(ceil(noteLabel.textWidth) + 1, right - x - 14)), height: 20)
         }
@@ -796,7 +838,21 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
         [icon, name].forEach(addSubview)
         if let address { address.lineHeight = 20; addSubview(address); TooltipController.attach(to: address, text: address.text) }
         if let sources { sources.lineHeight = 20; addSubview(sources); TooltipController.attach(to: sources, text: AgentMcpServer.sourcesDetail(server.sources)) }
+        // `AgentIcons` (ToolsSettingsPanel.tsx:1465-1490): each agent's logo once, `size-3.5 gap-1`, at 60% when dimmed.
+        var drivers: [AgentMcpServer.Source] = []
+        for s in server.sources where !drivers.contains(where: { $0.driver == s.driver }) { drivers.append(s) }
+        logos = drivers.map { s in
+            let v = ProviderIcon.glyphDrivers.contains(s.driver)
+                ? ProviderIcon.make(driver: s.driver, displayName: s.agent, size: 14)
+                : IconView(name: .bot, size: 14, strokeColor: Themed.color(\.mutedForeground))
+            v.setAccessibilityElement(false)
+            v.alphaValue = dimmed ? 0.6 : 1
+            addSubview(v)
+            return v
+        }
     }
+
+    private var logos: [NSView] = []
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -817,7 +873,12 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
         name.frame = NSRect(x: 40, y: top, width: max(0, right - 40), height: 20)
         var y = top + 22
         if let address { address.frame = NSRect(x: 16, y: y, width: w, height: 20); y += 22 }
-        if let sources { sources.frame = NSRect(x: 16, y: y, width: w, height: 20) }
+        if let sources {
+            var x: CGFloat = 16
+            for logo in logos { logo.frame = NSRect(x: x, y: y + 3, width: 14, height: 14); x += 14 + 4 }
+            if !logos.isEmpty { x += 2 } // the line's `gap-1.5` after the icons' `gap-1` (:1349)
+            sources.frame = NSRect(x: x, y: y, width: max(0, 16 + w - x), height: 20)
+        }
     }
 }
 
@@ -864,6 +925,23 @@ final class McpControls: DSView {
         self.views = views; self.gap = gap
         super.init(frame: .zero)
         views.forEach(addSubview)
+    }
+
+    /// `ManagedControl` (ManagedPolicy.tsx:11-37): the controls go inert at half opacity and the group explains why.
+    static func locked(_ view: NSView, reason: String?) -> NSView {
+        guard let reason else { return view }
+        let group = McpControls([view], gap: 0)
+        func disable(_ v: NSView) {
+            if let b = v as? ButtonView { b.isEnabled = false }
+            v.subviews.forEach(disable)
+        }
+        disable(view)
+        view.alphaValue = 0.5
+        group.setAccessibilityElement(true)
+        group.setAccessibilityRole(.group)
+        group.setAccessibilityLabel(reason)
+        TooltipController.attach(to: group, text: reason)
+        return group
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     override var intrinsicContentSize: NSSize {

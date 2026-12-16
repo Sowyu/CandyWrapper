@@ -79,6 +79,13 @@ public struct HostPressure: Codable, Hashable, Sendable {
         switch kind { case .memory: memory; case .disk: disk; case .cpu: cpu; case .io: io }
     }
 
+    /// `hostPressureCulprit` (6316 contracts resourceTelemetry.ts:110-121): the thread's agent among the heaviest while
+    /// macOS reports memory pressure or memory or CPU is severe.
+    public func culprit(threadId: String) -> Agent? {
+        guard macOS != nil || memory == .severe || cpu == .severe else { return nil }
+        return heaviestAgents.first { $0.threadId == threadId }
+    }
+
     /// The macOS memory reading when present and not null.
     public var macOS: MacOSMemory? { if case .some(.some(let m)) = macOSMemory { m } else { nil } }
 

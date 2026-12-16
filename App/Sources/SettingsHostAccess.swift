@@ -273,9 +273,12 @@ extension SettingsController {
         }
         if canReadRelay || canManageRelay { rows += cloudRows(canReadRelay: canReadRelay, canManageRelay: canManageRelay) }
         if let row = previewTunnelRow(id, descriptor: d) { rows.append(row) }
-        return ConnectionsPageModel.Machine(label: d?.label ?? environments.label(id) ?? "This machine",
-                                            machine: environments.machine(id) ?? d?.platform?.machine ?? "desktop",
-                                            rows: rows, permissions: permissions(id, routeContext: false), iconMenu: iconMenu(id))
+        var machine = ConnectionsPageModel.Machine(label: d?.label ?? environments.label(id) ?? "This machine",
+                                                   machine: environments.machine(id) ?? d?.platform?.machine ?? "desktop",
+                                                   rows: rows, permissions: permissions(id, routeContext: false), iconMenu: iconMenu(id))
+        machine.pinned = environments.saved.first { $0.environmentId == id }?.pinned
+        machine.renameBlocked = renameBlocked(id)
+        return machine
     }
 
     /// The `Version` row (ConnectionsSettings.tsx:3655-3700): the update's progress in place of the version

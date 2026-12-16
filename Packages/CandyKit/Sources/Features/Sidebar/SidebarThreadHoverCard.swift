@@ -15,6 +15,8 @@ public struct SidebarThreadHoverCardModel: Equatable {
     public var worktree: String?
     /// "You're currently checked out on another branch." (`branchMismatch`, Sidebar.tsx:1350-1355, 498-505).
     public var branchMismatch = false
+    /// The thread's agent weighs on its strained machine (`SidebarThreadHostPressureLine`).
+    public var hostPressureNote: String?
     /// The provider glyph's driver and "<model> · <instance>" or the model alone.
     public var provider: (driver: String, label: String)?
     /// The instance's accent when it shows a badge: an 8pt dot on the glyph (Sidebar.tsx:508-520).
@@ -44,6 +46,7 @@ public struct SidebarThreadHoverCardModel: Equatable {
             && a.environmentMachine == b.environmentMachine && a.branch == b.branch && a.worktree == b.worktree && a.branchMismatch == b.branchMismatch && a.provider?.driver == b.provider?.driver
             && a.provider?.label == b.provider?.label && a.providerAccent == b.providerAccent && a.handedOffFrom == b.handedOffFrom && a.terminalProcessCount == b.terminalProcessCount
             && a.errorIsUsageLimit == b.errorIsUsageLimit && a.pullRequests == b.pullRequests && a.unreadable == b.unreadable
+            && a.hostPressureNote == b.hostPressureNote
     }
 }
 
@@ -98,6 +101,17 @@ public final class SidebarThreadHoverCardView: DSView, PopupContent {
         if let branch = model.branch { add(IconView(name: .gitBranch, size: 12, strokeColor: muted), branch, muted: true) }
         // `FolderGit2Icon size-3 stroke-muted-foreground` and a `MiddleTruncate`, like the branch.
         if let worktree = model.worktree { add(IconView(name: .folderGit2, size: 12, strokeColor: muted), worktree, muted: true) }
+        // `SidebarThreadHostPressureLine` (SidebarThreadHostPressure.tsx:52-64): `items-start gap-2 text-warning`.
+        if let note = model.hostPressureNote {
+            let tone = Themed.color(\.warning)
+            add(IconView(name: .triangleAlert, size: 12, strokeColor: tone), "", tone: tone)
+            let block = TextBlockView()
+            block.text = note
+            block.font = DSFont.ui(12)
+            block.lineHeight = 16
+            addSubview(block)
+            rows[rows.count - 1].block = block
+        }
         // `items-start gap-2 text-warning`, the glyph `mt-0.5`, the text `leading-5`. Built with every branch
         // row: the checkout's branch arrives after the card opens (`branchMismatch`).
         if model.branch != nil {

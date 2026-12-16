@@ -454,7 +454,7 @@ final class PaletteCommands {
         }
         if let target = commands.threadReferenceTarget {
             actions.append(PaletteEntry(value: "action:copy-thread-reference", searchTerms: ["copy", "pull request", "pr link", "thread", "thread id", "reference"],
-                                        title: "Copy " + target.title.replacingOccurrences(of: " copied", with: "").replacingOccurrences(of: "Thread", with: "thread"), description: target.description,
+                                        title: "Copy " + Self.lowercasedLead(target.title.replacingOccurrences(of: " copied", with: "")), description: target.description,
                                         icon: .link, shortcutCommand: "thread.copyReference",
                                         action: .run({ [weak self] in self?.commands.copyThreadReference() }, keepOpen: false)))
         }
@@ -1059,6 +1059,12 @@ enum AppearanceMode: String, CaseIterable {
 // MARK: - Prompt links (promptLinks/NewThreadLinkView.tsx and ThreadLinkPrompt.tsx in T3 3105)
 
 extension PaletteCommands {
+    /// "File path" → "file path", "PR link" stays: the palette titles in copyThreadReference.ts:154-291 at 6316.
+    static func lowercasedLead(_ text: String) -> String {
+        guard let first = text.first, text.dropFirst().first?.isLowercase == true else { return text }
+        return first.lowercased() + text.dropFirst()
+    }
+
     /// A prompt link: a thread link puts its prompt in that thread's composer; a `/new` link opens a draft in the
     /// project its repository names, else without a project, or the thread behind its pull request. Nothing is sent.
     func openPromptLink(_ link: PromptLinks.Link, attempt: Int = 0) {

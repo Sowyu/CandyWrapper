@@ -605,6 +605,28 @@ class SidebarRowBase: ControlView {
         CATransaction.commit()
     }
 
+    /// `SidebarThreadHostPressureIcon` (SidebarThreadHostPressure.tsx:36-50): `TriangleAlertIcon size-3
+    /// text-warning-foreground` after the pin, labelled with the note. Made on the first row that needs it.
+    final var pressureIcon: IconView?
+    final func syncPressureIcon(_ note: String?) {
+        if note != nil, pressureIcon == nil {
+            let icon = IconView(name: .triangleAlert, size: 12)
+            icon.setAccessibilityElement(true)
+            icon.setAccessibilityRole(.image)
+            addSubview(icon)
+            pressureIcon = icon
+        }
+        pressureIcon?.isHidden = note == nil
+        pressureIcon?.strokeColor = SB.c(\.warningForeground)
+        pressureIcon?.setAccessibilityLabel(note)
+    }
+    /// Places the icon at `right` in a `gap-2.5` line, centred in its height.
+    final func placePressureIcon(_ right: inout CGFloat, lineHeight: CGFloat) {
+        guard let icon = pressureIcon, !icon.isHidden else { return }
+        icon.frame = NSRect(x: right - 12, y: (lineHeight - 12) / 2, width: 12, height: 12)
+        right -= 12 + 10
+    }
+
     /// Thread rows open the thread menu (Sidebar.tsx:1410-1415); other rows have none.
     final var onContextMenu: (@MainActor (ThreadId, NSEvent) -> Void)?
     override func rightMouseDown(with event: NSEvent) {
@@ -817,6 +839,7 @@ final class SidebarCardRowView: SidebarRowBase {
         project.color = SB.c(\.secondaryLabel)
         // Dither's hover group carries its own pin button.
         pin.isHidden = !showsPin(r) || capyRow && (r.inProjectSection || hovered)
+        syncPressureIcon(lift == nil ? r.hostPressureNote : nil)
 
         let showActions = hovered
         statusLabel.font = SB.font(12, r.isPendingSync ? .regular : .medium)
@@ -1055,7 +1078,17 @@ final class SidebarCardRowView: SidebarRowBase {
             for token in tokens where token.id == .spacer || r.hasContent(token) {
                 if let item = layoutItem(token, stretches: lines.titleStretches) { shown.append((token, item)) }
             }
-            let frames = SidebarCardLineLayout.place(shown.map(\.1), from: left, to: end)
+            // `leadingTopTokens` (SidebarThreadRow.tsx:1813): the pin follows a leading project icon, else leads the line.
+            // The load icon follows the pin.
+            var items = shown.map(\.1)
+            let lead = shown.first?.0.id == .projectIcon ? 1 : 0
+            let marks = line == .top ? [pin as NSView?, pressureIcon as NSView?].compactMap { $0 }.filter { !$0.isHidden } : []
+            items.insert(contentsOf: marks.map { _ in .fixed(12) }, at: lead)
+            var frames = SidebarCardLineLayout.place(items, from: left, to: end)
+            for mark in marks {
+                let f = frames.remove(at: lead)
+                mark.frame = NSRect(x: f.x, y: y + 4, width: 12, height: 12)
+            }
             for ((token, _), f) in zip(shown, frames) {
                 placed.insert(token.id)
                 func centred(_ h: CGFloat, dx: CGFloat = 0, w: CGFloat? = nil) -> NSRect {
@@ -1301,11 +1334,14 @@ final class SidebarCardRowView: SidebarRowBase {
             dropBadge?.frame = NSRect(x: slotLeft, y: top, width: bw, height: 20)
         }
         slotRight = slotLeft
-        if !pin.isHidden { pin.frame = NSRect(x: slotRight - 6 - 12, y: top + 4, width: 12, height: 12); slotRight -= 18 }
         if let lines = cardLines {
-            // ponytail: the pin stays left of the status slot, where the references have it; 6316 puts it after a leading project icon (SidebarThreadRow.tsx:2197-2203), move it when the references are recaptured
+            // The pin goes on the top line, after a leading project icon (SidebarThreadRow.tsx:1813, 2197-2205).
             return layoutCardLines(lines, left: left, right: right, top: top, topEnd: slotRight - 6)
         }
+        if let icon = pressureIcon, !icon.isHidden {
+            icon.frame = NSRect(x: slotRight - 6 - 12, y: top + 4, width: 12, height: 12); slotRight -= 18
+        }
+        if !pin.isHidden { pin.frame = NSRect(x: slotRight - 6 - 12, y: top + 4, width: 12, height: 12); slotRight -= 18 }
         if capy {
             // Title beside the icon, before the status slot; the meta line under it starts with the project. In a
             // section the header carries the icon and the row sits flush with it.
@@ -1409,6 +1445,9 @@ final class SidebarCardRowView: SidebarRowBase {
             let bw = lift?.verb == nil ? 0 : dropBadge?.preferredWidth ?? 0
             dropBadge?.frame = NSRect(x: right - bw, y: mid - 10, width: bw, height: 20)
             titleRight = right - bw - gap
+        }
+        if let icon = pressureIcon, !icon.isHidden {
+            icon.frame = NSRect(x: titleRight - 12, y: mid - 6, width: 12, height: 12); titleRight -= 12 + gap
         }
         if !pin.isHidden { pin.frame = NSRect(x: titleRight - 12, y: mid - 6, width: 12, height: 12); titleRight -= 12 + gap }
         // The pull request, issue and terminal badges sit between the title and the status, where they fit.
@@ -1669,10 +1708,12 @@ final class SidebarSlimRowView: SidebarRowBase {
         SidebarTitleGlimmer.sync(&glimmer, over: title, active: r.isRegeneratingTitle && r.titleTyping == nil)
         TitleTypingOverlay.sync(&typing, over: title, phase: r.titleTyping)
         pin.isHidden = !showsPin(r)
-        configureMeta(r)
+        syncPressureIcon(lift == nil ? r.hostPressureNote : nil)
         terminal.count = r.terminalProcessCount
         prBadge.badge = r.pullRequestBadge
         issueBadge.badge = r.issueBadge
+        // After the badges, which show themselves when set; the row layout may hide them again.
+        configureMeta(r)
         let woke = r.isWoke && r.snoozeLabel == nil && !r.isPendingSync
         time.setTooltip(r.isPendingSync ? "Waiting to sync with its environment" : nil)
         if r.isPendingSync {
@@ -1783,6 +1824,12 @@ final class SidebarSlimRowView: SidebarRowBase {
     private func configureMeta(_ r: SidebarRowModel) {
         guard r.folderMultiline || isOutline else {
             meta?.views.forEach { $0.isHidden = true }
+            [branchIcon, branchLabel, subagentIcon, subagentCount].forEach { $0?.isHidden = true }
+            // A one-line folder row shows the terminal and issues unless the layout hides them (SidebarThreadRow.tsx:1981-1982).
+            if let layout = r.rowLayout, !r.dither {
+                if layout.hidden.contains(where: { $0.id == .terminals }) { terminal.isHidden = true }
+                if layout.hidden.contains(where: { $0.id == .issues }) { issueBadge.isHidden = true }
+            }
             return
         }
         let meta = self.meta ?? MetaLine(in: self)
@@ -1796,6 +1843,129 @@ final class SidebarSlimRowView: SidebarRowBase {
         // An empty meta line is left out and its trailing icons join the title line (`titleLineIcons`).
         meta.provider.set(r.providers, dither: false)
         meta.provider.isHidden = false
+        guard let lines = r.folderLines else {
+            [branchIcon, branchLabel, subagentIcon, subagentCount].forEach { $0?.isHidden = true }
+            return
+        }
+        // Only what the layout places shows (6316 SidebarThreadRow.tsx:1754-1797).
+        let tokens = lines.titleLine + (lines.meta ?? [])
+        func token(_ id: SidebarRowItemId) -> SidebarRowToken? { tokens.first { $0.id == id } }
+        let env = token(.environment)
+        meta.glyph.isHidden = r.environmentLabel == nil || env == nil
+        meta.label.isHidden = meta.glyph.isHidden || env?.form == .compact
+        meta.provider.isHidden = token(.agents) == nil
+        terminal.isHidden = r.terminalProcessCount == 0 || token(.terminals) == nil
+        prBadge.isHidden = r.pullRequestBadge == nil || token(.pullRequest) == nil
+        issueBadge.isHidden = r.issueBadge == nil || token(.issues) == nil
+        if let branch = token(.branch), r.hasContent(branch) {
+            // As on the card: the worktree icon, or the branch icon when it stands alone.
+            let name: IconName? = r.isWorktree ? .folderGit2 : branch.form == .compact ? .gitBranch : nil
+            if branchIcon?.name != name {
+                branchIcon?.removeFromSuperview()
+                branchIcon = name.map { IconView(name: $0, size: $0 == .gitBranch ? 12 : 14) }
+                if let branchIcon { addSubview(branchIcon) }
+            }
+            branchIcon?.strokeColor = SB.c(\.iconMuted)
+            branchIcon?.isHidden = false
+            let label = branchLabel ?? {
+                let l = LabelView()
+                l.font = SB.font(12); l.lineHeight = 16; l.truncation = .middle
+                addSubview(l)
+                branchLabel = l
+                return l
+            }()
+            label.text = r.branch ?? ""
+            label.color = SB.c(\.secondaryLabel)
+            label.isHidden = branch.form == .compact
+        } else {
+            branchIcon?.isHidden = true; branchLabel?.isHidden = true
+        }
+        if token(.subagents) != nil, r.runningSubagents > 0 {
+            if subagentIcon == nil {
+                let icon = IconView(name: .bot, size: 14), count = LabelView()
+                count.font = SB.font(12); count.lineHeight = 16
+                addSubview(icon); addSubview(count)
+                subagentIcon = icon; subagentCount = count
+            }
+            subagentIcon?.strokeColor = SB.c(\.iconMuted)
+            subagentCount?.text = "\(r.runningSubagents)"
+            subagentCount?.color = SB.c(\.secondaryLabel)
+            subagentIcon?.isHidden = false; subagentCount?.isHidden = false
+        } else {
+            subagentIcon?.isHidden = true; subagentCount?.isHidden = true
+        }
+    }
+
+    /// The layout's rarer items on folder and outline rows, made when a layout first shows them.
+    private var branchIcon: IconView?
+    private var branchLabel: LabelView?
+    private var subagentIcon: IconView?
+    private var subagentCount: LabelView?
+
+    /// One item's flex behaviour on a folder or outline row; nil when it draws nothing.
+    private func folderItem(_ token: SidebarRowToken, meta: MetaLine) -> SidebarCardLineLayout.Item? {
+        func text(_ label: LabelView?, lead: CGFloat = 0) -> CGFloat { lead + ceil(label?.textWidth ?? 0) + 1 }
+        switch token.id {
+        case .spacer: return .spacer
+        case .environment:
+            if meta.glyph.isHidden { return nil }
+            return token.form == .compact ? .fixed(14) : .text(natural: text(meta.label, lead: 20), min: 0)
+        case .branch:
+            guard branchIcon?.isHidden == false || branchLabel?.isHidden == false else { return nil }
+            let icon: CGFloat = branchIcon.map { $0.isHidden ? 0 : $0.name == .gitBranch ? 12 : 14 } ?? 0
+            if token.form == .compact { return icon > 0 ? .fixed(icon) : nil }
+            return .text(natural: text(branchLabel, lead: icon > 0 ? icon + 6 : 0), min: 0)
+        case .terminals: return terminal.isHidden ? nil : .fixed(14)
+        case .subagents: return subagentIcon?.isHidden == false ? .fixed(text(subagentCount, lead: 18)) : nil
+        case .pullRequest: return prBadge.isHidden ? nil : .fixed(prBadge.preferredWidth)
+        case .issues: return issueBadge.isHidden ? nil : .fixed(issueBadge.preferredWidth)
+        case .agents: return meta.provider.isHidden || meta.provider.preferredWidth == 0 ? nil : .fixed(meta.provider.preferredWidth)
+        case .projectIcon, .projectName, .title, .time: return nil
+        }
+    }
+
+    /// Places a line's items between `x0` and `x1`, centred in the `height` tall line at `y`.
+    private func placeFolderItems(_ tokens: [SidebarRowToken], meta: MetaLine, from x0: CGFloat, to x1: CGFloat,
+                                  y: CGFloat, height: CGFloat) {
+        let shown = tokens.compactMap { t in folderItem(t, meta: meta).map { (t, $0) } }
+        for ((token, _), f) in zip(shown, SidebarCardLineLayout.place(shown.map(\.1), from: x0, to: x1)) {
+            func centred(_ h: CGFloat, dx: CGFloat = 0, w: CGFloat? = nil) -> NSRect {
+                NSRect(x: f.x + dx, y: y + (height - h) / 2, width: w ?? max(0, f.width - dx), height: h)
+            }
+            switch token.id {
+            case .environment:
+                meta.glyph.frame = centred(14, w: 14)
+                meta.label.frame = centred(16, dx: 20)
+            case .branch:
+                var dx: CGFloat = 0
+                if let icon = branchIcon, !icon.isHidden {
+                    let s: CGFloat = icon.name == .gitBranch ? 12 : 14
+                    icon.frame = centred(s, w: s)
+                    dx = s + 6
+                }
+                branchLabel?.frame = centred(16, dx: dx)
+            case .terminals: terminal.frame = centred(14)
+            case .subagents:
+                subagentIcon?.frame = centred(14, w: 14)
+                subagentCount?.frame = centred(16, dx: 18)
+            case .pullRequest: prBadge.frame = centred(16)
+            case .issues: issueBadge.frame = centred(16)
+            case .agents: meta.provider.frame = centred(14)
+            default: break
+            }
+        }
+    }
+
+    /// The natural width of a line's items with their gaps, for the title line's right-aligned items.
+    private func folderItemsWidth(_ tokens: [SidebarRowToken], meta: MetaLine) -> CGFloat {
+        let items = tokens.compactMap { folderItem($0, meta: meta) }.filter { $0 != .spacer }
+        return items.reduce(CGFloat(0)) { sum, item in
+            switch item {
+            case .fixed(let w): sum + w
+            case .text(let natural, _): sum + natural
+            default: sum
+            }
+        } + CGFloat(max(0, items.count - 1)) * SidebarCardLineLayout.gap
     }
 
     override func layout() {
@@ -1813,7 +1983,9 @@ final class SidebarSlimRowView: SidebarRowBase {
         CATransaction.commit()
         connector?.update(outline ? row?.groupOutline : nil, x: 12, height: h, color: SB.c(\.sidebarForeground), in: self)
         // The outline row always keeps its meta line, so the provider icon stays under the title (SidebarThreadRow.tsx:1789-1791).
-        let multiline = row?.folderMultiline == true || outline, metaShown = multiline && (row?.hasMetaLine == true || outline)
+        let folderLines = row?.folderLines
+        let multiline = row?.folderMultiline == true || outline
+        let metaShown = multiline && (folderLines.map { $0.meta != nil } ?? (row?.hasMetaLine == true || outline))
         // The two-line row's title line is `h-6` under `py-1.5`; the one-line row centers in its height.
         let lineHeight: CGFloat = metaShown ? 36 : h
         // Redesign's Snoozed shelf: on the Settled cards' columns (`SidebarCardRowView`), the icon 8pt in and the
@@ -1854,10 +2026,29 @@ final class SidebarSlimRowView: SidebarRowBase {
             wokeButton.frame = NSRect(x: timeRight - pill, y: (lineHeight - 20) / 2, width: pill, height: 20)
         }
         var right = slotX - 10
-        if let meta, metaShown { layoutMeta(meta, width: w, start: outline ? indent + 12 : 36) }
+        if let meta, metaShown, folderLines == nil { layoutMeta(meta, width: w, start: outline ? indent + 12 : 36) }
         if let status = outlineStatus, outline {
             status.frame = NSRect(x: w - inset - 14, y: (lineHeight - 14) / 2, width: 14, height: 14)
             if !status.isHidden { right = min(right, status.frame.minX - 10) }
+        }
+        if let lines = folderLines, let meta {
+            // `{title}{titleLineItems}{pin}` in the `gap-2.5` title line, an outline row's items in a `max-w-[40%]`
+            // `gap-1.5` span; the other lines' items under it (SidebarThreadRow.tsx:1949-1990, 2041-2070).
+            placePressureIcon(&right, lineHeight: lineHeight)
+            if !pin.isHidden { pin.frame = NSRect(x: right - 12, y: (lineHeight - 12) / 2, width: 12, height: 12); right -= 12 + 10 }
+            let natural = folderItemsWidth(lines.titleLine, meta: meta)
+            if natural > 0 {
+                let room = outline ? min(natural, (w - indent) * 0.4) : natural
+                placeFolderItems(lines.titleLine, meta: meta, from: right - room, to: right, y: 0, height: lineHeight)
+                right -= room + 10
+            }
+            if let line = lines.meta {
+                placeFolderItems(line, meta: meta, from: outline ? indent + 12 : 36, to: w - 10, y: 32, height: 16)
+            }
+            title.frame = NSRect(x: x, y: (lineHeight - 20) / 2, width: max(0, right - x), height: 20)
+            placeRenameField(row?.isRenaming == true ? renameField : nil, over: title,
+                             frame: NSRect(x: x, y: (lineHeight - 22) / 2, width: max(0, right - x), height: 22))
+            return
         }
         // `{title}{pin}{terminal}{issueBadge}{prBadge}` in a `gap-2.5` row.
         if !metaShown, !prBadge.isHidden {
@@ -1869,6 +2060,7 @@ final class SidebarSlimRowView: SidebarRowBase {
             issueBadge.frame = NSRect(x: right - iw, y: (lineHeight - 16) / 2, width: iw, height: 16); right -= iw + 10
         }
         if !metaShown, !terminal.isHidden { terminal.frame = NSRect(x: right - 14, y: (lineHeight - 14) / 2, width: 14, height: 14); right -= 14 + 10 }
+        placePressureIcon(&right, lineHeight: lineHeight)
         if !pin.isHidden { pin.frame = NSRect(x: right - 12, y: (lineHeight - 12) / 2, width: 12, height: 12); right -= 12 + 10 }
         // An empty meta line is left out and the agents follow the title (`titleLineIcons`).
         if let meta, multiline, !metaShown {

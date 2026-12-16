@@ -76,6 +76,27 @@ struct RightPanelTabDragTests {
         #expect(panel.panelState.surfaces.map(\.id) == ["diff", "files", "pull-requests"])
     }
 
+    /// `tabSortingStrategy` (RightPanelTabs.tsx:975-996 at 6316): a selected range slides as one block.
+    @Test func aSelectedRangeSlidesAsABlock() throws {
+        let (window, panel) = makePanel()
+        _ = window
+        panel.mutatePanel { $0.activate("diff"); return [] }
+        panel.rightPanel.extendSelection(to: "files")
+        panel.layoutSubtreeIfNeeded()
+        let before = tabs(panel.rightPanel)
+        let first = before[0], startX = first.frame.minX
+        let distance = before[2].frame.midX - first.frame.midX
+        let stride = before[1].frame.maxX - before[0].frame.minX + (before[1].frame.minX - before[0].frame.maxX)
+        first.mouseDown(with: mouse(.leftMouseDown, first, dx: 0))
+        first.mouseDragged(with: mouse(.leftMouseDragged, first, dx: distance))
+        // The other selected tab moves with the dragged one; the tab passed slides left by the whole range.
+        #expect(before[1].layer?.affineTransform().tx == first.frame.minX - startX)
+        #expect(before[2].layer?.affineTransform().tx == -stride)
+        first.mouseUp(with: mouse(.leftMouseUp, first, dx: distance))
+        #expect(panel.panelState.surfaces.map(\.id) == ["pull-requests", "diff", "files"])
+        #expect(tabs(panel.rightPanel).allSatisfy { $0.layer?.affineTransform() == .identity })
+    }
+
     @Test func aTabClosedMidDragEndsTheDrag() throws {
         let (window, panel) = makePanel()
         _ = window

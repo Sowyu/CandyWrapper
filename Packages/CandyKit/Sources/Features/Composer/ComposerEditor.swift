@@ -155,6 +155,37 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
     /// system selection color at 80% over the composer (#355272 on #101010 in dark mode) and keeps the text color.
     static var selectionColor: NSColor { NSColor.selectedTextBackgroundColor.withAlphaComponent(0.8) }
 
+    /// The editor's own undo history, so a chat switch can keep each draft's (`composerDraftHistory.ts` at 6316, #54197).
+    private var draftUndo = UndoManager()
+    override var undoManager: UndoManager? { draftUndo }
+    // Edit › Undo and Redo stop here; the window's own manager no longer holds the editor's steps.
+    @objc func undo(_ sender: Any?) { draftUndo.undo() }
+    @objc func redo(_ sender: Any?) { draftUndo.redo() }
+    private var historyKey: String?
+    /// Histories of drafts not shown, newest last, with the text and mode they were left at.
+    private var histories: [(key: String, undo: UndoManager, text: String, rich: Bool)] = []
+    /// `MAX_CACHED_COMPOSER_DRAFTS` (composerDraftHistoryCache.ts at 6316).
+    static let keptHistories = 20
+
+    /// Shows another draft. The one leaving keeps its undo history, and the one arriving gets its own back while its
+    /// text and mode are what they were left at; otherwise its history starts fresh, as T3's
+    /// `restoreComposerDraftEditorState` drops a stale one (composerDraftHistory.ts:150-190 at 6316).
+    func showDraft(_ text: String, key: String?) {
+        guard key != historyKey else { setText(text); return }
+        if let old = historyKey, draftUndo.canUndo || draftUndo.canRedo {
+            breakUndoCoalescing()
+            histories.removeAll { $0.key == old }
+            histories.append((old, draftUndo, expandedText, richTextEnabled))
+            if histories.count > Self.keptHistories { histories.removeFirst(histories.count - Self.keptHistories) }
+        }
+        historyKey = key
+        draftUndo = UndoManager()
+        setText(text)
+        guard let key, let i = histories.firstIndex(where: { $0.key == key }) else { return }
+        let saved = histories.remove(at: i)
+        if saved.text == text, saved.rich == richTextEnabled { draftUndo = saved.undo }
+    }
+
     /// Replaces the text with the editor's style (programmatic sets skip the typing attributes).
     /// `text` is the expanded prompt; its tokens come back as chips. One editor serves every thread, so a draft set in
     /// code starts a fresh undo history: the old one holds offsets into the text it replaces, and Cmd+Z would replay
@@ -932,6 +963,14 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
     /// A plain-text view disables Paste when the pasteboard holds only an image or files; the
     /// composer takes those as attachments.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(undo(_:)) {
+            (item as? NSMenuItem)?.title = draftUndo.undoMenuItemTitle
+            return draftUndo.canUndo
+        }
+        if item.action == #selector(redo(_:)) {
+            (item as? NSMenuItem)?.title = draftUndo.redoMenuItemTitle
+            return draftUndo.canRedo
+        }
         if item.action == #selector(paste(_:)) || item.action == #selector(pasteAsPlainText(_:)), onPasteAttachments != nil, isEditable {
             let pboard = NSPasteboard.general
             if pboard.availableType(from: [.png, .tiff, .fileURL]) != nil { return true }

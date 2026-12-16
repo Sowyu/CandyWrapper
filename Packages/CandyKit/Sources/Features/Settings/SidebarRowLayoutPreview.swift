@@ -38,8 +38,60 @@ extension SidebarRowLayoutEditor {
                pullRequest: nil, issues: 0, minutesAgo: 2880, remote: false, subagents: 0),
     ]
 
+    static let titles = [
+        "Add dynamic workflows to mobile", "Quick question about the sidebar", "Fix the flaky deploy check",
+        "Rename the settings sections", "Speed up the build cache", "Review the onboarding copy",
+        "Upgrade the editor to the new API", "Find out why the sidebar jumps when the window is resized in split view",
+    ]
+    static let branches = ["t3/mobile-workflows", "fix/deploy-check", "feature/settings-rename", "perf/build-cache",
+                           "fix/sidebar-jumps-when-the-window-is-resized-in-split-view"]
+
+    /// `seededPreviewRandom` (threadRowPreviewThreads.ts:190-199), Mulberry32: one seed gives one mix.
+    struct Mulberry32 {
+        var state: UInt32
+        mutating func next() -> Double {
+            state &+= 0x6d2b79f5
+            var t = (state ^ (state >> 15)) &* (state | 1)
+            t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
+            return Double(t ^ (t >> 14)) / 4294967296
+        }
+    }
+
+    /// `randomSpecs` (threadRowPreviewThreads.ts:202-236): each title once in a shuffled order, the rest drawn at random.
+    /// woke and idle both draw as a read row here, as the fixed samples do.
+    static func randomSamples(seed: UInt32) -> [Sample] {
+        var random = Mulberry32(state: seed)
+        func pick<T>(_ values: [T]) -> T { values[Int(random.next() * Double(values.count))] }
+        var order = Array(titles.indices)
+        for index in stride(from: order.count - 1, to: 0, by: -1) {
+            order.swapAt(index, Int(random.next() * Double(index + 1)))
+        }
+        let statuses: [SidebarPreview.Kind] = [.working, .waiting, .input, .approval, .failed, .done, .read, .read, .read]
+        return order.map { title in
+            let kind = pick(statuses)
+            let running = [.working, .waiting, .input, .approval].contains(kind)
+            let project = random.next() < 0.6 ? 0 : 1
+            let branch: String? = random.next() < 0.7 ? pick(branches) : nil
+            var pullRequest: (number: Int, tone: PullRequestStateTone)?
+            if random.next() < 0.5 {
+                let number = 18000 + Int(random.next() * 900)
+                let state = pick([PullRequestStateTone.open, .open, .merged, .closed])
+                pullRequest = (number, random.next() < 0.2 && state == .open ? .draft : state)
+            }
+            let issues = random.next() < 0.4 ? 1 + Int(random.next() * 3) : 0
+            let minutes = running ? 1 + (random.next() * 45).rounded(.down) : (2 + random.next() * 4000).rounded(.down)
+            let remote = random.next() < 0.4
+            let subagents = kind == .waiting ? 1 + Int(random.next() * 3) : 0
+            return Sample(title: titles[title], kind: kind, project: project, branch: branch, pullRequest: pullRequest,
+                          issues: issues, minutesAgo: minutes, remote: remote, subagents: subagents,
+                          pinned: random.next() < 0.15)
+        }
+    }
+
     /// The preview's row models, drawn by the sidebar's own card so the preview cannot drift from the sidebar.
-    static func previewRows(_ layout: SidebarRowLayout, several: Bool, selected: String?) -> [SidebarRowModel] {
+    static func previewRows(_ layout: SidebarRowLayout, several: Bool, selected: String?, seed: UInt32? = nil,
+                            cardWidth: CGFloat = 0) -> [SidebarRowModel] {
+        let samples = seed.map(randomSamples) ?? samples
         let local = "preview-local", remote = "preview-remote"
         let projects = [SidebarPreview.project("app", "app"), SidebarPreview.project("site", "website")]
         let snapshot = SidebarPreview.snapshot(projects: projects, threads: samples.enumerated().map { i, s in
@@ -69,7 +121,9 @@ extension SidebarRowLayoutEditor {
                                                      label: sample.issues == 1 ? "Issue #412" : "\(sample.issues) linked issues")
             }
             let m = model
-            model.cardLines = SidebarCardLines.resolve(layout) { m.hasContent($0) }
+            let fits = SidebarCardLines.titleGrows(layout) && cardWidth > 0
+                ? SidebarCardLines.titleFitsOneLine(m, layout: layout, cardWidth: cardWidth) : nil
+            model.cardLines = SidebarCardLines.resolve(layout, titleFitsOneLine: fits) { m.hasContent($0) }
             return model
         }
     }
@@ -86,16 +140,33 @@ extension SidebarRowLayoutEditor {
         private let handle = WidthHandle()
         private var several = false { didSet { restyleChoice() } }
         private var selected: String?
+        private let randomize = ButtonView("Randomize", icon: .shuffle, variant: .ghostMuted, size: .xs)
+        private var seed: UInt32?
         private var layoutShown = SidebarRowLayout()
         static let minimumWidth: CGFloat = SidebarMetrics.minWidth
-        /// Starts at the sidebar's own width, so the preview wraps and truncates where the sidebar does.
-        // ponytail: the sidebar's default width, not the stored one; read MainWindow's saved width if users resize a lot
-        var columnWidth: CGFloat = SidebarMetrics.defaultWidth { didSet { needsLayout = true } }
+        /// `readSidebarWidth` (SidebarRowLayoutRow.tsx:639-647): the sidebar's stored width raised to its minimum, so the
+        /// preview wraps and truncates where the sidebar does.
+        static var sidebarWidth: CGFloat {
+            SidebarWidth.load().map { max(SidebarMetrics.minWidth, $0) } ?? SidebarMetrics.defaultWidth
+        }
+        var columnWidth: CGFloat = PreviewView.sidebarWidth {
+            didSet {
+                needsLayout = true
+                if columnWidth != oldValue, SidebarCardLines.titleGrows(layoutShown) { rebuild(layoutShown) }
+            }
+        }
+        /// The sample cards' width inside the column's `p-1`.
+        private var cardWidth: CGFloat { (bounds.width > 0 ? min(columnWidth, bounds.width - 32) : columnWidth) - 8 }
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             title.lineHeight = 16
-            [title, one, multiple].forEach(addSubview)
+            [title, one, multiple, randomize].forEach(addSubview)
+            randomize.action = { [weak self] in
+                guard let self else { return }
+                self.seed = UInt32.random(in: .min ... .max)
+                self.rebuild(self.layoutShown)
+            }
             addSubview(scroll)
             column.addSubview(handle)
             one.action = { [weak self] in self?.setSeveral(false) }
@@ -111,7 +182,7 @@ extension SidebarRowLayoutEditor {
                 self.columnWidth = max(Self.minimumWidth, min(width.rounded(), self.bounds.width - 32))
             }
             handle.currentWidth = { [weak self] in self?.columnWidth ?? 0 }
-            handle.onReset = { [weak self] in self?.columnWidth = SidebarMetrics.defaultWidth }
+            handle.onReset = { [weak self] in self?.columnWidth = PreviewView.sidebarWidth }
             restyleChoice()
         }
 
@@ -129,7 +200,8 @@ extension SidebarRowLayoutEditor {
 
         func rebuild(_ layout: SidebarRowLayout) {
             layoutShown = layout
-            column.set(SidebarRowLayoutEditor.previewRows(layout, several: several, selected: selected))
+            column.set(SidebarRowLayoutEditor.previewRows(layout, several: several, selected: selected, seed: seed,
+                                                          cardWidth: cardWidth))
             needsLayout = true
         }
 
@@ -141,8 +213,11 @@ extension SidebarRowLayoutEditor {
             super.layout()
             let w = bounds.width
             title.frame = NSRect(x: 0, y: 4, width: 100, height: 16)
+            // `flex gap-1`: One environment, Multiple environments, Randomize.
+            let rw = randomize.intrinsicContentSize.width
             let mw = multiple.intrinsicContentSize.width, ow = one.intrinsicContentSize.width
-            multiple.frame = NSRect(x: w - mw, y: 0, width: mw, height: 24)
+            randomize.frame = NSRect(x: w - rw, y: 0, width: rw, height: 24)
+            multiple.frame = NSRect(x: randomize.frame.minX - 4 - mw, y: 0, width: mw, height: 24)
             one.frame = NSRect(x: multiple.frame.minX - 4 - ow, y: 0, width: ow, height: 24)
             scroll.frame = NSRect(x: 0, y: 32, width: w, height: boxHeight)
             let cw = min(columnWidth, w - 32)

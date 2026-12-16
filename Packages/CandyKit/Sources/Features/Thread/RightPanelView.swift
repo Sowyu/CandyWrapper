@@ -442,11 +442,27 @@ final class RightPanelView: DSView {
         let over = rest.indices.min { abs(rest[$0].midX - center) < abs(rest[$1].midX - center) } ?? drag.index
         if over != drag.over { Haptics.tap(.alignment) } // a new drop slot
         self.drag?.over = over
-        let shift = dragged.width + 4
         tabs[drag.index].setFrameOrigin(NSPoint(x: x, y: dragged.minY))
+        // A dragged tab inside a selection takes the whole range along (`tabSortingStrategy`, RightPanelTabs.tsx:975-996
+        // at 6316): the other selected tabs follow it without a transition, and the tabs it passes slide by the range's
+        // width and one gap.
+        let ids = selectedIds
+        var block = drag.index...drag.index
+        if ids.count > 1, let first = state.surfaces.firstIndex(where: { $0.id == ids[0] }),
+           (first...(first + ids.count - 1)).contains(drag.index), first + ids.count <= rest.count {
+            block = first...(first + ids.count - 1)
+        }
+        let shift = block.count > 1 ? rest[block.upperBound].maxX - rest[block.lowerBound].minX + (rest[block.lowerBound + 1].minX - rest[block.lowerBound].maxX)
+            : dragged.width + 4
+        let carried = x + stripOffset - dragged.minX
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (i, tab) in tabs.enumerated() where i != drag.index {
-            let target: CGFloat = i > drag.index && i <= over ? -shift : i < drag.index && i >= over ? shift : 0
+        for i in block where i != drag.index {
+            tabs[i].layer?.removeAnimation(forKey: "tab-sort")
+            tabs[i].layer?.setAffineTransform(CGAffineTransform(translationX: carried, y: 0))
+            tabs[i].layer?.zPosition = 10
+        }
+        for (i, tab) in tabs.enumerated() where !block.contains(i) {
+            let target: CGFloat = i > block.upperBound && i <= over ? -shift : i < block.lowerBound && i >= over ? shift : 0
             guard let layer = tab.layer, layer.affineTransform().tx != target else { continue }
             let shown = (layer.presentation() ?? layer).affineTransform().tx
             layer.setAffineTransform(CGAffineTransform(translationX: target, y: 0))

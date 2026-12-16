@@ -908,6 +908,7 @@ final class ReasoningTraceView: DSView {
         for (i, v) in views.enumerated() { v.isHidden = i >= count }
         for (v, item) in zip(views, items) {
             v.cwd = context.markdownCwd
+            v.offersOpenInDiff = !context.guest
             v.onOpenFile = context.model?.openFile
             v.document = context.document(item.key, item.text, lineBreaks: true, streaming: item.streaming)
         }

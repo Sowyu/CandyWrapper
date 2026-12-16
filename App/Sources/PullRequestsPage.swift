@@ -106,6 +106,18 @@ final class PullRequestsPageController {
             }
             self.reload()
         }
+        detail.onDetail = { [weak self] env, d in
+            guard let self, var answer = self.answer else { return }
+            let patch = { (entries: [PullRequestListEntry]?) in
+                entries.flatMap { PullRequestListLogic.withObservedMergeability($0, environmentId: env, detail: d) }
+            }
+            guard let next = patch(answer.result.entries) else { return }
+            answer.result.entries = next
+            if let a = patch(answer.authored) { answer.authored = a }
+            if let r = patch(answer.reviewing) { answer.reviewing = r }
+            self.answer = answer
+            self.render()
+        }
         container.onPanelChange = { [weak self] _ in self?.syncDetail() }
         wirePage()
     }

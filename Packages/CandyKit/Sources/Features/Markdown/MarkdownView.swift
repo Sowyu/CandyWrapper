@@ -269,6 +269,8 @@ public final class MarkdownView: DSView {
     /// "Open diff": the action that opens the chip's file in the thread's diff, nil when no turn changed it. Gets
     /// the Markdown view's cwd, so a link from another folder offers no diff.
     public static var resolveOpenInDiff: ((FileLinkMeta, String?) -> (() -> Void)?)?
+    /// False in a side chat, whose links the route thread's diff can't show.
+    public var offersOpenInDiff = true
     /// Whether the open thread can show a browser tab (`canOperatePreview && isPreviewAvailableFor`).
     public static var canOpenFileInBrowser: (() -> Bool)?
     /// "Open in integrated browser": an HTML or PDF file as a signed asset URL in a new tab (`openFileInPreview`).
@@ -1058,7 +1060,7 @@ public final class MarkdownView: DSView {
         var items: [ThreadMenuItem] = []
         if actions.media { items.append(ThreadMenuItem("preview-media", "Preview media")) }
         // MarkdownFileLink.tsx at 6316 (ca5eaf2f34): "Open diff" sits after "Preview media".
-        let openInDiff = Self.resolveOpenInDiff?(chip.meta, cwd)
+        let openInDiff = offersOpenInDiff ? Self.resolveOpenInDiff?(chip.meta, cwd) : nil
         if openInDiff != nil { items.append(ThreadMenuItem("open-in-diff", "Open diff")) }
         if let open = shell?.openLabel { items.append(ThreadMenuItem("open", open)) }
         if actions.browser { items.append(ThreadMenuItem("open-in-browser", "Open in integrated browser")) }

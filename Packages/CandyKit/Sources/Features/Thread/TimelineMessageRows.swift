@@ -320,6 +320,7 @@ final class UserMessageRowView: TimelineRowView {
         editButton.isHidden = (m.inputIntent != .turnStart && m.inputIntent != .queuedTurn) || (fold != nil && !item.ui.messageExpanded)
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
         // `renderContextReference` (MessagesTimeline.tsx:2305-2345): context links draw as chips.
@@ -871,6 +872,7 @@ final class AssistantMessageRowView: TimelineRowView {
         markdown.isHidden = isEmpty
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
         // A closed fence draws its diagram while the message streams; only the fence still being written waits.
@@ -1166,6 +1168,7 @@ final class PlanRowView: TimelineRowView {
         let body = collapsed ? ProposedPlanText.collapsedPreview(plan.planMarkdown) : parts.body
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
         markdown.document = context.document(item.id + (collapsed ? ":preview" : ""), body, lineBreaks: false)

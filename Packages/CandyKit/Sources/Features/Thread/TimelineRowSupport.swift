@@ -102,6 +102,9 @@ final class TimelineContext {
     var workspaceRoot: String? { model?.workspaceRoot }
     /// T3's `markdownCwd` (ChatView.tsx `gitCwd`): the thread's worktree, else the project root. File chips resolve against it.
     var markdownCwd: String? { model?.projection?.thread.worktreePath ?? model?.workspaceRoot }
+    /// A side chat's timeline: the diff panel shows the route thread, so its file links offer no "Open diff"
+    /// (ChatMarkdown.tsx:1076-1083 at 6316, `rightPanelHostRef`).
+    var guest = false
     var fastGlimmer = false
     /// Expanded tables, unwrapped code and diagram code of each answer, by message id. They outlive the recycled
     /// Markdown views, as the heights the timeline caches with them do.
