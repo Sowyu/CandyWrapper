@@ -265,7 +265,8 @@ public enum SidebarModel {
         hasPendingApprovals: Bool, hasPendingUserInput: Bool, interactionMode: InteractionMode,
         hasActionableProposedPlan: Bool, latestRun: ThreadRunSummary?, runtime: ThreadRuntimeSummary?,
         lastVisitedAt: T3Timestamp?, pendingBackgroundTasks: [PendingBackgroundTask],
-        blockedOnThreadWait: Bool = false, pendingGuestMessageCount: Int = 0, awaitedMarked: Bool = true
+        blockedOnThreadWait: Bool = false, pendingGuestMessageCount: Int = 0, awaitedMarked: Bool = true,
+        latestRunQuiet: Bool = false
     ) -> ThreadStatusPill? {
         if hasPendingApprovals { return ThreadStatusPill(label: .pendingApproval, pulse: false) }
         if hasPendingUserInput { return ThreadStatusPill(label: .awaitingInput, pulse: false) }
@@ -288,7 +289,7 @@ public enum SidebarModel {
         if interactionMode == .plan, isLatestRunSettled(latestRun, runtime), hasActionableProposedPlan {
             return ThreadStatusPill(label: .planReady, pulse: false)
         }
-        if hasUnseenCompletion(latestRun: latestRun, lastVisitedAt: lastVisitedAt) {
+        if hasUnseenCompletion(latestRun: latestRun, lastVisitedAt: lastVisitedAt, quiet: latestRunQuiet) {
             return ThreadStatusPill(label: .completed, pulse: false)
         }
         return nil
@@ -303,7 +304,8 @@ public enum SidebarModel {
             runtime: thread.runtime, lastVisitedAt: lastVisitedAt,
             pendingBackgroundTasks: thread.shell.backgroundTasks,
             blockedOnThreadWait: thread.shell.blockedOnThreadWait == true,
-            pendingGuestMessageCount: thread.shell.pendingGuestMessageCount ?? 0, awaitedMarked: thread.shell.marksAwaitedWork)
+            pendingGuestMessageCount: thread.shell.pendingGuestMessageCount ?? 0, awaitedMarked: thread.shell.marksAwaitedWork,
+            latestRunQuiet: thread.shell.latestRunQuiet == true)
     }
 
     /// Port of `resolveProjectStatusIndicator` (Sidebar.logic.ts:1244-1260). First of the highest
@@ -359,10 +361,13 @@ public enum SidebarModel {
     }
 
     /// Port of `hasUnseenCompletion` (Sidebar.logic.ts:773-782). A never-visited thread is read.
-    public static func hasUnseenCompletion(latestRun: ThreadRunSummary?, lastVisitedAt: T3Timestamp?) -> Bool {
+    /// `quiet`: the shell's `latestRunQuiet`, a scheduled check that said nothing, which has no result to mark Done
+    /// (6316 client-runtime state/threadStatus.ts:46-47, 013b4b8d2f).
+    public static func hasUnseenCompletion(latestRun: ThreadRunSummary?, lastVisitedAt: T3Timestamp?, quiet: Bool = false) -> Bool {
         guard let completed = latestRun?.completedAt?.epochMs else { return false }
         // A run the user stopped isn't news (T3 4928 Sidebar.logic.ts:774-776).
         if latestRun?.status == .interrupted || latestRun?.status == .cancelled { return false }
+        if quiet { return false }
         guard let lastVisitedAt else { return false }
         guard let visited = lastVisitedAt.epochMs else { return true }
         return completed > visited

@@ -29,8 +29,9 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var latestRunCompletedAt: Tristate<T3Timestamp>
     /// Stop reached the latest run (orchestrationV2.ts:1829). Absent on servers before 3473.
     public var latestRunStopRequested: Bool?
-    /// The latest run was a compaction T3 Code started and none of it failed (orchestrationV2.ts:1917). Absent before 3669.
-    public var latestRunSilent: Bool?
+    /// The latest run is a completed scheduled task run with no reply (6316 orchestrationV2.ts:2726, 013b4b8d2f): no
+    /// notification and no Done mark. Absent before 6316. It replaces `latestRunSilent`, which T3 dropped before 5258.
+    public var latestRunQuiet: Bool?
     /// The latest run answers a background-work progress wake, like a Monitor line (4928 orchestrationV2.ts:2234-2235).
     /// Absent from older servers.
     public var latestRunBackgroundWake: Bool?

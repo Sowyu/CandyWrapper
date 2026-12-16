@@ -225,9 +225,9 @@ public struct ThreadNotificationTracker: Sendable {
         for (prior, state, thread) in changed {
             let id = state.raw.id
             let archived = state.raw.archivedAt != nil
-            // A run the user stopped or a compaction T3 Code started doesn't announce itself
-            // (ThreadNotificationCoordinator.tsx:308-312). Failures still do, through `attention`.
-            let quiet = state.raw.latestRunStopRequested == true || state.raw.latestRunSilent == true
+            // A run the user stopped or a scheduled check that said nothing doesn't announce itself
+            // (6316 ThreadNotificationCoordinator.tsx:371-375). Failures still do, through `attention`.
+            let quiet = state.raw.latestRunStopRequested == true || state.raw.latestRunQuiet == true
             let snoozed = Self.snoozedForNotification(thread, completedAt: state.completedAt, nowMs: nowMs)
             let silenced = archived || quiet || snoozed
             let completion = ThreadNotificationEvent(environmentId: environmentId, threadId: id, threadTitle: state.raw.title,
