@@ -445,7 +445,10 @@ public enum WorkLog {
 
     /// `workEntryIsVisibleInGroup` (MessagesTimeline.logic.ts:274-286).
     public static func isVisibleInGroup(_ entry: WorkLogEntry, expandedToolGroupEntry: Bool = false) -> Bool {
-        if entry.itemType == .reasoning { return !(entry.detail?.jsTrimmed.isEmpty ?? true) }
+        if entry.itemType == .reasoning {
+            // 6316 MessagesTimeline.logic.ts:305-311: a previewed thought counts even when its preview is blank.
+            return !(entry.detail?.jsTrimmed.isEmpty ?? true) || entry.projectedItem?.item.raw["textOmitted"] == .bool(true)
+        }
         return (expandedToolGroupEntry && (entry.toolLifecycleStatus == .inProgress || entry.sourceActivityKind == "task.progress"))
             || entry.toolLifecycleStatus == .stopped
             || !indicatesNeutral(entry)

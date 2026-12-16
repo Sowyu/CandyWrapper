@@ -103,6 +103,8 @@ public actor ThreadStore {
         // threads.ts:1676 at 6316. History pages restore the messages (`mergeRestoredHistoryMessages`).
         input.acceptPrunedOffWindowMessages = true
         if deferTurns { input.acceptDeferredTurns = true }
+        // threads.ts:1682 at 6316: settled bodies arrive as marked previews; an open row fetches them (`TurnItemDetail`).
+        input.acceptCompactItemBodies = true
         // threads.ts:1662, 1681 at 6316: deltas until they have mismatched twice.
         if textDeltaResyncs < ThreadReduction.maxTextDeltaResyncs { input.acceptTextDeltas = true }
         return input

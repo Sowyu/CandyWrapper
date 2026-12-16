@@ -95,6 +95,64 @@ struct ToolOutputFetchTests {
         #expect(Self.state(model, entry.id) == .failed("Thread not found."))
     }
 
+    /// 03-turn2 with its first thought sent as a 6316 preview (WireProjection.ts:116-140, `textOmitted`).
+    static func previewedThought(_ server: FakeServer) throws -> (ThreadViewModel, WorkLogEntry) {
+        var projection = try #require(try ThreadPreview.projections(transcript: "03-turn2.jsonl").last)
+        let index = try #require(projection.visibleTurnItems.firstIndex { $0.item.type == .reasoning && !($0.item.string("text") ?? "").isEmpty })
+        guard case .object(var fields) = projection.visibleTurnItems[index].item.raw else { throw Failure() }
+        fields["text"] = .string("Preview of the thought")
+        fields["textOmitted"] = .bool(true)
+        projection.visibleTurnItems[index].item = try JSONValue.object(fields).decode(as: TurnItem.self)
+        let model = ThreadViewModel()
+        model.turnItemLoader = server.loader
+        model.setProjection(projection)
+        for run in projection.runs { model.toggleRun(run.id) }
+        for item in model.items { if case .workToggle(let t) = item.row.kind { model.toggleGroup(t.groupId) } }
+        let entry = try #require(entries(model).first { $0.projectedItem?.item.raw["textOmitted"] == .bool(true) })
+        return (model, entry)
+    }
+
+    @Test func aPreviewedThoughtLoadsItsWholeTextWhenOpened() async throws {
+        let server = FakeServer()
+        server.answer = .success(.text("The whole thought"))
+        let (model, entry) = try Self.previewedThought(server)
+        // A thought alone in an open group shows its trace without a click; otherwise the click opens it.
+        if Self.state(model, entry.id) == nil { model.toggleEntry(entry.id) }
+        let loading = ReasoningTraceView.Item(entry, output: Self.state(model, entry.id))
+        #expect(loading.text == "Preview of the thought")
+        #expect(loading.status?.text == "Loading output…" && loading.status?.error == false)
+        await Self.settle(server, model, entry.id)
+        #expect(Self.state(model, entry.id) == .fetched(.text("The whole thought")))
+        let loaded = ReasoningTraceView.Item(entry, output: Self.state(model, entry.id))
+        #expect(loaded.text == "The whole thought" && loaded.status == nil)
+        #expect(server.requests == [TurnItemDetail.request(try #require(entry.projectedItem))])
+        // A thought the server sent whole (5258, or a short one) never fetches.
+        let whole = try #require(Self.entries(model).first { $0.itemType == .reasoning && $0.id != entry.id })
+        if !model.items.contains(where: { $0.ui.expandedEntries.contains(whole.id) }) { model.toggleEntry(whole.id) }
+        #expect(Self.state(model, whole.id) == nil)
+        #expect(server.requests.count == 1)
+    }
+
+    @Test func aPreviewedThoughtThatFailsToLoadKeepsItsPreview() async throws {
+        let server = FakeServer()
+        server.answer = .failure(Failure())
+        let (model, entry) = try Self.previewedThought(server)
+        if Self.state(model, entry.id) == nil { model.toggleEntry(entry.id) }
+        await Self.settle(server, model, entry.id)
+        let failed = ReasoningTraceView.Item(entry, output: Self.state(model, entry.id))
+        #expect(failed.text == "Preview of the thought")
+        #expect(failed.status?.text == "Couldn't load output: Thread not found." && failed.status?.error == true)
+        let gone = ReasoningTraceView.Item(entry, output: .fetched(.gone))
+        #expect(gone.text == "Preview of the thought" && gone.status?.text == "Output is no longer available.")
+        // The status line adds height under the preview.
+        let view = ReasoningTraceView()
+        let context = TimelineContext()
+        view.set([ReasoningTraceView.Item(entry)], context: context)
+        let bare = view.height(forWidth: 500)
+        view.set([failed], context: context)
+        #expect(view.height(forWidth: 500) > bare)
+    }
+
     @Test func rowTextForEachState() throws {
         let (_, entry) = try Self.model(FakeServer())
         func blocks(_ s: ToolOutputState?) -> [String] { WorkDetail.of(entry, label: "", workspaceRoot: nil, output: s).blocks.map(\.text) }

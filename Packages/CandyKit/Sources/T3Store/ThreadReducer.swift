@@ -114,6 +114,13 @@ public enum ThreadReduction {
         return projection.turnItems.contains { $0.type == .runInterruptRequest && $0.runId == runId }
     }
 
+    /// `reasoningPreviewMatches` (orchestrationV2Projection.ts:74-79 at 6316): the streamed text starts with the preview,
+    /// whitespace collapsed and a trailing ellipsis dropped.
+    static func reasoningPreviewMatches(_ preview: String, _ text: String) -> Bool {
+        func collapse(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return collapse(text).hasPrefix(collapse(preview.hasSuffix("…") ? String(preview.dropLast()) : preview))
+    }
+
     static func renumbered(_ rows: [ProjectedTurnItem]) -> [ProjectedTurnItem] {
         var rows = rows
         for index in rows.indices where rows[index].position != index { rows[index].position = index }
@@ -228,6 +235,15 @@ public enum ThreadReduction {
             // An update keeps the anchor's deferred cursor (orchestrationV2Projection.ts:420-429 at 4928).
             if let previous, previous.raw["deferredWork"] != nil, item.raw["deferredWork"] == nil {
                 item = item.settingDeferredWork(previous.deferredWork)
+            }
+            // Settled reasoning that arrives as a preview keeps the text already streamed on screen, still marked, while an
+            // open row fetches the whole item (orchestrationV2Projection.ts:484-493 at 6316).
+            if item.type == .reasoning, item.raw["textOmitted"] == .bool(true), let previous, previous.type == .reasoning,
+               previous.raw["textOmitted"] != .bool(true), let streamed = previous.string("text"), let preview = item.string("text"),
+               streamed.utf16.count > preview.utf16.count, Self.reasoningPreviewMatches(preview, streamed),
+               case .object(var fields) = item.raw {
+                fields["text"] = .string(streamed)
+                item = (try? TurnItem(json: .object(fields))) ?? item
             }
             upsert(&next.turnItems, item)
             // Only interrupt requests can change another item's visibility.

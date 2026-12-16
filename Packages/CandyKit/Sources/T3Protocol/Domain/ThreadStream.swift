@@ -20,6 +20,9 @@ public struct SubscribeThreadInput: Codable, Hashable, Sendable {
     /// A bounded snapshot may leave out completed assistant messages outside its window; history pages bring them
     /// back (orchestrationV2.ts:4725 at 6316, 282678e9c4 #48472).
     public var acceptPrunedOffWindowMessages: Bool?
+    /// Settled reasoning, subagents and checkpoints may arrive as marked previews; an opened row fetches the whole
+    /// item with `getTurnItem` (orchestrationV2.ts:4722 at 6316, f2da69d4fd #48506).
+    public var acceptCompactItemBodies: Bool?
 
     public init(
         threadId: ThreadId, afterSequence: Int? = nil, requestCompletionMarker: Bool? = nil,
@@ -177,7 +180,8 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
         var components = URLComponents()
         components.path = "/api/orchestration/threads/\(threadId.rawValue)/history"
         // `deferWork` only on plain pages, as T3 asks (RT/threadHistoryHttp.ts:28-35 at 4928).
-        components.queryItems = [URLQueryItem(name: "cursor", value: cursor), URLQueryItem(name: "compactIds", value: "1")]
+        components.queryItems = [URLQueryItem(name: "cursor", value: cursor), URLQueryItem(name: "compactIds", value: "1"),
+                                 URLQueryItem(name: "compactItemBodies", value: "1")]
             + (throughEntryId == nil ? [URLQueryItem(name: "deferWork", value: "1")] : [])
             + (throughEntryId == nil && deferTurns ? [URLQueryItem(name: "deferTurns", value: "1")] : [])
             + (throughEntryId.map { [URLQueryItem(name: "throughEntryId", value: $0)] } ?? [])
@@ -198,6 +202,7 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
             URLQueryItem(name: "compactTurnItems", value: "1"),
             URLQueryItem(name: "dedupeBodies", value: "1"),
             URLQueryItem(name: "compactIds", value: "1"),
+            URLQueryItem(name: "compactItemBodies", value: "1"),
             URLQueryItem(name: "deferWork", value: "1"),
             // 6316 (boundedThreadSnapshotHttp.ts:40); older servers ignore it and send every message.
             URLQueryItem(name: "pruneOffWindowMessages", value: "1"),

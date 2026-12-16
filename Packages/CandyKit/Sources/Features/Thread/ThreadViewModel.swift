@@ -795,10 +795,18 @@ public final class ThreadViewModel {
             ui.approvalResponding = respondingApprovalRequestIds.contains(approval.requestId)
             ui.canRespondToApproval = canOperateThread
             ui.canRememberApproval = canRememberApproval
-        case .work(let entries, _, _):
+        case .work(let entries, let isGroup, _):
             for e in entries where !expandedEntries.isEmpty && expandedEntries.contains(e.id) {
                 ui.expandedEntries.insert(e.id)
                 if let state = output(for: e) { ui.outputs[e.id] = state }
+            }
+            // An open group of thoughts shows every trace without a click, so each previewed one loads
+            // (`ReasoningTraceContent`, 6316 TimelineWorkEntryRow.tsx:336-347).
+            // ponytail: kept until the thread changes; evict with the group's collapse if memory shows it
+            if isGroup, entries.allSatisfy({ $0.itemType == .reasoning }) {
+                for e in entries where ui.outputs[e.id] == nil {
+                    if let state = output(for: e) { ui.outputs[e.id] = state }
+                }
             }
             for e in entries { if let run = retryablePreparationRun(e) { ui.retryRunIds.insert(run) } }
             if canSignInMcp {

@@ -485,7 +485,9 @@ final class WorkRowView: WorkRowBase {
         let e = entries[i].entry
         if Self.failedError(e) != nil { return false }
         if isNotice(i), !noticeCutOff.contains(i) { return false }
-        return !entries[i].detail.isEmpty || (e.itemType == .reasoning && !(e.detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
+        // 6316 TimelineWorkEntryRow.tsx:672-675: a previewed thought opens even with a blank preview.
+        return !entries[i].detail.isEmpty || (e.itemType == .reasoning && (!(e.detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || e.projectedItem.map { TurnItemDetail.needsFetch($0.item) } == true))
     }
 
     override func configure(_ item: TimelineItem) {
@@ -515,7 +517,7 @@ final class WorkRowView: WorkRowBase {
             let t = groupTrace ?? ReasoningTraceView()
             if groupTrace == nil { groupTrace = t; addSubview(t) }
             t.isHidden = false
-            t.set(grouped.map(ReasoningTraceView.Item.init), context: context)
+            t.set(grouped.map { ReasoningTraceView.Item($0, output: item.ui.outputs[$0.id]) }, context: context)
             hideLines(from: 0)
             details.forEach { $0.isHidden = true }
             failures.forEach { $0?.isHidden = true }
@@ -631,7 +633,7 @@ final class WorkRowView: WorkRowBase {
                 failures[i]?.isHidden = true
             }
             if thought, open, expandable(i) {
-                trace(i).set([ReasoningTraceView.Item(e)], context: context)
+                trace(i).set([ReasoningTraceView.Item(e, output: item.ui.outputs[e.id])], context: context)
             } else if i < traces.count {
                 traces[i]?.isHidden = true
             }
@@ -843,10 +845,21 @@ final class ReasoningTraceView: DSView {
         var key: String
         var text: String
         var streaming: Bool
-        init(_ e: WorkLogEntry) {
+        /// `TurnItemDetailStatus` under a previewed thought (6316 V2ItemInspector.tsx:200-228): the text and
+        /// whether it is an error.
+        var status: (text: String, error: Bool)?
+        /// A previewed thought shows its preview until the whole text arrives (TimelineWorkEntryRow.tsx:306-311).
+        init(_ e: WorkLogEntry, output: ToolOutputState? = nil) {
             key = "trace:" + e.id
             text = e.detail ?? ""
             streaming = e.toolLifecycleStatus == .inProgress
+            switch output {
+            case .fetched(.text(let full))?: text = full
+            case .loading?: status = ("Loading output…", false)
+            case .fetched(.gone)?: status = ("Output is no longer available.", false)
+            case .failed(let message)?: status = ("Couldn't load output: " + message, true)
+            default: break
+            }
         }
     }
 
@@ -898,12 +911,45 @@ final class ReasoningTraceView: DSView {
             v.onOpenFile = context.model?.openFile
             v.document = context.document(item.key, item.text, lineBreaks: true, streaming: item.streaming)
         }
+        while statuses.count < items.count { statuses.append(nil) }
+        for (i, item) in items.enumerated() {
+            guard let status = item.status else { statuses[i]?.isHidden = true; continue }
+            let label = statuses[i] ?? {
+                let t = TextBlockView()
+                t.font = Self.statusFont
+                t.lineHeight = 16
+                document.addSubview(t)
+                statuses[i] = t
+                return t
+            }()
+            label.isHidden = false
+            label.text = status.text
+            label.color = status.error ? TL.c(\.destructive) : TL.c(\.mutedForeground)
+            label.font = status.error ? DSFont.ui(12) : Self.statusFont
+        }
+        for t in statuses.dropFirst(items.count) { t?.isHidden = true }
         needsLayout = true
     }
 
+    /// `text-xs italic` for loading and gone, plain `text-xs` for a failure.
+    private static let statusFont = NSFontManager.shared.convert(DSFont.ui(12), toHaveTrait: .italicFontMask)
+    private var statuses: [TextBlockView?] = []
+
+    /// Each thought's markdown, then its status line, `gap-3` apart.
+    private func blocks() -> [NSView] {
+        (0..<count).flatMap { i -> [NSView] in
+            let status = i < statuses.count ? statuses[i].flatMap { $0.isHidden ? nil : $0 } : nil
+            return [views[i]] + (status.map { [$0] } ?? [])
+        }
+    }
+
+    private static func height(_ view: NSView, _ width: CGFloat) -> CGFloat {
+        (view as? MarkdownView)?.height(forWidth: width) ?? (view as? TextBlockView)?.height(forWidth: width) ?? 0
+    }
+
     private func contentHeight(_ width: CGFloat) -> CGFloat {
-        let inner = max(0, width - 4)
-        return 8 + views.prefix(count).reduce(0) { $0 + $1.height(forWidth: inner) } + 12 * CGFloat(max(0, count - 1))
+        let inner = max(0, width - 4), blocks = blocks()
+        return 8 + blocks.reduce(0) { $0 + Self.height($1, inner) } + 12 * CGFloat(max(0, blocks.count - 1))
     }
 
     func height(forWidth width: CGFloat) -> CGFloat { min(384, contentHeight(width)) }
@@ -914,8 +960,8 @@ final class ReasoningTraceView: DSView {
         let inner = max(0, bounds.width - 4)
         document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: contentHeight(bounds.width))
         var y: CGFloat = 4
-        for v in views.prefix(count) {
-            let h = v.height(forWidth: inner)
+        for v in blocks() {
+            let h = Self.height(v, inner)
             v.frame = NSRect(x: 2, y: y, width: inner, height: h)
             y += h + 12
         }
