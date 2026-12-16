@@ -1680,8 +1680,10 @@ final class ThreadController {
         if let shell = environments.session(id.environmentId) { session.attach(shell) }
         self.session = session
         session.paintRetained()
-        // composer.showThread fired onTargetChange before the session was set, so sync now.
+        // composer.showThread fired onTargetChange before the session was set, so sync now. files.show restored the right
+        // panel just as early, and a side chat or subagent tab in it waits for the thread it belongs to.
         automations.sync()
+        sideChats.sync()
         syncVisit()
         terminal.show(id)
         scripts.show(id)
