@@ -99,7 +99,9 @@ final class SideChatController {
                 states[surface.id] = SideChats.tabState(shell)
             }
         }
-        panel.setSideChatTabs(titles: titles, states: states, offered: facts.offered, disabledReason: SideChats.disabledReason(facts))
+        let disabledReason = SideChats.disabledReason(facts)
+        panel.setSideChatTabs(titles: titles, states: states, offered: facts.offered, disabledReason: disabledReason)
+        panel.model.sideChatAvailable = disabledReason == nil
         if let requested, shown?.id.localId != requested { show(requested) }
         syncPane()
     }

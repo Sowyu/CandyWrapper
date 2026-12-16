@@ -50,6 +50,19 @@ struct CitationEditor6316Tests {
         #expect(long.cite.title == "Shorten selection" && !long.cite.isEnabled && long.askInSideChat?.isEnabled == false)
     }
 
+    /// "Ask in side chat" shows only while a side chat can start (6316 ChatView.tsx:3422-3440, 4169-4171).
+    @Test func sideChatButtonFollowsAvailability() {
+        let markdown = MarkdownView(frame: .zero)
+        var available = false
+        markdown.onAskInSideChat = { _ in }
+        markdown.canAskInSideChat = { available }
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat == nil)
+        available = true
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat != nil)
+        markdown.onAskInSideChat = nil
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat == nil)
+    }
+
     @Test func tooLongHidesSend() {
         let editor = AssistantCitationCommentEditorView(comment: nil)
         editor.input.text = String(repeating: "a", count: 8001)
