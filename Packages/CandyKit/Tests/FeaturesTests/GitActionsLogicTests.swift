@@ -187,6 +187,15 @@ struct BranchToolbarLogicTests {
         #expect(B.triggerLabel(worktreePath: nil, mode: .local, branch: nil, branchIsRemote: nil, startFromOrigin: false) == "Select ref")
         #expect(B.toolbarValue(mode: .worktree, worktreePath: nil, threadBranch: "base", currentGitBranch: "main") == "base")
         #expect(B.toolbarValue(mode: .local, worktreePath: nil, threadBranch: "base", currentGitBranch: "main") == "main")
+        // #47434: a detached HEAD shows no branch; an unknown status falls back to the thread's.
+        #expect(B.toolbarValue(mode: .local, worktreePath: nil, threadBranch: "base", currentGitBranch: .some(nil)) == nil)
+        #expect(B.toolbarValue(mode: .local, worktreePath: nil, threadBranch: "base", currentGitBranch: nil) == "base")
+        #expect(B.toolbarValue(mode: .worktree, worktreePath: nil, threadBranch: nil, currentGitBranch: .some(nil)) == nil)
+        // #46205: only ASCII whitespace is trimmed from branch names and queries.
+        #expect(B.trimAsciiWhitespace("\u{3000}feature\u{00A0} \t") == "\u{3000}feature\u{00A0}")
+        #expect(B.sanitizeNewRefName(" new\u{00A0}name ") == "new\u{00A0}name")
+        #expect(B.trimAsciiWhitespace(" \n ").isEmpty)
+        #expect(B.pickerItems(refs: [], query: "x\u{3000}", canCreate: true) == [B.createRefPrefix + "x\u{3000}"])
     }
 
     @Test func previousWorktree() {
@@ -257,5 +266,20 @@ struct ChangesTotals4928Tests {
         #expect(GitActionsLogic.changesTotals(s)?.insertions == 5)
         #expect(GitActionsLogic.changesBaseLabel(s) == "vs main")
         #expect(GitActionsLogic.changesBaseLabel(nil) == nil)
+    }
+
+    /// #44916, #43865: a checkout that lands after its draft moved project, mode or worktree is dropped;
+    /// a branch or prompt change in between is not a move.
+    @Test func lateCheckoutSkipsAMovedDraft() {
+        var d = DraftSession(draftId: "d", threadId: "e:t", projectId: "e:p1", createdAt: Date(timeIntervalSince1970: 0), envMode: .local)
+        let started = BranchToolbarLogic.DraftWorkspace(d)
+        d.branch = "feature"
+        #expect(BranchToolbarLogic.DraftWorkspace(d) == started)
+        var moved = d
+        moved.projectId = "e:p2"
+        #expect(BranchToolbarLogic.DraftWorkspace(moved) != started)
+        var worktree = d
+        worktree.envMode = .worktree
+        #expect(BranchToolbarLogic.DraftWorkspace(worktree) != started)
     }
 }

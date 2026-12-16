@@ -126,4 +126,32 @@ struct FileListWidthTests {
         list.setDiff(diff, collapsedByDefault: true, folds: ["a.txt": false])
         #expect(list.collapsed == [1])
     }
+
+    /// #46714, #47406: a Git menu commit or a branch checkout moves git status, not the turns, and the
+    /// shown Changes read the checkout again.
+    @Test func gitStatusChangeReloadsTheShownChanges() async throws {
+        actor Count { var n = 0; func next() -> Int { n += 1; return n } }
+        let count = Count()
+        let panel = DiffPanelView(frame: NSRect(x: 0, y: 0, width: 460, height: 600))
+        let window = NSWindow(contentRect: panel.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = panel
+        panel.workspaceRoot = "/repo"
+        panel.gitLoader = { cwd, _, _ in
+            let n = await count.next()
+            return ReviewDiffPreview(cwd: cwd, sources: [.init(id: "b", kind: "branch-range", title: "Changes", baseRef: "main", headRef: "f",
+                                                               diff: "diff --git a/f\(n) b/f\(n)\n--- a/f\(n)\n+++ b/f\(n)\n@@ -1 +1 @@\n-a\n+b\n", diffHash: "\(n)", truncated: false)])
+        }
+        panel.threadId = "t1"
+        panel.setSummaries([])
+        #expect(await eventually { panel.list.diff.files.first?.path == "f1" })
+        var s = VcsStatus(refName: "f", workingTree: .init(files: [.init(path: "a", insertions: 1, deletions: 0)], insertions: 1))
+        panel.gitStatusChanged(revision: GitActionsLogic.statusRevision(s))
+        panel.gitStatusChanged(revision: GitActionsLogic.statusRevision(s))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(panel.list.diff.files.first?.path == "f1")
+        s.workingTree = .init()
+        panel.gitStatusChanged(revision: GitActionsLogic.statusRevision(s))
+        #expect(await eventually { panel.list.diff.files.first?.path == "f2" })
+        window.contentView = nil
+    }
 }
