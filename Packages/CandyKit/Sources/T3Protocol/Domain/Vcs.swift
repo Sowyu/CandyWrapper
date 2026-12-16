@@ -191,7 +191,10 @@ public struct GitRunStackedActionResult: Decodable, Hashable, Sendable {
         public var cta: Cta
     }
     public struct PullRequest: Decodable, Hashable, Sendable { public var status: String }
+    /// `commit.status`: `created` or `skipped_*` (git.ts). Read to forget excluded files once a commit lands.
+    public struct Commit: Decodable, Hashable, Sendable { public var status: String }
     public var action: GitStackedAction
+    public var commit: Commit?
     public var branch: Branch
     public var toast: Toast
     public var pr: PullRequest?

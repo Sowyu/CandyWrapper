@@ -62,6 +62,11 @@ public final class CommitDialog {
         let m = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return m.isEmpty ? nil : m
     }
+
+    /// Puts back the files excluded before a commit that wasn't created (GitActionsControl.tsx:1353-1356).
+    public func restoreExcluded(_ paths: Set<String>) {
+        summary.restoreExcluded(paths)
+    }
 }
 
 /// "Commit message (optional)" over the small textarea (`space-y-1`).
@@ -146,6 +151,12 @@ public final class CommitSummaryView: BoxView {
 
     private func toggleEditing() {
         isEditing.toggle()
+        refresh()
+    }
+
+    /// Keeps only paths still in the list: `allSelected` here means nothing excluded, where T3 compares counts.
+    func restoreExcluded(_ paths: Set<String>) {
+        selection.excluded = paths.intersection(selection.files.map(\.path))
         refresh()
     }
 

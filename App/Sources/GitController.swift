@@ -88,6 +88,9 @@ final class GitController {
     private var checkoutDialog: PullRequestThreadDialog?
     /// The open commit dialog. Its buttons hold it weakly, so this keeps it until the host dismisses.
     private var commitDialog: CommitDialog?
+    /// Files excluded in the last submitted commit dialog, kept until a commit is created.
+    private var keptExclusions: (branch: String?, paths: Set<String>)?
+    private var commitSubmitted = false
     private var resolveTask: Task<Void, Never>?
     static let checkoutPrefix = "__checkout_pull_request__:"
     private var pickerSeq = 0
@@ -987,11 +990,27 @@ final class GitController {
         guard let window = panel.window, modal == nil else { return }
         let commit = CommitDialog(branch: status?.refName, isDefaultRef: status?.isDefaultRef ?? false,
                                   files: status?.workingTree.files, canChangeBranch: true, canWrite: true)
+        // T3 keeps the exclusions across a submit until a commit is created, and drops them on cancel or a
+        // branch change (GitActionsControl.tsx:1152-1164, 1353-1356, 1860-1866).
+        if let kept = keptExclusions, kept.branch == status?.refName {
+            commit.restoreExcluded(kept.paths)
+        } else {
+            keptExclusions = nil
+        }
+        commitSubmitted = false
         let host = present(commit.dialog, in: window)
         commitDialog = commit
-        host.onDismiss = { [weak self] in self?.modal = nil; self?.commitDialog = nil }
-        commit.bind(to: host) { [weak self] message, filePaths, featureBranch in
-            self?.runAction(.commit, commitMessage: message, featureBranch: featureBranch, filePaths: filePaths, skipDefaultPrompt: featureBranch)
+        host.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.modal = nil
+            self.commitDialog = nil
+            if !self.commitSubmitted { self.keptExclusions = nil }
+        }
+        commit.bind(to: host) { [weak self, weak commit] message, filePaths, featureBranch in
+            guard let self else { return }
+            self.commitSubmitted = true
+            self.keptExclusions = (self.status?.refName, commit?.selection.excluded ?? [])
+            self.runAction(.commit, commitMessage: message, featureBranch: featureBranch, filePaths: filePaths, skipDefaultPrompt: featureBranch)
         }
         // `openChangedFileInEditor` (GitActionsControl.tsx:1492-1516, 771fd93fc5): paths are relative to the
         // repository root, which differs from the project folder when the project is a subfolder. The file opens
@@ -1061,6 +1080,12 @@ final class GitController {
             self.stopTicking()
             switch outcome {
             case .success(let result):
+                if result.commit?.status == "created" {
+                    self.keptExclusions = nil
+                } else if let branch = GitActionsLogic.createdBranch(result), self.keptExclusions != nil {
+                    // A new feature branch with no commit keeps the selection (GitActionsControl.tsx:1161).
+                    self.keptExclusions?.branch = branch
+                }
                 if let branch = GitActionsLogic.createdBranch(result) { self.setThreadBranch(branch, worktreePath: target.worktreePath, on: target) }
                 let success = GitActionsLogic.inlineSuccess(result, terminology: self.terminology)
                 self.showSuccess(success.title, success.description, key: key)
