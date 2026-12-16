@@ -9,7 +9,7 @@ import T3Store
 public enum DitherThreadMenu {
     /// The leading group, the middle group in this order, and the closing group. Ids not listed (none today) join the middle.
     static let leading: [String] = ["settle", "unsettle", "snooze", "unsnooze"]
-    static let middle: [String] = ["open-new-tab", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
+    static let middle: [String] = ["open-new-tab", "popout", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
                                    "new-thread-on-branch", "continue-elsewhere", "share-guest", "filter-by-project", "move-workspace", "turn-into-project", "auto-settle",
                                    "project-settings", "hands-off"]
     static let closing: [String] = ["mark-unread", "archive", "delete"]
@@ -17,7 +17,7 @@ public enum DitherThreadMenu {
     static let keys: [String: String] = ["settle": "S", "unsettle": "S", "snooze": "Z", "unsnooze": "Z",
                                          "mark-unread": "U", "archive": "A", "delete": "D"]
     static let icons: [String: IconName] = [
-        "settle": .check, "unsettle": .undo2, "snooze": .clock, "unsnooze": .alarmClockOff, "open-new-tab": .arrowUpRight,
+        "settle": .check, "unsettle": .undo2, "snooze": .clock, "unsnooze": .alarmClockOff, "open-new-tab": .arrowUpRight, "popout": .squareArrowOutUpRight,
         "pin": .pin, "unpin": .pinOff, "rename": .squarePen, "rewrite-title": .pencilLine, "copy": .copy,
         "new-thread-on-branch": .gitBranchPlus, "filter-by-project": .listFilter, "turn-into-project": .folderPlus, "auto-settle": .circleCheck,
         "project-settings": .settings, "continue-elsewhere": .monitorUp, "share-guest": .userPlus, "mark-unread": .mail, "archive": .archive, "delete": .trash2,

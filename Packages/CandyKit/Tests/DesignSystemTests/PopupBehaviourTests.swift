@@ -314,6 +314,20 @@ struct PopupBehaviourTests {
         #expect(host.popups.isEmpty)
     }
 
+    /// A select as wide as its value: a settings row moves it when a longer value is picked.
+    @Test func aSettingsRowWidensItsSelectForALongerValue() {
+        let select = SelectView(options: ["Off", "System voices"], selected: 0, size: .sm)
+        select.fitsContent = true
+        let row = SettingsRowView(title: "Speech provider", control: select)
+        row.frame = NSRect(x: 0, y: 0, width: 800, height: 60)
+        row.layoutSubtreeIfNeeded()
+        let before = select.frame.width
+        select.selectedIndex = 1
+        row.layoutSubtreeIfNeeded()
+        #expect(select.frame.width > before)
+        #expect(select.frame.width == select.intrinsicContentSize.width)
+    }
+
     /// Release check 1.16.0, M2: picking a track opened the Switch dialog while the list was still open, and the
     /// default themes' blurred backdrop froze the list into it. `onChange` now runs after the list closes, and a
     /// modal ends the list's exit fade before it takes its snapshot.

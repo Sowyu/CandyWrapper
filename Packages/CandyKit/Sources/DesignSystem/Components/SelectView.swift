@@ -94,12 +94,15 @@ public final class SelectView: ControlView {
     }
 
     private func updateValue() {
+        let before = intrinsicContentSize.width
         label.text = selectedIndex.map { i in
             if let v = valueLabels, v.indices.contains(i) { return v[i] }
             return options.indices.contains(i) ? options[i] : placeholder
         } ?? placeholder
         restyle()
         invalidateIntrinsicContentSize()
+        // Rows lay out by hand, and AppKit doesn't tell a superview that a child's own width changed.
+        if intrinsicContentSize.width != before { superview?.needsLayout = true }
     }
 
     /// `w-full min-w-36`: the trigger fills its container, so it has no intrinsic width.
