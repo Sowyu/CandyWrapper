@@ -266,7 +266,7 @@ struct Tools6316Tests {
         let add = try #require(page.body.compactMap { $0 as? SettingsSectionView }.first?.headerAction as? ButtonView)
         #expect(add.title == "Add server")
         let row = try #require(page.rows.first { $0.server.name == "sentry" })
-        let labels = (row.control as? McpControls)?.views.compactMap { ($0 as? ButtonView)?.accessibilityLabel() }
+        let labels = Self.find(ButtonView.self, in: try #require(row.control)).map { $0.accessibilityLabel() }
         #expect(labels == ["Sign in to sentry", "Edit sentry", "Remove sentry from T3 Code"])
         let agentRows = page.body.flatMap { Self.find(McpAgentServerRowView.self, in: $0) }
         #expect(agentRows.map(\.server.name) == ["github", "sentry", "events", "legacy"])

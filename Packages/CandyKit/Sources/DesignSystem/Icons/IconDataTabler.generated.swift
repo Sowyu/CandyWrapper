@@ -158,6 +158,17 @@ extension IconName {
                 IconElement(.path(d: "M4 7l3.75 2.4")),
                 IconElement(.path(d: "M20 7l-3.75 2.4")),
             ])
+        case .building: // building
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M3 21l18 0")),
+                IconElement(.path(d: "M9 8l1 0")),
+                IconElement(.path(d: "M9 12l1 0")),
+                IconElement(.path(d: "M9 16l1 0")),
+                IconElement(.path(d: "M14 8l1 0")),
+                IconElement(.path(d: "M14 12l1 0")),
+                IconElement(.path(d: "M14 16l1 0")),
+                IconElement(.path(d: "M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16")),
+            ])
         case .calendar: // calendar
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12")),
@@ -1264,6 +1275,13 @@ extension IconName {
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M6.331 8h11.339a2 2 0 0 1 1.977 2.304l-1.255 8.152a3 3 0 0 1 -2.966 2.544h-6.852a3 3 0 0 1 -2.965 -2.544l-1.255 -8.152a2 2 0 0 1 1.977 -2.304")),
                 IconElement(.path(d: "M9 11v-5a3 3 0 0 1 6 0v5")),
+            ])
+        case .shuffle: // arrows-shuffle
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M18 4l3 3l-3 3")),
+                IconElement(.path(d: "M18 20l3 -3l-3 -3")),
+                IconElement(.path(d: "M3 7h3a5 5 0 0 1 5 5a5 5 0 0 0 5 5h5")),
+                IconElement(.path(d: "M21 7h-5a4.978 4.978 0 0 0 -3 1m-4 8a4.984 4.984 0 0 1 -3 1h-3")),
             ])
         case .slidersHorizontal: // adjustments-horizontal
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

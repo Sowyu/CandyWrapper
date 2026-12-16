@@ -124,6 +124,7 @@ LUCIDE_TO_TABLER = {
     "rotate-cw": "rotate-clockwise",
     "rows-3": "layout-rows",
     "settings-2": "adjustments-horizontal",
+    "shuffle": "arrows-shuffle",
     "sliders-horizontal": "adjustments-horizontal",
     "smartphone": "device-mobile",
     "smile-plus": "mood-plus",
