@@ -51,8 +51,9 @@ public final class ScheduledTasksSettingsView: ScopedSettingsPage {
             let empty = EmptyView(title: "No environments available", message: "Connect an environment to manage scheduled tasks.", icon: .clock3)
             list.sections = [UsageEmptyRow(empty)]
         } else {
-            list.sections = environments.map { env in
+            list.sections = environments.flatMap { env -> [NSView & SettingsGroupRow] in
                 var rows: [any SettingsGroupRow] = []
+                var none = false
                 let connected = env.connected && env.settings != nil
                 switch context.scheduledTasks[env.id] {
                 case _ where !connected:
@@ -73,7 +74,15 @@ public final class ScheduledTasksSettingsView: ScopedSettingsPage {
                             rows.append(SettingsRowView(title: "Task unavailable", detail: "This task was deleted or belongs to a different project. Check your project filter."))
                         }
                     }
-                    if tasks.isEmpty {
+                    if all.isEmpty {
+                        // 6316 ScheduledTasksSettings.tsx:802-812 (#53221): an environment with no task at all.
+                        none = true
+                        let empty = PageEmptyStateView(icon: .calendarClock, title: "No scheduled tasks yet",
+                                                       detail: "A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs.")
+                        empty.topPadding = 32  // `py-8`
+                        empty.bottomPadding = 32
+                        rows.append(empty)
+                    } else if tasks.isEmpty {
                         rows.append(SettingsRowView(title: "No scheduled tasks", detail: "No tasks match this environment and project selection."))
                     } else {
                         rows += tasks.map { taskRow(env.id, $0, nowMs: nowMs) }
@@ -81,15 +90,34 @@ public final class ScheduledTasksSettingsView: ScopedSettingsPage {
                 default:
                     rows = [SettingsRowView(title: "Loading scheduled tasks…")]
                 }
+                // 6316 ScheduledTasksSettings.tsx:819-824: examples, then how a run works, under an empty environment.
+                let tail: [NSView & SettingsGroupRow] = none ? self.emptyTiles(env.id) : []
                 // `hideTitle` with one environment: the card alone.
-                if environments.count <= 1 { return SettingsGroupView(rows: rows) as NSView & SettingsGroupRow }
+                if environments.count <= 1 { return [SettingsGroupView(rows: rows) as NSView & SettingsGroupRow] + tail }
                 let s = SettingsSectionView(title: env.label, rows: rows)
                 let icon = IconView(name: EnvironmentMachineGlyph.icon(env.machine), size: 14, strokeColor: Themed.color(\.foreground, 0.7))
                 icon.frame.size = NSSize(width: 14, height: 14)
                 s.icon = icon
-                return s as NSView & SettingsGroupRow
+                return [s as NSView & SettingsGroupRow] + tail
             }
         }
+    }
+
+    /// `ScheduledTaskTemplates` and `ScheduledTaskRunTiles` (6316 ScheduledTasksSettings.tsx:239-262, 830-890).
+    private func emptyTiles(_ env: String) -> [NSView & SettingsGroupRow] {
+        let width = window?.frame.width ?? 1024
+        let examples = PageEmptyTilesView(title: "Start from an example", tiles: ScheduledTaskTemplate.all.map { t in
+            PageEmptyStateView.Tile(icon: t.icon, title: t.title, detail: t.description, badge: t.badge,
+                                    action: ("Use template", { [weak self] in self?.openEditor(environmentId: env, task: nil, template: t.apply) }))
+        })
+        let runs = PageEmptyTilesView(title: "How a run works", tiles: [
+            .init(icon: .alarmClock, title: "On schedule", detail: "The task starts at its time as long as the environment is running."),
+            .init(icon: .gitBranch, title: "In its workspace", detail: "A project checkout or a fresh worktree, with the model you chose."),
+            .init(icon: .messageSquare, title: "As a thread", detail: "It lands in the sidebar as a thread, like any other run."),
+        ])
+        examples.viewportWidth = width
+        runs.viewportWidth = width
+        return [examples, runs]
     }
 
     private func taskRow(_ env: String, _ t: ScheduledTask, nowMs: Int64) -> NSView & SettingsGroupRow {
@@ -154,9 +182,9 @@ public final class ScheduledTasksSettingsView: ScopedSettingsPage {
 
     // MARK: Dialogs
 
-    func openEditor(environmentId: String?, task: ScheduledTask?) {
+    func openEditor(environmentId: String?, task: ScheduledTask?, template: ((inout ScheduledTaskDraft) -> Void)? = nil) {
         guard let env = environmentId ?? context.scope.representative?.id else { return }
-        let editor = ScheduledTaskEditor(context: context, environmentId: env, task: task)
+        let editor = ScheduledTaskEditor(context: context, environmentId: env, task: task, template: template)
         activeEditor = editor
         editor.present()
     }
@@ -164,6 +192,29 @@ public final class ScheduledTasksSettingsView: ScopedSettingsPage {
     private func openDeliveries(_ env: String, _ t: ScheduledTask) {
         ScheduledTaskDeliveriesDialog(context: context, environmentId: env, task: t).present()
     }
+}
+
+/// `TASK_TEMPLATES` (6316 ScheduledTasksSettings.tsx:239-262): starting points while an environment has no tasks.
+/// Each opens the editor with its title, its description as the prompt, and its schedule.
+@MainActor
+struct ScheduledTaskTemplate {
+    var icon: IconName, badge: String, title: String, description: String
+    var schedule: (inout ScheduledTaskDraft) -> Void
+
+    func apply(_ d: inout ScheduledTaskDraft) {
+        schedule(&d)
+        d.title = title
+        d.prompt = description
+    }
+
+    static let all: [ScheduledTaskTemplate] = [
+        .init(icon: .package, badge: "Daily at 02:00", title: "Nightly dependency check",
+              description: "Update outdated dependencies and open a PR if tests pass.") { $0.timeOfDay = "02:00"; $0.weekdays = Set(0...6) },
+        .init(icon: .inbox, badge: "Weekdays at 09:30", title: "Triage new issues",
+              description: "Label and summarize issues opened since yesterday.") { $0.timeOfDay = "09:30" },
+        .init(icon: .flaskConical, badge: "Every 6 hours", title: "Watch flaky tests",
+              description: "Rerun the flaky suite and report tests that failed twice.") { $0.scheduleMode = .interval; $0.intervalMinutes = "360" },
+    ]
 }
 
 /// Errors from the server read as their `message` (`squashAtomCommandFailure`).
@@ -271,7 +322,9 @@ final class ScheduledTaskDetailView: DSView {
             : t.nextRunAt != nil ? "Next run \(ScheduledTaskLogic.relativeLabel(t.nextRunAt, nowMs: nowMs))" : "Not scheduled"
         status = LabelView("\(ScheduledTaskLogic.scheduleLabel(t.schedule)) · \(when)", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
         status.lineHeight = 16
-        badge = t.lastRunStatus == "never" ? nil : BadgeView(t.lastRunStatus, variant: BadgeView.Variant(rawValue: ScheduledTaskLogic.statusTone(t.lastRunStatus)) ?? .outline)
+        // 6316 reads `running` until the run's turn ends (#56811).
+        let run = t.reportedRunStatus
+        badge = run == "never" ? nil : BadgeView(run, variant: BadgeView.Variant(rawValue: ScheduledTaskLogic.statusTone(run)) ?? .outline)
         error = t.lastRunError.map { e in let l = LabelView(e, font: DSFont.ui(12), color: Themed.color(\.destructive)); l.lineHeight = 16; return l }
         super.init(frame: .zero)
         prompt.text = t.prompt
@@ -355,11 +408,12 @@ final class ScheduledTaskEditor {
     private let cancel = ButtonView("Cancel", variant: .outline, size: .sm)
     private var saving = false
 
-    init(context: SettingsPageContext, environmentId: String, task: ScheduledTask?) {
+    init(context: SettingsPageContext, environmentId: String, task: ScheduledTask?, template: ((inout ScheduledTaskDraft) -> Void)? = nil) {
         self.context = context
         self.environmentId = environmentId
         self.task = task
         draft = task.map(ScheduledTaskLogic.draft) ?? ScheduledTaskDraft()
+        template?(&draft)
         dialog = DialogView(title: task == nil ? "New task" : "Edit task",
                             message: "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called.")
         dialog.maxWidth = 576
@@ -403,6 +457,7 @@ final class ScheduledTaskEditor {
 
     /// The server saves and runs `threadMode` (environment.ts:200-201).
     var offersThreadModes: Bool { context.configs[environmentId]?.capabilities.contains("scheduledTaskThreadModes") == true }
+    var offersGateScripts: Bool { context.configs[environmentId]?.capabilities.contains("scheduledTaskGateScripts") == true }
 
     var selectedProjectId: String { draft.projectId.isEmpty ? projects.first?.projectId ?? "" : draft.projectId }
 
@@ -514,7 +569,7 @@ final class ScheduledTaskEditor {
         }
         let input = ScheduledTaskLogic.upsertInput(draft, projectId: selectedProjectId, projectExists: projects.contains { $0.projectId == selectedProjectId },
                                                    selection: activeSelection, storedSecret: liveTask?.webhook?.hasSecret == true,
-                                                   threadModes: offersThreadModes, refs: automaticRefs ?? [])
+                                                   threadModes: offersThreadModes, refs: automaticRefs ?? [], gateScripts: offersGateScripts)
         switch input {
         case .failure(let e): report(e)
         case .success(let payload):
@@ -827,6 +882,15 @@ final class ScheduledTaskFormView: DSView {
             minutes.lineHeight = 16
             rows.append((ScheduledTaskInlineRow([runEvery, ScheduledTaskSized(every, width: 96), minutes], trailing: []), 32))
         }
+        // 6316 ScheduledTasksSettings.tsx:2557-2575 (#50365): the field, then its note `space-y-2` below, not for webhooks.
+        if e.offersGateScripts, d.scheduleMode != .webhook {
+            let gate = InputView(placeholder: "test -n \"$(git status --porcelain)\"", text: d.gateScript)
+            gate.onChange = { [weak e] t in e?.draft.gateScript = t }
+            let (gateField, gateHeight) = field("Gate script", hint: "optional", gate, height: 32)
+            let (note, noteHeight) = text("Runs before each scheduled run. The agent starts only if it exits 0.",
+                                          color: Themed.color(\.mutedForeground), size: 12)
+            rows.append((ScheduledTaskColumn([(gateField, gateHeight), (note, noteHeight)], gap: 8), gateHeight + 8 + noteHeight))
+        }
         let enabled = SwitchView(isOn: d.enabled)
         enabled.onChange = { [weak e] on in e?.draft.enabled = on }
         rows.append(switchRow("Enabled", "Disabled tasks stay saved but do not run.", enabled))
@@ -1132,6 +1196,25 @@ final class UsageLeadingView: DSView {
 }
 
 /// Items in a row `gap-2` centered vertically; `trailing` items sit at the end.
+/// Parts stacked top down with their own heights and a fixed gap, like `space-y-2`.
+final class ScheduledTaskColumn: DSView {
+    private let parts: [(view: NSView, height: CGFloat)]
+    private let gap: CGFloat
+    init(_ parts: [(NSView, CGFloat)], gap: CGFloat) {
+        self.parts = parts.map { (view: $0.0, height: $0.1) }; self.gap = gap
+        super.init(frame: .zero)
+        self.parts.forEach { addSubview($0.view) }
+    }
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        for p in parts {
+            p.view.frame = NSRect(x: 0, y: y, width: bounds.width, height: p.height)
+            y += p.height + gap
+        }
+    }
+}
+
 final class ScheduledTaskInlineRow: DSView {
     private let leading: [NSView], trailing: [NSView]
     /// A wider gap after a leading item (`gap-3` between the time group and the weekdays).

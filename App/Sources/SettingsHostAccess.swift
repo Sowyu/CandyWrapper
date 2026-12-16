@@ -527,6 +527,44 @@ extension SettingsController {
         }
     }
 
+    /// Why `Rename…` can't save (RenameEnvironmentDialog.tsx:45-52): not connected, a server without the
+    /// `environmentName` capability (contracts/environment.ts:193), or a session without `settings:write`.
+    func renameBlocked(_ id: String) -> String? {
+        let d = hosts[id]?.descriptor ?? (id == environments.primaryId ? primaryDescriptor : nil)
+        return EnvironmentRenameDialog.blocked(connected: environments.state(id)?.status == .connected && d != nil,
+                                               capable: d?.capability("environmentName") == true,
+                                               canWrite: grants(id, AuthScopes.settingsWrite))
+    }
+
+    /// The rename dialog's Save: `server.updateSettings({environmentName})`, where an empty name restores the machine's
+    /// name. The descriptor's label follows the setting, so it is read back for every place that shows the label.
+    func renameEnvironment(_ id: String, _ name: String, _ done: @escaping @MainActor (Bool) -> Void) {
+        Task {
+            do {
+                _ = try await environments.request(id, "server.updateSettings", .object(["patch": .object(["environmentName": .string(name)])]))
+            } catch {
+                toast("Could not rename environment", "\(error)", .error)
+                return done(false)
+            }
+            if let descriptor = try? await environments.session(id)?.http.descriptor() {
+                hosts[id]?.descriptor = descriptor
+                if id == environments.primaryId { environments.setPrimaryDescriptor(descriptor) }
+                else { await environments.setLabel(id, descriptor.label) }
+            }
+            done(true)
+            refreshPage()
+        }
+    }
+
+    func setPinned(_ id: String, _ pinned: Bool) {
+        Task {
+            do { try await environments.setPinned(id, pinned) } catch {
+                toast(pinned ? "Could not pin environment" : "Could not unpin environment", "\(error)", .error)
+            }
+            refreshPage()
+        }
+    }
+
     func reorderRoutes(_ id: String, _ routes: [URL]) {
         Task {
             do { try await environments.reorderRoutes(routes, environmentId: id) } catch {

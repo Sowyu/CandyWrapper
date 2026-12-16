@@ -455,7 +455,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 192)
+        #expect(count == 194)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
@@ -470,6 +470,8 @@ struct RedesignBaselineTests {
         case .sourceControl: SourceControlSettingsView(context: context, discoveryEnabled: false)
         case .archive: ArchiveSettingsView(context: context)
         case .scheduledTasks: ScheduledTasksSettingsView(context: context)
+        case .tools:
+            { let v = ToolsSettingsView(context: context); v.preview(Tools6316Tests.sample); return v }()
         case .redesign: RedesignSettingsView(context: context)
         case .beta: BetaSettingsView(context: context)
         case .integrations: IntegrationsSettingsView(context: context)

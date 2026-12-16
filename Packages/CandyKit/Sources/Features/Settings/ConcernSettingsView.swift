@@ -95,20 +95,23 @@ public final class ConcernSettingsView: SettingsPageBase {
         switch page {
         // Redesign drops the Language row: CandyWrapper has one language, so the row only said so.
         case .general where dither: return slices(.general, dither: false).dropLast()
-            + [.init(.general, [G("behavior", "Display", rows: ["time-format"])]),
+            + [.init(.general, [G("behavior", "Display", rows: ["usage-limits-show-used", "time-format"])]),
                .init(.general, [G("behavior", "Input", rows: ["trackpad-haptics", "message-rail-haptic", "tooltips"])])]
         case .about where dither: return Array(slices(.about, dither: false).dropLast())
         case .general: return [
             .init(.general, [G("behavior", "Notifications", rows: ["thread-notifications", "in-app-notifications"])]),
-            .init(.general, [G("organization", "Sidebar", rows: ["project-grouping", "project-order", "working-shelf"])]),
+            .init(.general, [G("organization", "Sidebar", rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf"])]),
             .init(.general, [G("confirmations", nil)]),
-            .init(.general, [G("behavior", "Display", rows: ["language", "time-format"])])
+            // 6316 SettingsPanels.tsx:1154: Show usage consumed leads Display.
+            .init(.general, [G("behavior", "Display", rows: ["usage-limits-show-used", "language", "time-format"])])
         ]
         case .chat: return [
             .init(.general, [G("behavior", "Composer", rows: ["composer-rich-text", "send-shortcut", "resize-image-attachments", "skills-in-slash-menu"])]),
             .init(.general, [G("behavior", "Follow-ups", rows: ["follow-up-behavior"])]),
             // 5258 SettingsPanels.tsx:1416 (#39515).
             .init(.general, [G("behavior", "Subagents and side chats", rows: ["side-thread-open-target"])]),
+            // 6316 SettingsPanels.tsx:1516 (#54974).
+            .init(.general, [G("behavior", "Opening threads", rows: ["open-threads-at-last-user-message"])]),
             // 4928 ChatSettingsPanel's Activity section (SettingsPanels.tsx:1396-1398).
             .init(.general, [G("behavior", "Activity", rows: ["tool-call-visibility"])]),
             // Its Screen reader section (SettingsPanels.tsx:1400-1403); CandyWrapper has the window title row only.

@@ -160,6 +160,11 @@ final class SettingsController {
         actions.setHostSwitch = { [weak self] id, on in self?.setHostSwitch(id, on) }
         actions.pickAccessEnvironment = { [weak self] id in self?.pickAccessEnvironment(id) }
         actions.setIcon = { [weak self] id, kind in self?.setIcon(id, kind) }
+        actions.setPinned = { [weak self] id, pinned in self?.setPinned(id, pinned) }
+        actions.rename = { [weak self] id, name, done in
+            guard let self else { return done(false) }
+            self.renameEnvironment(id, name, done)
+        }
         actions.reorderRoutes = { [weak self] id, routes in self?.reorderRoutes(id, routes) }
         actions.createPairingLink = { [weak self] in self?.presentCreateLink() }
         actions.revokePairingLink = { [weak self] id in self?.revokePairingLink(id) }
@@ -389,6 +394,8 @@ final class SettingsController {
             if state?.phase == .backoff, let at = state?.retryAt { row.retryAt = Date(timeIntervalSinceNow: Self.seconds(at - .now)) }
             row.relayOnly = r.isRelayOnly
             row.traceId = state?.failure?.traceId
+            row.pinned = r.pinned
+            row.renameBlocked = renameBlocked(id)
             return row
         }
         m.canUpdateAll = !(serverUpdates?.updateAllTargets().isEmpty ?? true)

@@ -118,6 +118,14 @@ public struct ClientSettings: Equatable, Sendable {
         // Settings > Chat > Resize image attachments (6316 hooks/useResizeImageAttachments.ts, #52130): T3 keeps it in
         // local storage, `t3code.resizeImageAttachments`, default on. Per device here too.
         "resizeImageAttachments": SettingSpec(.bool, .bool(true)),
+        // 6316 contracts/settings.ts:447 (#49835): usage limit bars count up from 0% used instead of down.
+        "usageLimitsShowUsed": SettingSpec(.bool, .bool(false)),
+        // 6316 hooks/useHiddenNavigationEntries.ts (#45136): sidebar links hidden on this device,
+        // of `pullRequests`, `issues` and `usage`.
+        "hiddenNavigationEntries": SettingSpec(.any, .array([])),
+        // 6316 contracts/settings.ts (#54974), MessagesTimeline.tsx:505: open a thread with the last message you
+        // sent at the top instead of at the end.
+        "openThreadsAtLastUserMessage": SettingSpec(.bool, .bool(false)),
         // T3 3814 packages/contracts/src/settings.ts:476: absent preferences use the new default.
         "sidebarWorkingShelfEnabled": SettingSpec(.bool, .bool(true)),
         "sidebarProjectGroupingMode": SettingSpec(.literals(["repository", "repository_path", "separate"]), .string("repository")),
@@ -234,6 +242,8 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "responseStreamingMode": SettingSpec(.literals(["turn", "paragraph"]), .string("paragraph")),
         "enableProviderUpdateChecks": SettingSpec(.bool, .bool(true)),
         "continueThreadsAfterServerUpdate": SettingSpec(.bool, .bool(true)),
+        // 6316 contracts/settings.ts:1502 (#55152): Providers > Advanced, the server updates idle provider CLIs.
+        "autoUpdateProviders": SettingSpec(.bool, .bool(false)),
         "sidebarAutoSettleAfterDays": SettingSpec(.nullableNumber(1...90), .number(7)), // 7 since T3 4928 #32325 (contracts/settings.ts)
         "snoozePresets": SettingSpec(.any, .array(SnoozePresetSetting.defaults.map(\.json))),
         "snoozeLimitedThreads": SettingSpec(.bool, .bool(false)),

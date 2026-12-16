@@ -6130,7 +6130,8 @@ extension ComposerController {
         card.context.rows = contextWindow.map { [ThreadDetailsUsageRow.context($0)] } ?? []
         card.usage.rows = ThreadDetailsUsageRow.limits(instanceId: pickers.current.instanceId?.rawValue, model: pickers.current.modelSelection?.model,
                                                        providers: serverConfig.providers,
-                                                       sources: serverConfig.usageLimitSources, nowMs: TimestampFormat.nowMs())
+                                                       sources: serverConfig.usageLimitSources, nowMs: TimestampFormat.nowMs(),
+                                                       showUsed: ClientSettingsStore.shared.current.bool("usageLimitsShowUsed"))
         card.usage.onOpenUsage = { [weak self] in self?.openUsagePage?() }
         card.usageChanged()
     }

@@ -62,6 +62,10 @@ public struct ConnectionsPageModel: Equatable {
         public var attempt = 0
         /// Reached only through T3 Connect: the diagnosis offers "Add direct route".
         public var relayOnly = false
+        /// Pinned on this device: listed first, under "Pinned" (SavedEnvironmentRows.tsx:440-505).
+        public var pinned = false
+        /// Why `Rename…` can't save, shown in its dialog (`EnvironmentRenameDialog.blocked`), or nil.
+        public var renameBlocked: String?
         public init(id: String, label: String, machine: String, enabled: Bool, unsupported: Bool = false, subtitle: String,
                     statusIsError: Bool, tooltip: String, routes: [Route], traceId: String? = nil, mcpURL: String? = nil, removing: Bool = false,
                     permissions: Permissions = Permissions(routeContext: true, grants: nil), iconMenu: IconMenu? = nil) {
@@ -190,6 +194,10 @@ public struct ConnectionsActions {
     public var pickAccessEnvironment: (String) -> Void = { _ in }
     /// The Icon submenu picked a kind: (environment id, kind).
     public var setIcon: (String, String) -> Void = { _, _ in }
+    /// Pin or Unpin a saved environment: (environment id, pinned).
+    public var setPinned: (String, Bool) -> Void = { _, _ in }
+    /// The rename dialog's Save: (environment id, trimmed name, done with whether the server took it).
+    public var rename: (String, String, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
     /// A route was dragged to a new place: (environment id, routes preferred first).
     public var reorderRoutes: (String, [URL]) -> Void = { _, _ in }
     public var createPairingLink: () -> Void = {}
@@ -315,6 +323,8 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
     private var empty: (message: String, view: EmptyView)?
     private var cloudRows: [String: CloudMachineRowView] = [:]
     private lazy var cloudSkeleton = CloudSkeletonRowView()
+    private lazy var pinnedHeading = EnvironmentListHeadingView("Pinned")
+    private lazy var otherHeading = EnvironmentListHeadingView("Other environments")
     private lazy var cloudFailure = CloudFailureRowView()
     /// After a change of height, for the page to lay out again.
     public var onHeightChange: (() -> Void)?
@@ -400,10 +410,15 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
             accessSection.removeFromSuperview()
         }
         applyConnectDevices(model.connectDevices)
-        // Environments, in catalog order.
+        // Environments, pinned first, each part in catalog order. With any pinned, "Pinned" and "Other environments"
+        // head the parts (ConnectionsSettings.tsx:1930-1947).
         var next: [String: EnvironmentRowView] = [:]
         var groupRows: [any SettingsGroupRow] = []
-        for env in model.environments {
+        let listed = model.environments.filter(\.pinned) + model.environments.filter { !$0.pinned }
+        let headed = listed.first?.pinned == true
+        for (i, env) in listed.enumerated() {
+            if headed, i == 0 { groupRows.append(pinnedHeading) }
+            if headed, !env.pinned, listed[i - 1].pinned { groupRows.append(otherHeading) }
             let row = rows[env.id] ?? EnvironmentRowView()
             row.diagnosisOpen = openDiagnoses.contains(env.id)
             row.routesOpen = openRoutes.contains(env.id)
@@ -623,6 +638,10 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
         }
         row.onReorder = { [weak self] urls in self?.actions.reorderRoutes(id, urls) }
         row.onSwitch = { [weak self] on in self?.actions.setEnabled(id, on) }
+        row.onPin = { [weak self] in
+            guard let self, let env = self.model.environments.first(where: { $0.id == id }) else { return }
+            self.actions.setPinned(id, !env.pinned)
+        }
         row.onAddRoute = { [weak self] in self?.actions.addRoute(id) }
         row.onUpdate = { [weak self] in
             guard let self, let action = self.model.environments.first(where: { $0.id == id })?.updateAction else { return }
@@ -631,10 +650,14 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
         row.onRemoveRoute = { [weak self] route in self?.actions.removeRoute(id, route) }
         row.menuItems = { [weak self] in
             guard let self, let env = self.model.environments.first(where: { $0.id == id }) else { return [] }
-            var items: [MenuItem] = []
+            // Pin, Icon, Rename… lead the menu (SavedEnvironmentRows.tsx:490-510).
+            var items: [MenuItem] = [MenuItem(env.pinned ? "Unpin" : "Pin", icon: env.pinned ? .pinOff : .pin) { [weak self] in
+                self?.actions.setPinned(id, !env.pinned)
+            }]
             if let menu = env.iconMenu {
                 items.append(Self.iconMenuItem(menu) { [weak self] kind in self?.actions.setIcon(id, kind) })
             }
+            items.append(MenuItem("Rename…", icon: .pencil) { [weak self] in self?.presentRename(env) })
             items.append(MenuItem(self.openRoutes.contains(id) ? "Hide routes" : "Routes", icon: .route, action: { [weak row] in
                 row?.onToggleRoutes?()
             }))
@@ -650,6 +673,15 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
             items.append(MenuItem(env.removing ? "Removing…" : "Remove from this device…", destructive: true,
                                   action: { [weak self] in self?.actions.remove(id) }))
             return items
+        }
+    }
+
+    func presentRename(_ env: ConnectionsPageModel.Environment) {
+        guard let window else { return }
+        let id = env.id
+        EnvironmentRenameDialog.present(in: window, label: env.label, blocked: env.renameBlocked) { [weak self] name, done in
+            guard let self else { return done(false) }
+            self.actions.rename(id, name, done)
         }
     }
 
@@ -809,6 +841,32 @@ final class CloudMachineRowView: DSView, SettingsGroupRow {
 }
 
 /// `RemoteEnvironmentRowsSkeleton`: two pills and a button-sized block while discovery runs.
+/// "Pinned" and "Other environments" over the saved rows: `bg-muted/20 px-4 py-1.5 text-xs font-medium
+/// text-muted-foreground` (ConnectionsSettings.tsx:1938-1947).
+final class EnvironmentListHeadingView: DSView, SettingsGroupRow {
+    let label: LabelView
+
+    init(_ text: String) {
+        label = LabelView(text, font: DSFont.ui(12, weight: .medium), color: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        label.lineHeight = 16
+        addSubview(label)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func height(forWidth width: CGFloat) -> CGFloat { 6 + 16 + 6 }
+
+    override func updateLayer() {
+        layer?.backgroundColor = Themed.color(\.muted, 0.2).cgColor(in: self)
+    }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 16, y: 6, width: bounds.width - 32, height: 16)
+    }
+}
+
 final class CloudSkeletonRowView: DSView, SettingsGroupRow {
     private let name = SkeletonView(shape: .pill)
     private let line = SkeletonView(shape: .pill)
@@ -875,6 +933,11 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
     let permissionsButton = InlineDisclosureButton()
     let toggle = SwitchView(size: .sm)
     let more = ButtonView(nil, icon: .ellipsis, variant: .ghostMuted, size: .iconXs).menuTrigger()
+    /// Pin or Unpin before the switch (SavedEnvironmentRows.tsx:435-462).
+    // ponytail: a pinned row keeps the pin under the pointer where T3 swaps in pin-off; add the swap if it's missed.
+    let pin = ButtonView(nil, icon: .pin, variant: .ghostMuted, size: .iconXs)
+    var onPin: (() -> Void)?
+    private var pinTip: TooltipController?
     private let routesList = EnvironmentRoutesListView()
     private let permissionsRule = CALayer()
     private let permissions = SessionPermissionsView()
@@ -923,7 +986,10 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
         dot.lineHeight = 16
         dot2.lineHeight = 16
         permissionsButton.title = "Permissions"
-        for v in [glyph, title, status, dot, routesButton, dot2, permissionsButton, toggle, more, routesList, permissions] as [NSView] { addSubview(v) }
+        for v in [glyph, title, status, dot, routesButton, dot2, permissionsButton, pin, toggle, more, routesList, permissions] as [NSView] { addSubview(v) }
+        pin.iconSize = 14
+        pin.action = { [weak self] in self?.onPin?() }
+        pinTip = TooltipController.attach(to: pin, text: "Pin")
         permissionsRule.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(permissionsRule)
         routesList.isHidden = true
@@ -955,6 +1021,11 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
         toggle.setAccessibilityLabel("\(toggle.isOn ? "Switch off" : "Switch on") \(env.label)")
         switchTip?.text = env.unsupported ? "Client not supported" : toggle.isOn ? "Switch off" : "Switch on"
         more.isEnabled = !env.removing
+        pin.isEnabled = !env.removing
+        // Pinned: the pin in the foreground; else muted/55 (SavedEnvironmentRows.tsx:456-462).
+        pin.iconColor = env.pinned ? Themed.color(\.foreground) : Themed.color(\.mutedForeground, 0.55)
+        pin.setAccessibilityLabel(env.pinned ? "Unpin \(env.label)" : "Pin \(env.label)")
+        pinTip?.text = env.pinned ? "Unpin" : "Pin"
         more.setAccessibilityLabel("More actions for \(env.label)")
         routesList.set(env.routes, label: env.label)
         permissions.configure(env.permissions)
@@ -1065,6 +1136,8 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
         more.frame = NSRect(x: x, y: 10 + (column - 24) / 2, width: 24, height: 24)
         x -= 4 + ts.width
         toggle.frame = NSRect(x: x, y: 10 + (column - ts.height) / 2, width: ts.width, height: ts.height)
+        x -= 4 + 24
+        pin.frame = NSRect(x: x, y: 10 + (column - 24) / 2, width: 24, height: 24)
         // The controls column (`flex items-center gap-1`): the update control comes before the switch.
         if let b = outdatedButton, b.superview === self {
             let s = b.intrinsicContentSize

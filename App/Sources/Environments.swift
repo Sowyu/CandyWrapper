@@ -468,6 +468,29 @@ final class Environments {
         changed()
     }
 
+    /// Pin or Unpin on a saved environment's row: a device-local flag (ConnectionsSettings.tsx:294, 1355).
+    func setPinned(_ environmentId: String, _ pinned: Bool) async throws {
+        let catalog = self.catalog
+        try await Task.detached { try catalog.setPinned(pinned, environmentId: environmentId) }.value
+        guard let i = saved.firstIndex(where: { $0.environmentId == environmentId }) else { return }
+        saved[i].pinned = pinned
+        changed()
+    }
+
+    /// The label a rename left on the server's descriptor, for the sidebar, the saved row and the catalog.
+    func setLabel(_ environmentId: String, _ label: String) async {
+        if entries[environmentId] != nil, entries[environmentId]?.label != label {
+            entries[environmentId]?.label = label
+            publishEnvironments()
+        }
+        if let i = saved.firstIndex(where: { $0.environmentId == environmentId }), saved[i].label != label {
+            saved[i].label = label
+            let catalog = self.catalog
+            try? await Task.detached { try catalog.setLabel(label, environmentId: environmentId) }.value
+        }
+        changed()
+    }
+
     /// The route list's remove button. Reconnects when the session used that route.
     func removeRoute(_ route: URL, environmentId: String) async throws {
         let catalog = self.catalog

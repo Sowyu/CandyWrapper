@@ -7,7 +7,13 @@ import DesignSystem
 /// Each tile is `rounded-xl border border-border/60 bg-card/40 p-3 shadow-xs/5`: a 14pt icon and title, then a 12pt
 /// muted line. Redesign draws the tiles as its settings cards.
 final class PageEmptyStateView: DSView, SettingsGroupRow {
-    struct Tile { var icon: IconName; var title: String; var detail: String }
+    struct Tile {
+        var icon: IconName; var title: String; var detail: String
+        /// `aside`: a secondary badge at the top right, the icon moving up beside it.
+        var badge: String? = nil
+        /// A ghost `xs` button pinned to the tile's foot, its label then an arrow (`Use template`).
+        var action: (title: String, run: @MainActor () -> Void)? = nil
+    }
 
     private let media: EmptyView.MediaView
     private let title: LabelView
@@ -83,10 +89,19 @@ final class PageEmptyTileView: BoxView {
     private let icon: IconView
     private let title: LabelView
     private let detail = TextBlockView()
+    private let badge: BadgeView?
+    let button: ButtonView?
 
     init(_ tile: PageEmptyStateView.Tile) {
         icon = IconView(name: tile.icon, size: 14, strokeColor: Themed.color(\.mutedForeground))
         title = LabelView(tile.title, font: DSFont.ui(14), color: Themed.color(\.foreground))
+        badge = tile.badge.map { BadgeView($0, variant: .secondary) }
+        button = tile.action.map { a in
+            let b = ButtonView(a.title, variant: .ghost, size: .xs)
+            b.trailingIcon = .arrowRight
+            b.action = a.run
+            return b
+        }
         super.init(frame: .zero)
         title.lineHeight = 20
         detail.text = tile.detail
@@ -94,8 +109,14 @@ final class PageEmptyTileView: BoxView {
         detail.lineHeight = 16
         detail.color = Themed.color(\.mutedForeground)
         [icon, title, detail].forEach(addSubview)
+        badge.map(addSubview)
+        button.map(addSubview)
         restyle()
     }
+
+    /// The badge row (`mb-1` under it) and the foot button (`mt-auto pt-2`).
+    private var badgeHeight: CGFloat { badge == nil ? 0 : 18 + 4 + 4 }
+    private var buttonHeight: CGFloat { button == nil ? 0 : 4 + 8 + 24 }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
 
@@ -114,12 +135,70 @@ final class PageEmptyTileView: BoxView {
         boxStyle = box
     }
 
-    func height(forWidth width: CGFloat) -> CGFloat { 12 + 20 + 4 + detail.height(forWidth: width - 24) + 12 }
+    func height(forWidth width: CGFloat) -> CGFloat {
+        12 + badgeHeight + 20 + 4 + detail.height(forWidth: width - 24) + buttonHeight + 12
+    }
 
     override func layout() {
         super.layout()
-        icon.frame = NSRect(x: 12, y: 12 + 3, width: 14, height: 14)
-        title.frame = NSRect(x: 12 + 14 + 8, y: 12, width: bounds.width - 24 - 22, height: 20)
-        detail.frame = NSRect(x: 12, y: 36, width: bounds.width - 24, height: detail.height(forWidth: bounds.width - 24))
+        if let badge {
+            // `flex items-center justify-between`: the icon left, the badge right, on one 18pt line.
+            icon.frame = NSRect(x: 12, y: 12 + 2, width: 14, height: 14)
+            let bw = badge.intrinsicContentSize.width
+            badge.frame = NSRect(x: bounds.width - 12 - bw, y: 12, width: bw, height: 18)
+            title.frame = NSRect(x: 12, y: 12 + badgeHeight, width: bounds.width - 24, height: 20)
+        } else {
+            icon.frame = NSRect(x: 12, y: 12 + 3, width: 14, height: 14)
+            title.frame = NSRect(x: 12 + 14 + 8, y: 12, width: bounds.width - 24 - 22, height: 20)
+        }
+        let dy = 12 + badgeHeight + 24
+        detail.frame = NSRect(x: 12, y: dy, width: bounds.width - 24, height: detail.height(forWidth: bounds.width - 24))
+        if let button {
+            // `mt-auto -ml-2`: pinned to the foot, starting on the text edge less the button's own padding.
+            let w = button.intrinsicContentSize.width
+            button.frame = NSRect(x: 12 - 8, y: bounds.height - 12 - 24, width: w, height: 24)
+        }
+    }
+}
+
+/// `PageEmptyTiles` with a title (`flex-col gap-2`: a 14pt muted heading at least 28pt tall over the tiles) and
+/// `wide`, so it spans the page instead of 420pt. Tiles share a row from `sm` and stack below it.
+final class PageEmptyTilesView: DSView, SettingsGroupRow {
+    private let heading: LabelView
+    let tiles: [PageEmptyTileView]
+    /// The window width the `sm` breakpoint reads.
+    var viewportWidth: CGFloat = 1024
+
+    init(title: String, tiles: [PageEmptyStateView.Tile]) {
+        heading = LabelView(title, font: DSFont.ui(14), color: Themed.color(\.mutedForeground))
+        self.tiles = tiles.map(PageEmptyTileView.init)
+        super.init(frame: .zero)
+        heading.lineHeight = 20
+        ([heading] + self.tiles).forEach(addSubview)
+    }
+
+    private var stacked: Bool { viewportWidth < 640 }
+    private func tileWidth(_ width: CGFloat) -> CGFloat {
+        stacked ? width : (width - 12 * CGFloat(tiles.count - 1)) / CGFloat(max(1, tiles.count))
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let w = tileWidth(width)
+        let hs = tiles.map { $0.height(forWidth: w) }
+        let body = stacked ? hs.reduce(0, +) + 12 * CGFloat(max(0, hs.count - 1)) : hs.max() ?? 0
+        return 28 + 8 + body
+    }
+
+    override func layout() {
+        super.layout()
+        heading.frame = NSRect(x: 0, y: 4, width: bounds.width, height: 20)
+        let w = tileWidth(bounds.width)
+        let rowHeight = tiles.map { $0.height(forWidth: w) }.max() ?? 0
+        var x: CGFloat = 0, y: CGFloat = 36
+        for tile in tiles {
+            let h = stacked ? tile.height(forWidth: w) : rowHeight
+            tile.frame = NSRect(x: x, y: y, width: w, height: h)
+            if stacked { y += h + 12 } else { x += w + 12 }
+        }
     }
 }

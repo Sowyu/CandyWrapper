@@ -124,6 +124,46 @@ public final class GeneralSettingsView: SettingsPageBase {
         return Set(picks.map { $0 ?? "" }).count > 1
     }
 
+    /// `SidebarNavigationSettings` (6316 settings/SidebarNavigationSettings.tsx:25-100, #45136): "N of 3 on" opens
+    /// a checkbox per sidebar link, the reset shows them all. Per device; at a project scope it is read only like other
+    /// device rows.
+    func navigationEntriesRow() -> SettingsRowView {
+        let trigger = ButtonView("", variant: .outline, size: .sm).menuTrigger()
+        trigger.trailingIcon = .chevronDown
+        trigger.justifiesBetween = true
+        trigger.frame.size.width = 176  // `sm:w-44`
+        let r = row("navigation-entries",
+                    detail: "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.", control: trigger)
+        let slot = ResetSlot(label: "")
+        slot.button.setAccessibilityLabel("Show all navigation entries")
+        slot.tooltip = "Show all navigation entries"
+        r.accessories = [slot]
+        slot.action = { [weak self] in self?.context.writeClient?(["hiddenNavigationEntries": .array([])]) }
+        trigger.action = { [weak self, weak trigger] in
+            guard let self, let trigger else { return }
+            let items = NavigationEntries.all.map { entry in
+                var item = MenuItem.checkbox(entry.label, checked: NavigationEntries.isShown(entry.id, self.client)) { [weak self] on in
+                    guard let self else { return }
+                    self.context.writeClient?(NavigationEntries.toggle(entry.id, shown: on, self.client))
+                }
+                item.icon = entry.icon
+                item.keepsOpen = true
+                return item
+            }
+            MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
+        }
+        binder.add(read: { [weak self] () -> [String] in self.map { NavigationEntries.hidden($0.client) } ?? [] },
+                   update: { [weak self, weak trigger, weak slot, weak r] hidden in
+            guard let self else { return }
+            let summary = NavigationEntries.summary(self.client)
+            trigger?.title = summary
+            trigger?.setAccessibilityLabel("Navigation entries: \(summary)")
+            slot?.isShown = !hidden.isEmpty
+            r?.needsLayout = true
+        })
+        return r
+    }
+
     /// File-backed keys reset to null (inherit), not to a value. At a project scope the row's own reset clears the override.
     func resetToNull(_ r: SettingsRowView, key: String, label: String) {
         guard let slot = r.accessories.last as? ResetSlot else { return }
@@ -204,7 +244,7 @@ public final class GeneralSettingsView: SettingsPageBase {
             daysRow?.isHidden = !supported || self.server["sidebarAutoSettleAfterDays"] == .null
             if let days, !days.state.focused { days.text = self.server["sidebarAutoSettleAfterDays"].intValue.map(String.init) ?? "" }
         }
-        let s = section("organization", "Organization", [grouping, order, options, resume, snooze, compact, merged, inactive, daysRow, keep])
+        let s = section("organization", "Organization", [navigationEntriesRow(), grouping, order, options, resume, snooze, compact, merged, inactive, daysRow, keep])
         binder.add { [weak s] in
             guard let s else { return }
             // Hidden rows leave the card, like T3's conditional rendering.
@@ -370,8 +410,16 @@ public final class GeneralSettingsView: SettingsPageBase {
         let resizeImages = clientSwitch("resize-image-attachments",
                                         "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
                                         key: "resizeImageAttachments", reset: "image attachment resizing", label: "Resize image attachments")
-        return section("behavior", "Behavior", [notifications, inApp, language, time, streaming, whitespace, fileState, layout, proactive, skills, rich, resizeImages]
-                       + [send, followUp, sideThread, toolCalls, windowTitle, updates, continueRow, backgroundActivityRow(), menuBar, haptics, railTicks, tooltips])
+        // 6316 SettingsPanels.tsx:1154-1185 (#49835): first in General > Display.
+        let showUsed = clientSwitch("usage-limits-show-used", "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+                                    key: "usageLimitsShowUsed", reset: "usage limit bar direction", label: "Show usage consumed")
+        // 6316 SettingsPanels.tsx:1516-1545 (#54974): Chat > Opening threads.
+        let openAtLast = clientSwitch("open-threads-at-last-user-message",
+                                      "Show your last message at the top with the reply below it, instead of jumping to the end.",
+                                      key: "openThreadsAtLastUserMessage", reset: "open threads at your last message",
+                                      label: "Open threads at your last message")
+        return section("behavior", "Behavior", [notifications, inApp, showUsed, language, time, streaming, whitespace, fileState, layout, proactive, skills, rich, resizeImages]
+                       + [send, followUp, sideThread, openAtLast, toolCalls, windowTitle, updates, continueRow, backgroundActivityRow(), menuBar, haptics, railTicks, tooltips])
     }
 
     /// A select over a boolean client key.

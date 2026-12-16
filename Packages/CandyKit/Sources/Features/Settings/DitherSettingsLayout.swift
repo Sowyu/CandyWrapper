@@ -96,7 +96,8 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         case .general: return [
             .init(.general, scope: true, [G("behavior", "Composer and chat", rows: ["language", "time-format", "response-streaming", "skills-in-slash-menu",
                                                                                "composer-rich-text", "send-shortcut", "resize-image-attachments",
-                                                                               "follow-up-behavior", "side-thread-open-target"])]),
+                                                                               "follow-up-behavior", "side-thread-open-target",
+                                                                               "open-threads-at-last-user-message", "usage-limits-show-used"])]),
             .init(.general, [G("behavior", "Diffs and panels", rows: ["hide-whitespace-changes", "default-diff-file-state", "diff-layout",
                                                                       "proactive-panels"]),
                              G("confirmations", nil, rows: ["unpin-confirmation", "archive-confirmation", "delete-confirmation",
@@ -110,9 +111,11 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
             .init(.general, scope: true, [G("project-defaults", "New threads", rows: ["default-model", "fallback-model", "default-permissions"]),
                                           G("text-generation", nil, rows: ["text-generation-model", "prompt-suggestions", "thread-title-instructions", "title-rewrite-model"])]),
             .init(.providers),
+            // 6316's Tools page: the environment's MCP servers, beside the agents that use them.
+            .init(.tools, scope: true),
         ]
         case .threads: return [
-            .init(.general, scope: true, [G("organization", "Sidebar", rows: ["project-grouping", "project-order", "working-shelf",
+            .init(.general, scope: true, [G("organization", "Sidebar", rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf",
                                                                               "auto-settle-merged-threads", "auto-settle-inactive-threads",
                                                                               "days-before-auto-settle", "auto-settle-keep-pull-requests"])]),
             .init(.general, [G("organization", "Usage limits", rows: ["auto-resume-limited-threads", "snooze-limited-threads",
@@ -161,7 +164,7 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         case .appearance: .appearance
         case .keybindings, .voice: .keyboard
         case .snapShots, .integrations: .tools
-        case .providers: .models
+        case .providers, .tools: .models
         case .scheduledTasks: .scheduledTasks
         case .sourceControl: .git
         case .storage: .advanced
