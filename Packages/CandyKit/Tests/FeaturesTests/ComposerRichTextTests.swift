@@ -136,12 +136,13 @@ struct ComposerRichTextTests {
         }
         #expect(editor.string == "bold and italic and code")
         #expect(editor.expandedText == "**bold** and *italic* and `code`")
-        // bb76f1233c: typed underscores stay literal; `__bold__` still bolds.
+        // Typed underscores stay literal, `__b__` included: 6316 keeps only the `*` bold rule
+        // (composer-rich-text-doc.ts:346-360, #46863, #56036).
         let under = ComposerEditor()
         under.richTextEnabled = true
         for c in "_build_ node_modules __b__" { under.insertText(String(c), replacementRange: under.selectedRange()) }
-        #expect(under.string == "_build_ node_modules b")
-        #expect(under.expandedText == "_build_ node_modules **b**")
+        #expect(under.string == "_build_ node_modules __b__")
+        #expect(under.expandedText == "_build_ node_modules __b__")
     }
     @Test func returnRenumbersTheItemsAfter() throws {
         let editor = ComposerEditor()
