@@ -31,9 +31,13 @@ public enum RightPanelSurface: Codable, Sendable, Equatable {
     /// `linked-thread:<via>:<environment>:<thread>`: a linked environment's thread, read only through the
     /// environment that links to it (5258 linkedThreadSurface.ts:5-23).
     case linkedThread(LinkedThreadSurfaceTarget)
+    /// `subagents`: the thread's Subagents panel, a singleton beside Diff and Files (6316 rightPanelStore.ts, #49751).
+    /// Older builds never wrote it, so their saved panels still decode.
+    case subagents
 
     public var id: String {
         switch self {
+        case .subagents: "subagents"
         case .device: "device"
         case .deviceTarget(let d): d.id
         case .diff: "diff"
@@ -50,7 +54,7 @@ public enum RightPanelSurface: Codable, Sendable, Equatable {
         }
     }
 
-    public enum Kind: String, Sendable { case diff, files, file, pullRequest, pullRequests, issue, browser, terminal, device, sideChat, linkedThread }
+    public enum Kind: String, Sendable { case diff, files, file, pullRequest, pullRequests, issue, browser, terminal, device, sideChat, linkedThread, subagents }
     public var kind: Kind {
         switch self {
         case .device, .deviceTarget: .device
@@ -64,12 +68,14 @@ public enum RightPanelSurface: Codable, Sendable, Equatable {
         case .terminal: .terminal
         case .sideChat: .sideChat
         case .linkedThread: .linkedThread
+        case .subagents: .subagents
         }
     }
 
     /// `surfaceTitle` (RightPanelTabs.tsx:582-617).
     public var title: String {
         switch self {
+        case .subagents: return "Subagents"
         case .device: return "Device"
         case .deviceTarget(let d): return d.title ?? d.name
         case .diff: return "Diff"
@@ -279,13 +285,31 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     /// `maximized?: true` (rightPanelStore.ts:115-116 in 2994, 71f6f1db8): kept with the thread, so the panel
     /// opens maximized again after a close, a thread switch or a relaunch. Nil is not maximized.
     public var maximized: Bool?
+    /// The subagents the Subagents panel has been offered for, comma joined (`proactiveSubagentsKey`, 6316
+    /// rightPanelStore.ts:175, 1070-1097). Once the user closes the panel it stays closed for them. Nil in older saves.
+    public var proactiveSubagentsKey: String?
+
+    /// `openProactive` for subagents (rightPanelStore.ts:1070-1097 at 6316) with Redesign's rules: subagents the panel
+    /// was offered for never reopen it, a panel already showing the tab keeps what the user has, and the tab comes to
+    /// the front only while the panel was closed, so no tab the user has open is taken away. `keys` are the running
+    /// subagents' keys (`ThreadSubagentsOverview.activeKeys`). With `opening` false they only count as offered, for
+    /// subagents already running when the thread opens. True when it opened the panel or added the tab.
+    @discardableResult
+    public mutating func offerSubagents(_ keys: Set<String>, opening: Bool = true) -> Bool {
+        let seen = Set((proactiveSubagentsKey ?? "").split(separator: ",").map(String.init))
+        guard !keys.isEmpty, !keys.isSubset(of: seen) else { return false }
+        proactiveSubagentsKey = seen.union(keys).sorted().joined(separator: ",")
+        if !opening || (isOpen && surfaces.contains(.subagents)) { return false }
+        upsert(.subagents, activate: !isOpen)
+        return true
+    }
 
     public init(isOpen: Bool = false, activeSurfaceId: String? = nil, surfaces: [RightPanelSurface] = []) {
         self.isOpen = isOpen; self.activeSurfaceId = activeSurfaceId; self.surfaces = surfaces
     }
 
     public var active: RightPanelSurface? { surfaces.first { $0.id == activeSurfaceId } }
-    public var isEmpty: Bool { !isOpen && activeSurfaceId == nil && surfaces.isEmpty }
+    public var isEmpty: Bool { !isOpen && activeSurfaceId == nil && surfaces.isEmpty && proactiveSubagentsKey == nil }
 
     /// `upsertSurface`: opens the panel on the surface, adding it at the end when new.
     public mutating func upsert(_ surface: RightPanelSurface, activate: Bool = true) {
@@ -342,6 +366,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         case .diff: upsert(.diff)
         case .files: upsert(.files)
         case .pullRequests: upsert(.pullRequests)
+        case .subagents: upsert(.subagents)
         case .browser: upsert(surfaces.first { $0.kind == .browser } ?? .browser(tabId: nil))
         case .file, .pullRequest, .issue, .terminal, .sideChat, .linkedThread: break
         }
@@ -585,7 +610,7 @@ public struct ClosedPanelTabs: Codable, Sendable, Equatable {
     /// Restores the entry into `state` like `reopenClosedView`: a file reopens at its line.
     public static func restore(_ surface: RightPanelSurface, into state: inout RightPanelState) {
         switch surface {
-        case .diff, .files, .pullRequests, .device: state.open(surface.kind)
+        case .diff, .files, .pullRequests, .device, .subagents: state.open(surface.kind)
         // A closed server tab reopens through `preview.open` in the app (`reopenClosedView`).
         case .browser(let tabId): if tabId == nil { state.openBrowser(nil) }
         case .file(let path, let line, _): state.openFile(path, line: line)
