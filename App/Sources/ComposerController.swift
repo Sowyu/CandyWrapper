@@ -4080,6 +4080,8 @@ extension ComposerController {
         }
         var candidates = (sidebar?.snapshot?.threads ?? []).compactMap { t -> ComposerMenus.ThreadCandidate? in
             guard let owner = t.id.environmentId, owner == env || linked[owner] != nil else { return nil }
+            // 6316 composerThreadItems.ts:95: a moved thread's copy is not a target.
+            guard t.handoff?.state != .departed else { return nil }
             return .init(id: t.id.rawValue, title: t.title, updatedAt: t.updatedAt.raw, archived: t.archivedAt != nil,
                          machine: owner == env ? nil : linked[owner], isSubagent: !t.lineage.isListed, isOwnSideChat: ownSideChat(t, owner: owner))
         }
@@ -5789,6 +5791,7 @@ extension ComposerController {
         var block = ComposerLogic.SendBlock(rewinding: threadRewindBusy, projectClone: projectCloneSendBlock)
         if case .thread(let id) = target {
             block.detailLoading = syncStatus.key == id.rawValue && syncStatus.value == .loading
+            block.handoff = shellThread?.handoff
             let setup = panel.timeline.worktreeSetup.snapshot.flatMap { $0.threadId == id.localId.rawValue ? $0 : nil }
             block.preparingWorktree = ComposerLogic.worktreeSetupBlocksSend(phase: setup?.phase, agentDone: setup?.agentStarted == true,
                                                                             runPreparing: projection?.runs.last?.status == .preparing)

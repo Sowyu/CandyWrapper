@@ -90,6 +90,10 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var deletedAt: T3Timestamp?
     /// Guest messages waiting for the owner to send or dismiss (orchestrationV2.ts:1930-1931). Absent before Nightly 3655.
     public var pendingGuestMessageCount: Int?
+    /// The linked environment whose agent started this work here (6316 orchestrationV2.ts:2714). Absent before 6316.
+    public var linkOrigin: ThreadLinkOrigin?
+    /// A move to a linked environment (6316 orchestrationV2.ts:2717). Absent before 6316.
+    public var handoff: ThreadHandoff?
     /// Whether this shell's server marks the background work the agent waits on (`awaited`), as servers do
     /// from Nightly 3655 (91ea0e18eb). Those servers always send `pendingGuestMessageCount`, which arrived in
     /// the same build (fb76594d7b), so its presence tells them apart from 3473.
@@ -264,6 +268,9 @@ public struct ThreadLineage: Codable, Hashable, Sendable {
     /// Client side, never on the wire: a task delegated from a thread the client lists, which shows under that
     /// parent (`delegatedUnderParent`, client-runtime state/threadShell.ts:731-753). Set when shells merge.
     public var delegatedUnderParent = false
+    /// Client side, never on the wire: the copy a move left behind, while the client lists the thread it continues
+    /// as (`movedThreadCopyKeys`, 6316 client-runtime state/threadShell.ts:86-119). Set when shells merge.
+    public var movedCopyOfListed = false
 
     private enum CodingKeys: String, CodingKey { case parentThreadId, relationshipToParent, rootThreadId, sideChat, workflowStep }
 
@@ -281,7 +288,7 @@ public struct ThreadLineage: Codable, Hashable, Sendable {
 
     /// `isShownUnderParent` negated (4928 client-runtime state/threadShell.ts:60-72): subagents, side chats and
     /// tasks delegated from a listed parent stay out of thread lists.
-    public var isListed: Bool { isListedLineage && !delegatedUnderParent }
+    public var isListed: Bool { isListedLineage && !delegatedUnderParent && !movedCopyOfListed }
 }
 
 /// `forkedFrom`: a union on `type` (`run`, `node`, `provider_thread`). Kept flat so a new type

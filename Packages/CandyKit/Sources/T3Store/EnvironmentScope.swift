@@ -53,6 +53,10 @@ public enum EnvironmentScope {
         s.forkedFrom?.threadId = thread.forkedFrom?.threadId.map(t)
         // Names a thread in its own environment, so it takes that scope.
         if let d = thread.delegatedFrom { s.delegatedFrom?.threadId = ThreadId(key(d.environmentId, d.threadId.rawValue)) }
+        // A departed copy names the thread it continues as in the destination environment.
+        if let h = thread.handoff, let id = h.threadId, !h.environmentId.isEmpty {
+            s.handoff?.threadId = ThreadId(key(h.environmentId, id.rawValue))
+        }
         s.pendingBackgroundTasks = thread.pendingBackgroundTasks?.map { task in
             var task = task
             task.childThreadId = task.childThreadId.map(t)
@@ -69,6 +73,20 @@ public enum EnvironmentScope {
         for i in snapshot.threads.indices {
             guard let parent = snapshot.threads[i].delegatedFrom?.threadId else { continue }
             snapshot.threads[i].lineage.delegatedUnderParent = listedParents.contains(parent)
+        }
+    }
+
+    /// `movedThreadCopyKeys` (6316 client-runtime state/threadShell.ts:86-119, #44774): the copy a move left
+    /// behind hides from lists while the client also lists the unarchived thread it continues as; the two are
+    /// one conversation. A copy whose continuation isn't listed stays.
+    // ponytail: T3 also hides a copy whose continuation was archived or deleted (`continuationGoneAtom`, :1025-1044),
+    // which takes a fetch per copy; add it when moved copies pile up in real use.
+    public static func markMovedCopies(_ snapshot: inout ShellSnapshot) {
+        guard snapshot.threads.contains(where: { $0.handoff?.state == .departed }) else { return }
+        let listed = Set(snapshot.threads.lazy.filter { $0.archivedAt == nil }.map(\.id))
+        for i in snapshot.threads.indices {
+            guard let next = snapshot.threads[i].handoff?.continuation else { continue }
+            snapshot.threads[i].lineage.movedCopyOfListed = listed.contains(next.threadId)
         }
     }
 
@@ -155,6 +173,7 @@ public struct MergedShell: Sendable {
             var only = parts[0]
             only.snapshotSequence = 0
             EnvironmentScope.markDelegatedUnderParent(&only)
+            EnvironmentScope.markMovedCopies(&only)
             return only
         }
         var merged = ShellSnapshot(schemaVersion: parts.map(\.schemaVersion).max() ?? 1, snapshotSequence: 0)
@@ -166,6 +185,7 @@ public struct MergedShell: Sendable {
             merged.partialEnvironmentIds.formUnion(part.partialEnvironmentIds)
         }
         EnvironmentScope.markDelegatedUnderParent(&merged)
+        EnvironmentScope.markMovedCopies(&merged)
         return merged
     }
 }

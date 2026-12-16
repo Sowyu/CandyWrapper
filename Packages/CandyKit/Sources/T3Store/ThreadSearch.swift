@@ -66,6 +66,8 @@ extension SidebarModel {
         guard !q.isEmpty else { return [] }
         var titleMatches: [SidebarThread] = [], contentMatches: [SidebarThread] = []
         for thread in threads {
+            // 6316 client-runtime state/threadSearch.ts:113: search drops the copies moved threads left behind.
+            if thread.shell.handoff?.state == .departed { continue }
             if ([thread.shell.title] + threadPullRequestSearchTerms(thread.shell)).contains(where: { $0.lowercased().contains(q) }) {
                 titleMatches.append(thread)
             } else if contentMatchIds.contains(thread.id) {
