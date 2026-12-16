@@ -643,6 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let palette = PaletteCommands(window: window, sidebar: sidebar, environments: environments, threads: threads,
                                       commands: commands, settings: settings)
         palette.guestShare = guestShare
+        threads.showThreadView = { [weak palette] in palette?.showThreadView() }
         shortcuts.context = { [weak window, weak threads, weak commands] in
             var values = threads?.composer.shortcutContext ?? [:]
             values["editableFocus"] = Shortcuts.editableFocused(in: window)

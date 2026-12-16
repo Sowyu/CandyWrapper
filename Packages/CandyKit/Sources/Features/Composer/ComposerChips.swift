@@ -21,7 +21,8 @@ public struct ComposerChipLook: Equatable, Sendable {
         /// A video file attachment (`FileChip` with `isVideo`): kind `video`, lucide `film`.
         case video
         /// A terminal excerpt (`TerminalContextInlineChip`).
-        case reviewComment
+        /// A review comment; a file quote (`quote`) draws lucide `quote` (composerContextPresentation.tsx:381-390 at 6316).
+        case reviewComment(quote: Bool)
         case terminal
         /// A model reference (`ModelMentionChip`, #31207): the instance's driver picks the logo and its tint.
         case model(driver: String)
@@ -100,7 +101,7 @@ public struct ComposerChipLook: Equatable, Sendable {
                 return ComposerChipLook(kind: .terminal, label: r["label"]?.stringValue ?? label)
             case "review-comment":
                 if let pr = ComposerContext.pullRequest(in: r) { return ComposerChipLook(kind: .pullRequest(state: pr.displayState), label: "#\(pr.number)") }
-                return ComposerChipLook(kind: .reviewComment, label: label)
+                return ComposerChipLook(kind: .reviewComment(quote: FileQuote.isFileQuote(r)), label: label)
             default:
                 return ComposerChipLook(kind: .unresolved, label: label)
             }
@@ -192,7 +193,7 @@ public struct ComposerChipLook: Equatable, Sendable {
             // ponytail: drivers drawn as initials or remote ACP icons in the picker get a bot glyph here; draw initials if a chip needs them
             default: return (IconName.bot.definition, nil)
             }
-        case .reviewComment: return (IconName.messageSquare.definition, nil)
+        case .reviewComment(let quote): return ((quote ? IconName.quote : .messageSquare).definition, nil)
         case .terminal: return (IconName.terminal.definition, nil)
         case .pullRequest(let state):
             let name: IconName = switch state {

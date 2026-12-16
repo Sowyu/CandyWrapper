@@ -81,6 +81,7 @@
 		D97D87BA1FC8BBAB38BFE647 /* OpenInController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71BA027EC2BDC6A0154A676E /* OpenInController.swift */; };
 		DA045A39A44D87162AAD179E /* DesktopManagedController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6328A5E8DA411428DDB1363 /* DesktopManagedController.swift */; };
 		E1C507709202FD4039E66D29 /* CodexAuthCallbackReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08F7F6C5F7484632BD71DBDD /* CodexAuthCallbackReceiver.swift */; };
+		EB553409D963038ED3B83B0E /* PullRequestCheckoutHandoffs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D08BDA122BC29AD958A671 /* PullRequestCheckoutHandoffs.swift */; };
 		EB723A0D9B32B7084AAF2531 /* RepositorySectionsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C44D4B891B34FB813E9AD6F /* RepositorySectionsController.swift */; };
 		EB86443F1218E9073AE558A0 /* T3ConnectController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B1A20A927434B822A78FBE /* T3ConnectController.swift */; };
 		EDCEDD28D34C606C2F67CDED /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 0DD18B055E5BF454B9B77F4B /* AppIcon.icon */; };
@@ -138,6 +139,7 @@
 		92A5E63032239ADD1C5F8E1C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		92B1A20A927434B822A78FBE /* T3ConnectController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = T3ConnectController.swift; sourceTree = "<group>"; };
 		94B3C485C72229F33DBF2C8C /* AddProjectToMachineController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddProjectToMachineController.swift; sourceTree = "<group>"; };
+		97D08BDA122BC29AD958A671 /* PullRequestCheckoutHandoffs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestCheckoutHandoffs.swift; sourceTree = "<group>"; };
 		9E2E782C1ADCF72BBE6BC1C4 /* CandyWrapper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CandyWrapper.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A0ACDB71C0AB4AD9E24120A0 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A3AD2B66BFFAE98BD79A1639 /* SettingsPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPages.swift; sourceTree = "<group>"; };
@@ -244,6 +246,7 @@
 				8DFD350D71DAD207A7E9B05B /* PeerLinkDialog.swift */,
 				723E79B2CB5A86C35793AE37 /* ProjectCloneController.swift */,
 				C7519E2E8715758466B1D137 /* ProjectScriptsController.swift */,
+				97D08BDA122BC29AD958A671 /* PullRequestCheckoutHandoffs.swift */,
 				0A70434D88F7894F3A3F93A1 /* PullRequestsController.swift */,
 				2926272AC3C094AAEFF9248C /* PullRequestsPage.swift */,
 				F56CB84EE2B26832CA6F5CFE /* RecentThreadsController.swift */,
@@ -454,6 +457,7 @@
 				940F19905C851EDA3FE6A6C9 /* PeerLinkDialog.swift in Sources */,
 				1047A050AEFA93C1A6FF1E13 /* ProjectCloneController.swift in Sources */,
 				617A34A7823AE2ED80FCA629 /* ProjectScriptsController.swift in Sources */,
+				EB553409D963038ED3B83B0E /* PullRequestCheckoutHandoffs.swift in Sources */,
 				7D18F1FD97C5760B0FCDD907 /* PullRequestsController.swift in Sources */,
 				7CE40A3B1A200272F887A4E6 /* PullRequestsPage.swift in Sources */,
 				2E8FAAE5703A52D8855C7083 /* RecentThreadsController.swift in Sources */,

@@ -1613,6 +1613,17 @@ public final class MarkdownView: DSView {
                 }
                 let (icon, color) = FileChipStyle.icon(for: chip.meta)
                 Self.drawIcon(icon, in: chip.icon, color: color.cgColor(in: self), ctx: ctx)
+            case .contextChip(let chip) where chip.card:
+                contextIndex += 1
+                let hovered = hoveredContextChip == contextIndex
+                if ThemeRuntime.isDither(dark: dark), ThreadDesign.layoutUses3814 == nil {
+                    drawBox(chip.frame, fill: RedesignTokens.Card.fill, border: RedesignTokens.Card.border, radius: RedesignTokens.Card.radius, in: ctx)
+                    if hovered { drawBox(chip.frame, fill: RedesignTokens.State.fill(RedesignTokens.State.hover, dark: dark), border: nil, radius: RedesignTokens.Card.radius, in: ctx) }
+                } else {
+                    // `bg-black/10 hover:bg-black/14 dark:bg-black/35 dark:hover:bg-black/50`, as a quote card.
+                    let alpha: CGFloat = dark ? (hovered ? 0.5 : 0.35) : (hovered ? 0.14 : 0.1)
+                    drawBox(chip.frame, fill: NSColor.black.withAlphaComponent(alpha), border: nil, radius: 8, in: ctx)
+                }
             case .contextChip(let chip):
                 contextIndex += 1
                 var look = chip.look

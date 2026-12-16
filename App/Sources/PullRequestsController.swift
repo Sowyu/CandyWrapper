@@ -49,6 +49,15 @@ final class PullRequestDetailBinding {
     private let environments: Environments
     private let capabilities: PullRequestCapabilities
     var toast: (String, String?, ToastQueue.Kind) -> Void = { _, _, _ in }
+    /// Check out and the tasks that need a new thread.
+    weak var checkouts: PullRequestCheckoutHandoffs? {
+        didSet {
+            checkouts?.observe { [weak self] in
+                guard let self, let view = self.surface.loaded else { return }
+                view.handoffRunning = self.checkouts?.running
+            }
+        }
+    }
     /// Where the pull request's links go. A thread's panel follows "Open links in" (#39856, #39926, #42914).
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// The state the surface's tab glyph wears, by surface id.
@@ -116,7 +125,12 @@ final class PullRequestDetailBinding {
             view.onApprove = { [weak self] done in self?.review("approve", body: "", comments: [], done: done) }
             view.onCommit = { [weak self] oid in self?.commit = oid; self?.patchKey = nil; self?.loadCode() }
             view.onSetViewed = { [weak self] paths, viewed in self?.setViewed(paths, viewed) }
-            view.onCheckout = { [weak self] _ in self?.toast("Check out is not in CandyWrapper yet", "Use the copied command from the header.", .info) }
+            // Check out always opens a new thread on the checkout (`startHandoff("checkout:<mode>", null, mode)`,
+            // PullRequestDetailPanel.tsx:1478-1481 at 6316).
+            view.onCheckout = { [weak self] worktree in
+                guard let self, let env = self.environmentId, let d = self.detail else { return }
+                self.checkouts?.startHandoff("checkout:\(worktree ? "worktree" : "local")", .init(environmentId: env, detail: d), task: nil, worktree: worktree)
+            }
             view.onCommentAction = { [weak self] body, action in self?.commentAction(body, action) }
             view.onSaveTitle = { [weak self] title in self?.update(title: title) }
             view.onSaveBody = { [weak self] body in self?.update(body: body) }
@@ -969,6 +983,13 @@ final class ThreadPullRequestsController {
     var addToChat: (([JSONValue]) -> Void)?
     /// A pull request task for the composer beside the panel (`writeHandoffToComposer`); false when it can't take one.
     var handoff: ((PullRequestHandoff.Task) -> Bool)?
+    /// Check out, and Fix or Resolve with no composer beside the panel, in a new thread.
+    weak var checkouts: PullRequestCheckoutHandoffs? {
+        didSet {
+            detail.checkouts = checkouts
+            checkouts?.observe { [weak self] in self?.cardKey = nil; self?.sync() }
+        }
+    }
     private var modal: ModalHost?
     /// The open Link dialog; its fields talk to it weakly, so it is held here while it shows.
     private var linkDialog: LinkPullRequestDialog?
@@ -1253,11 +1274,12 @@ final class ThreadPullRequestsController {
             r.action.tooltipText = resolve
                 ? (here ? "Resolve the conflicts in this thread" : "Check the branch out and resolve the conflicts in a new thread")
                 : (here ? "Fix the failing checks in this thread" : "Fix the failing checks in a new thread")
-            // ponytail: no new-thread checkout handoff yet; off a composer the row stays disabled. Port usePullRequestHandoffs.startHandoff with the page's Check out
-            r.action.isEnabled = here
+            // Off a composer the task goes to a new thread on the checkout (`handOff`, ThreadDetailsPrRow.tsx:212-223 at 6316).
+            r.action.isEnabled = here || (checkouts != nil && checkouts?.running == nil)
             r.action.action = { [weak self] in
-                self?.handOff(resolve ? PullRequestHandoff.resolveConflicts(d, inThisThread: true)
-                                      : PullRequestHandoff.fixChecks(d, inThisThread: true))
+                guard let self else { return }
+                let task = resolve ? PullRequestHandoff.resolveConflicts(d, inThisThread: here) : PullRequestHandoff.fixChecks(d, inThisThread: here)
+                if here { self.handOff(task) } else { self.checkouts?.startHandoff(resolve ? "conflicts" : "findings", .init(environmentId: env, detail: d), task: task) }
             }
         case "ready":
             r.action.text = pending ? "Marking..." : "Ready"

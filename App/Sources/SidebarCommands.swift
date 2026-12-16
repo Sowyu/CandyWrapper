@@ -27,6 +27,7 @@ final class SidebarCommands {
     private lazy var pullRequestsPage: PullRequestsPageController = {
         let c = PullRequestsPageController(sidebar: sidebar!, environments: environments, capabilities: threads.pullRequests.capabilities)
         c.onAddProject = { [weak self] in self?.addProject() }
+        c.checkouts = threads.checkouts
         c.container.onEscape = { [weak self] in self?.goBack() }
         c.onSearchThreads = { [weak self] url in self?.onSearchThreads?(url) }
         c.container.onClosed = { [weak self] removed in self?.threads.files.rememberPageTabs(removed, page: FilesController.pullRequestsPageKey) }

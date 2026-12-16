@@ -838,6 +838,11 @@ private struct Builder {
 
     mutating func layout(_ block: MarkdownBlock, width: CGFloat, context: Context, tight: Bool) -> Box {
         switch block {
+        case .paragraph(let runs) where fileQuoteRecord(runs) != nil:
+            var box = fileQuoteCard(fileQuoteRecord(runs)!, width: width)
+            // `flex flex-col gap-2.5` around the body and each card (TimelineUserMessageRow.tsx:1444-1455).
+            box.top = 10; box.bottom = 10
+            return box
         case .paragraph(let runs) where runs.contains(where: { $0.link?.scheme == "t3-citation" || replyRecord($0.link) != nil }):
             var box = citationParagraph(runs, width: width, context: context)
             let m = tight ? 0 : MarkdownStyle.blockMargin
@@ -1433,6 +1438,79 @@ private struct Builder {
             box.add(commentBox, at: CGPoint(x: 0, y: cardHeight + 6))
             box.height = cardHeight + 6 + commentBox.height
         }
+        return box
+    }
+
+    /// A paragraph that is only a file quote `FileQuote.split` moved out of the text: its record, context id and label.
+    func fileQuoteRecord(_ runs: [InlineRun]) -> (record: JSONValue, source: String, label: String)? {
+        guard let contexts, !contexts.fileQuoteCards.isEmpty, let url = runs.first?.link, runs.allSatisfy({ $0.link == url }),
+              let parsed = ComposerContext.parseHref(url.absoluteString), let source = contexts.fileQuoteCards[parsed.contextId],
+              let record = contexts.records[parsed.contextId] else { return nil }
+        return (record, source, runs.map(\.text).joined())
+    }
+
+    /// `FileQuoteCard` (6316 chat/UserMessageContextChips.tsx:81-134): a `citationCardClassName` button (`rounded-lg
+    /// bg-black/10 px-2.5 py-1.5`, AssistantCitationChip.tsx:61-70) with the label as its title, then `mt-0.5 font-mono
+    /// text-xs` in `fileToolResultGridClassName` (`grid-cols-[auto_minmax(0,1fr)] gap-x-3`, FileToolResult.tsx:8-10):
+    /// the line numbers right aligned at 80%, each line truncated, colored at 90% with `saturate-65`. Clicking opens the
+    /// review comment's popover; copying it copies the reference. Redesign draws it as its card.
+    mutating func fileQuoteCard(_ quote: (record: JSONValue, source: String, label: String), width: CGFloat) -> Box {
+        let redesign = ThreadDesign.redesign
+        let padX: CGFloat = redesign ? RedesignTokens.Space.m : 10, padY: CGFloat = redesign ? RedesignTokens.Space.s : 6
+        let inner = max(1, width - 2 * padX), line: CGFloat = 16
+        let label = FileQuote.label(quote.record, fallback: quote.label)
+        let shared: [NSAttributedString.Key: Any] = [.markdownFindText: "", .markdownCopyText: quote.source, .markdownCopyCard: true]
+        func attributes(_ font: NSFont, _ color: NSColor) -> [NSAttributedString.Key: Any] {
+            shared.merging([.font: font, .foregroundColor: color]) { $1 }
+        }
+        var box = Box()
+        var chip = MarkdownContextChip(look: ComposerChipLook(kind: .reviewComment(quote: true), label: label), action: .reviewComment(quote.record),
+                                       tooltip: nil, accessibility: "File excerpt, \(label). Show details")
+        chip.card = true
+        box.items.append(.contextChip(chip))
+        // `CitationCardTitle`: `block truncate text-xs font-medium text-foreground/80`.
+        let titleFont = MarkdownStyle.font(12, weight: .medium)
+        let title = FileQuote.truncated(NSAttributedString(string: label, attributes: attributes(titleFont, Themed.color(\.foreground, 0.8))), width: inner)
+        box.items.append(.text(boxes.make(title, width: inner + 20, lineHeight: line, strut: titleFont, wraps: false), CGPoint(x: padX, y: padY)))
+        let font = DSFont.mono(12)
+        let (lines, code) = FileQuote.preview(quote.record)
+        let language = UnifiedDiff.language(forPath: quote.record["filePath"]?.stringValue ?? "")
+        // The rows highlight as one text, so a comment opened on the first line colors the second.
+        var colored: [NSAttributedString]?
+        if let code, language != "text" {
+            let plain = Themed.color(\.mutedForeground, 0.9)
+            let string = NSMutableAttributedString(string: code, attributes: attributes(font, plain))
+            for token in CodeHighlighter.tokens(code, language: language) {
+                string.addAttribute(.foregroundColor, value: FileQuote.saturate(token.kind.markdownColor, 0.65, alpha: 0.9), range: token.range)
+            }
+            var location = 0
+            colored = lines.map { row in
+                let length = (row.text as NSString).length
+                defer { location += length + 1 }
+                return string.attributedSubstring(from: NSRange(location: location, length: length))
+            }
+        }
+        let numbers = lines.map { NSAttributedString(string: "\($0.number)", attributes: attributes(font, Themed.color(\.mutedForeground, 0.8))) }
+        let gutter = ceil(numbers.map { TextLine($0).width }.max() ?? 0)
+        let codeX = padX + gutter + 12, codeWidth = max(1, width - padX - codeX)
+        var y = padY + line + 2
+        for (index, row) in lines.enumerated() {
+            let numberWidth = ceil(TextLine(numbers[index]).width)
+            box.items.append(.text(boxes.make(numbers[index], width: numberWidth + 1, lineHeight: line, strut: font, wraps: false),
+                                   CGPoint(x: padX + gutter - numberWidth, y: y)))
+            // A line past a few hundred characters is cut before measuring; only the visible start matters.
+            var text = colored?[index] ?? NSAttributedString(string: row.text, attributes: attributes(font, Themed.color(\.mutedForeground, 0.9)))
+            if text.length > 400 { text = text.attributedSubstring(from: NSRange(location: 0, length: 400)) }
+            let shown = FileQuote.truncated(text, width: codeWidth)
+            box.items.append(.text(boxes.make(shown, width: codeWidth + 20, lineHeight: line, strut: font, wraps: false), CGPoint(x: codeX, y: y)))
+            y += line
+        }
+        box.height = y + padY
+        if case .contextChip(var placed) = box.items[0] {
+            placed.frame = CGRect(x: 0, y: 0, width: width, height: box.height)
+            box.items[0] = .contextChip(placed)
+        }
+        box.baseline = padY + (TextLine(title).ascent)
         return box
     }
 

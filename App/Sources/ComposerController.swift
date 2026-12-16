@@ -29,6 +29,10 @@ final class ComposerController {
     private let environments: Environments
     private var settingsWorkspaceTask: Task<Void, Never>?
     private var settingsWorkspaceSendPending = false
+    /// Pull request checkouts running for drafts, by draft id: a send from one waits for its gate
+    /// (`trackPendingDraftCheckout`, 6316 lib/draftWorkspaceDefaults.ts:41-66).
+    fileprivate var pendingCheckouts: [String: PullRequestCheckoutHandoff.Gate] = [:]
+    fileprivate var checkoutSendPending = false
     private(set) var target: Target? { didSet { if target != oldValue { navigationGeneration += 1 } } }
     private(set) var navigationGeneration = 0
     private var projection: ThreadProjection?
@@ -2311,6 +2315,25 @@ final class ComposerController {
             return
         }
         if case .thread = target, let prompt = SideChats.parseCommand(text), sendSideChat(prompt, text: text, mode: mode) { return }
+        // A pull request checkout running for this draft: the send goes once the draft has the checkout's workspace,
+        // and a failed or dismissed checkout keeps the prompt unsent (`onSendWithRouting`, useComposerSend.ts:2025-2034
+        // at 6316, #43855).
+        if case .draft(let draft) = target, let gate = pendingCheckouts[draft.draftId] {
+            guard !checkoutSendPending else { return }
+            checkoutSendPending = true
+            Task { [weak self] in
+                let outcome = await gate.wait()
+                guard let self else { return }
+                self.checkoutSendPending = false
+                let sameDraft = self.currentDraft?.draftId == draft.draftId
+                switch PullRequestCheckoutHandoff.afterWait(outcome, sameDraft: sameDraft, sameText: sameDraft && self.composer.text == text) {
+                case .send: self.send(text, mode: mode, background: background)
+                case .reportChanged: self.toast(.error, PullRequestCheckoutHandoff.changedBeforeSend, nil)
+                case .keep: break
+                }
+            }
+            return
+        }
         if case .draft(let draft) = target, draft.envMode == nil, let task = settingsWorkspaceTask {
             guard !settingsWorkspaceSendPending else { return }
             settingsWorkspaceSendPending = true
@@ -5263,6 +5286,38 @@ extension ComposerController {
         composer.text = next.prompt
         remember(next.prompt)
         if !panel.rightPanelSheetOpen { focusComposer() }
+        return true
+    }
+
+    /// The task joins `draftId`'s prompt, when that draft is still the open one.
+    // ponytail: a draft the user left before its checkout finished gets no task; write `prompts[draftId]` and its records if that comes up
+    func appendHandoff(_ task: PullRequestHandoff.Task, draftId: String) -> Bool {
+        guard currentDraft?.draftId == draftId else { return false }
+        return appendHandoff(task)
+    }
+
+    // MARK: Pull request checkout (6316 usePullRequestActions.ts:400-457, lib/draftWorkspaceDefaults.ts:41-66)
+
+    func trackCheckout(draftId: String, gate: PullRequestCheckoutHandoff.Gate) { pendingCheckouts[draftId] = gate }
+    func endCheckout(draftId: String, gate: PullRequestCheckoutHandoff.Gate) {
+        if pendingCheckouts[draftId] === gate { pendingCheckouts[draftId] = nil }
+    }
+
+    /// The project a draft belongs to now, open or stored.
+    func draftProjectId(_ draftId: String) -> String? {
+        if let current = currentDraft, current.draftId == draftId { return current.projectId }
+        return sessions.values.first { $0.draftId == draftId }?.projectId
+    }
+
+    /// `setDraftThreadContext` with the checkout (usePullRequestActions.ts:425-436): only the draft's workspace
+    /// changes, so whatever was typed meanwhile stays (#43510, 001fa3e1ba). False once the draft left the project.
+    func applyCheckout(draftId: String, projectId: String, branch: String, worktreePath: String?) -> Bool {
+        guard draftProjectId(draftId) == projectId else { return false }
+        updateDraft(id: draftId) { d in
+            d.branch = branch
+            d.worktreePath = worktreePath
+            d.envMode = worktreePath == nil ? .local : .worktree
+        }
         return true
     }
 
