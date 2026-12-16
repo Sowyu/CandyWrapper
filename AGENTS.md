@@ -150,7 +150,7 @@ CandyWrapper is built on three Macs. Check which one you're on with `id -un`: `t
 - It's a Mac16,10 with an M4, 16 GB of RAM, macOS 27.2 and a 228 GB disk.
 - Xcode 27.3 is in /Applications. Until `xcode-select` points at it, build the app with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of `scripts/build-test-app`.
 - xcodegen is in `~/CandyWrapper-research/tools/xcodegen`, Sparkle's tools are in `tools/sparkle-2.10.0` and the headless browser for reference captures is in `tools/chrome-headless-shell`, next to it. That browser is the build T3 pins in `apps/server/src/preview/PreviewBrowser.ts`.
-- With several agents building at once the load passes 40, and timing tests like `CodeHighlighterFuzzTests` fail. Run those again alone before you look for a bug.
+- With several agents building at once the load passes 40, and timing tests like `ServerUpdaterTests` can fail. Run those again alone before you look for a bug.
 - `.git/info/secret-patterns` is missing here, so nothing can be pushed until the user supplies it.
 
 ### The Mac mini M2 Pro (user administrator, since 2026-11-19)

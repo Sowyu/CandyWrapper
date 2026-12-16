@@ -163,9 +163,14 @@ struct CodeHighlighterFuzzTests {
                 return best
             }
             for language in CodeHighlighter.profileLanguages {
-                var ratio = time(large, language) / max(time(small, language), 1e-4)
-                // Other suites run beside this one, so a slow reading is measured once more before it counts.
-                if ratio >= 6 { ratio = min(ratio, time(large, language) / max(time(small, language), 1e-4)) }
+                // Other work can still move this thread to a slower core, so a high ratio is measured again and each
+                // size keeps its fastest reading. A quadratic lexer stays near 16.
+                var one = Double.infinity, four = Double.infinity, ratio = Double.infinity
+                for _ in 0..<5 where ratio >= 6 {
+                    four = min(four, time(large, language))
+                    one = min(one, time(small, language))
+                    ratio = four / max(one, 1e-4)
+                }
                 if ProcessInfo.processInfo.environment["CW_FUZZ_PRINT"] != nil { print("ratio \(language) \(ratio)") }
                 #expect(ratio < 6, "\(language): 4n took \(ratio)x as long as n")
                 // Name the shape that went quadratic.
@@ -196,7 +201,11 @@ struct CodeHighlighterFuzzTests {
             let markdown = String(repeating: "\\(", count: units / 2)
             return Self.cpuSeconds { _ = MarkdownDocument(parsing: markdown, math: true) }
         }
-        let small = min(seconds(4_000), seconds(4_000)), large = min(seconds(16_000), seconds(16_000))
+        var small = Double.infinity, large = Double.infinity
+        for _ in 0..<5 where large / small >= 7 || small == .infinity {
+            small = min(small, seconds(4_000))
+            large = min(large, seconds(16_000))
+        }
         #expect(large / small < 7, "\(large / small)x")
     }
 
