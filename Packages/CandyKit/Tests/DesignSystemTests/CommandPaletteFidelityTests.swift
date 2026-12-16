@@ -12,6 +12,25 @@ import Testing
             #expect(v.footerRule.frame.minY > height - 60 && v.footerRule.frame.maxY < height)
         }
     }
+
+    /// `CommandShortcut`'s split (command.tsx:299): one keycap per key, a trailing "+" is the key itself.
+    @Test func shortcutLabelsSplitIntoKeys() {
+        #expect(CommandRowView.shortcutKeys("⌥⇧⌘A") == ["⌥", "⇧", "⌘", "A"])
+        #expect(CommandRowView.shortcutKeys("Ctrl+Shift+N") == ["Ctrl", "Shift", "N"])
+        #expect(CommandRowView.shortcutKeys("Ctrl++") == ["Ctrl", "+"])
+        #expect(CommandRowView.shortcutKeys("⌘+") == ["⌘", "+"])
+        #expect(CommandRowView.shortcutKeys("⌘Enter") == ["⌘", "Enter"])
+    }
+
+    /// Projects and threads keep two lines; other rows fit one in the default themes and two in Redesign.
+    @Test func shortDescriptionsShareTheTitleLine() {
+        var project = CommandPaletteItem("demo-repo", icon: .folder, description: "/Users/me/demo-repo")
+        project.descriptionBelow = true
+        let setting = CommandPaletteItem("Notification sound", icon: .settings, description: "Notifications")
+        #expect(CommandRowView.height(for: project, classic: false) == 48)
+        #expect(CommandRowView.height(for: setting, classic: false) == 32)
+        #expect(CommandRowView.height(for: setting, classic: true) == 48)
+    }
 }
 
 /// The whole command palette popup against T3's markup in Chromium (spec from
@@ -45,24 +64,40 @@ struct CommandPaletteFidelityTests {
             v.showsBackButton = true
             v.showsBackHint = true
         case "search":
+            func below(_ item: CommandPaletteItem) -> CommandPaletteItem { var item = item; item.descriptionBelow = true; return item }
             v = CommandPaletteView(content: .results([
-                CommandPaletteGroup("Projects", [CommandPaletteItem("demo-repo", icon: .folder, description: "Local · /Users/mrm/demo-repo")]),
+                CommandPaletteGroup("Projects", [below(CommandPaletteItem("demo-repo", icon: .folder, description: "Local · /Users/me/demo-repo"))]),
                 CommandPaletteGroup("Threads", [
-                    CommandPaletteItem("Reply with markdown only", icon: .messageSquare, description: "demo-repo · Local", timestamp: "18m ago"),
-                    CommandPaletteItem("Add notes and docstring", icon: .messageSquare, description: "demo-repo · Local", timestamp: "2d ago"),
+                    below(CommandPaletteItem("Reply with markdown only", icon: .messageSquare, description: "demo-repo · Local", timestamp: "18m ago")),
+                    below(CommandPaletteItem("Add notes and docstring", icon: .messageSquare, description: "demo-repo · Local", timestamp: "2d ago")),
                 ]),
             ]))
             v.input.text = "demo"
             v.highlightedIndex = 0
+        case "inline":
+            v = CommandPaletteView(content: .results([
+                CommandPaletteGroup("Settings", [
+                    CommandPaletteItem("Notification sound", icon: .settings, description: "Notifications"),
+                    CommandPaletteItem("Desktop notifications", icon: .settings, description: "Notifications"),
+                ]),
+                CommandPaletteGroup("Files", [CommandPaletteItem("notes.md", icon: .file, description: "docs/notes.md")]),
+            ]))
+            v.input.text = "note"
+            v.highlightedIndex = 0
         case "match":
-            var a = CommandPaletteItem("Write a story", icon: .messageSquare, description: "demo-repo · Local", timestamp: "2m ago",
-                                       match: "Agent: The lighthouse keeper climbed")
+            // As the app builds a message match: the excerpt takes the description's line, the project sits beside the title.
+            var a = CommandPaletteItem("Write a story", icon: .messageSquare, timestamp: "2m ago",
+                                       match: "Agent: The lighthouse keeper climbed", note: "demo-repo · Local")
             a.matchIsUser = false
             a.matchHighlights = Array(11..<21)
-            var b = CommandPaletteItem("Plan a migration", icon: .messageSquare, description: "demo-repo · Local", timestamp: "16m ago",
-                                       match: "You: move the lighthouse policies")
+            a.noteAfterTitle = true
+            a.descriptionBelow = true
+            var b = CommandPaletteItem("Plan a migration", icon: .messageSquare, timestamp: "16m ago",
+                                       match: "You: move the lighthouse policies", note: "demo-repo · Local")
             b.matchIsUser = true
             b.matchHighlights = Array(14..<24)
+            b.noteAfterTitle = true
+            b.descriptionBelow = true
             v = CommandPaletteView(content: .results([CommandPaletteGroup("Threads", [a, b])]))
             v.input.text = "lighthouse"
             v.highlightedIndex = 0

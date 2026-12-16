@@ -44,6 +44,12 @@ public struct CommandPaletteItem: Sendable {
     public var makeTrailing: (@MainActor @Sendable () -> NSView)?
     /// The row drags out of the palette once the pointer moves 6pt with the button down (a thread row, #33990).
     public var isDraggable = false
+    /// Projects and threads keep the description on its own line (`descriptionBelow`, CommandPalette.logic.ts:438
+    /// and 538). Other rows put it on the title's line in the default themes (CommandPaletteResults.tsx:227-256).
+    public var descriptionBelow = false
+
+    /// The description sits beside the title: no match line takes its place and the item doesn't ask for its own line.
+    var inlineDescription: Bool { description != nil && match == nil && !descriptionBelow && !isDisabled }
 
     public init(_ title: String, icon: IconName? = nil, description: String? = nil, shortcut: String? = nil,
                 timestamp: String? = nil, isSubmenu: Bool = false, isDisabled: Bool = false,
@@ -383,7 +389,8 @@ public final class CommandPaletteView: DSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if items.contains(where: { $0.makeDescription != nil }) {
+        // Row heights differ between Redesign and the default themes for these rows.
+        if items.contains(where: { $0.makeDescription != nil || $0.inlineDescription }) {
             rebuild()
             invalidateIntrinsicContentSize()
             needsLayout = true
@@ -502,6 +509,8 @@ final class CommandRowView: DSView {
     private let trailing = LabelView()
     private let noteLabel = LabelView()
     private let shortcut = TrackedLabelView("", font: DSFont.ui(12, weight: .medium), tracking: 1.2, color: .clear, lineHeight: 16)
+    /// `CommandShortcut` in the default themes: one `Kbd` per key in a `KbdGroup` (command.tsx:297-308).
+    private var keycaps: KbdGroupView?
     private var iconView: IconView?
     private var customIcon: NSView?
     private var trailingView: NSView?
@@ -536,6 +545,8 @@ final class CommandRowView: DSView {
         if let s = item.shortcut {
             shortcut.text = s
             addSubview(shortcut)
+            keycaps = KbdGroupView(keys: Self.shortcutKeys(s))
+            addSubview(keycaps!)
         }
         if let t = item.timestamp {
             trailing.text = t
@@ -586,7 +597,24 @@ final class CommandRowView: DSView {
     /// One line: 6 + 20 + 6. Text captions add 16; inline icon captions add 18 in default themes.
     var height: CGFloat { Self.height(for: item, classic: DesignGeometry.usesClassic(self)) }
     static func height(for item: CommandPaletteItem, classic: Bool = true) -> CGFloat {
-        32 + (item.description == nil ? 0 : !classic && item.makeDescription != nil ? 18 : 16) + (item.match == nil ? 0 : 16)
+        let below = item.description != nil && (classic || !item.inlineDescription)
+        return 32 + (!below ? 0 : !classic && item.makeDescription != nil ? 18 : 16) + (item.match == nil ? 0 : 16)
+    }
+
+    /// `CommandShortcut`'s split: "Ctrl+Shift+N" and "⌘⇧N" become one key each, and a trailing "+" is the plus key.
+    static func shortcutKeys(_ label: String) -> [String] {
+        let chars = Array(label)
+        var keys: [String] = [], key = ""
+        for (i, c) in chars.enumerated() {
+            if c == "+", i < chars.count - 1 {
+                if !key.isEmpty { keys.append(key); key = "" }
+                continue
+            }
+            key.append(c)
+            if "⌃⌥⇧⌘".contains(c) { keys.append(key); key = "" }
+        }
+        if !key.isEmpty { keys.append(key) }
+        return keys
     }
 
     override func layout() {
@@ -611,8 +639,15 @@ final class CommandRowView: DSView {
             checkbox.frame = NSRect(x: right - 16, y: (bounds.height - 16) / 2, width: 16, height: 16)
             right -= 16 + 8
         }
-        if item.shortcut != nil {
-            // `ms-auto`; `tracking-widest` (.1em) follows every glyph, the last one included.
+        let classic = DesignGeometry.usesClassic(self)
+        shortcut.isHidden = !classic
+        keycaps?.isHidden = classic
+        if let keycaps, !classic {
+            let w = keycaps.intrinsicContentSize.width
+            keycaps.frame = NSRect(x: right - w, y: ((bounds.height - 20) / 2).rounded(), width: w, height: 20)
+            right -= w + 8
+        } else if item.shortcut != nil {
+            // Redesign keeps the tracked string: `tracking-widest` (.1em) follows every glyph, the last one included.
             let w = shortcut.intrinsicContentSize.width
             shortcut.frame = NSRect(x: right - w, y: (bounds.height - 16) / 2, width: w, height: 16)
             right -= w + 8
@@ -642,16 +677,19 @@ final class CommandRowView: DSView {
             leadingView.frame = NSRect(x: x, y: 6 + (20 - size.height) / 2, width: size.width, height: size.height)
             x += size.width + 6
         }
-        let titleWidth = inlineNote ? min(ceil(title.textWidth), max(0, right - x)) : max(0, right - x)
+        // A piece after the title (the inline description or `ThreadRowContext`) is `shrink-0 max-w-[45%]` of the
+        // title line, `gap-1.5` from the title, which truncates into what is left.
+        let inlineDetail = !classic && item.inlineDescription
+        let after: LabelView? = inlineDetail ? detail : inlineNote ? noteLabel : nil
+        let afterWidth = after.map { min(ceil($0.textWidth), floor(0.45 * max(0, right - textX))) } ?? 0
+        let titleRoom = max(0, right - x - (after == nil ? 0 : afterWidth + 6))
+        let titleWidth = after == nil ? titleRoom : min(ceil(title.textWidth), titleRoom)
         title.frame = NSRect(x: x, y: 6, width: titleWidth, height: 20)
-        if inlineNote {
-            let nx = title.frame.maxX + 6
-            noteLabel.frame = NSRect(x: nx, y: 8, width: max(0, min(ceil(noteLabel.textWidth), right - nx)), height: 16)
-        }
+        after?.frame = NSRect(x: title.frame.maxX + 6, y: 8, width: afterWidth, height: 16)
         x = textX
         var y: CGFloat = 26
         if item.match != nil { matchLine.frame = NSRect(x: x, y: y, width: max(0, right - x), height: 16); y += 16 }
-        detail.frame = NSRect(x: x, y: y, width: max(0, right - x), height: 16)
+        if !inlineDetail { detail.frame = NSRect(x: x, y: y, width: max(0, right - x), height: 16) }
         descriptionView?.isHidden = DesignGeometry.usesClassic(self)
         detail.isHidden = descriptionView != nil && !DesignGeometry.usesClassic(self)
         descriptionView?.frame = NSRect(x: x, y: y, width: max(0, right - x), height: 18)
@@ -678,8 +716,12 @@ final class CommandRowView: DSView {
     }
 
     override func updateLayer() {
-        layer?.cornerRadius = DesignGeometry.radius(6, in: self)
+        // Default themes: `rounded-lg`, and the active row adds `ring-1 ring-inset ring-ring` (command.tsx:279-289).
+        let classic = DesignGeometry.usesClassic(self)
+        layer?.cornerRadius = classic ? DesignGeometry.radius(6, in: self) : 8
         layer?.backgroundColor = isHighlighted ? Themed.color(\.accent).cgColor(in: self) : nil
+        layer?.borderWidth = isHighlighted && !classic ? 1 : 0
+        layer?.borderColor = isHighlighted && !classic ? Themed.color(\.contrastRing).cgColor(in: self) : nil
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -4,7 +4,8 @@ actions, a submenu (Change appearance), search results with projects and threads
 
 Class strings come from apps/web/src/components/{CommandPaletteContent,CommandPaletteResults}.tsx and
 ui/{command,autocomplete,input,kbd,dialog-styles}.tsx at the tag in T3_VERSION. Thread rows use a text
-description where T3 renders ThreadCommandSubtitle (favicon, provider icon), as CandyWrapper does.
+description where T3 renders ThreadCommandSubtitle (favicon, provider icon), as CandyWrapper does. Projects and
+threads set `descriptionBelow`; other rows show the description on the title's line.
 Usage: /usr/bin/python3 -I scripts/gen-command-palette-spec.py
 """
 import json, os, re
@@ -33,11 +34,34 @@ PANEL = "relative min-h-0 overflow-hidden rounded-t-xl bg-transparent max-h-[min
 FOOTER = ("relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-[var(--command-content-inset)] py-2.5 font-medium text-sm text-muted-foreground "
           "[&_[data-slot=kbd-group]]:font-sans [&_[data-slot=kbd]]:bg-foreground/[0.08] [&_[data-slot=kbd]]:text-foreground [&_[data-slot=kbd]]:ring-0")
 KBD = "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded px-1 font-medium font-sans text-muted-foreground text-xs [&_svg:not([class*='size-'])]:size-3 bg-foreground/[0.07]"
-ITEM = ("flex min-h-8 select-none items-center gap-2 rounded-sm px-2 text-base outline-none data-disabled:pointer-events-none data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='text-'])]:text-muted-foreground "
+# AutocompleteItem (autocomplete.tsx:124-131) merged with CommandItem's `rounded-lg py-1.5` and its `active` classes
+# (command.tsx:272-294); the active row adds ACTIVE.
+ITEM = ("flex min-h-8 select-none items-center gap-2 rounded-lg px-2 text-base outline-none data-disabled:pointer-events-none data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='text-'])]:text-muted-foreground "
         "py-1.5 cursor-pointer hover:bg-transparent hover:text-inherit")
+ACTIVE = " bg-accent! text-accent-foreground! ring-1 ring-inset ring-ring"
 LABEL = "px-2 py-1.5 font-medium text-muted-foreground text-xs"
-SHORTCUT = "ms-auto font-medium font-sans text-secondary-label text-xs tracking-widest"
 ICON = "size-4 text-icon-muted"  # CommandPalette.logic.ts ITEM_ICON_CLASS
+SIDE = "text-muted-foreground/70 text-xs"
+
+def shortcut(keys):
+    """CommandShortcut (command.tsx:297-308): a KbdGroup with one Kbd per key."""
+    inner = "".join(f'<kbd data-slot="kbd" class="{KBD}">{k}</kbd>' for k in keys)
+    return f'<kbd data-slot="command-shortcut" class="inline-flex items-center gap-1 ms-auto">{inner}</kbd>'
+
+def content(icon, title, inline=None, context=None, below=None):
+    """PickerRowContent variant palette (ui/picker-row-content.tsx) as CommandPaletteResultContent fills it
+    (CommandPaletteResults.tsx:219-260): an inline description or ThreadRowContext on the title line, else a line below."""
+    t = f'<span class="truncate">{title}</span>'
+    if inline: t += f'<span class="min-w-0 max-w-[45%] shrink-0 truncate {SIDE}">{inline}</span>'
+    if context: t += f'<span class="max-w-[45%] shrink-0 truncate {SIDE}">{context}</span>'
+    out = (f'<span class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2">'
+           f'<span class="flex min-h-5 items-center">{lucide(icon, ICON)}</span>'
+           f'<span class="col-start-2 flex min-w-0 items-center gap-1.5 text-sm text-foreground">{t}</span>')
+    if below: out += f'<span class="col-start-2 flex min-w-0 flex-col">{below}</span>'
+    return out + '</span>'
+
+def item(body, active):
+    return f'<div role="option" data-slot="command-item" class="{ITEM}{ACTIVE if active else ""}"{" data-active" if active else ""}>{body}</div>'
 
 def input_row(placeholder, value, back, addon_icon=None, accessory=""):
     addon = (f'<button type="button" class="flex cursor-pointer items-center" aria-label="Back">{lucide("arrow-left", "")}</button>' if back
@@ -49,20 +73,15 @@ def input_row(placeholder, value, back, addon_icon=None, accessory=""):
             f'<span class="{CONTROL}" data-size="lg" data-slot="input-control"><input class="{FIELD}" data-slot="autocomplete-input" placeholder="{placeholder}"{v}></span>'
             f'</div></div>{accessory}</div>')
 
-def row(icon, title, active=False, emphasis=None, desc=None, shortcut=None, chevron=False, note=None, stamp=None):
+def row(icon, title, active=False, emphasis=None, desc=None, below=False, keys=None, chevron=False, note=None, stamp=None):
     t = title + (f'<span class="font-semibold">{emphasis}</span>' if emphasis else "")
-    if desc:
-        body = ('<span class="flex min-w-0 flex-1 flex-col"><span class="flex min-w-0 items-center gap-1.5 text-sm text-foreground">'
-                f'<span class="truncate">{t}</span></span><span class="min-w-0 text-muted-foreground/70 text-xs">{desc}</span></span>')
-    else:
-        body = f'<span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground"><span class="truncate">{t}</span></span>'
-    out = lucide(icon, ICON) + body
-    if note: out += f'<span class="text-xs text-muted-foreground/70">{note}</span>'
+    out = content(icon, t, inline=None if below else desc,
+                  below=f'<span class="min-w-0 {SIDE}">{desc}</span>' if desc and below else None)
+    if note: out += f'<span class="flex shrink-0 items-center gap-2"><span class="text-xs text-muted-foreground/70">{note}</span></span>'
     if stamp: out += f'<span class="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">{stamp}</span>'
-    if shortcut: out += f'<kbd class="{SHORTCUT}" data-slot="command-shortcut">{shortcut}</kbd>'
+    if keys: out += shortcut(keys)
     if chevron: out += lucide("chevron-right", "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70")
-    cls = ITEM + (" bg-accent! text-accent-foreground!" if active else "")
-    return f'<div role="option" data-slot="command-item" class="{cls}"{" data-active" if active else ""}>{out}</div>'
+    return item(out, active)
 
 def results(groups):
     rows = ""
@@ -85,16 +104,15 @@ def palette(body, placeholder="Search commands, projects, and threads...", value
     return (f'<div role="dialog" data-slot="command-dialog-popup" class="{POPUP}">'
             f'{input_row(placeholder, value, back, addon_icon, accessory)}<div class="{PANEL}">{body}</div>{footer(back, action, trailing)}</div>')
 
-# ThreadSearchMatch.tsx:51-66 under a thread row (CommandPaletteResults.tsx:205-218).
-def match_row(title, desc, stamp, source, before, hit, after, active=False):
+# ThreadSearchMatchExcerpt (ThreadSearchMatch.tsx:42-60) takes the description's line, and ThreadRowContext puts the
+# project and machine beside the title (CommandPaletteResults.tsx:195-217).
+def match_row(title, context, stamp, source, before, hit, after, active=False):
     tag = ('<span class="text-info-foreground">You:</span>' if source == "user" else '<span class="text-success-foreground">Agent:</span>')
     excerpt = (f'<span class="truncate text-xs text-muted-foreground/85">{tag} {before}'
                f'<mark class="bg-transparent font-semibold text-foreground">{hit}</mark>{after}</span>')
-    body = ('<span class="flex min-w-0 flex-1 flex-col"><span class="flex min-w-0 items-center gap-1.5 text-sm text-foreground">'
-            f'<span class="truncate">{title}</span></span>{excerpt}<span class="min-w-0 text-muted-foreground/70 text-xs">{desc}</span></span>')
-    out = lucide("message-square", ICON) + body + f'<span class="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">{stamp}</span>'
-    cls = ITEM + (" bg-accent! text-accent-foreground!" if active else "")
-    return f'<div role="option" data-slot="command-item" class="{cls}"{" data-active" if active else ""}>{out}</div>'
+    out = content("message-square", title, context=context, below=excerpt)
+    out += f'<span class="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">{stamp}</span>'
+    return item(out, active)
 
 # button.tsx base, outline, xs (scripts/gen-button-spec.py), then the accessory's own classes (CommandPalette.tsx:3404-3440).
 # `cn()` drops the base's `relative` for `absolute`; the placement is repeated inline as well.
@@ -110,20 +128,26 @@ EMPTY = '<div class="py-10 text-center text-sm text-muted-foreground">{}</div>'
 
 cases = [
     {"name": "root", "html": palette(results([("Actions", [
-        row("square-pen", "New thread in ", active=True, emphasis="demo-repo", shortcut="⇧⌘O"),
+        row("square-pen", "New thread in ", active=True, emphasis="demo-repo", keys=["⇧", "⌘", "O"]),
         row("square-pen", "New thread in...", chevron=True),
         row("folder-plus", "Add project"),
-        row("monitor", "Change appearance", shortcut="⌥⇧⌘A", chevron=True),
+        row("monitor", "Change appearance", keys=["⌥", "⇧", "⌘", "A"], chevron=True),
         row("settings", "Open settings"),
     ])])), "native": {"case": "root"}},
     {"name": "submenu", "html": palette(results([("Change appearance", [
         row("monitor", "System", note="Current"), row("sun", "Light"), row("moon", "Dark"),
     ])]), placeholder="Search...", back=True), "native": {"case": "submenu"}},
     {"name": "search", "html": palette(results([
-        ("Projects", [row("folder", "demo-repo", active=True, desc="Local · /Users/mrm/demo-repo")]),
-        ("Threads", [row("message-square", "Reply with markdown only", desc="demo-repo · Local", stamp="18m ago"),
-                     row("message-square", "Add notes and docstring", desc="demo-repo · Local", stamp="2d ago")]),
+        ("Projects", [row("folder", "demo-repo", active=True, desc="Local · /Users/me/demo-repo", below=True)]),
+        ("Threads", [row("message-square", "Reply with markdown only", desc="demo-repo · Local", below=True, stamp="18m ago"),
+                     row("message-square", "Add notes and docstring", desc="demo-repo · Local", below=True, stamp="2d ago")]),
     ]), value="demo"), "native": {"case": "search"}},
+    # Settings results and files keep a short description on the title's line (#53133).
+    {"name": "inline", "html": palette(results([
+        ("Settings", [row("settings", "Notification sound", active=True, desc="Notifications"),
+                      row("settings", "Desktop notifications", desc="Notifications")]),
+        ("Files", [row("file", "notes.md", desc="docs/notes.md")]),
+    ]), value="note"), "native": {"case": "inline"}},
     {"name": "empty", "html": palette(EMPTY.format("No matching commands, projects, or threads."), value="zzzz"), "native": {"case": "empty"}},
     {"name": "match", "html": palette(results([
         ("Threads", [match_row("Write a story", "demo-repo · Local", "2m ago", "assistant", "The ", "lighthouse", " keeper climbed", active=True),

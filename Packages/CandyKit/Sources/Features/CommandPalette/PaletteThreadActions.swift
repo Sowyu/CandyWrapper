@@ -39,9 +39,12 @@ public enum PaletteThreadActions {
                 return PaletteEntry(value: value, searchTerms: [], title: item.label, description: description, icon: icon,
                                     isDisabled: item.disabled, action: .submenu(page))
             }
-            return PaletteEntry(value: value, searchTerms: searchTerms[item.id] ?? [], title: item.label, description: description, icon: icon,
-                                isDisabled: item.disabled, shortcutCommand: shortcuts[item.id],
-                                action: .run({ run(item.id) }, keepOpen: false))
+            var entry = PaletteEntry(value: value, searchTerms: searchTerms[item.id] ?? [], title: item.label, description: description, icon: icon,
+                                     isDisabled: item.disabled, shortcutCommand: shortcuts[item.id],
+                                     action: .run({ run(item.id) }, keepOpen: false))
+            // The checked option ends in a muted check (#52197, CommandPaletteThreadActions.tsx:112-118).
+            if item.checked == true { entry.trailingIcon = .check }
+            return entry
         }
         return items.compactMap(entry)
     }

@@ -218,8 +218,12 @@ private final class MenuRowView: DSView {
     }
 
     override func updateLayer() {
-        layer?.cornerRadius = 6
+        // Default themes: `CommandItem`'s `rounded-lg`, and `ring-1 ring-inset ring-ring` while active (command.tsx:279-289).
+        let classic = DesignGeometry.usesClassic(self)
+        layer?.cornerRadius = classic ? 6 : 8
         layer?.backgroundColor = isActive ? Themed.color(\.accent).cgColor(in: self) : nil
+        layer?.borderWidth = isActive && !classic ? 1 : 0
+        layer?.borderColor = isActive && !classic ? Themed.color(\.contrastRing).cgColor(in: self) : nil
     }
 
     override func updateTrackingAreas() {
