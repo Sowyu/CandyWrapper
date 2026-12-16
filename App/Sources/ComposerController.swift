@@ -1176,7 +1176,7 @@ final class ComposerController {
     /// Sidebar new-thread button (`handleNewThread`, useHandleNewThread.ts:64-390): the open
     /// thread's project, else the first project. Reuses the project's draft session, else mints one.
     @discardableResult
-    func newThread(in chosen: ProjectShell? = nil) -> Bool {
+    func newThread(in chosen: ProjectShell? = nil, group threadGroup: ThreadGroup? = nil) -> Bool {
         guard let snapshot = sidebar?.snapshot, !snapshot.projects.isEmpty else { return false }
         var projectId: ProjectId?
         switch target {
@@ -1191,7 +1191,7 @@ final class ComposerController {
             let members = (group(of: first.id)?.members ?? []).filter { $0.id.environmentId == first.id.environmentId }
             return members.first(where: SidebarModel.isRepositoryRootProject) ?? first
         }()
-        showDraft(project)
+        showDraft(project, threadGroup: threadGroup)
         return true
     }
 
@@ -1200,16 +1200,19 @@ final class ComposerController {
     /// the member (and so the environment) the thread will be created in. An empty stored draft moves to
     /// the requested member (`setLogicalProjectDraftThreadId` in useHandleNewThread.ts:280-305).
     // ponytail: a draft with text is reused as is; T3 mints a fresh draft then (useHandleNewThread.ts:185-195)
-    private func showDraft(_ project: ProjectShell, stored: DraftSession? = nil, workspace: DraftSession? = nil) {
+    private func showDraft(_ project: ProjectShell, stored: DraftSession? = nil, workspace: DraftSession? = nil, threadGroup: ThreadGroup? = nil) {
         let group = group(of: project.id)
-        let key = group?.key ?? project.id.rawValue
+        // One draft per project group and thread group (`getDraftSessionByLogicalProjectKey(key, group?.id)`, useHandleNewThread.ts:277).
+        let key = (threadGroup.map { "thread-group:\($0.id):" } ?? "") + (group?.key ?? project.id.rawValue)
         var session: DraftSession
         // The thread or draft on screen, whose model and interaction mode a new draft carries.
         let carry = pickers.store.carry(from: draftKey, thread: shellThread)
         let sourceDraftId: String? = if case .draft(let s) = target { s.draftId } else { nil }
         if let stored {
             session = stored
-        } else if var existing = storedSession(key, members: Set(group?.memberProjectIds ?? [project.id])) {
+        } else if var existing = storedSession(key, members: Set(group?.memberProjectIds ?? [project.id]), groupId: threadGroup?.id) {
+            // It also takes the group's current name (useHandleNewThread.ts:354-355).
+            if let threadGroup, existing.group != threadGroup { existing.group = threadGroup; sessions[key] = existing }
             let alreadyOpen = sourceDraftId == existing.draftId
             let empty = (alreadyOpen ? composer.text : prompts[existing.draftId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if !alreadyOpen, empty {
@@ -1225,6 +1228,7 @@ final class ComposerController {
             session = DraftSession(draftId: UUID().uuidString.lowercased(), threadId: threadId.rawValue,
                                    projectId: project.id.rawValue, createdAt: Date(), envMode: workspace?.envMode,
                                    branch: workspace?.branch, worktreePath: workspace?.worktreePath, startFromOrigin: workspace?.startFromOrigin)
+            session.group = threadGroup
             sessions[key] = session
             pickers.store.seedNewDraft(session.draftId, carry: carry, carriedFromSameDraft: false,
                                        projectDefault: visibleProjectDefault(project), alreadyOpen: false)
@@ -1275,9 +1279,11 @@ final class ComposerController {
     }
 
     /// The group's session. Sessions saved under a project id (before groups) move to the group key.
-    private func storedSession(_ key: String, members: Set<ProjectId>) -> DraftSession? {
+    private func storedSession(_ key: String, members: Set<ProjectId>, groupId: String? = nil) -> DraftSession? {
         if let session = sessions[key] { return session }
-        guard let (old, session) = sessions.first(where: { members.contains(ProjectId($0.value.projectId)) }) else { return nil }
+        // A group's draft stays that group's draft, and an ordinary draft never becomes one (useHandleNewThread.ts:384-386).
+        guard let (old, session) = sessions.first(where: { members.contains(ProjectId($0.value.projectId)) && $0.value.group?.id == groupId })
+        else { return nil }
         sessions[old] = nil
         sessions[key] = session
         return session
@@ -2665,7 +2671,11 @@ final class ComposerController {
                 attachments: uploaded,
                 workspaceStrategy: BranchToolbarLogic.workspaceStrategy(
                     mode: draftIsGitRepo ? session.envMode ?? .local : .local, branch: session.branch,
-                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false))
+                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false),
+                group: ThreadGroupNewThread.sendGroup(
+                    session.group,
+                    groupsEnabled: sidebar?.state.threadGroupEnvironments.contains(ProjectId(session.projectId).environmentId ?? "") ?? false,
+                    threads: sidebar?.snapshot?.threads ?? []))
             // Started in the background: a fresh draft in the same project, with the same workspace
             // picks (`resolveBackgroundDraftWorkspaceOptions`), replaces the composer at once.
             if background, let project = sidebar?.snapshot?.projects.first(where: { $0.id.rawValue == session.projectId }) {

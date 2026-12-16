@@ -1754,9 +1754,9 @@ final class ThreadController {
         return true
     }
 
-    func newThread(in project: ProjectShell? = nil) {
+    func newThread(in project: ProjectShell? = nil, group: ThreadGroup? = nil) {
         let previous = session
-        guard composer.newThread(in: project) else { return }
+        guard composer.newThread(in: project, group: group) else { return }
         leftThread(previous)
     }
 

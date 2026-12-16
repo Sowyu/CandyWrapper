@@ -1157,17 +1157,33 @@ final class SidebarCommands {
         }
     }
 
-    /// The heading's menu. "New thread in group" is left out until drafts carry a group.
+    /// The heading's menu (6316 SidebarThreadGroup.tsx:471-567).
     func showGroupMenu(_ h: SidebarGroupHeaderModel, event: NSEvent?, view: NSView) {
         let all = (snapshot?.threads ?? []).filter { $0.archivedAt == nil && $0.group?.id == h.groupId && groupsEnabled($0) }
         guard !all.isEmpty else { return }
         let shown = all.filter { h.memberIds.contains($0.id) }
         let presets = SnoozePresets.resolve(now: Date(), presets: snoozeSettings(all[0].id))
         var items: [ThreadMenuItem] = []
+        // One project starts the thread at once; several open a submenu, with the machine when they span machines.
+        let projects = snapshot?.projects ?? []
+        let destinations = ThreadGroupNewThread.destinations(members: all, projectLabel: { [environments] id in
+            guard let p = projects.first(where: { $0.id == id }), p.archivedAt == nil,
+                  let env = id.environmentId, environments.canOperate(env),
+                  self.sidebar?.state.threadGroupEnvironments.contains(env) == true else { return nil }
+            return p.title
+        }, environmentLabel: { [environments] in environments.label($0) })
+        if destinations.count > 1 {
+            items.append(ThreadMenuItem("new-thread-in-group", "New thread in group", children: destinations.map {
+                ThreadMenuItem("new-thread-in-group:\($0.projectId.rawValue)", $0.projectLabel, detail: $0.environmentLabel)
+            }))
+        } else {
+            items.append(ThreadMenuItem("new-thread-in-group", "New thread in group", disabled: destinations.isEmpty))
+        }
         if h.section == .pinned || h.section == .active {
             items.append(h.section == .pinned ? ThreadMenuItem("unpin", "Unpin group") : ThreadMenuItem("pin", "Pin group"))
         }
         items.append(h.section == .settled ? ThreadMenuItem("unsettle", "Reopen group") : ThreadMenuItem("settle", "Settle group"))
+        items[1].separatorBefore = true
         if h.section == .snoozed {
             items.append(ThreadMenuItem("unsnooze", "Wake group"))
         } else {
@@ -1181,11 +1197,20 @@ final class SidebarCommands {
         items.append(ThreadMenuItem("ungroup", "Ungroup threads"))
         let point = event.map { view.convert($0.locationInWindow, from: nil) } ?? NSPoint(x: 0, y: view.bounds.maxY)
         ThemedItemContextMenu.show(items, in: view, at: point) { [weak self] choice in
-            self?.performGroup(choice, h, all: all, shown: shown, presets: presets)
+            let only = destinations.first.map { "new-thread-in-group:\($0.projectId.rawValue)" } ?? choice
+            self?.performGroup(choice == "new-thread-in-group" ? only : choice, h, all: all, shown: shown, presets: presets)
         }
     }
 
     private func performGroup(_ choice: String, _ h: SidebarGroupHeaderModel, all: [ThreadShell], shown: [ThreadShell], presets: [SnoozePreset]) {
+        // `handleNewThread(projectRef, { group })` (Sidebar.tsx:4116-4119): a draft that joins the group when sent.
+        if choice.hasPrefix("new-thread-in-group:") {
+            let id = ProjectId(String(choice.dropFirst("new-thread-in-group:".count)))
+            guard let project = snapshot?.projects.first(where: { $0.id == id }),
+                  let group = ThreadGroupNewThread.sendGroup(all.first?.group, groupsEnabled: true, threads: all) else { return }
+            threads.newThread(in: project, group: group)
+            return
+        }
         guard checkThreadOperations(all) else { return }
         let snoozeAll: @MainActor (Date) -> Void = { [weak self] wake in for t in shown { self?.snooze(t.id, until: wake) } }
         switch choice {

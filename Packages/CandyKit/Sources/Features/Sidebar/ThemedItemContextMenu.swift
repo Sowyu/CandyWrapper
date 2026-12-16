@@ -16,7 +16,7 @@ public enum ThemedItemContextMenu {
         "project-settings": .settings, "archive": .archive, "delete": .trash,
         // The group heading's menu (6316 SidebarThreadGroup.tsx:560-567); the row menu's Remove from group shares
         // `ungroup` (threadActionMenu.logic.ts:238-240).
-        "edit-group": .pencil, "ungroup": .ungroup,
+        "edit-group": .pencil, "ungroup": .ungroup, "new-thread-in-group": .squarePen,
     ]
 
     public static func items(_ source: [ThreadMenuItem], choose: @escaping @MainActor (String) -> Void) -> [MenuItem] {

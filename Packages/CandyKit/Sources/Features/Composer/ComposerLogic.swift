@@ -191,11 +191,12 @@ public enum ComposerLogic {
                                            modelSelection: JSONValue, runtimeMode: String, interactionMode: String,
                                            messageId: String, text: String, context: JSONValue? = nil,
                                            attachments: [JSONValue] = [],
-                                           workspaceStrategy: JSONValue = .object(["type": .string("root")])) -> JSONValue {
+                                           workspaceStrategy: JSONValue = .object(["type": .string("root")]),
+                                           group: ThreadGroup? = nil) -> JSONValue {
         OrchestrationCommands.launchThread(commandId: commandId, threadId: threadId, projectId: projectId, title: title,
                                            modelSelection: modelSelection, runtimeMode: runtimeMode, interactionMode: interactionMode,
                                            messageId: messageId, text: text, context: context, attachments: attachments,
-                                           workspaceStrategy: workspaceStrategy)
+                                           workspaceStrategy: workspaceStrategy, group: group)
     }
 
     // MARK: Run state
