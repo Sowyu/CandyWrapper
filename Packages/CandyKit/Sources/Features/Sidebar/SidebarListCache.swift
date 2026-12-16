@@ -393,7 +393,7 @@ public final class SidebarListCache {
         var until = SidebarListBuilder.nextLabelChange([model], nowMs: nowMs, relative: true, working: false) ?? .max
         // `nextLabelChange` skips time labels hidden behind a status; the model holds the label anyway.
         if let anchor = model.timeAnchorMs { until = min(until, SidebarListBuilder.nextRelativeStep(anchor: anchor, nowMs: nowMs)) }
-        if let wake = t.shell.snoozedUntil?.epochMs, wake > nowMs { until = min(until, wake) }
+        if let wake = t.shell.snoozedUntil?.epochMs, wake > nowMs, !SnoozePresets.isIndefinite(wake) { until = min(until, wake) }
         if let message = t.shell.latestUserMessageAt?.epochMs {
             let grace = SidebarModel.queuedTurnStartGraceMs
             if nowMs < message - grace { until = min(until, message - grace) }

@@ -388,7 +388,7 @@ public struct SnoozePreset: Sendable, Equatable {
     public var whenLabel: String
     public var snoozedUntil: Date
     /// `toISOString()`, as the command sends it.
-    public var iso: String { T3Timestamp(snoozedUntil).raw }
+    public var iso: String { id == "indefinite" ? SnoozePresets.indefiniteUntil.raw : T3Timestamp(snoozedUntil).raw }
 }
 
 public enum SnoozePresets {
@@ -411,9 +411,25 @@ public enum SnoozePresets {
         a.map(\.id).sorted() == b.map(\.id).sorted()
     }
 
-    /// threadSettled.ts:201-329 (3814): sort and deduplicate by wake minute, preserving settings order on ties.
+    /// `INDEFINITE_SNOOZE_UNTIL` (6316 contracts/settings.ts:156, #39122): a wake no timer ever reaches.
+    public static let indefiniteUntil: T3Timestamp = "9999-12-31T23:59:59.000Z"
+    public static let indefiniteMs: Int64 = 253_402_300_799_000
+
+    /// `isIndefiniteSnooze` (6316 threadSettled.ts:216-218).
+    public static func isIndefinite(_ wakeMs: Int64) -> Bool { wakeMs >= indefiniteMs }
+
+    /// threadSettled.ts:201-329 (3814): sort and deduplicate by wake minute, preserving settings order on ties, then
+    /// "Indefinitely" last (6316 threadSettled.ts:392-397).
     public static func resolve(now: Date, calendar: Calendar = .current, locale: Locale = TimestampFormat.t3Locale,
                                presets: [SnoozePresetSetting] = SnoozePresetSetting.defaults) -> [SnoozePreset] {
+        timed(now: now, calendar: calendar, locale: locale, presets: presets)
+            + [SnoozePreset(id: "indefinite", label: "Indefinitely", whenLabel: "",
+                            snoozedUntil: Date(timeIntervalSince1970: Double(indefiniteMs) / 1000))]
+    }
+
+    /// The presets from settings alone, without Indefinitely.
+    public static func timed(now: Date, calendar: Calendar = .current, locale: Locale = TimestampFormat.t3Locale,
+                             presets: [SnoozePresetSetting]) -> [SnoozePreset] {
         var seen = Set<Int64>()
         return presets.enumerated().compactMap { index, setting in
             resolve(setting, now: now, calendar: calendar, locale: locale).map { (index, $0) }
@@ -840,7 +856,9 @@ public enum ThreadActionMenu {
                                                     : .init("settle", "Settle (\(count))", disabled: !canOperate))
         if canSnooze {
             items.append(.init("snooze", "Snooze (\(count))", disabled: !canOperate,
-                               children: snoozePresets.map { .init("snooze:\($0.id)", "\($0.label) (\($0.whenLabel))", disabled: !canOperate) }
+                               children: snoozePresets.map {
+                                   .init("snooze:\($0.id)", $0.whenLabel.isEmpty ? $0.label : "\($0.label) (\($0.whenLabel))", disabled: !canOperate)
+                               }
                                    + [.init("snooze:custom", "Custom…", disabled: !canOperate, separatorBefore: true)]))
         }
         // `buildBulkTitleRegenerationContextMenuItem`'s place, rewriting instead of regenerating.

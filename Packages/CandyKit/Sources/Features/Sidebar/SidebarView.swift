@@ -371,6 +371,9 @@ public final class SidebarContentView: DSView {
         filterMonogram.isHidden = true
         search.onChange = { [weak self] in self?.setSearchQuery($0) }
         search.onCommand = { [weak self] in self?.searchCommand($0) ?? false }
+        reloadSearchHistory()
+        search.onClearHistory = { [weak self] in self?.storeSearchHistory([]) }
+        search.onClear = { [weak self] in self?.rememberSearch() }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Threads")
         applyStage()
@@ -719,8 +722,28 @@ public final class SidebarContentView: DSView {
     }
 
     public func clearSearch() {
+        rememberSearch()
         search.text = ""
         setSearchQuery("")
+    }
+
+    /// Where recent searches live. The app sets it at launch; nil keeps none, so test renders never show the button.
+    @MainActor public static var searchHistoryDefaults: UserDefaults?
+
+    public func reloadSearchHistory() {
+        search.history = SearchQueryHistory.read(Self.searchHistoryDefaults?.array(forKey: SearchQueryHistory.defaultsKey))
+    }
+
+    /// 6316 Sidebar.tsx:1672-1694: the query counts as a search once a result opens, the search clears, or Return
+    /// finds nothing.
+    func rememberSearch() {
+        storeSearchHistory(SearchQueryHistory.remember(search.history, searchQuery))
+    }
+
+    private func storeSearchHistory(_ history: [String]) {
+        guard let defaults = Self.searchHistoryDefaults, history != search.history else { return }
+        search.history = history
+        defaults.set(history, forKey: SearchQueryHistory.defaultsKey)
     }
 
     func setSearchHighlight(_ index: Int, scroll: Bool) {
@@ -736,8 +759,9 @@ public final class SidebarContentView: DSView {
         list.items.reduce(0) { n, item in if case .searchResult = item { n + 1 } else { n } }
     }
 
+    /// `selectThreadSearchResult` (6316 Sidebar.tsx:1679-1689, #30278): the results stay, so the next one is a click away.
     func selectSearchResult(_ id: ThreadId) {
-        clearSearch()
+        rememberSearch()
         state.activeThreadId = id
         actions.openThread(id)
     }
@@ -748,6 +772,7 @@ public final class SidebarContentView: DSView {
         guard isSearching else { return false }
         if selector == #selector(NSResponder.cancelOperation(_:)) { clearSearch(); return true }
         let n = searchResultCount
+        if n == 0, selector == #selector(NSResponder.insertNewline(_:)) { rememberSearch() }
         guard n > 0 else { return false }
         switch selector {
         case #selector(NSResponder.moveDown(_:)): setSearchHighlight((searchHighlight + 1) % n, scroll: true)
@@ -1087,7 +1112,7 @@ public final class SidebarContentView: DSView {
         if let threads = snapshot?.threads {
             for i in threads.indices {
                 guard threads[i].archivedAt == nil, let wake = threads[i].snoozedUntil?.epochMs,
-                      wake > ms else { continue }
+                      wake > ms, !SnoozePresets.isIndefinite(wake) else { continue }
                 earliestWake = min(earliestWake ?? wake, wake)
             }
         }

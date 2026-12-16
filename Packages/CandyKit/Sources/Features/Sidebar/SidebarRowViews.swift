@@ -1795,6 +1795,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
     private let label = LabelView("", font: SB.font(12, .medium), color: SB.c(\.sidebarMutedForeground))
     private let count = LabelView("", font: SB.tabular(12), color: SB.c(\.sidebarMutedForeground, 0.6))
     private let chevron = IconView(name: .chevronRight, size: 12)
+    /// `size-3 text-sidebar-muted-foreground`, labelled "Pinned".
+    private let folderPin = IconView(name: .pin, size: 12)
     private let dot = CALayer()
     private let newThread = RowActionButton(icon: .squarePen, size: 14, accessibility: "New thread in project")
     var onNewThread: ((String) -> Void)?
@@ -1805,7 +1807,10 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
         super.init(frame: frameRect)
         label.lineHeight = 16
         count.lineHeight = 16
-        [icon, pinIcon, label, count, chevron, newThread].forEach(addSubview)
+        [icon, pinIcon, label, folderPin, count, chevron, newThread].forEach(addSubview)
+        folderPin.setAccessibilityElement(true)
+        folderPin.setAccessibilityRole(.image)
+        folderPin.setAccessibilityLabel("Pinned")
         dot.cornerRadius = 3
         dot.actions = ["backgroundColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(dot)
@@ -1855,6 +1860,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
         case nil: break
         }
         pinIcon.strokeColor = SB.c(\.sidebarMutedForeground)
+        folderPin.isHidden = !(h.folder && h.folderPinned)
+        folderPin.strokeColor = SB.c(\.sidebarMutedForeground)
         chevron.strokeColor = SB.c(\.sidebarMutedForeground)
         chevron.setRotation(h.expanded ? 90 : 0, motion: window == nil ? .none : .ease(0.15))
         chevron.alphaValue = h.folder || hovered || !h.expanded ? 1 : 0
@@ -1879,7 +1886,11 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
             let dotRight = count.isHidden ? chevron.frame.minX - 10 : count.frame.minX - 10
             dot.frame = CGRect(x: dotRight - 6, y: mid - 3, width: 6, height: 6)
             newThread.frame = NSRect(x: bounds.width - 48, y: mid - 12, width: 24, height: 24)
-            let right = !dot.isHidden ? dot.frame.minX - 10 : !count.isHidden ? count.frame.minX - 10 : chevron.frame.minX - 10
+            var right = !dot.isHidden ? dot.frame.minX - 10 : !count.isHidden ? count.frame.minX - 10 : chevron.frame.minX - 10
+            if !folderPin.isHidden {
+                folderPin.frame = NSRect(x: right - 12, y: mid - 6, width: 12, height: 12)
+                right = folderPin.frame.minX - 10
+            }
             label.frame = NSRect(x: 36, y: mid - 10, width: max(0, right - 36), height: 20)
             return
         }
@@ -1900,7 +1911,8 @@ final class SidebarProjectHeaderRowView: SidebarRowBase {
             count.frame.origin.x = bounds.width - 30 - cw
             dot.frame = CGRect(x: bounds.width - 42 - cw, y: mid - 3, width: 6, height: 6)
             newThread.frame = NSRect(x: bounds.width - 48, y: mid - 12, width: 24, height: 24)
-            label.frame.size.width = max(0, bounds.width - 92)
+            label.frame.size.width = max(0, bounds.width - 92 - (folderPin.isHidden ? 0 : 22))
+            folderPin.frame = NSRect(x: label.frame.maxX + 10, y: (mid - 6).rounded(), width: 12, height: 12)
         }
     }
 }

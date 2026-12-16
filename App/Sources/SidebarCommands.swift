@@ -147,6 +147,11 @@ final class SidebarCommands {
         }
         sidebar.actions.contextMenu = { [weak self] id, event, view in self?.showThreadMenu(id, event: event, view: view) }
         sidebar.actions.groupMenu = { [weak self] h, event, view in self?.showGroupMenu(h, event: event, view: view) }
+        // Recent thread searches (6316 #45130) are kept in this app's defaults, so test apps keep their own.
+        if SidebarContentView.searchHistoryDefaults == nil {
+            SidebarContentView.searchHistoryDefaults = .standard
+            sidebar.reloadSearchHistory()
+        }
         sidebar.actions.searchResultMenu = { [weak self] id, event, view in self?.showThreadMenu(id, event: event, view: view, fromSearch: true) }
         sidebar.actions.pin = { [weak self] in self?.pin($0) }
         sidebar.actions.archive = { [weak self] in self?.archive($0) }

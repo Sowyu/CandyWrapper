@@ -248,12 +248,20 @@ struct SnoozeTests {
     @Test func weekdayMorningOffersEveryPreset() {
         // Wednesday 10:00.
         let presets = SnoozePresets.resolve(now: Date(timeIntervalSince1970: 1_791_367_200), calendar: calendar, locale: locale)
-        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "at:monday:09:00"])
-        #expect(presets.map(\.label) == ["In 1 hour", "In 3 hours", "This evening", "Tomorrow", "Next week"])
+        // 6316 threadSettled.ts:392-397 (#39122): Indefinitely always ends the list, with no time.
+        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "at:monday:09:00", "indefinite"])
+        #expect(presets.map(\.label) == ["In 1 hour", "In 3 hours", "This evening", "Tomorrow", "Next week", "Indefinitely"])
         #expect(presets.map(\.iso) == ["2026-10-07T11:00:00.000Z", "2026-10-07T13:00:00.000Z", "2026-10-07T18:00:00.000Z",
-                                       "2026-10-08T09:00:00.000Z", "2026-10-12T09:00:00.000Z"])
+                                       "2026-10-08T09:00:00.000Z", "2026-10-12T09:00:00.000Z", "9999-12-31T23:59:59.000Z"])
         // ICU puts a narrow no-break space before AM and PM, as Chromium's Intl does.
-        #expect(presets.map(\.whenLabel) == ["11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM"])
+        #expect(presets.map(\.whenLabel) == ["11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM", ""])
+    }
+
+    /// An indefinite snooze reads "∞" and sets no wake deadline (6316 threadSettled.ts:216-218, 432).
+    @Test func indefiniteSnoozeHasNoWake() {
+        let ms = SnoozePresets.indefiniteMs
+        #expect(SnoozePresets.indefiniteUntil.epochMs == ms)
+        #expect(SnoozePresets.isIndefinite(ms) && !SnoozePresets.isIndefinite(ms - 1))
     }
 
     @Test func lateAfternoonKeepsThisEveningUntilItPasses() {
@@ -265,7 +273,7 @@ struct SnoozeTests {
     @Test func sundayHasNoSeparateNextWeek() {
         // Sunday 10:00: tomorrow and next week are both Monday 9:00.
         let presets = SnoozePresets.resolve(now: Date(timeIntervalSince1970: 1_791_712_800), calendar: calendar, locale: locale)
-        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00"])
+        #expect(presets.map(\.id) == ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "indefinite"])
     }
 
     @Test func blockedOrQueuedThreadsCannotSnooze() {

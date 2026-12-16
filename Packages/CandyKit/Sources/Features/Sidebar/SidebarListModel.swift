@@ -204,6 +204,8 @@ public struct SidebarProjectHeaderModel: Equatable, Sendable {
     /// The Pinned section, with a pin for its icon.
     public var isPinned = false
     public var folder = false
+    /// A folder whose project is pinned shows a pin after its name (6316 SidebarProjectFolderHeader.tsx:165, #55602).
+    public var folderPinned = false
     public var dot: FolderDot? = nil
     public enum FolderDot: String, Sendable { case attention, failed, unread, working }
 }
@@ -826,6 +828,7 @@ public enum SidebarListBuilder {
                 projectTitle: group.representative.title, projectIcon: ProjectIconSource(group.representative),
                 count: hidden.count, expanded: expanded, folder: true)
             header.dot = folderDot(hidden, visits: state.localVisits)
+            header.folderPinned = group.pinned
             return [.projectHeader(header)] + list.filter { expanded || $0.id == state.activeThreadId }.map {
                 guard case .row(var model) = row($0) else { return row($0) }
                 model.inProjectSection = true; model.folderMultiline = state.boringSidebarMultilineRows
@@ -963,6 +966,7 @@ public enum SidebarListBuilder {
     /// `snoozeWakeLabel` (packages/client-runtime/src/state/threadSettled.ts:310-319).
     /// Counts clock minutes, so a one-hour snooze reads "1h" rather than "2h" (T3 4928 threadSettled.ts, #36785).
     public static func snoozeWakeLabel(wakeMs: Int64, nowMs: Int64) -> String {
+        if SnoozePresets.isIndefinite(wakeMs) { return "∞" }
         if wakeMs <= nowMs { return "now" }
         let minutes = max(1, Int(floorDiv(wakeMs, 60_000) - floorDiv(nowMs, 60_000)))
         if minutes < 60 { return "\(minutes)m" }

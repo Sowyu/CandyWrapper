@@ -16,8 +16,8 @@ struct SnoozePresetSettingsTests {
     @Test func menuSortsAndDeduplicatesByMinute() {
         let values: [SnoozePresetSetting] = [.after(minutes: 180), .at(day: "today", time: "11:00"), .after(minutes: 60), .after(minutes: 15)]
         let rows = SnoozePresets.resolve(now: now.addingTimeInterval(20), calendar: calendar, presets: values)
-        #expect(rows.map(\.id) == ["after:15", "at:today:11:00", "after:180"])
-        #expect(SnoozePresets.resolve(now: now, presets: []).isEmpty)
+        #expect(rows.map(\.id) == ["after:15", "at:today:11:00", "after:180", "indefinite"])
+        #expect(SnoozePresets.resolve(now: now, presets: []).map(\.id) == ["indefinite"])
     }
     /// `sortSnoozeRows` and `sameSnoozePresets` (SnoozePresetsSettings.logic.ts:19-40, SnoozePresetsSettings.tsx:93-101,
     /// T3 3824 #26427): editor rows go soonest first with a passed "Today" last, and order alone isn't a change.

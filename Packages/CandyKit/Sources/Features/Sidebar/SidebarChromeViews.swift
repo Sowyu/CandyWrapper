@@ -311,6 +311,15 @@ final class SidebarSearchFieldView: DSView, NSTextFieldDelegate {
     /// "Clear thread search" (SidebarThreadHeader.tsx:110-123): `icon-micro ghost-muted`, a `size-3` x, while searching.
     let clearButton = ButtonView(nil, icon: .x, variant: .ghostMuted, size: .iconMicro)
     var onChange: (@MainActor (String) -> Void)?
+    /// "Recent searches" (6316 SidebarThreadHeader.tsx:88-113, #45130): `icon-micro ghost-muted` with a `size-3`
+    /// history glyph, only while there is history. Its menu lists the queries, then Clear search history.
+    let historyButton = ButtonView(nil, icon: .history, variant: .ghostMuted, size: .iconMicro)
+    var history: [String] = [] {
+        didSet { if historyButton.isHidden != history.isEmpty { historyButton.isHidden = history.isEmpty; needsLayout = true } }
+    }
+    var onClearHistory: (@MainActor () -> Void)?
+    /// The clear button was pressed, before the field empties.
+    var onClear: (@MainActor () -> Void)?
     /// Field editor commands (moveDown:, moveUp:, insertNewline:, cancelOperation:). True when handled.
     var onCommand: (@MainActor (Selector) -> Bool)?
 
@@ -336,11 +345,17 @@ final class SidebarSearchFieldView: DSView, NSTextFieldDelegate {
         clearButton.isHidden = true
         clearButton.action = { [weak self] in
             guard let self else { return }
+            self.onClear?()
             self.text = ""
             self.onChange?("")
             self.window?.makeFirstResponder(self.field)
         }
         addSubview(clearButton)
+        historyButton.iconSize = 12
+        historyButton.setAccessibilityLabel("Recent searches")
+        historyButton.isHidden = true
+        historyButton.action = { [weak self] in self?.showHistory() }
+        addSubview(historyButton)
         surface.cornerRadius = 8
         surface.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(surface)
@@ -359,6 +374,23 @@ final class SidebarSearchFieldView: DSView, NSTextFieldDelegate {
         addSubview(field)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         restyle()
+    }
+
+    /// Picking a query searches for it; Clear search history also empties the field. Focus goes back to the field.
+    private func showHistory() {
+        let pick: @MainActor (String) -> Void = { [weak self] query in
+            guard let self else { return }
+            self.text = query
+            self.onChange?(query)
+            self.window?.makeFirstResponder(self.field)
+        }
+        var items = history.map { query in MenuItem(query) { pick(query) } }
+        items.append(.separator)
+        items.append(MenuItem("Clear search history") { [weak self] in
+            pick("")
+            self?.onClearHistory?()
+        })
+        MenuPopupView.show(items, from: historyButton, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4, fallbackAxisSide: .none))
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -409,10 +441,13 @@ final class SidebarSearchFieldView: DSView, NSTextFieldDelegate {
         if fieldHeight == 0 { fieldHeight = ceil(field.intrinsicContentSize.height) }
         let fh = fieldHeight
         // `gap-2`, then the 20pt clear button before the `px-2` edge.
-        let clear: CGFloat = clearButton.isHidden ? 0 : 20 + 8
+        // The history button sits before the clear button, both 20 wide with `gap-2`.
+        let clear: CGFloat = (clearButton.isHidden ? 0 : 20 + 8) + (historyButton.isHidden ? 0 : 20 + 8)
         field.frame = NSRect(x: 30, y: (bounds.height - fh) / 2, width: max(0, bounds.width - 38 - clear), height: fh)
         placeholder.frame = NSRect(x: 32, y: (bounds.height - 20) / 2, width: max(0, bounds.width - 40 - clear), height: 20)
         clearButton.frame = NSRect(x: bounds.width - 8 - 20, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        let historyRight = clearButton.isHidden ? bounds.width - 8 : clearButton.frame.minX - 8
+        historyButton.frame = NSRect(x: historyRight - 20, y: (bounds.height - 20) / 2, width: 20, height: 20)
     }
 }
 

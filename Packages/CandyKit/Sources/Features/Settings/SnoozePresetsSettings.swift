@@ -95,7 +95,7 @@ final class SnoozePresetsEditor: DSView, SettingsGroupRow {
                 self.save(self.presets.enumerated().filter { $0.offset != i }.map(\.element))
             }
         }
-        let menu = SnoozePresets.resolve(now: Date(), presets: presets)
+        let menu = SnoozePresets.timed(now: Date(), presets: presets)
         preview.text = menu.isEmpty ? "Menus offer only Custom…" : "Menu now: " + menu.map { "\($0.label) \($0.whenLabel)" }.joined(separator: " · ")
         add.isEnabled = presets.count < SnoozePresetSetting.maximumCount
         needsLayout = true

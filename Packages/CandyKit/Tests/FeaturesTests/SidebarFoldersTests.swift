@@ -76,6 +76,21 @@ struct SidebarFoldersTests {
         #expect(Set(labels()) == ["Demo", "Empty"])
     }
 
+    /// 6316 #55602 (SidebarProjectFolderHeader.tsx:165): a pinned project's folder shows a pin after its name.
+    @Test func pinnedFoldersShowAPin() {
+        var pinned = SidebarPreview.project("p", "Demo")
+        pinned["pinnedAt"] = "2026-10-01T12:00:00.000Z"
+        let snapshot = SidebarPreview.snapshot(projects: [pinned, SidebarPreview.project("q", "Other")], threads: [
+            SidebarPreview.thread("a", "A", project: "p", kind: .read, minutesAgo: 2),
+            SidebarPreview.thread("b", "B", project: "q", kind: .read, minutesAgo: 3),
+        ])
+        var state = SidebarListState()
+        state.boringSidebarEnabled = true
+        let headers = SidebarListBuilder.items(snapshot: snapshot, state: state, nowMs: now, cache: SidebarListCache())
+            .compactMap { if case .projectHeader(let h) = $0 { (h.label, h.folderPinned) } else { nil } }
+        #expect(headers.map(\.0) == ["Demo", "Other"] && headers.map(\.1) == [true, false])
+    }
+
     /// T3 3824 #26391 (Sidebar.tsx:463, :657-661): folders list threads by your latest message, not their order keys.
     @Test func foldersListThreadsByYourLatestMessage() {
         let snapshot = SidebarPreview.snapshot(projects: [SidebarPreview.project("p", "Demo")], threads: [
