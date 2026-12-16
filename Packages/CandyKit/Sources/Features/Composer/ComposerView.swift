@@ -170,6 +170,15 @@ public final class ComposerView: DSView {
     public var onQuestionPrevious: (() -> Void)?
     /// The attach button (`Attach files`); nil leaves it inert.
     public var onAttach: (() -> Void)?
+    /// The attach button opens Files… and Folder… (ComposerAttachmentStrip.tsx:836-875 at 6316), so it says so.
+    public var attachOffersFolder = false {
+        didSet {
+            guard attachOffersFolder != oldValue else { return }
+            let text = attachOffersFolder ? "Attach files or a folder" : "Attach files"
+            TooltipController.attach(to: attach, text: text)
+            attach.setAccessibilityLabel(text)
+        }
+    }
     /// Files above the editor: a question's answer files, and draft files without a chip.
     public let fileList = ComposerFileListView()
     /// The draft's images above the files (`expandedComposerImages`).
@@ -494,6 +503,20 @@ public final class ComposerView: DSView {
     public var isEditorFocused: Bool { window?.firstResponder === editor }
     /// An input method is composing in the editor: Escape and Return belong to it.
     public var editorHasMarkedText: Bool { editor.hasMarkedText() }
+    /// The editor's text is still `expected`, with the caret alone at `caretAt`.
+    public func isUnchanged(expected: String, caretAt: Int) -> Bool {
+        let caret = editor.selectedRange()
+        return editor.string == expected && caret.length == 0 && caret.location == caretAt
+    }
+
+    /// Replaces `range` of the editor's text, in the offsets the menus' triggers use, only while that text is still
+    /// `expected` and the caret still sits at `caretAt` with nothing selected. False leaves the prompt alone.
+    @discardableResult
+    public func replace(_ range: NSRange, with text: String, expected: String, caretAt: Int) -> Bool {
+        guard isUnchanged(expected: expected, caretAt: caretAt) else { return false }
+        editor.replace(range, with: text)
+        return true
+    }
     /// `isCaretAtStart`: a collapsed selection at offset 0.
     public var isCaretAtStart: Bool { editor.selectedRange() == NSRange(location: 0, length: 0) }
     public override var acceptsFirstResponder: Bool { true }

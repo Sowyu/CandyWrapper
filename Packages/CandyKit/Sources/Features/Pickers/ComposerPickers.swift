@@ -34,6 +34,9 @@ public final class ComposerPickers {
     public final var onBlocked: (@MainActor (String) -> Void)?
     /// Redesign's model picker card "Manage": open that provider's settings.
     public final var onManageProvider: (@MainActor (ProviderInstanceId) -> Void)?
+    /// The model picker rail's Add provider, shown while `canAddProvider` says so when the picker opens.
+    public final var onAddProvider: (@MainActor () -> Void)?
+    public final var canAddProvider: @MainActor () -> Bool = { false }
     /// The model picker opened, from any trigger (ProviderModelPicker.tsx:149 at 4928).
     public final var onModelPickerOpen: (@MainActor () -> Void)?
     /// CandyWrapper's Unrestricted access for a Claude instance on the open environment; nil hides it (`UnrestrictedAccess`).
@@ -311,6 +314,12 @@ public final class ComposerPickers {
             view.onManage = { [weak self] id in
                 self?.closeOpenPopup()
                 manage(id)
+            }
+        }
+        if let add = onAddProvider, canAddProvider() {
+            view.onAddProvider = { [weak self] in
+                self?.closeOpenPopup()
+                add()
             }
         }
         view.onSelect = { [weak self] id, slug in

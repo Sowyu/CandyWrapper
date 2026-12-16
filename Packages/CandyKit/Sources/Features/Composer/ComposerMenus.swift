@@ -96,10 +96,13 @@ public enum ComposerTriggers {
     /// keeps the word out of the file menu; `nil` means the word has no skill sigil.
     static func skillTrigger(_ token: String, tokenStart: Int, cursor: Int) -> ComposerTrigger?? {
         let ns = token as NSString
-        guard let m = skillToken.firstMatch(in: token, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let whole = NSRange(location: 0, length: ns.length)
+        // `:skill` expands a local skill's instructions into the prompt (`COLON_SKILL_TRIGGER_PATTERN`, :129 at 6316).
+        let colon = colonSkillToken.firstMatch(in: token, range: whole)
+        guard let m = colon ?? skillToken.firstMatch(in: token, range: whole) else { return nil }
         let query = ns.substring(with: m.range(at: 1))
         // `$5`, `$40mn`, `$5-10`, `$20/month` and `$10k.` are money, not skills (`isCurrencyAmountQuery`, :88-103).
-        if matches(currencyAmount, query) { return .some(nil) }
+        if colon == nil, matches(currencyAmount, query) { return .some(nil) }
         return ComposerTrigger(kind: .skill, query: query, rangeStart: tokenStart + m.range.location, rangeEnd: cursor)
     }
 
@@ -128,6 +131,8 @@ public enum ComposerTriggers {
     private static let pullRequestToken = try! NSRegularExpression(pattern: #"(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$"#)
     private static let skillToken = try! NSRegularExpression(pattern:
         "(?:^|(?<=" + scriptPunctuation + "))\\p{Sc}((?:(?!" + scriptPunctuation + ")" + jsNonSpace + ")*)$")
+    /// `:` alone or before a letter, digit, `_` or `-`, so `12:30` and `:)` stay text.
+    private static let colonSkillToken = try! NSRegularExpression(pattern: "^:(?=[\\p{L}\\p{N}_-]|$)(" + jsNonSpace + "*)$")
     private static let pathToken = try! NSRegularExpression(pattern:
         "(?:^|(?<=" + scriptPunctuation + "))@((?:(?!" + scriptPunctuation + "@)" + jsNonSpace + ")*)$")
     private static let lineReference = try! NSRegularExpression(pattern: #"[^:]:[0-9]+(?:-[0-9]+)?[^A-Za-z0-9_/\\]*$"#)
@@ -367,10 +372,19 @@ public enum ComposerMenus {
     /// session T3 still treats as live (useComposerMenuItems.ts:280-290 at 4928, #30325).
     public static func slashItems(trigger: ComposerTrigger, provider: String, commands: [ServerProviderSlashCommand],
                                   skills: [ServerProviderSkill], showSkills: Bool, compactAvailable: Bool,
-                                  freshSessionAvailable: Bool = false, sideChat: SideChatSlash? = nil) -> [ComposerMenuItem] {
-        let menuSkills = showSkills ? ProviderSkills.dedupe(skills.filter(ProviderSkills.isUserInvocable)) : []
-        let skillNames = Set(menuSkills.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() })
-        let commandItems = commands.filter { !skillNames.contains($0.name.trimmingCharacters(in: .whitespaces).lowercased()) }
+                                  freshSessionAvailable: Bool = false, sideChat: SideChatSlash? = nil,
+                                  textBefore: String? = nil, nativeCommandsShadowSkills: Bool = false) -> [ComposerMenuItem] {
+        func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+        // Claude lists each skill as a command too, and those stay out even when skills are hidden (#49382). A provider
+        // whose same-named commands run natively keeps them, and its skill goes instead (#54145,
+        // `getProviderSlashCommandsForSlashMenu` and `dedupeSlashMenuItems`, providerSkills.ts:70-104 at 6316).
+        let invocable = skills.filter(ProviderSkills.isUserInvocable)
+        let skillNames = Set(invocable.map { key($0.name) })
+        let keepsCommands = showSkills && nativeCommandsShadowSkills
+        let shownCommands = keepsCommands ? commands : commands.filter { !skillNames.contains(key($0.name)) }
+        let commandNames = Set(shownCommands.map { key($0.name) })
+        let menuSkills = showSkills ? ProviderSkills.dedupe(invocable).filter { !keepsCommands || !commandNames.contains(key($0.name)) } : []
+        let commandItems = shownCommands
             .filter { $0.name != "compact" || compactAvailable }
             .filter { $0.name != "clear" || !freshSessionAvailable }
             .map { ComposerMenuItem(id: "provider-slash-command:\(provider):\($0.name)", kind: .providerCommand($0.name), label: "/\($0.name)",
@@ -379,7 +393,8 @@ public enum ComposerMenus {
             ComposerMenuItem(id: "skill:\(provider):\(s.name)", kind: .skill(name: s.name, sourceKind: ProviderSkills.sourceKind(s), viaSlash: true),
                              label: "/skill:\(s.name)", description: s.shortDescription ?? s.description ?? (s.scope.map { "\($0) skill" } ?? ""))
         }
-        let atStart = trigger.rangeStart == 0
+        // Only spaces before the `/` still count as the message start (`isTriggerAtPromptStart`, composerTrigger.ts:197-202, #54329).
+        let atStart = textBefore.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? (trigger.rangeStart == 0)
         let clear = freshSessionAvailable && atStart ? [clearCommand] : []
         let side = atStart ? sideChat.map(sideChatCommands) ?? [] : []
         let items = builtInCommands() + side + clear + (atStart ? commandItems : []) + skillItems
@@ -494,6 +509,45 @@ public enum ComposerMenus {
         let all = environments + linked.filter { !paired.contains($0.id) }.map { EnvironmentCandidate(id: $0.id, label: $0.label) }
         return all.filter { $0.id != excluding && $0.label.lowercased().contains(query) }.map {
             .init(id: "environment:\($0.id)", kind: .environment(id: $0.id, label: $0.label, machine: $0.machine), label: $0.label, description: "Machine")
+        }
+    }
+
+    /// `isSkillReloadCommand` (client-runtime providerSkills.ts:165-170 at 6316).
+    public static func isSkillReloadCommand(_ prompt: String) -> Bool {
+        ["/reload-skills", "/reload-plugins"].contains(prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// `providerSkillInstructions` (client-runtime providerSkills.ts:19-24 at 6316): the skill file without its
+    /// frontmatter, or nil for a missing, cut-off or empty file.
+    public static func skillInstructions(contents: String, exists: Bool = true, truncated: Bool) -> String? {
+        guard exists, !truncated else { return nil }
+        let body = MarkdownFrontmatter.mask(contents).trimmingCharacters(in: .whitespacesAndNewlines.union(["\u{FEFF}"]))
+        return body.isEmpty ? nil : body
+    }
+
+    public struct ProjectCandidate: Sendable {
+        public var id: String, title: String, workspaceRoot: String
+        public var archived = false, isScratch = false
+        public init(id: String, title: String, workspaceRoot: String, archived: Bool = false, isScratch: Bool = false) {
+            self.id = id; self.title = title; self.workspaceRoot = workspaceRoot; self.archived = archived; self.isScratch = isScratch
+        }
+    }
+
+    /// `matchComposerProjectItems` (client-runtime composerThreadItems.ts:23-48 at 6316): up to five
+    /// projects on this machine, matched on the folded title or the project's own folder name, never a parent folder
+    /// every project shares. A pick inserts the folder as a mention. `projects` are the machine's own.
+    public static func projectItems(query: String, projects: [ProjectCandidate]) -> [ComposerMenuItem] {
+        let folded = PaletteScoring.foldSearchQuery(query)
+        guard !folded.isEmpty else { return [] }
+        func base(_ path: String) -> String {
+            let trimmed = path.replacingOccurrences(of: #"[/\\]+$"#, with: "", options: .regularExpression)
+            return trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? trimmed
+        }
+        return projects.filter {
+            !$0.archived && !$0.isScratch
+                && (PaletteScoring.foldSearchQuery($0.title).contains(folded) || PaletteScoring.foldSearchQuery(base($0.workspaceRoot)).contains(folded))
+        }.prefix(5).map {
+            ComposerMenuItem(id: "project:\($0.id)", kind: .path(path: $0.workspaceRoot, isDirectory: true), label: $0.title, description: $0.workspaceRoot)
         }
     }
 
