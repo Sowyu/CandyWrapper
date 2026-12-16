@@ -5,6 +5,113 @@ import T3Client
 import T3Protocol
 import T3Store
 
+/// An agent step's thread over its run (6316 components/workflows/WorkflowThreadPane.tsx): the whole chat with its
+/// composer, so the agent can be read and steered without leaving the run. A thread on an environment this client is
+/// not connected to reads through the run's environment, read only, as a linked thread does (:44-53,
+/// useWorkflowThreadOpen.ts). Until the thread's shell is here it says "Loading the thread…", and "This thread is no
+/// longer there." once the environment's shell has loaded without it (:72-77). A popped-out thread shows
+/// `PoppedOutThreadState` (:68). `release()` ends the subscription and drops the views.
+// ponytail: a thread on an environment this client has not saved is taken as linked without asking the run's server
+// for its links (`useLinkedEnvironments`, peerLinks.list); ask when an unlinked one shows a confusing error.
+@MainActor
+final class WorkflowThreadPane {
+    let view = DSView()
+    let id: ThreadId
+    private let via: String
+    private let environments: Environments
+    private let shell: (ThreadId) -> ThreadShell?
+    private let makeChat: (ThreadId, ThreadPanelView) -> EmbeddedThreadChat?
+    private weak var popouts: ThreadPopoutController?
+    private weak var linkedThreads: LinkedThreadController?
+    private var chat: EmbeddedThreadChat?
+    private var linked = false
+    private var shown: NSView?
+
+    init(target: WorkflowThreadTarget, via: String, environments: Environments, shell: @escaping (ThreadId) -> ThreadShell?,
+         makeChat: @escaping (ThreadId, ThreadPanelView) -> EmbeddedThreadChat?, popouts: ThreadPopoutController?, linkedThreads: LinkedThreadController?) {
+        id = ThreadId(target.threadId).scoped(to: target.environmentId ?? via)
+        self.via = via
+        self.environments = environments
+        self.shell = shell
+        self.makeChat = makeChat
+        self.popouts = popouts
+        self.linkedThreads = linkedThreads
+        view.setAccessibilityLabel("Agent thread")
+        resolve()
+    }
+
+    /// `resolveLinkedThreadOpen` (client-runtime linkedThread.ts:60-72): the run's own environment or a connection of
+    /// this client's opens directly; a saved one that is not connected still does, where it says so.
+    static func readsLinked(environmentId env: String, via: String, connected: Bool, saved: Bool) -> Bool {
+        env != via && !connected && !saved
+    }
+
+    /// Picks what shows after a shell, connection or pop-out change.
+    func resolve() {
+        guard let env = id.environmentId else { return }
+        let connected = environments.session(env) != nil && environments.hasShell(env)
+        let saved = environments.saved.contains { $0.environmentId == env }
+        if Self.readsLinked(environmentId: env, via: via, connected: connected, saved: saved) {
+            guard !linked, let linkedThreads else { return }
+            endChat()
+            linked = true
+            let target = LinkedThreadSurfaceTarget(viaEnvironmentId: via, environmentId: env, threadId: id.localId.rawValue,
+                                                   label: environments.label(env) ?? env)
+            show(linkedThreads.embed(target))
+            return
+        }
+        if linked { linked = false; linkedThreads?.releaseEmbedded() }
+        if let popouts, popouts.isPoppedOut(id) {
+            endChat()
+            guard !(shown is PoppedOutThreadStateView) else { return }
+            let state = PoppedOutThreadStateView()
+            state.onBringBack = { [weak self] in
+                guard let self else { return }
+                self.popouts?.close(self.id)
+                self.resolve()
+            }
+            state.onShowWindow = { [weak self] in self.map { $0.popouts?.raise($0.id) } }
+            show(state)
+            return
+        }
+        guard shell(id) != nil else {
+            endChat()
+            let text = environments.hasShell(env) ? "This thread is no longer there." : "Loading the thread…"
+            if let status = shown as? WorkflowViewerStatusView { status.text = text } else { show(WorkflowViewerStatusView(text)) }
+            return
+        }
+        if let chat { chat.attach(); return }
+        // The chat is in the view before its composer is made, as a side chat's and a pop-out's are.
+        let panel = ThreadPanelView()
+        panel.isEmbedded = true
+        panel.model.environmentId = env
+        show(panel)
+        guard let made = makeChat(id, panel) else { return }
+        chat = made
+        made.attach()
+    }
+
+    private func show(_ content: NSView) {
+        shown?.removeFromSuperview()
+        shown = content
+        content.frame = view.bounds
+        content.autoresizingMask = [.width, .height]
+        view.addSubview(content)
+    }
+
+    private func endChat() {
+        chat?.end()
+        chat = nil
+    }
+
+    func release() {
+        endChat()
+        if linked { linkedThreads?.releaseEmbedded(); linked = false }
+        shown?.removeFromSuperview()
+        shown = nil
+    }
+}
+
 /// The Workflows page (5258 apps/web/src/components/workflows/WorkflowsPage.tsx, routes/_chat.workflows.tsx). It
 /// subscribes to `workflows.subscribe` with `changes: true` only while it shows (client-runtime state/server.ts:
 /// 1473-1485) and drops the list on hide, so a hidden page holds nothing and costs nothing. T3's web sidebar has no
@@ -28,35 +135,84 @@ final class WorkflowsPageController {
     var openThread: (_ environmentId: String, _ threadId: String) -> Void = { _, _ in }
     /// The servers' pull request and issue features, for the item opened beside a run.
     var capabilities: PullRequestCapabilities?
-    /// The binding behind the issue or pull request open over the run, released when it closes.
+    /// The binding behind the issue or pull request open over the run, or the agent's thread, released when it closes.
     private var linked: AnyObject?
+    /// Builds an agent's thread for the viewer: its chat and composer on the main composer's drafts.
+    var makeThreadChat: (ThreadId, ThreadPanelView) -> EmbeddedThreadChat? = { _, _ in nil }
+    weak var popouts: ThreadPopoutController?
+    weak var linkedThreads: LinkedThreadController? {
+        didSet { linkedThreads?.onEmbeddedConnected = { [weak self] in (self?.linked as? WorkflowThreadPane)?.resolve() } }
+    }
+    /// "Open on its own page": the Issues or Pull requests page with the item open in its panel.
+    var openIssuePage: (IssueSurfaceTarget) -> Void = { _ in }
+    var openPullRequestPage: (PullRequestSurfaceTarget) -> Void = { _ in }
+
+    /// `workflowReferenceIssue` and `workflowReferencePullRequest` (client-runtime workflows.ts): the item's address
+    /// on the run's environment, nil for another kind or an address missing a field.
+    private func issueTarget(_ r: WorkflowRunSubject, env: String) -> IssueSurfaceTarget? {
+        let a = r.address
+        guard r.kind == "issue", let projectId = a["projectId"]?.stringValue, let tracker = a["tracker"]?.stringValue,
+              let scope = a["scope"]?.stringValue, let key = a["key"]?.stringValue else { return nil }
+        return IssueSurfaceTarget(environmentId: env, projectId: projectId, tracker: tracker, host: a["host"]?.stringValue,
+                                  scope: scope, key: key, url: r.url)
+    }
+
+    private func pullRequestTarget(_ r: WorkflowRunSubject, env: String) -> PullRequestSurfaceTarget? {
+        let a = r.address
+        guard r.kind == "pullRequest", let projectId = a["projectId"]?.stringValue, let repository = a["repository"]?.stringValue,
+              case .number(let n)? = a["number"] else { return nil }
+        return PullRequestSurfaceTarget(environmentId: env, projectId: projectId, host: a["host"]?.stringValue,
+                                        repository: repository, number: Int(n), url: r.url)
+    }
 
     /// `WorkflowReferencePanel` (WorkflowReferences.tsx:150-176): the Issues or Pull requests page's own view of
-    /// the item, read from the run's environment. Nil for a kind with no view here, which opens its address instead.
-    // ponytail: T3's unknown-kind card (:177-203) is left out, as only issues, pull requests and threads open in the app.
+    /// the item, read from the run's environment. Nil for a kind with no view here, which shows T3's card (:177-203).
     private func linkedView(_ r: WorkflowRunSubject) -> NSView? {
         guard let env = subscribedEnvironment, let capabilities else { return nil }
-        let a = r.address
-        if r.kind == "issue", let projectId = a["projectId"]?.stringValue, let tracker = a["tracker"]?.stringValue,
-           let scope = a["scope"]?.stringValue, let key = a["key"]?.stringValue {
+        if let target = issueTarget(r, env: env) {
             let surface = LazyView { IssueDetailView() }
             let binding = IssueDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
-            binding.show(environmentId: env, target: IssueSurfaceTarget(environmentId: env, projectId: projectId, tracker: tracker,
-                                                                        host: a["host"]?.stringValue, scope: scope, key: key, url: r.url))
+            binding.show(environmentId: env, target: target)
             linked = binding
             return surface.view
         }
-        if r.kind == "pullRequest", let projectId = a["projectId"]?.stringValue, let repository = a["repository"]?.stringValue,
-           case .number(let n)? = a["number"] {
+        if let target = pullRequestTarget(r, env: env) {
             let surface = LazyView { PullRequestDetailView() }
             let binding = PullRequestDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
-            binding.show(environmentId: env, target: PullRequestSurfaceTarget(environmentId: env, projectId: projectId, host: a["host"]?.stringValue,
-                                                                              repository: repository, number: Int(n), url: r.url))
+            binding.show(environmentId: env, target: target)
             linked = binding
             return surface.view
         }
         return nil
     }
+
+    /// `useOpenReferencePage` (WorkflowReferences.tsx:101-151): the Issues or Pull requests page on the item.
+    // ponytail: the page opens with the item in its panel but keeps its own list filters, where T3 also picks the
+    // item's environment, project and scope in the list (:119-130, :136-146); add those when the list should follow.
+    private func linkedPage(_ r: WorkflowRunSubject) -> (() -> Void)? {
+        guard let env = subscribedEnvironment else { return nil }
+        if let target = issueTarget(r, env: env) { return { [weak self] in self?.openIssuePage(target) } }
+        if let target = pullRequestTarget(r, env: env) { return { [weak self] in self?.openPullRequestPage(target) } }
+        return nil
+    }
+
+    /// WorkflowThreadPane.tsx: the agent's thread over the run.
+    private func threadView(_ t: WorkflowThreadTarget) -> NSView? {
+        guard let via = subscribedEnvironment else { return nil }
+        let pane = WorkflowThreadPane(target: t, via: via, environments: environments, shell: { [weak self] in self?.threadShell($0) },
+                                      makeChat: { [weak self] in self?.makeThreadChat($0, $1) }, popouts: popouts, linkedThreads: linkedThreads)
+        linked = pane
+        return pane.view
+    }
+
+    private func releaseLinked() {
+        (linked as? PullRequestDetailBinding)?.stopLinkedRefreshes()
+        (linked as? WorkflowThreadPane)?.release()
+        linked = nil
+    }
+
+    /// A shell merged: the thread over the run may have arrived or gone.
+    func shellChanged() { (linked as? WorkflowThreadPane)?.resolve() }
 
     init(environments: Environments, config: @escaping (String) -> ServerProviderConfig?) {
         self.environments = environments
@@ -74,17 +230,16 @@ final class WorkflowsPageController {
         page.onAnswer = { [weak self] runId, name, choice, reason, done in self?.answer(runId, name, choice, reason, done) }
         page.onCancelRun = { [weak self] runId in self?.confirmCancel(runId) }
         page.onResume = { [weak self] runId, done in self?.resume(runId, done) }
-        // ponytail: an agent's thread opens in the thread view, not in T3's pane beside the run (WorkflowPane.tsx);
-        // port the pane when reading a transcript beside its run matters.
+        // Without a thread view (no environment yet) a thread opens in the thread view.
         page.onOpenThread = { [weak self] t in
             guard let self, let env = t.environmentId ?? self.subscribedEnvironment else { return }
             self.openThread(env, t.threadId)
         }
         page.linkedView = { [weak self] r in self?.linkedView(r) }
-        page.onCloseLinked = { [weak self] in
-            (self?.linked as? PullRequestDetailBinding)?.stopLinkedRefreshes()
-            self?.linked = nil
-        }
+        page.threadView = { [weak self] t in self?.threadView(t) }
+        page.linkedPage = { [weak self] r in self?.linkedPage(r) }
+        page.onCloseLinked = { [weak self] in self?.releaseLinked() }
+        environments.observeShell { [weak self] in self?.shellChanged() }
         page.onOpenDefinitions = { [weak self] in self?.page.go(.definitions(file: nil)) }
         page.agentModel = { [weak self] t in self?.agentModel(t) }
         page.onModeChange = { [weak self] mode in
@@ -113,7 +268,7 @@ final class WorkflowsPageController {
         }
         page.definitionsView.onSave = { [weak self] name, source, done in self?.change(WorkflowsRPC.saveDefinition, WorkflowsRPC.saveDefinitionInput(name: name, source: source), done) }
         page.definitionsView.onDelete = { [weak self] name, done in self?.change(WorkflowsRPC.deleteDefinition, WorkflowsRPC.deleteDefinitionInput(name: name), done) }
-        _ = environments.observe { [weak self] in self?.sync() }
+        _ = environments.observe { [weak self] in self?.sync(); self?.shellChanged() }
     }
 
     /// Shows one run of one environment, as a link with `env` and `run` does.

@@ -7,8 +7,8 @@ import T3Store
 /// dense list to scan and filter, and the picked row beside it. A row with a question open is decided right there,
 /// in either scope; one without shows its run. Needs you lists the open questions and moves on once one is answered;
 /// All runs lists every piece of work with the same rows, keys and detail.
-// ponytail: linked issues and pull requests open on the web, threads in the thread view, not in T3's layer over the
-// question (LinkedViewer, :1977-2069); port the layer when reading an item beside its question matters.
+// ponytail: one item over the run at a time, where T3 keeps up to 12 tabs in the address (workflowPane.logic.ts:19);
+// add the tabs when moving between a run's items without reopening them matters.
 // ponytail: a run the list leaves out (older than its window) reads as not here; T3 asks `workflows.get` for it
 // (:306-318). Add that when a saved link to an old run matters.
 final class WorkflowInboxView: DSView {
@@ -190,7 +190,7 @@ final class WorkflowInboxView: DSView {
         }
         feed.onCancelRun = { [weak self] in self?.onCancelRun?($0) }
         feed.onResume = { [weak self] id, done in self?.onResume?(id, done) }
-        feed.onOpenThread = { [weak self] in self?.onOpenThread?($0) }
+        feed.onOpenThread = { [weak self] in self?.openThread($0) }
         feed.onOpenReference = { [weak self] in self?.openLink($0) }
         feed.onRepick = { [weak self] in self?.rebuildDetail() }
         rebuild()
@@ -380,7 +380,7 @@ final class WorkflowInboxView: DSView {
         let m = model
         // The item belongs to the run it opened from; another run closes it, and it stays above what rebuilds.
         if let linked {
-            if m.selected?.runId != linkedRunId { closeLinked() } else { detailPane.addSubview(linked) }
+            if m.selected?.runId != linkedRunId { closeLinked(focus: false, rebuild: false) } else { detailPane.addSubview(linked) }
         }
         state?.removeFromSuperview()
         state = nil
@@ -544,38 +544,71 @@ final class WorkflowInboxView: DSView {
         focusList()
     }
 
+    /// `openReference` (WorkflowsPage.tsx:206-213): a thread opens as an agent's does; anything else shows over the run
+    /// in its own view, or as the card for a kind with none. A pressed chip whose item shows closes it (`aria-pressed`).
     private func openLink(_ reference: WorkflowRunSubject) {
         if let thread = WorkflowInboxLogic.threadId(reference) {
-            onOpenThread?(WorkflowThreadTarget(threadId: thread, environmentId: nil))
-        } else if let shown = linked, shown.reference.kind == reference.kind, shown.reference.key == reference.key {
-            // A pressed chip whose item shows closes it (`aria-pressed`).
-            closeLinked()
-        } else if let view = linkedView?(reference) {
-            closeLinked()
-            let v = WorkflowLinkedViewer(reference: reference, content: view, backTo: runLayer || model.ask == nil ? "run" : "question")
-            v.onBack = { [weak self] in self?.closeLinked() }
-            v.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
-            linked = v
-            linkedRunId = model.selected?.runId
-            detailPane.addSubview(v)
-            needsLayout = true
-        } else if let url = reference.url {
-            onOpenURL?(url)
+            return openThread(WorkflowThreadTarget(threadId: thread, environmentId: nil))
         }
+        let item = WorkflowLinkedItem.reference(kind: reference.kind, key: reference.key)
+        if linked?.item == item { return closeLinked() }
+        closeLinked(focus: false, rebuild: false)
+        let state = model.selected.flatMap { matchingDetail($0.runId) }?.references.first { $0.kind == reference.kind && $0.key == reference.key }?.state
+        let content: NSView
+        if let view = linkedView?(reference) {
+            content = view
+        } else {
+            let card = WorkflowReferenceCardView(reference, state: state)
+            card.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
+            content = card
+        }
+        showLinked(item, url: reference.url, content: content, page: linkedPage?(reference))
     }
 
-    /// The issue or pull request open over the detail, and what shows it; the app releases its view on close.
+    /// An agent's thread over the run (WorkflowThreadPane.tsx), composer included; the same thread again closes it.
+    /// Without a view from the app it opens in the thread view.
+    func openThread(_ target: WorkflowThreadTarget) {
+        let item = WorkflowLinkedItem.thread(target)
+        if linked?.item == item { return closeLinked() }
+        closeLinked(focus: false, rebuild: false)
+        guard let view = threadView?(target) else { rebuildDetail(); onOpenThread?(target); return }
+        showLinked(item, url: nil, content: view, page: nil)
+    }
+
+    private func showLinked(_ item: WorkflowLinkedItem, url: String?, content: NSView, page: (() -> Void)?) {
+        let v = WorkflowLinkedViewer(item: item, url: url, content: content, backTo: runLayer || model.ask == nil ? "run" : "question")
+        v.onBack = { [weak self] in self?.closeLinked() }
+        v.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
+        v.onOpenPage = page
+        linked = v
+        linkedRunId = model.selected?.runId
+        detailPane.addSubview(v)
+        feed.shownItem = item
+        rebuildDetail()
+        needsLayout = true
+    }
+
+    /// The issue's or pull request's view over the detail; nil shows the card. The app releases it on close.
     public var linkedView: ((WorkflowRunSubject) -> NSView?)?
+    /// An agent's thread over the detail; nil opens the thread view instead (`onOpenThread`).
+    public var threadView: ((WorkflowThreadTarget) -> NSView?)?
+    /// `useOpenReferencePage` (WorkflowReferences.tsx:101-151): opens the item on its own page, nil for a kind with none.
+    public var linkedPage: ((WorkflowRunSubject) -> (() -> Void)?)?
     public var onCloseLinked: (() -> Void)?
     private var linked: WorkflowLinkedViewer?
     private var linkedRunId: String?
+    /// The viewer over the detail, for tests.
+    var linkedViewer: WorkflowLinkedViewer? { linked }
 
-    func closeLinked() {
+    /// `rebuild` is false from inside `rebuildDetail`, which sets the feed itself, and before another item opens.
+    func closeLinked(focus: Bool = true, rebuild: Bool = true) {
         guard let linked else { return }
         linked.removeFromSuperview()
         self.linked = nil
+        feed.shownItem = nil
         onCloseLinked?()
-        window?.makeFirstResponder(self)
+        if rebuild { rebuildDetail() }
+        if focus { window?.makeFirstResponder(self) }
     }
 
     // MARK: Keys (:716-887)
@@ -1062,15 +1095,16 @@ final class WorkflowShortcutLegend: DSView {
 /// the run's title.
 final class WorkflowRunContextView: DSView {
     private let back = ButtonView("Back to decision", icon: .arrowLeft, variant: .ghost, size: .compact)
-    private let esc = KbdView("Esc")
     private let line = WorkflowWordsRow()
     var onBack: (() -> Void)?
     let height: CGFloat = 28 + 2 + 16
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // `<Kbd>Esc</Kbd>` is a child of the Button (:1889-1893).
+        back.accessory = KbdView("Esc")
         back.action = { [weak self] in self?.onBack?() }
-        for v in [back, esc, line] as [NSView] { addSubview(v) }
+        for v in [back, line] as [NSView] { addSubview(v) }
     }
 
     func set(_ ask: WorkflowInboxAsk, kindLabel: String, runTitle: String, nowMs: Int64) {
@@ -1084,8 +1118,6 @@ final class WorkflowRunContextView: DSView {
         super.layout()
         let bw = back.fittingSize.width
         back.frame = NSRect(x: -10, y: 0, width: bw, height: 28)
-        let k = esc.intrinsicContentSize
-        esc.frame = NSRect(x: bw - 10 + 2, y: (28 - k.height) / 2, width: k.width, height: k.height)
         line.frame = NSRect(x: 0, y: 30, width: bounds.width, height: 16)
     }
 }
