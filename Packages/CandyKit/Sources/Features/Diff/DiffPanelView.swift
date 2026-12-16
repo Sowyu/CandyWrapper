@@ -35,8 +35,9 @@ public final class DiffPanelView: DSView {
             list.loadDiffFiles = nil
             gitResultShown = false
             refreshedSummary = nil
-            // A thread change shows Changes (ChatView.tsx:2304-2313).
-            gitScope = gitLoader == nil ? nil : .branch
+            // A thread change shows the scope picked last in the menu, Changes until one is (#53158, 6316
+            // diffPanelStore.ts:41-47, 119-124, 309-314).
+            gitScope = gitLoader == nil ? nil : Self.defaultScope
             updateScopeLabel()
         }
     }
@@ -149,6 +150,13 @@ public final class DiffPanelView: DSView {
     /// tree) scopes (diffPanelStore.ts, DiffPanel.tsx:289-412). The default selection.
     /// `commit` is one local commit's own changes (4928 diffPanelStore.ts, #19941).
     public enum GitScope: Equatable, Sendable { case branch, unstaged, commit(String) }
+    private static let defaultScopeKey = "t3code.diffDefaultScope"
+    /// `DiffPanelDefaultScope`: the scope picked last in the panel's menu (DiffPanel.tsx:1288-1292 sets it from Changes
+    /// and Uncommitted only); threads without their own pick open on it, persisted like T3's store.
+    static var defaultScope: GitScope {
+        get { UserDefaults.standard.string(forKey: defaultScopeKey) == "unstaged" ? .unstaged : .branch }
+        set { UserDefaults.standard.set(newValue == .unstaged ? "unstaged" : "branch", forKey: defaultScopeKey) }
+    }
     /// `review.getDiffPreview` with `commitSha`.
     public typealias CommitLoader = @Sendable (_ cwd: String, _ sha: String, _ baseRef: String?, _ ignoreWhitespace: Bool) async throws -> ReviewDiffPreview
     /// `review.getBranchCommits` for the Commits submenu; nil hides it.
@@ -166,7 +174,7 @@ public final class DiffPanelView: DSView {
     public var gitLoader: GitLoader? {
         didSet {
             guard (gitLoader == nil) != (oldValue == nil) else { return }
-            gitScope = gitLoader == nil ? nil : .branch
+            gitScope = gitLoader == nil ? nil : Self.defaultScope
             updateScopeLabel()
         }
     }
@@ -996,10 +1004,10 @@ public final class DiffPanelView: DSView {
         if gitLoader != nil {
             var changes = MenuItem("Changes", kind: .radio(gitScope == .branch))
             changes.closesOnClick = true
-            changes.action = { [weak self] in self?.selectGitScope(.branch) }
+            changes.action = { [weak self] in self?.selectGitScope(.branch); Self.defaultScope = .branch }
             var uncommitted = MenuItem("Uncommitted", kind: .radio(gitScope == .unstaged))
             uncommitted.closesOnClick = true
-            uncommitted.action = { [weak self] in self?.selectGitScope(.unstaged) }
+            uncommitted.action = { [weak self] in self?.selectGitScope(.unstaged); Self.defaultScope = .unstaged }
             items = [changes, uncommitted, latestItem]
         }
         // The menu shows the list read last; opening it reads again for next time (DiffPanel.tsx:938-945).

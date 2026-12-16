@@ -47,6 +47,51 @@ public enum BackgroundWorkDetails {
     /// `PULL_REQUEST_WATCH_TASK_ID` (shared orchestrationV2PendingBackgroundWork.ts:130-133).
     public static func isPullRequestWatch(_ task: PendingBackgroundTask) -> Bool { task.taskId.hasPrefix("pull-request-watch:") }
 
+    /// `pullRequestWatchTaskId` (orchestrationV2PendingBackgroundWork.ts:411-415 at 6316).
+    public static func watchTaskId(_ link: ThreadPullRequestLink) -> String {
+        "pull-request-watch:\(link.host.lowercased())/\(link.repository.lowercased())#\(link.number)"
+    }
+
+    /// A watched pull request as the dialog lists it (`watchDetails`, WatchedPullRequests.tsx at 6316), from the link's
+    /// synced snapshot.
+    public struct Watch: Equatable, Sendable {
+        public var task: PendingBackgroundTask
+        public var link: ThreadPullRequestLink?
+        /// `title ?? "{repository} #{number}"`, or the task's own words without a link.
+        public var title: String
+        /// The open pull request's one status: conflicts first, then the review decision.
+        public var status: String?
+        public var conflicts: Bool
+        public var author: String?
+    }
+
+    /// The thread's watches with their links, what needs the author first on top (`pullRequestAuthorPriority`), a
+    /// watch without a link last.
+    public static func watches(_ tasks: [PendingBackgroundTask], links: [ThreadPullRequestLink]) -> [Watch] {
+        let byId = Dictionary(links.map { (watchTaskId($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let rows = tasks.map { task -> (Watch, Int) in
+            guard let link = byId[task.taskId] else {
+                return (Watch(task: task, link: nil, title: task.description ?? "", status: nil, conflicts: false, author: nil), .max)
+            }
+            let s = link.snapshot
+            let conflicts = s?.state == .open && s?.mergeability == "conflicting" && !(s?.baseBranch ?? "").isEmpty
+            let review: String? = switch s?.reviewDecision {
+            case "approved": "Approved"
+            case "changes-requested": "Changes requested"
+            case "review-required": "Awaiting review"
+            default: nil
+            }
+            let status = s?.state != .open ? nil : conflicts ? "Conflicts with \(s?.baseBranch ?? "")" : review
+            let title = s.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? "\(link.repository) #\(link.number)"
+            return (Watch(task: task, link: link, title: title, status: status, conflicts: conflicts, author: s?.author?["login"]?.stringValue),
+                    ThreadPullRequests.authorPriority(s))
+        }
+        return rows.enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }.map(\.element.0)
+    }
+
+    /// `WATCH_PREVIEW_LIMIT`: past it the list folds behind Show N more.
+    public static let watchPreviewLimit = 3
+
     static func kindLabel(_ kind: BackgroundTaskKind) -> String {
         switch kind {
         case .subagent: "subagent"

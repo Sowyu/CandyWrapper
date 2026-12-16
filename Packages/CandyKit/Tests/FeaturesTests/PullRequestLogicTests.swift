@@ -581,3 +581,23 @@ struct PullRequestQuery4928Tests {
         #expect(PullRequestListLogic.parseQuery("-draft:true").filters.draft == "hide")
     }
 }
+
+/// 6316 PullRequestDetailActions.tsx:440-465, `resolvePullRequestViewerReview`: the header offers Approve only to
+/// someone who may approve an open pull request that is not their own.
+struct PullRequestHeaderApproveTests {
+    @Test func approveShowsOnlyWhenTheViewerMayApprove() throws {
+        var d = try PullRequestFixtures.detail()
+        d.state = "open"
+        d.viewer = "someone-else"
+        #expect(PullRequestDetailLogic.viewerReview(d, activityLoaded: true) == "approve")
+        #expect(PullRequestDetailLogic.viewerReview(d, activityLoaded: false) == nil)
+        var own = d; own.viewer = d.author?.login.uppercased()
+        #expect(PullRequestDetailLogic.viewerReview(own, activityLoaded: true) == nil)
+        var merged = d; merged.state = "merged"
+        #expect(PullRequestDetailLogic.viewerReview(merged, activityLoaded: true) == nil)
+        var draft = d; draft.isDraft = true
+        #expect(PullRequestDetailLogic.viewerReview(draft, activityLoaded: true) == nil)
+        var gitlab = d; gitlab.provider = "gitlab"
+        #expect(PullRequestDetailLogic.viewerReview(gitlab, activityLoaded: true) == nil)
+    }
+}

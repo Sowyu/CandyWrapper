@@ -9,7 +9,9 @@ import T3Store
 /// thread in its own window shows only there: the main window draws `PoppedOutThreadState` for it. The window holds its
 /// own thread subscription and a second `ComposerController` on the shared drafts, as a side chat's pane does, and
 /// closing it releases all of that and hands the thread back.
-// ponytail: the window shows the chat and composer only; port the header actions, right panel, terminal drawers, notification raise and MAIN_WINDOW_COMMANDS key forwarding when pop-outs leave Labs
+/// The window has the thread's header with its title, rename, menu and cost. A notification for its thread raises it,
+/// and the app-wide keys run in the main window.
+// ponytail: no right panel or terminal drawer, though T3's ChatView brings both, nor `preview.toggle`; port them when pop-outs leave Labs
 @MainActor
 final class ThreadPopoutController: NSObject, NSWindowDelegate {
     private weak var sidebar: SidebarContentView?
@@ -19,6 +21,12 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
     var onReturn: (ThreadId) -> Void = { _ in }
     /// The main window's keybinding context, which the window's own values extend.
     var shortcutContext: () -> KeybindingContext = { KeybindingContext() }
+    /// The header's ⋯ menu for the window's thread (`showThreadMenu`).
+    var threadMenu: (ThreadId, NSEvent, NSView, NSPoint?, @escaping () -> Void) -> Void = { _, _, _, _, _ in }
+    /// Runs one of `mainWindowCommands` in the main window and brings it forward; false when nothing ran.
+    var runMainCommand: (Shortcuts.Invocation) -> Bool = { _ in false }
+    static let mainWindowCommands = ["commandPalette.toggle", "filePicker.toggle", "projectSearch.toggle", "chat.new",
+                                     "chat.newLocal", "chat.newWithoutProject", "usage.open"]
 
     @MainActor private final class Popout {
         let id: ThreadId
@@ -45,6 +53,9 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
 
     func isPoppedOut(_ id: ThreadId) -> Bool { popouts[id] != nil }
 
+    /// The thread's window holds the keyboard (`isThreadPopoutFocused`).
+    func isKey(_ id: ThreadId) -> Bool { popouts[id]?.window.isKeyWindow == true }
+
     func raise(_ id: ThreadId) {
         guard let p = popouts[id] else { return }
         if p.window.isMiniaturized { p.window.deminiaturize(nil) }
@@ -70,6 +81,11 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
         popouts[id] = p
 
         p.chat.isEmbedded = true
+        p.chat.popoutHeader = true
+        p.chat.header.onThreadMenu = { [weak self, weak chat = p.chat] event, view in
+            let anchor = event.type == .rightMouseDown ? nil : NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4)
+            self?.threadMenu(id, event, view, anchor, { chat?.header.beginTitleRename() })
+        }
         p.chat.model.environmentId = env
         p.chat.autoresizingMask = [.width, .height]
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 880, height: 760))
@@ -91,6 +107,11 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
             return KeybindingContext(values)
         }
         chatComposer.registerShortcuts(shortcuts)
+        // The app-wide commands a pop-out has no place for run in the main window, which comes forward
+        // (`MAIN_WINDOW_COMMANDS`, ThreadPopoutHost.tsx:65-86 at 6316).
+        for command in Self.mainWindowCommands {
+            shortcuts.on(command) { [weak self] call in self?.runMainCommand(call) ?? false }
+        }
         shortcuts.on("thread.popout") { [weak self] call in
             if !call.isRepeat { self?.close(id) }
             return true

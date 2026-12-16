@@ -492,6 +492,15 @@ public final class FileSurfaceView: DSView {
             guard let code else { return }
             self?.onReviewComment?(FileCommentContext.record(path: path, contents: code.text, startLine: c.startLine, endLine: c.endLine, text: c.text, id: c.id))
         }
+        // Quote (`quoteSelectedRange`, FilePreviewPanel.tsx:1258-1272 at 6316): the lines as a comment with no words.
+        code.onQuoteLines = nil
+        if onReviewComment != nil, !attachmentMode {
+            code.onQuoteLines = { [weak self, weak code] (lines: ClosedRange<Int>) in
+                guard let code else { return }
+                let record = FileCommentContext.record(path: path, contents: code.text, startLine: lines.lowerBound, endLine: lines.upperBound, text: "")
+                self?.onReviewComment?(record)
+            }
+        }
         code.onDeleteComment = { [weak self] c in self?.onDeleteReviewComment?(ComposerContext.kindScopedId("review-comment", c.id)) }
         code.onCommentsMoved = { [weak self, weak code] moved in
             guard let code else { return }

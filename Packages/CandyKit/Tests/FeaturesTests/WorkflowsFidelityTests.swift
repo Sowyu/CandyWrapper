@@ -81,23 +81,10 @@ struct WorkflowsFidelityTests {
 
     static func make(_ n: [String: String], size: NSSize) throws -> NSView {
         switch n["kind"] {
-        case "header", "filters":
-            let page = WorkflowsPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
-            page.onOpenDefinitions = {}
-            if n["workflow"] == "triage" { page.pickedTab = .all; page.workflow = "triage" }
-            page.content = .runs(snapshot)
-            page.rebuild()
-            page.layoutSubtreeIfNeeded()
-            return cut(page, NSRect(x: 0, y: n["kind"] == "header" ? 0 : 52, width: size.width, height: size.height))
-        case "row":
-            let node = try #require(nodes[n["row"]!])
-            let chip = WorkflowRuns.chip(node.run.workflow)
-            #expect(chip.letters == n["letters"] && "\(chip.tone)" == n["tone"])
-            #expect(WorkflowRuns.now(node) == n["now"] && WorkflowRuns.state(node).word == n["word"])
-            #expect(TimestampFormat.formatRelativeTimeLabel(node.run.updatedAt, nowMs: now) == n["time"])
-            let r = WorkflowRunRowView(frame: NSRect(origin: .zero, size: size))
-            r.set(node, current: n["current"] == "true", nowMs: now)
-            return r
+        case "header", "filters", "row":
+            // T3 replaced the 5258 two column page with the inbox at 6316 (#48616, WorkflowInbox.tsx). These references
+            // are of the page that is gone; the inbox's wait on a capture from a 6316 build.
+            throw Skip()
         case "feedHeader":
             let feed = WorkflowRunFeedView(frame: NSRect(x: 0, y: 0, width: size.width, height: 400))
             feed.set(node: nodes[n["run"]!], parent: nil, detail: nil, error: nil, notHere: false, nowMs: now)

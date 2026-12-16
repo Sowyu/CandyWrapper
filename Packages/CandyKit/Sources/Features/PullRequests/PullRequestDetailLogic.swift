@@ -507,6 +507,19 @@ public enum PullRequestDetailLogic {
         return order.compactMap { latest[$0] }.filter { $0.outcome != "dismissed" }
     }
 
+    /// `resolvePullRequestViewerReview` (6316 pullRequestDetail.logic.ts:478-492, #53235): "approve" offers the header's
+    /// Approve, "approved" says "You approved", nil shows neither. Only with the whole activity read, and never on a
+    /// host whose activity carries no verdicts (GitLab's `omitsReviewVerdicts`), where an approval would read as missing.
+    public static func viewerReview(_ d: PullRequestDetail, activityLoaded: Bool) -> String? {
+        guard activityLoaded, !d.commentsTruncated, d.provider != "gitlab" else { return nil }
+        guard d.state == "open", !d.isDraft, d.capabilities.review.verdicts.contains("approve"),
+              d.viewerPermissions.verdicts.contains("approve") else { return nil }
+        // Logins are case-insensitive on every host T3 supports.
+        guard let viewer = d.viewer?.lowercased(), d.author?.login.lowercased() != viewer else { return nil }
+        let own = latestReviewOutcomes(d.comments, commits: d.commits).first { $0.actor?.login.lowercased() == viewer }
+        return own?.outcome == "approved" && own?.stale == false ? "approved" : "approve"
+    }
+
     /// The header's approval count: standing approvals only, and none from a truncated conversation.
     public static func approvalCount(_ d: PullRequestDetail) -> Int {
         d.commentsTruncated ? 0 : latestReviewOutcomes(d.comments, commits: d.commits).filter { $0.outcome == "approved" && !$0.stale }.count

@@ -180,7 +180,9 @@ public final class CodeFileView: DSView, NSTextViewDelegate {
         let start = lineStarts[index]
         let end = index + 1 < lineStarts.count ? lineStarts[index + 1] : (textView.string as NSString).length
         let range = NSRange(location: start, length: max(0, end - start))
+        revealing = true
         textView.setSelectedRange(range)
+        revealing = false
         center(offset: start)
         gutter.revealedLine = index
     }
@@ -277,6 +279,62 @@ public final class CodeFileView: DSView, NSTextViewDelegate {
         redrawHighlights()
         if reveal, findIndex < findMatches.count { center(offset: findMatches[findIndex].location, exact: true) }
     }
+
+    // MARK: Selection actions (FileSelectionToolbar.tsx at 6316, #52099)
+
+    /// Quote puts the selected lines (1-based, inclusive) into the composer. Nil hides the toolbar.
+    public var onQuoteLines: (@MainActor (ClosedRange<Int>) -> Void)?
+    private(set) var selectionToolbar: FileSelectionToolbar?
+
+    /// `resolveEditorSelectedLineRange`: the 1-based lines a selection covers. One that ends at column 0 of a later
+    /// line stops at the line before.
+    static func selectedLines(_ range: NSRange, lineStarts: [Int]) -> ClosedRange<Int>? {
+        guard range.length > 0, !lineStarts.isEmpty else { return nil }
+        func index(_ offset: Int) -> Int {
+            var lo = 0, hi = lineStarts.count - 1
+            while lo < hi { let mid = (lo + hi + 1) / 2; if lineStarts[mid] <= offset { lo = mid } else { hi = mid - 1 } }
+            return lo
+        }
+        let start = index(range.location)
+        var end = index(range.upperBound)
+        if end > start, lineStarts[end] == range.upperBound { end -= 1 }
+        return (start + 1)...(end + 1)
+    }
+
+    public func textViewDidChangeSelection(_ notification: Notification) {
+        selectionToolbar?.removeFromSuperview(); selectionToolbar = nil
+        guard onQuoteLines != nil, !revealing,
+              let lines = Self.selectedLines(textView.selectedRange(), lineStarts: lineStarts) else { return }
+        let bar = FileSelectionToolbar(comments: canPickLines)
+        bar.quote.action = { [weak self] in
+            guard let self else { return }
+            dismissSelection()
+            onQuoteLines?(lines)
+        }
+        bar.comment?.action = { [weak self] in self?.beginComment((lines.lowerBound - 1)...(lines.upperBound - 1)) }
+        // Under the selection's last line, at its left edge, kept inside the visible code (`resolveSelectionToolbarPosition`).
+        let last = textView.firstRect(forCharacterRange: NSRange(location: max(textView.selectedRange().upperBound - 1, 0), length: 0), actualRange: nil)
+        let first = textView.firstRect(forCharacterRange: NSRange(location: textView.selectedRange().location, length: 0), actualRange: nil)
+        let size = bar.intrinsicContentSize
+        let visible = textView.visibleRect
+        var origin = NSPoint(x: visible.minX + 8, y: visible.minY + 8)
+        if let window = textView.window {
+            let lastRect = textView.convert(window.convertFromScreen(last), from: nil)
+            let firstRect = textView.convert(window.convertFromScreen(first), from: nil)
+            origin = NSPoint(x: min(max(visible.minX + 4, firstRect.minX), visible.maxX - size.width - 4),
+                             y: min(max(visible.minY + 4, lastRect.maxY + 4), visible.maxY - size.height - 4))
+        }
+        bar.frame = NSRect(origin: origin, size: size)
+        textView.addSubview(bar)
+        selectionToolbar = bar
+    }
+
+    /// Esc, or a quote sent: the selection and its toolbar go.
+    func dismissSelection() {
+        textView.setSelectedRange(NSRange(location: textView.selectedRange().location, length: 0))
+    }
+
+    private var revealing = false
 
     // MARK: NSTextViewDelegate
 

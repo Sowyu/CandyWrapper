@@ -60,6 +60,7 @@ final class DevicePanelController {
             panel.mutatePanel { $0.close(id) }
             sync()
         }
+        view.onStop = { [weak self] devices in self?.stop(devices) }
         view.onToolsClosed = { [weak self] in self?.detailTask?.cancel(); self?.detailTask = nil }
         view.onReadDetail = { [weak self] in self?.readDetail() }
         view.onButton = { [weak self] name in self?.stream?.press(name) }
@@ -216,6 +217,29 @@ final class DevicePanelController {
                 if method == "device.open", let device = self.state?.devices.first(where: { $0.key == self.selected }) { self.selectDevice(device) }
                 self.render()
             } catch { if !Task.isCancelled { self?.operationError = String(describing: error); self?.render() } }
+        }
+    }
+    /// `stopDevices` (DevicePanel.tsx:174-198): `device.shutdown` for each, and a stopped device's tab closes
+    /// (`closeStoppedDevice`, rightPanelStore.ts:1191). Its own task, so a refresh or open never cancels a stop.
+    // ponytail: closes the tab in the thread on screen only; T3 closes it in every thread of the environment, do that if other threads keep showing a dead stream
+    private func stop(_ devices: [DevicePanelDevice]) {
+        guard let thread, let env = thread.environmentId, let shell = environments.session(env) else { return }
+        operationError = nil
+        view.stopping.formUnion(devices.map(\.key))
+        for device in devices {
+            Task { [weak self] in
+                var failure: String?
+                do {
+                    _ = try await shell.supervisor.request("device.shutdown", payload: .object(["hostId": .string(device.hostId), "deviceId": .string(device.id), "platform": .string(device.platform)]))
+                } catch { failure = String(describing: error) }
+                guard let self else { return }
+                view.stopping.remove(device.key)
+                if let failure { operationError = failure; render(); return }
+                guard self.thread == thread else { return }
+                let id = DevicePanelSurface(hostId: device.hostId, deviceId: device.id, platform: device.platform, name: device.name).id
+                panel.mutatePanel { $0.close(id) }
+                sync()
+            }
         }
     }
     private func stopStream() {

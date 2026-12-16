@@ -78,3 +78,32 @@ struct DeviceSourcesTests {
         #expect(retried?.0 == "a" && retried?.1 == "h1")
     }
 }
+
+/// 6316 DevicePanel.tsx:117 and :415: only a running simulator or emulator can be stopped, and a real phone says so.
+@MainActor struct DevicePanelStopTests {
+    @Test func onlyRunningVirtualDevicesStop() throws {
+        func device(_ id: String, booted: Bool, physical: Bool) throws -> DevicePanelDevice {
+            try JSONDecoder().decode(DevicePanelDevice.self, from: Data(#"{"hostId":"h","id":"\#(id)","platform":"android","name":"\#(id)","version":"15","booted":\#(booted),"physical":\#(physical)}"#.utf8))
+        }
+        let running = try device("pixel", booted: true, physical: false), off = try device("tablet", booted: false, physical: false)
+        let phone = try device("phone", booted: true, physical: true)
+        #expect(DevicePanelView.stoppable([running, off, phone]).map(\.id) == ["pixel"])
+        #expect(DevicePanelView.rowTitle(phone) == "phone · 15 · Physical · Open")
+        #expect(DevicePanelView.rowTitle(off) == "tablet · 15 · Start")
+    }
+
+    @MainActor @Test func stopAllShowsBesideRefreshWhileSomethingRuns() throws {
+        let json = #"{"devices":[{"hostId":"h","id":"pixel","platform":"android","name":"Pixel","version":"15","booted":true,"physical":false}],"sessions":[],"hosts":[],"onboardingCompleted":true,"agentAccessEnabled":false,"hubBasePath":"/hub","revision":1,"hostStatus":"ready"}"#
+        let state = try JSONDecoder().decode(DevicePanelState.self, from: Data(json.utf8))
+        let view = DevicePanelView(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        view.apply(state, thread: "t", selected: nil)
+        var stopped: [String] = []
+        view.onStop = { stopped += $0.map(\.id) }
+        let stopAll = view.subviews.compactMap { $0 as? ButtonView }.first { $0.title == "Stop all devices" }
+        #expect(stopAll?.isHidden == false)
+        stopAll?.action?()
+        #expect(stopped == ["pixel"])
+        view.stopping = ["h:pixel"]
+        #expect(stopAll?.isEnabled == false)
+    }
+}

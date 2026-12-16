@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 import T3Protocol
 import T3Store
@@ -26,33 +26,17 @@ import T3Store
      "questions":[\(question("asks", kind: "bug")),\(question("other"))]}
     """)
 
-    @Test func opensOnWhatWaitsOnYouAndTheFirstRunToActOn() {
-        let l = WorkflowsPageLogic.listing(Self.snapshot, selectedRunId: nil, pickedTab: nil, workflow: "", pickedKind: WorkflowRuns.everyKind, showSkipped: false)
-        #expect(l.tab == .needsYou)
-        #expect(l.rows.map(\.run.runId) == ["asks", "other"])
-        #expect(l.shown?.run.runId == "asks")
-        #expect(WorkflowsPageLogic.kindsLine(l.kinds) == "Bug? 1 · Other 1")
-    }
-
-    @Test func aRunOpenedByItsLinkIsShownInAListThatHasIt() {
-        let l = WorkflowsPageLogic.listing(Self.snapshot, selectedRunId: "done", pickedTab: nil, workflow: "", pickedKind: WorkflowRuns.everyKind, showSkipped: false)
-        #expect(l.tab == .all && l.currentRunId == "done")
-        let missing = WorkflowsPageLogic.listing(Self.snapshot, selectedRunId: "gone", pickedTab: nil, workflow: "", pickedKind: WorkflowRuns.everyKind, showSkipped: false)
-        #expect(missing.notHere && missing.shown == nil)
-    }
-
-    @Test func aPickedKindNarrowsTheListAndKeepsTheOpenRun() {
-        let l = WorkflowsPageLogic.listing(Self.snapshot, selectedRunId: nil, pickedTab: .needsYou, workflow: "", pickedKind: "bug", showSkipped: false)
-        #expect(l.rows.map(\.run.runId) == ["asks"])
-        let open = WorkflowsPageLogic.listing(Self.snapshot, selectedRunId: "other", pickedTab: .needsYou, workflow: "", pickedKind: "bug", showSkipped: false)
-        #expect(open.rows.map(\.run.runId) == ["asks", "other"])
-        // The kind stays listed at zero once its last question is answered.
-        let answered: WorkflowRunsSnapshot = Self.decode("""
-        {"workflows":[{"name":"release","version":1,"triggers":[],"asks":[{"kind":"bug","label":"Bug?"}]}],"runs":[\(Self.run("other", status: "waiting"))],"questions":[\(Self.question("other"))]}
-        """)
-        let held = WorkflowsPageLogic.listing(answered, selectedRunId: nil, pickedTab: .needsYou, workflow: "", pickedKind: "bug", showSkipped: false)
-        #expect(held.rows.isEmpty && held.nothing == "No questions of this kind wait on you.")
-        #expect(held.kinds.first.map { "\($0.kind) \($0.label ?? "") \($0.count)" } == "bug Bug? 0")
+    /// The page as T3 draws it at 6316: one list, a question decided beside it (WorkflowInbox.tsx).
+    @MainActor @Test func aPageOpensOnAllRunsAndNeedsYouListsTheOpenQuestions() {
+        let page = WorkflowsPageView(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
+        page.content = .runs(Self.snapshot)
+        page.layoutSubtreeIfNeeded()
+        #expect(!page.needsYou)
+        #expect(page.inbox.queueKeys == ["run:asks", "run:other", "run:busy", "run:done"])
+        page.needsYou = true
+        #expect(page.inbox.queueKeys.count == 2)
+        // The first open question is picked, so its run's steps are read.
+        #expect(page.shownRunId == "asks")
     }
 
     @Test func answersAndWithdrawalsReadAsT3Says() {

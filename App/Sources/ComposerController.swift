@@ -96,6 +96,8 @@ final class ComposerController {
 
     /// Opens a thread in the panel (the launch's new thread).
     var openThread: ((ThreadId) -> Void)?
+    /// Opens a linked pull request in the right panel (a watched one in Background work).
+    var openPullRequest: ((ThreadPullRequestLink) -> Void)?
     /// "Open provider setup" on the provider status banner: Settings, Providers.
     var openProviderSetup: (() -> Void)?
     /// Opens the Add provider wizard over this window for an environment: its id, label and the instance ids it has.
@@ -7065,9 +7067,13 @@ extension ComposerController {
             default: .approval
             }
             return .init(status: (shell?.activityRunStatus ?? shell?.status)?.rawValue, request: request)
-        }, watchTitle: { _ in nil }, subscribeOutput: panel.model.commandOutput)
+        }, watchLinks: thread.pullRequests ?? [], subscribeOutput: panel.model.commandOutput)
         sheet.body.maxHeight = max(160, window.frame.height - 64 - 52 - 40)
         let host = ModalHost.present(sheet.dialog, in: window)
+        sheet.body.onOpenWatch = { [weak self, weak host] link in
+            host?.close()
+            self?.openPullRequest?(link)
+        }
         sheet.body.onOpenThread = { [weak self, weak host] child in
             host?.close()
             self?.openThread?(child)

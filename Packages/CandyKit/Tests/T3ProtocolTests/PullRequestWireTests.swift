@@ -156,6 +156,20 @@ struct PullRequestWireTests {
         #expect(ThreadPullRequests.current([base, left, grandchild, right])?.number == 4)
     }
 
+    /// `sortPullRequestListLines` (threadPullRequests.ts:66-98): stacks move whole; Updated keeps the server's order.
+    @Test func linkedPullRequestsSortAsT3Does() {
+        let one = Self.link(1, head: "a"), two = Self.link(2, head: "b", base: "a"), three = Self.link(3, head: "c", base: "b")
+        let draft = Self.link(4, draft: true, head: "d"), merged = Self.link(9, state: .merged, head: "z")
+        let lines = ThreadPullRequests.lines([merged, draft, one, two, three])
+        let numbers = { (sort: ThreadPullRequests.Sort) in ThreadPullRequests.sorted(lines, by: sort).map(\.link.number) }
+        #expect(numbers(.updated) == lines.map(\.link.number))
+        #expect(numbers(.number) == [1, 2, 3, 4, 9])
+        // A draft is the author's to finish before an open one waiting on review; finished ones go last.
+        #expect(numbers(.blocked) == [4, 1, 2, 3, 9])
+        #expect(numbers(.ready).last == 9)
+        #expect(ThreadPullRequests.Sort.allCases.map(\.label) == ["Merge readiness", "Blocked on me", "Recently updated", "Number"])
+    }
+
     @Test func threadLinkViews() {
         // Chained by base and head: 1 <- 2 <- 3 is one stack, 9 stands alone.
         let one = Self.link(1, head: "a"), two = Self.link(2, head: "b", base: "a"), three = Self.link(3, head: "c", base: "b")

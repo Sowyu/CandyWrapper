@@ -13,8 +13,8 @@ public final class BackgroundWorkDetailsDialog {
     public let body: BackgroundWorkDetailsBody
 
     public init(sections: BackgroundWorkDetails.Sections, childState: @escaping (ThreadId) -> BackgroundWorkDetailsBody.ChildState,
-                watchTitle: @escaping (PendingBackgroundTask) -> String?, subscribeOutput: BackgroundWorkDetailsBody.Subscribe?) {
-        body = BackgroundWorkDetailsBody(sections: sections, childState: childState, watchTitle: watchTitle, subscribeOutput: subscribeOutput)
+                watchLinks: [ThreadPullRequestLink], subscribeOutput: BackgroundWorkDetailsBody.Subscribe?) {
+        body = BackgroundWorkDetailsBody(sections: sections, childState: childState, watchLinks: watchLinks, subscribeOutput: subscribeOutput)
         dialog.maxWidth = 672
         dialog.panelContent = [body]
     }
@@ -30,6 +30,14 @@ public final class BackgroundWorkDetailsBody: DSView {
     public typealias Subscribe = @MainActor (String, String, @escaping @MainActor (Result<CommandOutputFrame, Error>) -> Void) -> Task<Void, Never>
 
     public var onOpenThread: ((ThreadId) -> Void)?
+    /// A watched pull request's row was clicked.
+    public var onOpenWatch: ((ThreadPullRequestLink) -> Void)?
+    let watchRows: [WatchRow]
+    /// Show N more / Show less beside the watch heading, past `watchPreviewLimit` (`WATCH_PREVIEW_LIMIT`). The list
+    /// starts open, as T3's does.
+    let watchToggle: ButtonView?
+    private let watchRemaining: Int
+    private(set) var watchesExpanded = true
     /// The tallest the content gets before it scrolls (`max-h-[calc(100dvh-4rem)]` less the header).
     public var maxHeight: CGFloat = 480 { didSet { invalidateIntrinsicContentSize() } }
     private let scroll = NSScrollView()
@@ -41,7 +49,7 @@ public final class BackgroundWorkDetailsBody: DSView {
     private let rules: [Separator]
 
     init(sections: BackgroundWorkDetails.Sections, childState: @escaping (ThreadId) -> ChildState,
-         watchTitle: @escaping (PendingBackgroundTask) -> String?, subscribeOutput: Subscribe?) {
+         watchLinks: [ThreadPullRequestLink], subscribeOutput: Subscribe?) {
         // Rows waiting on the user come first.
         let agents = sections.agents.map { row -> (BackgroundWorkDetails.Row, ChildState) in
             (row, row.childThreadId.map(childState) ?? ChildState())
@@ -54,15 +62,20 @@ public final class BackgroundWorkDetailsBody: DSView {
         }
         if !agentRows.isEmpty { blocks.append(heading("Subagents")); blocks.append(contentsOf: agentRows as [NSView]) }
         if !commandBlocks.isEmpty { blocks.append(Separator()); blocks.append(contentsOf: commandBlocks as [NSView]) }
+        var watchRows: [WatchRow] = []
         if !sections.watches.isEmpty {
             blocks.append(Separator())
             let count = sections.watches.count
             blocks.append(heading(count == 1 ? "Watching 1 pull request" : "Watching \(count) pull requests"))
-            for task in sections.watches {
-                let l = TextBlockView(); l.text = watchTitle(task) ?? task.description ?? ""; l.font = TL.font(14); l.lineHeight = 20
-                blocks.append(Padded(l, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)))
-            }
+            let watches = BackgroundWorkDetails.watches(sections.watches, links: watchLinks)
+            let showRepository = Set(watches.compactMap { $0.link?.repository }).count > 1
+            watchRows = watches.map { WatchRow($0, showRepository: showRepository) }
+            blocks.append(contentsOf: watchRows as [NSView])
         }
+        self.watchRows = watchRows
+        let remaining = sections.watches.count - BackgroundWorkDetails.watchPreviewLimit
+        watchToggle = remaining > 0 ? ButtonView("Show less", variant: .link, size: .xs) : nil
+        watchRemaining = remaining
         // The first block never draws a rule.
         if let first = blocks.first as? Separator { first.removeFromSuperview(); blocks.removeFirst() }
         self.headings = headings
@@ -90,14 +103,37 @@ public final class BackgroundWorkDetailsBody: DSView {
                 self?.onOpenThread?(child)
             }
         }
+        for row in watchRows {
+            row.action = { [weak self, weak row] in
+                guard let link = row?.watch.link else { return }
+                self?.onOpenWatch?(link)
+            }
+        }
+        if let watchToggle {
+            document.addSubview(watchToggle)
+            watchToggle.action = { [weak self] in self?.toggleWatches() }
+        }
         restyle()
+    }
+
+    func toggleWatches() {
+        watchesExpanded.toggle()
+        watchToggle?.title = watchesExpanded ? "Show less" : "Show \(watchRemaining) more"
+        watchToggle?.setAccessibilityValue(watchesExpanded ? "expanded" : "collapsed")
+        for (i, row) in watchRows.enumerated() { row.isHidden = !watchesExpanded && i >= BackgroundWorkDetails.watchPreviewLimit }
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+        superview?.needsLayout = true
+        superview?.superview?.needsLayout = true
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     private func blockHeight(_ v: NSView, width: CGFloat) -> CGFloat {
-        switch v {
+        if v.isHidden { return 0 }
+        return switch v {
         case let l as LabelView: l.lineHeight ?? 28
+        case let w as WatchRow: w.height
         case is Separator: 17
         case let r as AgentRow: r.height
         case let c as CommandBlock: c.height(forWidth: width)
@@ -127,6 +163,12 @@ public final class BackgroundWorkDetailsBody: DSView {
             let h = blockHeight(v, width: width)
             let inset: CGFloat = v is LabelView ? 8 : 0
             v.frame = NSRect(x: inset, y: y, width: width - inset, height: h)
+            // The toggle sits at the right of the watch heading (`flex justify-between px-2`).
+            if let watchToggle, v === headings.last, !watchRows.isEmpty {
+                let tw = ceil(watchToggle.intrinsicContentSize.width)
+                watchToggle.frame = NSRect(x: width - 8 - tw, y: y + (h - 20) / 2, width: tw, height: 20)
+                v.frame.size.width = max(0, watchToggle.frame.minX - inset - 8)
+            }
             y += h
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(y, bounds.height))
@@ -208,6 +250,84 @@ public final class BackgroundWorkDetailsBody: DSView {
             let tw = ceil(trailing.textWidth)
             trailing.frame = NSRect(x: bounds.width - 8 - tw, y: 8, width: tw, height: 16)
             title.frame = NSRect(x: 8, y: 6, width: max(0, trailing.frame.minX - 8 - 8), height: 20)
+        }
+        override var isFlipped: Bool { true }
+    }
+
+    /// A watched pull request (`WatchedPullRequest`, WatchedPullRequests.tsx at 6316): its state icon, title and,
+    /// when the thread watches several repositories, the repository; then its status and diff stat. The tooltip has
+    /// the number, the branches and the author. A click opens it.
+    final class WatchRow: ControlView {
+        let watch: BackgroundWorkDetails.Watch
+        private var tone: PullRequestStateTone {
+            PullRequestStateTone(state: watch.link?.snapshot?.state.rawValue ?? "open", isDraft: watch.link?.snapshot?.isDraft ?? false)
+        }
+        private let icon: IconView
+        private let title = LabelView("", font: TL.font(14))
+        private let repository = LabelView("", font: TL.font(12))
+        private let status = LabelView("", font: TL.font(12))
+        private let added = LabelView("", font: TL.font(12))
+        private let removed = LabelView("", font: TL.font(12))
+        let height: CGFloat = 32
+        init(_ watch: BackgroundWorkDetails.Watch, showRepository: Bool) {
+            self.watch = watch
+            let s = watch.link?.snapshot
+            icon = IconView(name: PullRequestStyle.icon(PullRequestStateTone(state: s?.state.rawValue ?? "open", isDraft: s?.isDraft ?? false)), size: 16)
+            super.init(frame: .zero)
+            scalesWhenPressed = false
+            wantsLayer = true
+            title.text = watch.title
+            repository.text = showRepository && s != nil ? watch.link?.repository ?? "" : ""
+            status.text = watch.status ?? ""
+            added.text = s?.additions.map { "+\($0)" } ?? ""
+            removed.text = s?.deletions.map { "−\($0)" } ?? ""
+            for l in [title, repository, status, added, removed] { l.lineHeight = l === title ? 20 : 16; addSubview(l) }
+            addSubview(icon)
+            if let link = watch.link {
+                var tip = [watch.title, "\(link.repository) #\(link.number)"]
+                if let s, !s.baseBranch.isEmpty, !s.headBranch.isEmpty { tip.append("\(s.baseBranch) ← \(s.headBranch)") }
+                if let author = watch.author { tip.append("@\(author)") }
+                setTooltip(tip.joined(separator: "\n"))
+            }
+            setAccessibilityRole(watch.link == nil ? .group : .button)
+            setAccessibilityLabel(watch.title)
+            restyle()
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func performAction() { if watch.link != nil { super.performAction() } }
+        override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
+        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+        private func restyle() {
+            let s = watch.link?.snapshot
+            icon.strokeColor = PullRequestStyle.color(tone)
+            title.color = TL.c(\.foreground)
+            repository.color = TL.c(\.mutedForeground)
+            status.color = watch.conflicts ? TL.c(\.destructiveForeground)
+                : s?.reviewDecision == "approved" ? TL.c(\.successForeground)
+                : s?.reviewDecision == "changes-requested" ? TL.c(\.warningForeground) : TL.c(\.mutedForeground)
+            added.color = TL.c(\.successForeground)
+            removed.color = TL.c(\.destructiveForeground)
+            let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+            let lit = state.hovered && watch.link != nil
+            layer?.cornerRadius = redesign ? RedesignTokens.Radius.control : 6
+            layer?.backgroundColor = !lit ? nil
+                : redesign ? RedesignTokens.State.fill(RedesignTokens.State.hover, dark: effectiveAppearance.isDark).cgColor
+                : TL.c(\.accent, 0.5).cgColor(in: self)
+        }
+        override func layout() {
+            super.layout()
+            icon.frame = NSRect(x: 8, y: 8, width: 16, height: 16)
+            // The right side, `gap-3`: the status, then the diff stat last.
+            var right = bounds.width - 8
+            for l in [removed, added, status] where !l.text.isEmpty {
+                let w = min(ceil(l.textWidth), bounds.width / 3)
+                l.frame = NSRect(x: right - w, y: 8, width: w, height: 16)
+                right -= w + (l === added ? 12 : l === removed ? 4 : 12)
+            }
+            let rw = repository.text.isEmpty ? 0 : min(ceil(repository.textWidth), (right - 32) / 3)
+            let tw = max(0, min(ceil(title.textWidth), right - 32 - (rw > 0 ? rw + 8 : 0)))
+            title.frame = NSRect(x: 32, y: 6, width: tw, height: 20)
+            repository.frame = NSRect(x: title.frame.maxX + 8, y: 8, width: rw, height: 16)
         }
         override var isFlipped: Bool { true }
     }

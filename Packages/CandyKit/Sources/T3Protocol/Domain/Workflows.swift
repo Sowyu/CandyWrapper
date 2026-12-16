@@ -26,9 +26,24 @@ public struct WorkflowRun: Codable, Hashable, Sendable {
     public var parentStep: String?
     public var tags: [String]?
     public var subject: WorkflowRunSubject?
+    /// In lists only, from 6316: where the run is (6316 contracts/workflow.ts:32-48). Nil on 5258.
+    public var progress: WorkflowRunProgress?
     public var startedAt: String
     public var updatedAt: String
     public var endedAt: String?
+}
+
+/// `WorkflowRunProgress` (6316 contracts/workflow.ts:36-48): how many steps finished and failed, and the step it is on.
+public struct WorkflowRunProgress: Codable, Hashable, Sendable {
+    public struct Step: Codable, Hashable, Sendable {
+        public var name: String
+        public var kind: String
+        public var status: String
+        public var startedAt: String
+    }
+    public var done: Double
+    public var failed: Double
+    public var step: Step?
 }
 
 /// `WorkflowRunSubject` (:15-23): what a run is about. `address` is an `IssueRef`, a `PullRequestRef`, `{threadId}`
@@ -39,6 +54,10 @@ public struct WorkflowRunSubject: Codable, Hashable, Sendable {
     public var address: JSONValue
     public var title: String
     public var url: String?
+
+    public init(kind: String, key: String, address: JSONValue, title: String, url: String?) {
+        self.kind = kind; self.key = key; self.address = address; self.title = title; self.url = url
+    }
 }
 
 /// `WorkflowStep` (:54-77). `kind`: `step`, `wait`, `agent`, `ask`, `sleep` (whose `detail` is the wake time) or
@@ -219,6 +238,9 @@ public struct WorkflowRunReference: Codable, Hashable, Sendable {
     public var steps: [String]
     /// `trigger` or `step`.
     public var origin: String
+
+    /// The reference as a subject, which is what the Workflows inbox links by.
+    public var subject: WorkflowRunSubject { .init(kind: kind, key: key, address: address, title: title, url: url) }
 }
 
 /// `WorkflowRunDetail` (:286-291), the answer of `workflows.get`: steps in the order they started.

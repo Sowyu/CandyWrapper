@@ -239,6 +239,12 @@ final class BrowserController {
 
     // MARK: Rendering
 
+    /// The page the panel's browser tab shows, for `thread.copyReference`; nil while it is idle.
+    var panelURL: String? {
+        guard let tab = panelTab?.tabId, let url = currentState?.sessions[tab]?.navStatus.url, !url.isEmpty else { return nil }
+        return url
+    }
+
     /// The tab the panel's browser surface shows: its own, or the thread's active one for the placeholder.
     private var panelTab: (surface: RightPanelSurface, tabId: String?)? {
         guard let active = panel.panelState.active, active.kind == .browser else { return nil }
