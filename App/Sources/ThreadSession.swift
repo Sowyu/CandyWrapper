@@ -668,6 +668,9 @@ final class ThreadController {
     private(set) var repositories: RepositorySectionsController!
     private(set) var sideChats: SideChatController!
     private(set) var linkedThreads: LinkedThreadController!
+    private(set) var popouts: ThreadPopoutController!
+    /// The thread whose `PoppedOutThreadState` the main window shows.
+    private var poppedOutThread: ThreadId?
     /// `peerLinks.names` per environment, as the open thread's links read them (5258 state/peerLinks.ts:48-52).
     private var linkNames: [String: (at: Date, labels: [String: String])] = [:]
     private var readingLinkNames: Set<String> = []
@@ -768,6 +771,7 @@ final class ThreadController {
         clones = ProjectCloneController(panel: panel, environments: environments, composer: composer)
         addToMachine = AddProjectToMachineController(panel: panel, sidebar: sidebar, environments: environments, composer: composer, clones: clones)
         composer.onTargetChange = { [weak self] in
+            if self?.composer.target != nil { self?.hidePoppedOut() }
             self?.hideNoActiveThread(); self?.linkedThreads?.closePage(); self?.syncUnavailable(); self?.git.refresh(); self?.automations.sync(); self?.clones.syncBanner(); self?.updateServerUpdateNotice()
             self?.sideChats?.sync()
             self?.onRouteChange?()
@@ -833,6 +837,12 @@ final class ThreadController {
         sideChats.isStoppingSubagent = { [weak lineage] row in lineage?.isStopping(row) ?? false }
         sideChats.openThread = { [weak self] id in self?.open(id) }
         lineage.onSubagentsChange = { [weak sideChats] in sideChats?.subagentsChanged() }
+        popouts = ThreadPopoutController(sidebar: sidebar, environments: environments, composer: composer)
+        popouts.onReturn = { [weak self] id in
+            // The main window takes the thread back where it showed the placeholder for it.
+            guard let self, self.poppedOutThread == id else { return }
+            self.open(id)
+        }
         linkedThreads = LinkedThreadController(panel: panel, environments: environments)
         linkedThreads.openConnected = { [weak self] id in self?.open(id) }
         linkedThreads.addWithCode = { [weak self] host in self?.addEnvironment?(host) }
@@ -1609,6 +1619,13 @@ final class ThreadController {
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }
         UserDefaults.standard.set(id.rawValue, forKey: Self.lastThreadKey)
+        // One view per thread: opening a popped-out thread raises its window (6316 ThreadRouteView.tsx:100).
+        if popouts.isPoppedOut(id) {
+            showPoppedOut(id)
+            popouts.raise(id)
+            return
+        }
+        hidePoppedOut()
         guard force || id != session?.threadId || panel.isDraft || noActiveThread.superview != nil else { return }
         OpenTiming.begin(id.rawValue)
         ImageTiming.mark("open", id.rawValue)
@@ -2297,6 +2314,52 @@ final class ThreadController {
     /// The open thread once a shell listed it, so a thread launched a moment ago is not taken for a deleted one.
     private var seenOpenThread: ThreadId?
 
+    /// `PoppedOutThreadState` over the thread panel (6316 ThreadPopoutHost.tsx:186-204).
+    private lazy var poppedOutState: PoppedOutThreadStateView = {
+        let view = PoppedOutThreadStateView()
+        view.autoresizingMask = [.width, .height]
+        view.onBringBack = { [weak self] in self?.poppedOutThread.map { self?.popouts.close($0) } }
+        view.onShowWindow = { [weak self] in self?.poppedOutThread.map { self?.popouts.raise($0) } }
+        return view
+    }()
+
+    /// The thread's menu and `thread.popout`: into its own window, or back from it.
+    func togglePopout(_ id: ThreadId) {
+        if popouts.isPoppedOut(id) { popouts.close(id); return }
+        guard popouts.canPopout(id) else { return }
+        // The main composer lets go of the thread's draft before the window's composer loads it.
+        if openThreadId == id || poppedOutThread == id { showPoppedOut(id) }
+        popouts.popOut(id, near: panel.window)
+    }
+
+    /// The main window stops showing `id`: its subscription and panels end and the placeholder takes the chat's place.
+    private func showPoppedOut(_ id: ThreadId) {
+        poppedOutThread = id
+        sidebar?.state.activeThreadId = id
+        guard poppedOutState.superview == nil || session != nil else { return }
+        hideNoActiveThread()
+        linkedThreads?.closePage()
+        session?.end()
+        session = nil
+        setCost(nil)
+        lineage.update(threadId: nil, projection: nil); repositories?.update(threadId: nil, projection: nil)
+        terminal.show(nil)
+        scripts.show(nil)
+        files.show(nil)
+        composer.releaseThread()
+        panel.setProjection(nil, projectTitle: "", workspaceRoot: nil)
+        if let responder = panel.window?.firstResponder as? NSView, responder.isDescendant(of: panel) { panel.window?.makeFirstResponder(nil) }
+        poppedOutState.frame = panel.bounds
+        panel.addSubview(poppedOutState)
+        onOpenThreadChange?()
+    }
+
+    private func hidePoppedOut() {
+        poppedOutThread = nil
+        guard poppedOutState.superview != nil else { return }
+        poppedOutState.removeFromSuperview()
+    }
+
     private func hideNoActiveThread() {
         guard noActiveThread.superview != nil else { return }
         noActiveThread.removeFromSuperview()
@@ -2342,6 +2405,7 @@ final class ThreadController {
         defer { syncVisit() }
         updateNoProjectsHero(snapshot)
         dropMissingThread(snapshot)
+        popouts.shellChanged(snapshot)
         composer.projectsChanged()
         git.refresh()
         files.shellChanged()

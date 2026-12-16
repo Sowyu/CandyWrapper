@@ -1141,6 +1141,20 @@ final class ComposerController {
         }
     }
 
+    /// The open thread moved to its own window (6316 ThreadPopoutHost.tsx): its draft is saved and this composer holds no
+    /// thread, so a later switch here cannot write stale text over what the window's composer typed.
+    func releaseThread() {
+        flushPrompt()
+        save()
+        questionRequestId = nil
+        target = nil
+        projection = nil
+        requests = PendingRequests()
+        composer.text = ""
+        pickers.prompt = ""
+        onTargetChange?()
+    }
+
     /// The panel switched to a thread. A launch's optimistic message travels with it.
     func showThread(_ id: ThreadId) {
         var carried: [ChatMessage] = []

@@ -332,6 +332,22 @@ struct ThreadActionMenuTests {
         #expect(ThreadActionMenu.sidebarItems(s).last?.label == "Delete")
     }
 
+    /// Pop out opens the row menu's hand off block and the header menu; the way back leads, and read-only clients keep it
+    /// (6316 threadActionMenu.logic.ts:169, 486-496, 534-556).
+    @Test func popoutMenuItems() {
+        var s = ThreadActionMenu.State()
+        #expect(!ThreadActionMenu.sidebarItems(s).contains { $0.id == "popout" })
+        s.canPopout = true
+        let row = ThreadActionMenu.sidebarItems(s)
+        let at = row.firstIndex { $0.id == "popout" }
+        #expect(at != nil && row[at!].label == "Pop out into window" && row[at!].separatorBefore && row[at! + 1].id == "copy-thread")
+        s.isPoppedOut = true
+        s.branch = "main"
+        #expect(ThreadActionMenu.items(s).first?.label == "Return to main window")
+        s.canOperate = false
+        #expect(ThreadActionMenu.sidebarItems(s).first { $0.id == "popout" }?.disabled == false)
+    }
+
     /// One Organize entry shows alone; two make the submenu. Groups appear only with `grouped` set.
     @Test func sidebarRowMenuOrganizesGroups() {
         var s = ThreadActionMenu.State()

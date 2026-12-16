@@ -115,6 +115,8 @@ import T3Store
                     }
                 }
                 try capture("background-work-details", Self.backgroundWork(), NSSize(width: 624, height: 260))
+                try capture("thread-popped-out", PoppedOutThreadStateView(frame: NSRect(x: 0, y: 0, width: 720, height: 420)),
+                            NSSize(width: 720, height: 420))
                 for count in Self.counts {
                     for live in [true, false] {
                         let state = live ? "live" : "settled"
