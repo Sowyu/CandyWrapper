@@ -276,7 +276,17 @@ struct WorkDetail: Hashable {
             }
         case .approvalRequest: structured(item["prompt"]?.stringValue)
         case .userInputRequest:
-            structured((item["questions"]?.arrayValue ?? []).compactMap { $0["question"]?.stringValue }.joined(separator: "\n\n"))
+            let questions = item["questions"]?.arrayValue ?? []
+            if let answer = item["questionAnswer"], answer != .null {
+                // Each question, then its answer indented under it (`QuestionAnswerHistory`, TimelineWorkEntryRow.tsx:924-978 at 6316).
+                structured(QuestionAnswers.history(answer, questions: questions).map { entry in
+                    let answerLines = ([entry.text] + entry.attachments).filter { !$0.isEmpty }
+                        .joined(separator: "\n").split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }
+                    return ([entry.question].compactMap { $0 } + answerLines).joined(separator: "\n")
+                }.joined(separator: "\n\n"))
+            } else {
+                structured(questions.compactMap { $0["question"]?.stringValue }.joined(separator: "\n\n"))
+            }
         case .notification: structured(item["detail"]?.stringValue)
         case .systemNotice: structured(item["message"]?.stringValue)
         case .error: structured(item["failure"]?["message"]?.stringValue)
