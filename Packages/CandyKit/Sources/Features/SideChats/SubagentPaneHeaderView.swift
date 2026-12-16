@@ -33,10 +33,12 @@ public final class SubagentPaneHeaderView: DSView {
 
         /// SideThreadPane.tsx:250-333 at 6316: the parent's subagent record when it has one (`reconcileProjectedSubagentWithShell`
         /// through the panel's row), else the child's own shell (`projectionToTimingSource`), whose queued status reads as pending.
-        public static func make(shell: ThreadShell?, row: ThreadSubagentsOverview.Row?, providers: [ServerProvider],
-                                canOperate: Bool, stopping: Bool, canGoBack: Bool) -> State {
-            let title = shell.map { ThreadRelationships.subagentDisplayTitle($0.title) } ?? row?.title ?? "Subagent"
-            let instance = shell?.modelSelection.instanceId.rawValue ?? row?.providerInstanceId
+        /// `projection` stands in for a shell the list left out (`thread = shell ?? projection?.thread`).
+        public static func make(shell: ThreadShell?, projection: ThreadProjection? = nil, row: ThreadSubagentsOverview.Row?,
+                                providers: [ServerProvider], canOperate: Bool, stopping: Bool, canGoBack: Bool) -> State {
+            let threadTitle = SideChats.pane(shell: shell, projection: projection, deleted: false).title
+            let title = threadTitle.map(ThreadRelationships.subagentDisplayTitle) ?? row?.title ?? "Subagent"
+            let instance = shell?.modelSelection.instanceId.rawValue ?? projection?.thread.providerInstanceId?.rawValue ?? row?.providerInstanceId
             let provider = providers.first { $0.instanceId.rawValue == instance }
             let driver = provider?.driver ?? row.flatMap { $0.driver.isEmpty ? nil : $0.driver }
             var status: String?, started: T3Timestamp?, completed: T3Timestamp?
@@ -52,7 +54,8 @@ public final class SubagentPaneHeaderView: DSView {
             return State(title: title, driver: driver, providerName: provider?.displayName ?? driver ?? "", status: status,
                          startedAt: started, completedAt: running ? nil : completed,
                          canStop: canOperate && running && (row?.canStop ?? (shell?.activeRunId != nil)),
-                         stopsWorkflow: row?.workflow != nil, stopping: stopping, canOpenInMain: shell != nil, canGoBack: canGoBack)
+                         stopsWorkflow: row?.workflow != nil, stopping: stopping, canOpenInMain: shell != nil || projection != nil,
+                         canGoBack: canGoBack)
         }
     }
 

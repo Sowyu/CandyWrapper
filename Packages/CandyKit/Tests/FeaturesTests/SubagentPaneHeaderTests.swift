@@ -82,6 +82,21 @@ import Testing
         #expect(!settled.canStop && SubagentPaneHeaderView.statusText(settled, nowMs: now) == "Done")
     }
 
+    /// A provider's own subagent in a tab takes the read-only bar (`sideThreadComposer`, 6316 sideThread.ts:37-47),
+    /// set up as the main chat sets it up.
+    @Test func providerSubagentBarFromTheTabsProjection() throws {
+        let json = #"""
+            {"thread":{"id":"child","creationSource":"provider","lineage":{"relationshipToParent":"subagent","parentThreadId":"parent","rootThreadId":"parent"}},
+             "runs":[],"nodes":[{"id":"n","threadId":"child","rootNodeId":"n","kind":"root_turn","runId":null,"status":"running","startedAt":"2026-10-28T11:59:00Z"}],
+             "updatedAt":"2026-10-28T12:00:00Z"}
+            """#
+        let projection = try JSONDecoder().decode(ThreadProjection.self, from: Data(json.utf8))
+        #expect(projection.thread.isProviderNativeSubagent)
+        let bar = ProviderSubagentBarView()
+        ThreadLineageController.configure(bar, projection: projection, shell: nil, providers: [])
+        #expect(bar.status?.status == "running")
+    }
+
     /// `subagentsTabStatus` (6316 ChatView.tsx:2441-2447): approval, then a question, then running.
     @Test func subagentsTabDot() {
         #expect(ThreadSubagentsOverview.make(currentThreadId: "parent", subagents: [agent("running")], shells: []).tabState == .running)

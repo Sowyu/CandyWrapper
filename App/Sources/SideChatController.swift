@@ -54,6 +54,7 @@ final class SideChatController {
         /// The side chat's composer chords and F6, run while focus is in its pane.
         let shortcuts = Shortcuts()
         var projection: ThreadProjection?
+        var status: ThreadSyncStatus?
         /// A provider's own subagent takes no messages: this stands in for the composer, built when one shows.
         var bar: ProviderSubagentBarView?
         var deleting = false
@@ -104,12 +105,16 @@ final class SideChatController {
         var titles: [String: String] = [:], states: [String: SideChats.TabState] = [:], subagentTabs: Set<String> = []
         if let env = parentId()?.environmentId {
             for surface in panel.panelState.surfaces {
-                guard let local = surface.sideChatThreadId, let shell = shell(local.scoped(to: env)) else { continue }
-                // `selectSideChatTabTitle` (6316 RightPanelTabs.tsx:841-846).
-                let subagent = shell.lineage.sideChat != true
-                titles[surface.id] = subagent ? ThreadRelationships.subagentDisplayTitle(shell.title) : shell.title
+                guard let local = surface.sideChatThreadId else { continue }
+                // A restored tab whose thread the shell list left out titles itself from the shown pane's projection,
+                // and "Thread" until that loads.
+                let shell = shell(local.scoped(to: env))
+                let projection = shown?.id.localId == local ? shown?.projection : nil
+                titles[surface.id] = SideChats.tabTitle(shell: shell, projection: projection)
                 states[surface.id] = SideChats.tabState(shell)
-                if subagent { subagentTabs.insert(surface.id) }
+                if shell != nil || projection != nil, SideChats.pane(shell: shell, projection: projection, deleted: false).isSubagent {
+                    subagentTabs.insert(surface.id)
+                }
             }
         }
         panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered,
@@ -252,11 +257,17 @@ final class SideChatController {
                 return
             }
             chatComposer?.projectionChanged(projection, threadId: id)
-            guard let self, let s else { return }
+            guard let self, let s, let projection else { return }
+            // The tab's title follows the first projection and a renamed one.
+            let retitled = s.projection?.thread.title != projection.thread.title
             s.projection = projection
-            self.syncPane()
+            if retitled { self.sync() } else { self.syncPane() }
         }
-        session.onStatus = { [weak chatComposer] status in chatComposer?.threadStatusChanged(status, threadId: id) }
+        session.onStatus = { [weak self, weak s, weak chatComposer] status in
+            chatComposer?.threadStatusChanged(status, threadId: id)
+            s?.status = status
+            self?.syncPane()
+        }
         if let shellSession = environments.session(env) { session.attach(shellSession) }
         s.session = session
         panel.sideChatHost.show(s.pane)
@@ -271,19 +282,32 @@ final class SideChatController {
         // The list header of an embedded side chat (ChatView.tsx:918-928, MessagesTimeline.tsx:1206-1230): "Context from"
         // and the parent's title, which opens nothing since the parent is the view around it.
         s.contextDivider.parentTitle = parent?.title ?? "Parent thread"
+        // `sideThreadComposer` "read-only" (6316 client-runtime/src/sideThread.ts:37-47): the bar in place of the composer.
+        if let projection = s.projection, projection.thread.isProviderNativeSubagent {
+            let bar = s.bar ?? ProviderSubagentBarView()
+            s.bar = bar
+            ThreadLineageController.configure(bar, projection: projection, shell: sideChat, providers: composer?.providers(env) ?? [])
+            if s.chat.composer.replacement !== bar { s.chat.composer.replacement = bar }
+        } else if let bar = s.bar, s.chat.composer.replacement === bar {
+            s.chat.composer.replacement = nil
+        }
+        // A pane restored before the environment's session came up subscribes once it is there; `attach` is a no-op
+        // while the stream runs.
+        if let shellSession = environments.session(env) { s.session?.attach(shellSession) }
         let canOperate = environments.canOperate(env)
-        let isSubagent = sideChat.map { $0.lineage.sideChat != true } ?? false
+        // The shell list can leave an idle subagent out, so the thread's own projection fills in (SideThreadPane.tsx:160-195).
+        let facts = SideChats.pane(shell: sideChat, projection: s.projection, deleted: s.status == .deleted)
         var header: SubagentPaneHeaderView.State?
-        if isSubagent {
+        if facts.isSubagent {
             let overview = subagents()
             let row = overview?.row(child: s.id.localId)
-            header = .make(shell: sideChat, row: row, providers: composer?.providers(env) ?? [], canOperate: canOperate,
-                           stopping: row.map(isStoppingSubagent) ?? false || interrupting.contains(s.id),
+            header = .make(shell: sideChat, projection: s.projection, row: row, providers: composer?.providers(env) ?? [],
+                           canOperate: canOperate, stopping: row.map(isStoppingSubagent) ?? false || interrupting.contains(s.id),
                            canGoBack: overview != nil)
         }
-        s.pane.apply(.init(title: sideChat?.title, canAddToChat: sideChat?.latestUserMessageAt != nil,
+        s.pane.apply(.init(title: facts.title, canAddToChat: sideChat?.latestUserMessageAt != nil,
                            canDelete: canOperate && sideChat != nil, deleting: s.deleting,
-                           deleted: sideChat == nil && sidebar?.snapshot != nil, isSubagent: isSubagent, subagent: header))
+                           deleted: facts.missing, isSubagent: facts.isSubagent, subagent: header))
     }
 
     /// The header's Stop: the parent's `subagent.stop` through its record, else an interrupt of the child's own run
