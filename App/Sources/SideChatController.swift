@@ -250,7 +250,7 @@ final class SideChatController {
         let canOperate = environments.canOperate(env)
         s.pane.apply(.init(title: sideChat?.title, canAddToChat: sideChat?.latestUserMessageAt != nil,
                            canDelete: canOperate && sideChat != nil, deleting: s.deleting,
-                           deleted: sideChat == nil && sidebar?.snapshot != nil))
+                           deleted: sideChat == nil && sidebar?.snapshot != nil, isSubagent: sideChat.map { $0.lineage.sideChat != true } ?? false))
     }
 
     /// `addToChat` (SideThreadPane.tsx:99-108 at 5258, #38323): the side chat as a thread reference in the main thread's
@@ -284,10 +284,10 @@ final class SideChatController {
     }
 
     /// Closing a tab deletes a side chat that never ran (useRightPanelSurfaceClose.ts:74-88); the server keeps one
-    /// with a run or message. A side chat whose shell is already gone was deleted.
+    /// with a run or message. A side chat whose shell is already gone was deleted. A subagent's tab never deletes.
     private func closed(_ ids: [ThreadId]) {
         guard let env = parentId()?.environmentId, environments.canOperate(env) else { return }
-        for local in ids where shell(local.scoped(to: env)) != nil {
+        for local in ids where shell(local.scoped(to: env))?.lineage.sideChat == true {
             Task { [environments] in _ = try? await environments.dispatch(local.scoped(to: env), SideChats.discard(local)) }
         }
     }

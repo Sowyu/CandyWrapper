@@ -59,6 +59,15 @@ struct SideChatFidelityTests {
     }
 
     /// The pane against T3's markup in Chromium (scripts/gen-side-chat-spec.py, design/component-reference/side-chat-pane).
+    /// A subagent's tab offers nothing that deletes its thread (6316 SideThreadPane.tsx:349-391).
+    @Test func aSubagentsTabHasNoDelete() {
+        let pane = SideChatPaneView(threadId: ThreadId("a"))
+        pane.apply(.init(title: "Alpha", canAddToChat: true))
+        #expect(!pane.delete.isHidden && !pane.addToChat.isHidden)
+        pane.apply(.init(title: "Alpha", canAddToChat: true, isSubagent: true))
+        #expect(pane.delete.isHidden && pane.addToChat.isHidden && !pane.close.isHidden)
+    }
+
     @Test func paneSpec() throws {
         let repo = SidebarFidelityTests.repo
         let out = Fidelity.root.appendingPathComponent("side-chat-pane")

@@ -37,9 +37,12 @@ public final class SideChatPaneView: DSView {
         public var deleting = false
         /// The shell is gone and the snapshot is loaded (:174-176).
         public var deleted = false
+        /// A subagent's tab: nothing here may delete its thread or hand it to the composer (6316 SideThreadPane.tsx:349-391).
+        // ponytail: only a title and Close, port SubagentPaneHeader (:69-120) for Back, status, Stop and Open in main view
+        public var isSubagent = false
         public init(title: String? = nil, canAddToChat: Bool = false,
-                    canDelete: Bool = true, deleting: Bool = false, deleted: Bool = false) {
-            self.title = title; self.canAddToChat = canAddToChat
+                    canDelete: Bool = true, deleting: Bool = false, deleted: Bool = false, isSubagent: Bool = false) {
+            self.title = title; self.canAddToChat = canAddToChat; self.isSubagent = isSubagent
             self.canDelete = canDelete; self.deleting = deleting; self.deleted = deleted
         }
     }
@@ -94,7 +97,12 @@ public final class SideChatPaneView: DSView {
 
     public func apply(_ state: State) {
         self.state = state
-        titleLabel.text = state.title ?? "Side chat"
+        titleLabel.text = state.title ?? (state.isSubagent ? "Subagent" : "Side chat")
+        addToChat.isHidden = state.isSubagent
+        delete.isHidden = state.isSubagent
+        close.setAccessibilityLabel(state.isSubagent ? "Close" : "Close side chat")
+        setAccessibilityLabel(state.isSubagent ? "Subagent" : "Side chat")
+        deletedLabel.text = state.isSubagent ? "This thread is no longer available." : "This side chat was deleted."
         // `aria-disabled`: still hoverable with its tooltip, at 64% (button.tsx:9).
         addToChat.alphaValue = state.canAddToChat ? 1 : 0.64
         addToChat.setTooltip(state.canAddToChat ? "Adds this side chat to the main thread's next message." : "Available after the first message.")
@@ -110,11 +118,13 @@ public final class SideChatPaneView: DSView {
         // `pr-1`, `gap-1`, buttons centered in the 35pt above the border.
         var x = bounds.width - 4 - 24
         close.frame = NSRect(x: x, y: (h - 1 - 24) / 2, width: 24, height: 24)
-        x -= 4 + 24
-        delete.frame = NSRect(x: x, y: (h - 1 - 24) / 2, width: 24, height: 24)
-        let bw = addToChat.intrinsicContentSize.width
-        x -= 4 + bw
-        addToChat.frame = NSRect(x: x, y: (h - 1 - 24) / 2, width: bw, height: 24)
+        if !state.isSubagent {
+            x -= 4 + 24
+            delete.frame = NSRect(x: x, y: (h - 1 - 24) / 2, width: 24, height: 24)
+            let bw = addToChat.intrinsicContentSize.width
+            x -= 4 + bw
+            addToChat.frame = NSRect(x: x, y: (h - 1 - 24) / 2, width: bw, height: 24)
+        }
         titleLabel.frame = NSRect(x: 12, y: (h - 1 - 16) / 2, width: max(0, x - 4 - 12), height: 16)
         border.frame = CGRect(x: 0, y: h - 1, width: bounds.width, height: 1)
         deletedLabel.frame = NSRect(x: 12, y: h + 12, width: max(0, bounds.width - 24), height: 16)
