@@ -731,8 +731,8 @@ public final class ThreadPanelView: DSView {
         let summary = summaries.first { $0.runId == latest?.id }
         let action = proactivePanels.update(thread: projection.thread.id.rawValue, running: running?.id.rawValue,
             settled: latest?.id.rawValue, completed: latest?.status == .completed, linkedTarget: proactiveLinkedPullRequestKey,
-            // The plan sheet layout (a window up to 980 wide) turns proactive panels off (ChatView.tsx:5763).
-            revision: panelActionRevision, enabled: ClientSettingsStore.shared.current.bool("proactivePanelsEnabled") && viewportWidth > 980,
+            // The sheet layout turns proactive panels off (6316 ChatView.tsx:2484); Redesign has it in wider windows too.
+            revision: panelActionRevision, enabled: ClientSettingsStore.shared.current.bool("proactivePanelsEnabled") && !sheetLayout,
             checkpointStatus: summary?.status, fileCount: summary?.totals.count ?? 0,
             changedLines: summary.map { $0.totals.additions + $0.totals.deletions } ?? 0,
             isRepository: proactiveRepositoryIsGit, activeSurface: panelState.active?.kind.rawValue)
@@ -765,7 +765,7 @@ public final class ThreadPanelView: DSView {
         subagentsOfferThread = id
         let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         let settings = ClientSettingsStore.shared.current
-        let enabled = settings.bool(redesign ? "redesignSubagentsPanel" : "proactivePanelsEnabled") && viewportWidth > 980
+        let enabled = settings.bool(redesign ? "redesignSubagentsPanel" : "proactivePanelsEnabled") && !sheetLayout
         var next = panelState
         next.offerSubagents(keys, opening: enabled && !(redesign && first))
         guard next != panelState else { return }

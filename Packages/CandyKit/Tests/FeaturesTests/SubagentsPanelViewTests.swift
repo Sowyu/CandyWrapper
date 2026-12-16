@@ -49,6 +49,20 @@ import Testing
         #expect(view.isFlipped && tops == tops.sorted() && Set(tops).count == 3)
     }
 
+    /// Redesign's panel opens by itself only beside the chat: where it would be a sheet, which dims the chat and takes
+    /// the next click, it stays closed (T3's `!shouldUsePlanSidebarSheet`, 6316 ChatView.tsx:2484).
+    @Test(arguments: [(1100, 836, false), (1400, 1136, true)] as [(CGFloat, CGFloat, Bool)])
+    func opensByItselfOnlyBesideTheChat(window width: CGFloat, chat: CGFloat, opens: Bool) throws {
+        try RedesignHeaderShadeTests.withRedesign(.gradient, dark: true) {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 780), styleMask: [.borderless], backing: .buffered, defer: true)
+            let panel = try RedesignHeaderShadeTests.thread(width: chat, dark: true)
+            window.contentView?.addSubview(panel)
+            panel.offerSubagentsPanel([]) // the thread opened with none running
+            panel.offerSubagentsPanel(["a"])
+            #expect(panel.subagentsPanelShown == opens)
+        }
+    }
+
     /// Redesign's Stop takes two clicks (the user, 2026-10-23); T3's default panel stops on one.
     @Test func redesignStopsOnTheSecondClick() {
         let previous = ThemeRuntime.input
