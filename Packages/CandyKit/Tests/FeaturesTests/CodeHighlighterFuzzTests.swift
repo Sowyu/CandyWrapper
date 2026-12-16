@@ -137,22 +137,28 @@ struct CodeHighlighterFuzzTests {
         }
     }
 
+    /// The CPU time this thread spends in `work`. Wall-clock time also counts the waits for a core while other builds run.
+    static func cpuSeconds(_ work: () -> Void) -> Double {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+    }
+
     /// Lexing 4n units costs about 4 times n units, never 16. Times are summed over the shapes and the best of
     /// two runs taken, so one slow shape still moves the ratio while noise mostly cancels. `CW_FUZZ_PRINT=1` prints them.
     @Test func everyLexerIsLinear() async {
         let n = Self.long ? 50_000 : 2_500
         let small = Self.shapes(n), large = Self.shapes(4 * n)
         await Self.withDeadline(Self.long ? 300 : 30, "a timed lexer") { current in
-            let clock = ContinuousClock()
             func time(_ inputs: [String], _ language: String) -> Double {
                 var best = Double.infinity
                 for _ in 0..<2 {
-                    var total = Duration.zero
+                    var total = 0.0
                     for code in inputs {
                         current.set("[\(language)] " + code)
-                        total += clock.measure { _ = CodeHighlighter.tokens(code, language: language) }
+                        total += Self.cpuSeconds { _ = CodeHighlighter.tokens(code, language: language) }
                     }
-                    best = min(best, Double(total.components.attoseconds) / 1e18 + Double(total.components.seconds))
+                    best = min(best, total)
                 }
                 return best
             }
@@ -186,11 +192,9 @@ struct CodeHighlighterFuzzTests {
 
     /// Every `\(` with no `\)` after it rescanned the rest of its paragraph: 16,000 units took 4 s.
     @Test func mathOpenersWithoutClosersParseInLinearTime() {
-        let clock = ContinuousClock()
         func seconds(_ units: Int) -> Double {
             let markdown = String(repeating: "\\(", count: units / 2)
-            let d = clock.measure { _ = MarkdownDocument(parsing: markdown, math: true) }
-            return Double(d.components.attoseconds) / 1e18 + Double(d.components.seconds)
+            return Self.cpuSeconds { _ = MarkdownDocument(parsing: markdown, math: true) }
         }
         let small = min(seconds(4_000), seconds(4_000)), large = min(seconds(16_000), seconds(16_000))
         #expect(large / small < 7, "\(large / small)x")
