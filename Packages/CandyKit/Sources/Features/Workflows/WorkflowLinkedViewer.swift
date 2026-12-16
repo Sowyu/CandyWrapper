@@ -69,14 +69,51 @@ final class WorkflowLinkedViewer: DSView {
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.isDark
         let dither = ThemeRuntime.isDither(dark: dark)
-        (dither ? RedesignTokens.Card.fill : Themed.color(\.background)).setFill()
-        bounds.fill()
+        // The page's own ground in Redesign too: an agent's composer fades into it. The top 5pt stay clear there, since
+        // the tab band's controls reach that far over the page, and the detail starts lower.
+        Themed.color(\.background).setFill()
+        (dither ? NSRect(x: 0, y: 5, width: bounds.width, height: max(0, bounds.height - 5)) : bounds).fill()
         (dither ? RedesignTokens.Card.border : Themed.color(\.border)).setFill()
         NSRect(x: 0, y: 36, width: bounds.width, height: 1).fill()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
     // Clicks stay in the viewer instead of reaching the decision under it.
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+
+    /// The body takes the keyboard when the item opens (`attachViewerScroll`, WorkflowInbox.tsx:519-530), so Esc goes
+    /// back at once. Keys it has no use for go on to the list behind it.
+    override var acceptsFirstResponder: Bool { true }
+    var onFocusChange: (() -> Void)?
+    override func becomeFirstResponder() -> Bool { onFocusChange?(); return true }
+    override func resignFirstResponder() -> Bool { onFocusChange?(); return true }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, let scroll = Self.scroller(in: content) else {
+            return super.keyDown(with: event)
+        }
+        switch event.keyCode {
+        case 125: Self.scroll(scroll, by: 40)
+        case 126: Self.scroll(scroll, by: -40)
+        case 121: Self.scroll(scroll, by: scroll.contentView.bounds.height * 0.875)
+        case 116: Self.scroll(scroll, by: -scroll.contentView.bounds.height * 0.875)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    /// The item's own scroll area: the largest one showing.
+    static func scroller(in view: NSView) -> NSScrollView? {
+        guard !view.isHidden else { return nil }
+        if let s = view as? NSScrollView { return s }
+        return view.subviews.compactMap { scroller(in: $0) }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    private static func scroll(_ s: NSScrollView, by dy: CGFloat) {
+        guard let document = s.documentView else { return }
+        var b = s.contentView.bounds
+        b.origin.y += document.isFlipped ? dy : -dy
+        s.contentView.scroll(to: s.contentView.constrainBoundsRect(b).origin)
+        s.reflectScrolledClipView(s.contentView)
+    }
 }
 
 /// A status line in the viewer's body (`p-3 text-xs text-muted-foreground`, WorkflowThreadPane.tsx:74-77, or `p-4`

@@ -67,7 +67,7 @@ final class SidebarCommands {
         c.onSearchThreads = { [weak self] url in self?.onSearchThreads?(url) }
         c.makeThreadChat = { [weak self] id, chat in
             guard let self, let sidebar = self.sidebar else { return nil }
-            return EmbeddedThreadChat(id: id, chat: chat, sidebar: sidebar, environments: self.environments, mainComposer: self.threads.composer)
+            return EmbeddedThreadChat(id: id, chat: chat, sidebar: sidebar, environments: self.environments, mainComposer: self.threads.composer, focuses: false)
         }
         c.popouts = threads.popouts
         c.linkedThreads = threads.linkedThreads

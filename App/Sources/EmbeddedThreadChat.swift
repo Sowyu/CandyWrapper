@@ -20,9 +20,9 @@ final class EmbeddedThreadChat {
     var onStatus: ((ThreadSyncStatus) -> Void)?
     private let environments: Environments
 
-    /// `chat` is already in its view, as the composer expects.
+    /// `chat` is already in its view, as the composer expects. `focuses` puts the keyboard in the composer as it loads.
     init(id: ThreadId, chat: ThreadPanelView, sidebar: SidebarContentView, environments: Environments,
-         mainComposer: ComposerController) {
+         mainComposer: ComposerController, focuses: Bool = true) {
         self.id = id
         self.chat = chat
         self.environments = environments
@@ -30,6 +30,7 @@ final class EmbeddedThreadChat {
         chat.model.environmentId = id.environmentId
         let chatComposer = ComposerController(panel: chat, sidebar: sidebar, environments: environments, embeddedIn: mainComposer)
         composer = chatComposer
+        chatComposer.focusesOnLoad = focuses
         chatComposer.showThread(id)
         session = ThreadSession(threadId: id, panel: chat, sidebar: nil, cache: environments.threadCache)
         session.onProjection = { [weak self, weak chatComposer] projection, onlyStreamingText in

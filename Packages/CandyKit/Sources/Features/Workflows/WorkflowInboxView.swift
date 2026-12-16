@@ -380,7 +380,9 @@ final class WorkflowInboxView: DSView {
         let m = model
         // The item belongs to the run it opened from; another run closes it, and it stays above what rebuilds.
         if let linked {
-            if m.selected?.runId != linkedRunId { closeLinked(focus: false, rebuild: false) } else { detailPane.addSubview(linked) }
+            if m.selected?.runId != linkedRunId { closeLinked(focus: false, rebuild: false) }
+            // Adding it again takes the keyboard from its composer, so only when something covers it.
+            else if detailPane.subviews.last !== linked { detailPane.addSubview(linked) }
         }
         state?.removeFromSuperview()
         state = nil
@@ -580,12 +582,14 @@ final class WorkflowInboxView: DSView {
         v.onBack = { [weak self] in self?.closeLinked() }
         v.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
         v.onOpenPage = page
+        v.onFocusChange = { [weak self] in DispatchQueue.main.async { self?.syncLegend() } }
         linked = v
         linkedRunId = model.selected?.runId
         detailPane.addSubview(v)
         feed.shownItem = item
         rebuildDetail()
         needsLayout = true
+        window?.makeFirstResponder(v)
     }
 
     /// The issue's or pull request's view over the detail; nil shows the card. The app releases it on close.
@@ -652,9 +656,10 @@ final class WorkflowInboxView: DSView {
 
     private func syncLegend() {
         let responder = window?.firstResponder
-        let area: WorkflowShortcutLegend.Area = filterFocused || reasonFocused ? .field : (responder === self || responder == nil || responder === window) ? .list : .page
+        let area: WorkflowShortcutLegend.Area = filterFocused || reasonFocused ? .field
+            : responder != nil && responder === linked ? .viewer : (responder === self || responder == nil || responder === window) ? .list : .page
         let links = model.selected.map { WorkflowInboxLogic.links($0, references: []).inApp.isEmpty == false } ?? false
-        legend.set(area: area, back: runLayer ? "decision" : "list", deciding: deciding, hasLinks: links)
+        legend.set(area: area, back: area == .viewer && !runScroll.isHidden ? "run" : runLayer ? "decision" : "list", deciding: deciding, hasLinks: links)
         needsLayout = true
     }
 
@@ -1039,7 +1044,7 @@ final class WorkflowProblemBar: DSView {
 
 /// `ShortcutLegend` (WorkflowInbox.tsx:2162-2270): the keys that work where focus is now, and only those.
 final class WorkflowShortcutLegend: DSView {
-    enum Area { case list, field, page }
+    enum Area { case list, field, page, viewer }
     static let height: CGFloat = 29
     private var items: [(keys: [KbdView], label: LabelView)] = []
     private var signature = ""
@@ -1049,6 +1054,8 @@ final class WorkflowShortcutLegend: DSView {
         switch area {
         case .field: hints = [(["Esc"], "back to the list")]
         case .page: hints = [(["J", "K"], "move")]
+        // :2189-2201.
+        case .viewer: hints = [(["↑", "↓"], "scroll"), (["Tab"], "its controls"), (["J", "K"], "move"), (["Esc"], "back to the \(back)")]
         case .list:
             hints = [(["J", "K"], "move")]
             if deciding { hints += [(["1–9"], "pick a choice"), (["Enter"], "confirm"), (["Esc"], back == "decision" ? "back to the decision" : "cancel")] }

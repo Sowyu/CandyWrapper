@@ -1711,10 +1711,13 @@ final class ComposerController {
         loadComposerPeerLinks()
         refresh()
         DispatchQueue.main.async { [weak self] in
-            guard let self, !SidebarRenameFocus.isActive(in: self.composer.window) else { return }
+            guard let self, self.focusesOnLoad, !SidebarRenameFocus.isActive(in: self.composer.window) else { return }
             self.composer.focus()
         }
     }
+    /// A thread's composer takes the keyboard as it loads. Off for an agent's thread over its workflow run, where the
+    /// viewer has it, so Esc goes back (6316 WorkflowInbox.tsx:519-530).
+    var focusesOnLoad = true
 
     /// `/side` and `/btw` start a side chat with the rest as its message, ahead of an open question or a plan follow-up
     /// (useComposerSend.ts:436-680 at 4928). True when the text was handled here. The draft's attachments, chips

@@ -71,6 +71,20 @@ struct WorkflowLinkedViewerTests {
         #expect(page.inbox.linkedViewer == nil && page.inbox.feed.shownItem == nil)
     }
 
+    /// The viewer takes the keyboard as it opens, so Esc goes back without a click, and the list has the keys again.
+    @Test func escapeClosesTheItemRightAfterItOpens() throws {
+        let page = Self.page()
+        let window = NSWindow(contentRect: page.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = page
+        page.inbox.feed.onOpenReference?(Self.detail.references[1].subject)
+        #expect(window.firstResponder === page.inbox.linkedViewer)
+        let esc = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        window.firstResponder?.keyDown(with: esc)
+        #expect(page.inbox.linkedViewer == nil)
+        #expect(window.firstResponder === page.inbox)
+    }
+
     @Test func anIssueOrPullRequestOffersItsOwnPage() throws {
         let page = Self.page()
         var opened = false
