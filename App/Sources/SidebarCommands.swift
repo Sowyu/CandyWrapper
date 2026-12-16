@@ -312,6 +312,12 @@ final class SidebarCommands {
             return true
         }
         // `thread.pin` pins the open thread, or unpins a pinned one.
+        // `thread.popout`, unbound by default (6316 keybindings.ts:49): the open thread into its own window.
+        shortcuts.on("thread.popout") { [weak self] call in
+            guard let self, self.threads.panel.window != nil, let id = self.threads.openThreadId else { return false }
+            if !call.isRepeat, self.threads.popouts.canPopout(id) { self.threads.togglePopout(id) }
+            return true
+        }
         shortcuts.on("thread.pin") { [weak self] _ in
             guard let self, self.threads.panel.window != nil else { return false }
             if let id = self.threads.openThreadId, let thread = self.shell(id) {
@@ -942,6 +948,8 @@ final class SidebarCommands {
         state.hasCompletedRun = ThreadActionMenu.canMarkLatestRunUnread(thread)
         state.snoozePresets = presets
         state.confirmsDelete = ClientSettingsStore.shared.current.bool("confirmThreadDelete")
+        state.canPopout = threads.popouts.canPopout(thread.id)
+        state.isPoppedOut = threads.popouts.isPoppedOut(thread.id)
         // Group items only where the thread's machine has Labs' Thread groups on (6316 threadActionMenu.logic.ts:413-423).
         if groupsEnabled(thread) {
             state.grouped = thread.group != nil
@@ -1027,6 +1035,7 @@ final class SidebarCommands {
         case "archive": archive(id)
         case "share-guest": if let window { guestShare?.present(id, in: window) }
         case "continue-elsewhere": if let window { handoffs?.present(id, in: window) }
+        case "popout": threads.togglePopout(id)
         case "group": addToGroup([thread])
         case "ungroup": setGroup([thread], nil)
         default:

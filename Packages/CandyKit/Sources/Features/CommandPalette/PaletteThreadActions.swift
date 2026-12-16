@@ -11,10 +11,15 @@ public enum PaletteThreadActions {
         "copy": .copy, "copy-path": .folder, "turn-into-project": .folderPlus, "copy-branch": .gitBranch, "copy-thread-id": .hash,
         "mark-unread": .mailOpen, "copy-thread": .messageSquare, "new-thread-on-branch": .messageSquarePlus, "pin": .pin,
         "unpin": .pinOff, "rewrite-title": .pencilLine, "auto-settle": .timer, "delete": .trash,
+        // ponytail: Return to main window draws T3's out arrow too; add square-arrow-down-left when the icon set gets it
+        "popout": .squareArrowOutUpRight,
     ]
+    /// 6316 CommandPaletteThreadActions.tsx:69: words that find an action besides its label.
+    public static let searchTerms = ["popout": ["popout", "pop out", "detach", "window", "new window", "main window"]]
     /// CommandPaletteThreadActions.tsx:53-59: the rows that show their shortcut.
     public static let shortcuts = [
         "settle": "thread.settle", "unsettle": "thread.settle", "pin": "thread.pin", "unpin": "thread.pin", "rewrite-title": "thread.regenerateTitle",
+        "popout": "thread.popout",
     ]
 
     public static func entries(_ items: [ThreadMenuItem], run: @escaping @MainActor (String) -> Void) -> [PaletteEntry] {
@@ -34,7 +39,7 @@ public enum PaletteThreadActions {
                 return PaletteEntry(value: value, searchTerms: [], title: item.label, description: description, icon: icon,
                                     isDisabled: item.disabled, action: .submenu(page))
             }
-            return PaletteEntry(value: value, searchTerms: [], title: item.label, description: description, icon: icon,
+            return PaletteEntry(value: value, searchTerms: searchTerms[item.id] ?? [], title: item.label, description: description, icon: icon,
                                 isDisabled: item.disabled, shortcutCommand: shortcuts[item.id],
                                 action: .run({ run(item.id) }, keepOpen: false))
         }

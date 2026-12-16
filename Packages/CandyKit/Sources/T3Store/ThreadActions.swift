@@ -678,6 +678,9 @@ public enum ThreadActionMenu {
         public var canMoveWorkspace = false
         /// Delete asks first (`confirmThreadDelete`), so its label takes an ellipsis in the row menu.
         public var confirmsDelete = true
+        /// Labs' pop-out windows are on, or the thread is already in its own window (6316 threadActionMenu.logic.ts:110).
+        public var canPopout = false
+        public var isPoppedOut = false
         public init() {}
     }
 
@@ -758,7 +761,9 @@ public enum ThreadActionMenu {
         var handOff: [ThreadMenuItem] = []
         if s.canContinueElsewhere { handOff.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canShareWithGuest { handOff.append(.init("share-guest", "Share with guest…")) }
-        var transfer = submenuOrSingle("hand-off", "Hand off", handOff)
+        // 6316 threadActionMenu.logic.ts:486-496: the pop-out entry opens the hand off block.
+        var transfer = popoutItem(s).map { [$0] } ?? []
+        transfer += submenuOrSingle("hand-off", "Hand off", handOff)
         transfer.append(.init("copy-thread", "Copy link"))
         transfer.append(.init("copy", "Copy other", children: copyChildren(branch: s.branch)))
         let remove: [ThreadMenuItem] = [.init("archive", "Archive", disabled: s.isRunning),
@@ -790,11 +795,16 @@ public enum ThreadActionMenu {
     /// Actions that change the thread; the rest stay open to read-only connections.
     public static func requiresOperate(_ id: String) -> Bool {
         !["new-thread-on-branch", "project-settings", "mark-unread", "share-guest", "copy", "copy-path", "copy-branch", "copy-thread", "copy-thread-id",
-          "organize", "hand-off"].contains(id)
+          "organize", "hand-off", "popout"].contains(id)
+    }
+
+    static func popoutItem(_ s: State) -> ThreadMenuItem? {
+        s.canPopout ? .init("popout", s.isPoppedOut ? "Return to main window" : "Pop out into window") : nil
     }
 
     public static func items(_ s: State) -> [ThreadMenuItem] {
-        var items: [ThreadMenuItem] = []
+        // 6316 threadActionMenu.logic.ts:534-556: the way back leads a popped-out thread's menu, else Pop out comes first.
+        var items: [ThreadMenuItem] = popoutItem(s).map { [$0] } ?? []
         if let branch = s.branch { items.append(.init("new-thread-on-branch", "New thread on \(branch)")) }
         if s.supportsPinning { items.append(s.isPinned ? .init("unpin", "Unpin thread") : .init("pin", "Pin thread")) }
         if s.supportsSettlement { items.append(s.isSettled ? .init("unsettle", "Un-settle thread") : .init("settle", "Settle thread")) }

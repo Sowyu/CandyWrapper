@@ -54,6 +54,8 @@ public final class ButtonView: ControlView {
     public var iconSize: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
     /// Replaces the variant's icon color, for icons with their own `text-*` class.
     public var iconColor: NSColor? { didSet { restyle() } }
+    /// `fill-current` on the icon: the glyph is filled in its stroke color.
+    public var fillsIcon = false { didSet { restyle() } }
     /// `font-mono` on the label (the keybinding When trigger).
     public var monospaced = false { didSet { restyle(); invalidateIntrinsicContentSize() } }
     /// Redesign drops the filled variants' 1pt inset highlight, so the button's top edge matches the flat controls
@@ -346,6 +348,7 @@ public final class ButtonView: ControlView {
         label.color = look.text
         for iconView in [leadingIconView, trailingIconView].compactMap({ $0 }) {
             (iconView as? IconView)?.strokeColor = iconColor ?? look.icon
+            if fillsIcon { (iconView as? IconView)?.fillColor = iconColor ?? look.icon }
             (iconView as? SpinnerView)?.color = iconColor ?? look.icon
         }
         if variant == .link {

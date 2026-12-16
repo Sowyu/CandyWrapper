@@ -34,6 +34,35 @@ import T3Store
         return view
     }
 
+    /// A subagent tab's header (6316 SideThreadPane.tsx:69-120): running with Stop, failed, and done.
+    static let headers: [(String, SubagentPaneHeaderView.State)] = [
+        ("running", .init(title: "Audit the upload queue", driver: "codex", providerName: "Codex", status: "running",
+                          startedAt: SubagentRowsRenderTests.at(2), canStop: true, canOpenInMain: true)),
+        ("failed", .init(title: "Trace the retry path", driver: "claudeAgent", providerName: "Claude", status: "failed",
+                         startedAt: SubagentRowsRenderTests.at(2), completedAt: SubagentRowsRenderTests.at(20), canOpenInMain: true)),
+        ("done", .init(title: "Read the server logs", driver: "codex", providerName: "Codex", status: "completed",
+                       startedAt: SubagentRowsRenderTests.at(2), completedAt: SubagentRowsRenderTests.at(40), canOpenInMain: true)),
+    ]
+
+    /// The Background work dialog's content (6316 BackgroundWorkDetails.tsx): a subagent waiting on an approval, one
+    /// running, and a command with its `$` line.
+    static func backgroundWork() -> NSView {
+        var sections = BackgroundWorkDetails.Sections()
+        func row(_ id: String, _ kind: BackgroundTaskKind, title: String, command: String? = nil, child: ThreadId? = nil) -> BackgroundWorkDetails.Row {
+            .init(task: PendingBackgroundTask(taskId: id, kind: kind, childThreadId: child), title: title, command: command,
+                  commandAsTitle: command != nil, outputItemId: nil, outputThreadId: "parent", childThreadId: child, agentTitle: nil,
+                  waiting: false, startedAt: SubagentRowsRenderTests.at(2), itemStatus: "running", addsToLine: true)
+        }
+        sections.agents = [row("a", .subagent, title: "Trace the retry path", child: "child-a"),
+                           row("b", .subagent, title: "Audit the upload queue", child: "child-b")]
+        sections.other = [row("c", .command, title: "Command", command: "npm run dev -- --port 5173")]
+        let body = BackgroundWorkDetailsBody(sections: sections, childState: { id in
+            id == "child-b" ? .init(status: "running", request: .approval) : .init(status: "running")
+        }, watchTitle: { _ in nil }, subscribeOutput: nil)
+        body.frame = NSRect(x: 0, y: 0, width: 624, height: 260)
+        return body
+    }
+
     private static func theme(redesign: Bool) {
         FontRuntime.apply(.init())
         guard redesign else { ThemeRuntime.apply(ThemeRuntimeInput()); return }
@@ -75,6 +104,19 @@ import T3Store
                     let reference = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
                     try RedesignBaselineTests.compare(reference, ours, name: base)
                 }
+                for (name, state) in Self.headers {
+                    let pane = SideChatPaneView(threadId: "child-0")
+                    pane.onBackToSubagents = {}
+                    pane.apply(.init(title: state.title, isSubagent: true, subagent: state))
+                    try capture("subagent-pane-header-\(name)", pane, NSSize(width: 420, height: 48))
+                    if name == "running", redesign {
+                        pane.subagentHeader.pressStop()
+                        try capture("subagent-pane-header-armed", pane, NSSize(width: 420, height: 48))
+                    }
+                }
+                try capture("background-work-details", Self.backgroundWork(), NSSize(width: 624, height: 260))
+                try capture("thread-popped-out", PoppedOutThreadStateView(frame: NSRect(x: 0, y: 0, width: 720, height: 420)),
+                            NSSize(width: 720, height: 420))
                 for count in Self.counts {
                     for live in [true, false] {
                         let state = live ? "live" : "settled"

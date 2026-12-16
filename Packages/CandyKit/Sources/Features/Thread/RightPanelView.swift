@@ -78,6 +78,10 @@ final class RightPanelView: DSView {
     /// Side chat tabs' titles and state dots, by surface id (RightPanelTabs.tsx:963-969, :739-760).
     public var sideChatTitles: [String: String] = [:] { didSet { if sideChatTitles != oldValue { apply(state) } } }
     public var sideChatStates: [String: SideChats.TabState] = [:] { didSet { if sideChatStates != oldValue { apply(state) } } }
+    /// Side chat tabs that show a subagent, which wear the bot.
+    public var subagentTabs: Set<String> = [] { didSet { if subagentTabs != oldValue { apply(state) } } }
+    /// The Subagents tab's dot (`subagentsTabStatus`, 6316 ChatView.tsx:2441-2447).
+    public var subagentsTabState: SideChats.TabState? { didSet { if subagentsTabState != oldValue { apply(state) } } }
     /// A side chat tab's surface: the app puts the side chat's pane in it while the tab shows.
     public let sideChatHost = SideChatHostView()
     /// The side chat the panel shows now, nil when none does; called when it changes.
@@ -231,7 +235,10 @@ final class RightPanelView: DSView {
             return IconView(name: status.map(IssueListLogic.icon) ?? .circleDot, size: 12,
                             strokeColor: status.map(IssueListLogic.color) ?? Themed.color(\.foreground))
         }
-        if case .sideChat = surface { return SideChatTabIcon(state: sideChatStates[surface.id]) }
+        if case .sideChat = surface {
+            return SideChatTabIcon(state: sideChatStates[surface.id], glyph: subagentTabs.contains(surface.id) ? .bot : .messagesSquare)
+        }
+        if case .subagents = surface { return SideChatTabIcon(state: subagentsTabState, glyph: .bot) }
         if let image = browserFavicons[surface.id] {
             // `size-3 rounded-sm object-contain`.
             let view = NSImageView(image: image)

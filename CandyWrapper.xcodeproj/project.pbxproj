@@ -69,6 +69,7 @@
 		BDA16E87CBD63885B93ACFBC /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 360B9D001D2A45C506332714 /* Sparkle */; };
 		BDDAD381D146759DB3794FBE /* snap-shot-click.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 2F5325F9CBCE93872073AE32 /* snap-shot-click.mp3 */; };
 		BF1F29DA6CF47B45F5F97BB4 /* notification-input.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 162121B8686607C8F5B9672C /* notification-input.mp3 */; };
+		C4D8B9525016D1A194E6192F /* ThreadPopoutController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AE9E78D92BC2C3561A56A41 /* ThreadPopoutController.swift */; };
 		C95B420432F3C6158673CA6B /* WorkflowsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEABD5D8B44478535B57C576 /* WorkflowsPage.swift */; };
 		C96452D36BFF7AE73672A212 /* T3Client in Frameworks */ = {isa = PBXBuildFile; productRef = C7D08B4D8BE9EBFA3061FF4B /* T3Client */; };
 		CC7E68D849C3162650E6B75F /* DevicePanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FB28D3B3DDFE3381D8B0971 /* DevicePanelController.swift */; };
@@ -96,6 +97,7 @@
 		1C8187EB6DE90061526A5617 /* SettingsUseInAnotherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUseInAnotherApp.swift; sourceTree = "<group>"; };
 		21423E229A8AD862537E9ECA /* SettingsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsController.swift; sourceTree = "<group>"; };
 		2926272AC3C094AAEFF9248C /* PullRequestsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestsPage.swift; sourceTree = "<group>"; };
+		2AE9E78D92BC2C3561A56A41 /* ThreadPopoutController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadPopoutController.swift; sourceTree = "<group>"; };
 		2C44D4B891B34FB813E9AD6F /* RepositorySectionsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositorySectionsController.swift; sourceTree = "<group>"; };
 		2F5325F9CBCE93872073AE32 /* snap-shot-click.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "snap-shot-click.mp3"; sourceTree = "<group>"; };
 		319D97F473614C87A8E4BF50 /* ThreadHandoffController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadHandoffController.swift; sourceTree = "<group>"; };
@@ -264,6 +266,7 @@
 				EB27CF39529D632C5DF41F67 /* ThreadAutomationsController.swift */,
 				319D97F473614C87A8E4BF50 /* ThreadHandoffController.swift */,
 				7464DFC6714D57582751B667 /* ThreadNotificationCoordinator.swift */,
+				2AE9E78D92BC2C3561A56A41 /* ThreadPopoutController.swift */,
 				C28281CD4D81D6A990C1B210 /* ThreadSession.swift */,
 				9180310B966F99CABD99C1F5 /* UpdateController.swift */,
 				34FA0C9EAFA2AAF296BE7988 /* UpdateEverything.swift */,
@@ -471,6 +474,7 @@
 				D050126CAF44FEFD05E6EEF0 /* ThreadAutomationsController.swift in Sources */,
 				8532C229943B6A000BD7A423 /* ThreadHandoffController.swift in Sources */,
 				7AEB67D7EED3460CC950037F /* ThreadNotificationCoordinator.swift in Sources */,
+				C4D8B9525016D1A194E6192F /* ThreadPopoutController.swift in Sources */,
 				5FBDC02DA9A1272DD1ACCEB9 /* ThreadSession.swift in Sources */,
 				B423C6F5B35C38DA8DE052DC /* UpdateController.swift in Sources */,
 				22BAE8FD1FB7AF45000DBED7 /* UpdateEverything.swift in Sources */,

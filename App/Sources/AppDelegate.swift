@@ -80,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         LaunchGuard.shared.end()
+        // Pop-outs are not restored after a relaunch (ThreadPopoutHost.tsx); closing them saves their drafts.
+        threads?.popouts.closeAll()
         notifications?.willTerminate(); desktopManaged?.shutdown()
     }
 
@@ -600,6 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return KeybindingContext(values)
         }
         // A collapsed sidebar hides the undo notice, so text fields keep their own undo (AppSidebarLayout.tsx:267-268 in 3473).
+        threads.popouts.shortcutContext = { [weak shortcuts] in shortcuts?.context() ?? KeybindingContext() }
         shortcuts.undoClaimsShortcut = { [weak layout, weak commands] in layout?.isOpen == true && commands?.ledger.claimsShortcut == true }
         shortcuts.releaseUndoShortcut = { [weak commands] in commands?.ledger.releaseShortcut() }
         shortcuts.observeTextEdits()

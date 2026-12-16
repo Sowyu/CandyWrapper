@@ -67,6 +67,13 @@ final class Shortcuts {
         }
     }
 
+    /// A pop-out window closed: its table stops listening.
+    func invalidate() {
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        handlers = [:]
+        keyHandlers = []
+    }
+
     private var snapShotMonitor: Any?
     private var snapShotState = SnapShotShortcutState()
     private var snapShotShortcut: JSONValue?

@@ -41,4 +41,18 @@ struct PaletteBackdropTests {
         let followed = await eventually { ((try? Self.pixel(overlay.backdrop, x: 50, of: 400))?.blueComponent ?? 0) > 0.8 }
         #expect(followed, "\(String(describing: try? Self.pixel(overlay.backdrop, x: 50, of: 400)))")
     }
+
+    /// 6316 ui/command.tsx:50-51: a quarter down in a tall window, raised so the list fits in a short one, never above
+    /// 10% or the title bar, and the narrow layout below `sm`.
+    @Test func paletteTopFollowsTheViewport() {
+        func insets(_ w: CGFloat, _ h: CGFloat, _ titlebar: CGFloat) -> [CGFloat] {
+            let r = CommandPaletteOverlay.insets(size: NSSize(width: w, height: h), titlebar: titlebar)
+            return [r.top, r.bottom]
+        }
+        #expect(insets(1100, 1000, 28) == [250, 100])
+        #expect(insets(1100, 780, 28) == [195, 78])
+        #expect(insets(1100, 500, 28) == [50, 50])
+        #expect(insets(1100, 300, 52) == [60, 30])
+        #expect(insets(600, 700, 28) == [36, 28])
+    }
 }

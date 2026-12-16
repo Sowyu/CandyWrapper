@@ -83,6 +83,31 @@ public enum SideChats {
         return nil
     }
 
+    /// What a side chat or subagent tab's pane shows (6316 SideThreadPane.tsx:160-195, 335-345). The shell list can
+    /// leave an idle subagent out, after a relaunch above all, so the thread's own projection fills in for it. A tab
+    /// opens only for side chats and subagents, so one that hasn't loaded yet is a subagent.
+    public struct Pane: Equatable, Sendable {
+        public var title: String?
+        public var isSubagent: Bool
+        /// "This thread is no longer available." in place of the chat.
+        public var missing: Bool
+    }
+
+    public static func pane(shell: ThreadShell?, projection: ThreadProjection?, deleted: Bool) -> Pane {
+        let title = shell?.title ?? projection.flatMap { $0.thread.title.isEmpty ? nil : $0.thread.title }
+        let sideChat = shell.map { $0.lineage.sideChat == true } ?? projection?.thread.lineage.map { $0.sideChat == true } ?? false
+        let missing = shell?.deletedAt != nil || (shell == nil && (deleted || projection?.thread.deletedAt != nil))
+        return Pane(title: title, isSubagent: !sideChat, missing: missing)
+    }
+
+    /// A side chat or subagent tab's title (`selectSideChatTabTitle`, 6316 RightPanelTabs.tsx:841-846, and "Thread"
+    /// until the thread's own title loads, :689-691).
+    public static func tabTitle(shell: ThreadShell?, projection: ThreadProjection?) -> String {
+        let p = pane(shell: shell, projection: projection, deleted: false)
+        guard let title = p.title else { return "Thread" }
+        return p.isSubagent ? ThreadRelationships.subagentDisplayTitle(title) : title
+    }
+
     /// `sideChatTabState` (RightPanelTabs.tsx:726-737): the dot a side chat's tab wears.
     public enum TabState: String, Sendable { case needsApproval = "needs approval", needsInput = "needs input", running }
 
