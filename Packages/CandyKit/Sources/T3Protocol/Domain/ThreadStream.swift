@@ -12,6 +12,8 @@ public struct SubscribeThreadInput: Codable, Hashable, Sendable {
     public var acceptCompactTurnItems: Bool?
     public var acceptDedupedBodies: Bool?
     public var acceptCompactIds: Bool?
+    /// Streamed text arrives as `text-delta` items (orchestrationV2.ts:4720 at 6316, d7cdf038b0 #48441).
+    public var acceptTextDeltas: Bool?
 
     public init(
         threadId: ThreadId, afterSequence: Int? = nil, requestCompletionMarker: Bool? = nil,
@@ -282,6 +284,8 @@ public enum ThreadStreamItem: Decodable, Hashable, Sendable {
     case synchronized
     case snapshot(ThreadDetailSnapshot)
     case event(sequence: Int, event: ThreadEvent)
+    /// Sent only to `acceptTextDeltas` subscriptions.
+    case textDelta(ThreadTextDelta)
     case unknownEvent(sequence: Int, eventType: String)
     /// A `kind` this build doesn't know. Carries `sequence` when it has one.
     case unknown(kind: String, sequence: Int?)
@@ -289,6 +293,7 @@ public enum ThreadStreamItem: Decodable, Hashable, Sendable {
     public var sequence: Int? {
         switch self {
         case .event(let s, _), .unknownEvent(let s, _): s
+        case .textDelta(let delta): delta.sequence
         case .unknown(_, let s): s
         case .synchronized, .snapshot: nil
         }
@@ -311,6 +316,13 @@ public enum ThreadStreamItem: Decodable, Hashable, Sendable {
             self = .synchronized
         case "snapshot":
             self = .snapshot(try ThreadDetailSnapshot(from: decoder))
+        case "text-delta":
+            // A target this build doesn't know still moves the cursor.
+            if let delta = try? ThreadTextDelta(from: decoder) {
+                self = .textDelta(delta)
+            } else {
+                self = .unknown(kind: kind, sequence: try c.decode(Int.self, forKey: .sequence))
+            }
         case "event":
             let sequence = try c.decode(Int.self, forKey: .sequence)
             let e = try c.nestedContainer(keyedBy: EventKeys.self, forKey: .event)

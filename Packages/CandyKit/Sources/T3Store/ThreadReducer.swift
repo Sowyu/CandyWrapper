@@ -42,6 +42,9 @@ public struct ThreadChangeSet: Sendable, Equatable {
     /// Every projection change in the set only grew the text of a streaming answer or reasoning
     /// item, so what reads runs, requests, plans or ids can skip it.
     public var onlyStreamingText = false
+    /// A `text-delta` didn't line up with the record it extends. The batch stopped before it and the cursor stayed,
+    /// so the next subscription asks for a snapshot (threads.ts:760-790, 853-875 at 6316).
+    public var textDeltaMismatch = false
 
     public init() {}
 
@@ -56,6 +59,7 @@ public struct ThreadChangeSet: Sendable, Equatable {
         historyChanged = historyChanged || later.historyChanged
         synchronized = synchronized || later.synchronized
         deleted = deleted || later.deleted
+        textDeltaMismatch = textDeltaMismatch || later.textDeltaMismatch
     }
 }
 
@@ -399,9 +403,20 @@ public struct ThreadReducer: Sendable {
     @discardableResult
     public mutating func apply<S: Sequence>(_ items: S) -> ThreadChangeSet where S.Element == ThreadStreamItem {
         var changes = ThreadChangeSet()
-        for item in items {
+        batch: for item in items {
             guard status != .deleted else { break }
             switch item {
+            case .textDelta(let delta):
+                guard lastSequence.map({ delta.sequence > $0 }) ?? true, let current = projection else {
+                    _ = advance(to: delta.sequence)
+                    continue
+                }
+                guard let events = ThreadReduction.textDeltaEvents(current, delta) else {
+                    changes.textDeltaMismatch = true
+                    break batch
+                }
+                _ = advance(to: delta.sequence)
+                for event in events { changes.merge(applyEvent(event)) }
             case .synchronized:
                 if projection != nil {
                     status = .live

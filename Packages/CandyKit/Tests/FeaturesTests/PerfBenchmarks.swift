@@ -621,6 +621,48 @@ struct PerfBenchmarks {
         #expect(reducer.projection?.visibleTurnItems.count == p.visibleTurnItems.count)
     }
 
+    /// A 6 KB streaming answer growing by a word, from wire frame to reducer: the full `turn-item.updated` that
+    /// carries the whole text so far, against the `text-delta` that carries the word (d7cdf038b0 #48441).
+    @Test func hugeThreadReduceStreamDelta() throws {
+        var (p, answer, _) = try streamingProjection(copies: 300, window: 300)
+        let reply = longReply(sections: 12)
+        let item = try replacing(p.visibleTurnItems[answer].item, ["text": .string(reply)])
+        p.visibleTurnItems[answer].item = item
+        if let i = p.turnItems.lastIndex(where: { $0.id == item.id }) { p.turnItems[i] = item } else { p.turnItems.append(item) }
+        var fullFrames: [Data] = [], deltaFrames: [Data] = []
+        var text = reply
+        for i in 0..<60 {
+            let sequence = JSONValue.number(Double(i + 2)), at = JSONValue.string("2026-01-02T00:00:00.000Z")
+            let full = try replacing(item, ["text": .string(text + " word"), "updatedAt": at])
+            let event = JSONValue.object(["kind": .string("event"), "sequence": sequence, "event": .object([
+                "id": .string("e\(i)"), "type": .string("turn-item.updated"), "threadId": .string(p.thread.id.rawValue),
+                "runId": item.runId.map { .string($0.rawValue) } ?? .null, "occurredAt": at, "payload": full.raw])])
+            let delta = JSONValue.object(["kind": .string("text-delta"), "sequence": sequence, "target": .string("turn-item"),
+                                          "id": .string(item.id.rawValue), "offset": .number(Double(text.utf16.count)),
+                                          "chunk": .string(" word"), "occurredAt": at, "updatedAt": at])
+            fullFrames.append(try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [event])))
+            deltaFrames.append(try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [delta])))
+            text += " word"
+        }
+        var ends: [ThreadProjection?] = []
+        for (name, frames) in [("huge_reduce_stream_wire_full", fullFrames), ("huge_reduce_stream_wire_delta", deltaFrames)] {
+            var reducer = ThreadReducer(threadId: p.thread.id)
+            reducer.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 1, projection: p))
+            var restorer = ThreadWireRestorer()
+            restorer.seed(p)
+            var k = 0
+            try measure(name, runs: 9, inner: 5, extra: ["bytes": frames[0].count, "rows": p.visibleTurnItems.count]) {
+                guard case .chunk(_, let values)? = try RPCFrame.decodeServer(frames[k]).first else { return }
+                k += 1
+                reducer.apply([try restorer.decode(values[0])])
+            }
+            ends.append(reducer.projection)
+        }
+        // One warm-up pass and 9 runs of 5.
+        #expect(ends[1]?.turnItems.last { $0.id == item.id }?.text == reply + String(repeating: " word", count: 46))
+        #expect(ends[0] != nil && ends[0] == ends[1])
+    }
+
     @Test func markdownLayout() {
         let text = longReply()
         var height: CGFloat = 0

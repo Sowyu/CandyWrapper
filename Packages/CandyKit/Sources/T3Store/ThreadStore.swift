@@ -100,16 +100,30 @@ public actor ThreadStore {
         var input = reducer.subscribeInput(requestCompletionMarker: requestCompletionMarker)
         input.acceptDedupedBodies = true
         input.acceptCompactIds = true
+        // threads.ts:1662, 1681 at 6316: deltas until they have mismatched twice.
+        if textDeltaResyncs < ThreadReduction.maxTextDeltaResyncs { input.acceptTextDeltas = true }
         return input
     }
+
+    /// Text deltas that didn't line up with this thread's records (`deltaResyncs`, threads.ts:853-875 at 6316).
+    public private(set) var textDeltaResyncs = 0
+
+    /// `applyWire` met a text delta that didn't line up; resubscribe for a snapshot.
+    public struct TextDeltaMismatch: Error {}
 
     /// Restores a raw stream value before reducers or caches see it. Keep transport arrival
     /// order even for stale sequences: the server remembers the records it delivered.
     /// Values from a replaced subscription return before they can affect those records.
+    /// A text delta that doesn't line up throws, so the caller resynchronizes as for a body it can't restore.
     public func applyWire(_ json: JSONValue, subscription: UUID? = nil) throws {
         if let subscription, subscription != wireSubscription { return }
         let item = try OpenTiming.measure("typed decode", "") { try wireRestorer.decode(json) }
-        publish(reducer.apply([item]))
+        let changes = reducer.apply([item])
+        publish(changes)
+        if changes.textDeltaMismatch {
+            textDeltaResyncs += 1
+            throw TextDeltaMismatch()
+        }
     }
 
     /// Forces the next subscription to request a snapshot after a restoration error.
