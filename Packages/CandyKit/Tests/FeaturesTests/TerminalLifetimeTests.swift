@@ -38,4 +38,27 @@ struct TerminalLifetimeTests {
         #expect(terminal == nil)
         #expect(buffer == nil)
     }
+
+    /// #53160: ⌘F finds in the terminal, starting at the newest match; closing drops the bar and the selection.
+    @Test func findInTerminal() {
+        let surface = TerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        surface.apply(.write("one foo\r\ntwo\r\nthree foo\r\n"))
+        surface.layoutSubtreeIfNeeded()
+        #expect(surface.findBar == nil)
+        surface.showFind()
+        let bar = surface.findBar
+        #expect(bar != nil && bar?.superview === surface)
+        #expect(bar?.input.placeholder == "Find in terminal")
+        surface.changeFindQuery("foo")
+        #expect(surface.terminal.searchMatchSummary("foo") == (2, 2))
+        surface.stepFind(forward: false)
+        #expect(surface.terminal.searchMatchSummary("foo") == (1, 2))
+        surface.stepFind(forward: true)
+        #expect(surface.terminal.searchMatchSummary("foo") == (2, 2))
+        surface.showFind()
+        #expect(surface.findBar === bar)
+        surface.closeFind()
+        #expect(surface.findBar == nil && bar?.superview == nil)
+        #expect(surface.terminal.getSelection() == nil)
+    }
 }

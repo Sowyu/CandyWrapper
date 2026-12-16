@@ -58,6 +58,57 @@ public final class TerminalSurfaceView: DSView, @preconcurrency TerminalViewDele
         applyTheme()
     }
 
+    // MARK: Find
+
+    /// "Find in terminal" over the terminal's top right corner (ThreadTerminalDrawer.tsx:1393-1464 at 6316,
+    /// #53160). Built on ⌘F and dropped on close, so a closed bar holds nothing.
+    private(set) var findBar: ThreadFindBarView?
+    private var findQuery = ""
+
+    /// ⌘F: opens the bar, or focuses its field again when it is open (#56055).
+    public func showFind() {
+        if findBar == nil {
+            let bar = ThreadFindBarView(label: "Find in terminal")
+            bar.input.onChange = { [weak self] q in self?.changeFindQuery(q) }
+            bar.onStep = { [weak self] delta in self?.stepFind(forward: delta > 0) }
+            bar.onClose = { [weak self] in self?.closeFind() }
+            bar.layer?.zPosition = 4
+            addSubview(bar)
+            findBar = bar
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+        findBar?.focus()
+    }
+
+    /// Typing starts at the newest match, nearest the prompt.
+    func changeFindQuery(_ query: String) {
+        findQuery = query
+        terminal.clearSearch()
+        if !query.isEmpty { terminal.findPrevious(query) }
+        presentFind()
+    }
+
+    func stepFind(forward: Bool) {
+        guard !findQuery.isEmpty else { return }
+        if forward { terminal.findNext(findQuery) } else { terminal.findPrevious(findQuery) }
+        presentFind()
+    }
+
+    private func presentFind() {
+        let summary = findQuery.isEmpty ? (index: 0, total: 0) : terminal.searchMatchSummary(findQuery)
+        findBar?.present(query: findQuery, index: max(0, summary.index - 1), total: summary.total)
+    }
+
+    /// Closing clears the selected match, which would turn the next Ctrl+C into a copy.
+    func closeFind() {
+        terminal.clearSearch()
+        findQuery = ""
+        findBar?.removeFromSuperview()
+        findBar = nil
+        window?.makeFirstResponder(terminal)
+    }
+
     private func syncScrollbar() {
         scrollbar.isHidden = !terminal.canScroll
         scrollbar.isEnabled = terminal.canScroll
@@ -209,6 +260,11 @@ public final class TerminalSurfaceView: DSView, @preconcurrency TerminalViewDele
         if terminal.frame != frame { terminal.frame = frame }
         let lane = ScrollAreaScroller.laneWidth
         scrollbar.frame = NSRect(x: bounds.maxX - 1 - lane, y: padding, width: lane, height: max(0, bounds.height - 2 * padding))
+        // `top-2 right-2 w-[min(22rem,calc(100%-1.5rem))]` (FindBar.tsx:61, ThreadTerminalDrawer.tsx:1462).
+        if let findBar {
+            let w = max(0, min(352, bounds.width - 24))
+            findBar.frame = NSRect(x: bounds.maxX - 8 - w, y: 8, width: w, height: 36)
+        }
     }
 
     /// Output that creates or clears scrollback moves the grid between the edges.
