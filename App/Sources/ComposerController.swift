@@ -102,6 +102,9 @@ final class ComposerController {
     var openUsagePage: (() -> Void)?
     /// The provider status the user dismissed (`dismissedProviderStatusBannerKey`).
     private var dismissedProviderBannerKey: String?
+    /// The move banner's buttons and X for the open thread, handled by `ThreadHandoffController`.
+    var onHandoffAction: ((ThreadHandoffBanner.Action, ThreadId, ThreadHandoff?) -> Void)?
+    var handoffs: ThreadHandoffController?
     /// Opens a new thread in the open thread's project, leaving the thread (`handleNewThreadInActiveProject`).
     var onNewThread: (() -> Void)?
     /// The draft picker's "Add project" row.
@@ -680,10 +683,16 @@ final class ComposerController {
             // Hub snapshots never ride in a config snapshot; keep the last ones.
             let themes = config.environmentThemes
             let sources = config.usageLimitSources
+            let pressure = config.hostPressure
             config = snapshot
             config.usageLimitSources = sources
             config.environmentThemes = themes
+            config.hostPressure = pressure
         case .environmentThemesUpdated(let themes): config.environmentThemes = themes
+        case .hostPressureUpdated(let pressure):
+            guard config.hostPressure != pressure else { return }
+            config.hostPressure = pressure
+            refreshComposer = false
         case .usageLimitSourcesUpdated(let sources): config.usageLimitSources = sources
         case .providerStatuses(let providers):
             guard config.providers != providers else { return }
@@ -4080,6 +4089,8 @@ extension ComposerController {
         }
         var candidates = (sidebar?.snapshot?.threads ?? []).compactMap { t -> ComposerMenus.ThreadCandidate? in
             guard let owner = t.id.environmentId, owner == env || linked[owner] != nil else { return nil }
+            // 6316 composerThreadItems.ts:95: a moved thread's copy is not a target.
+            guard t.handoff?.state != .departed else { return nil }
             return .init(id: t.id.rawValue, title: t.title, updatedAt: t.updatedAt.raw, archived: t.archivedAt != nil,
                          machine: owner == env ? nil : linked[owner], isSubagent: !t.lineage.isListed, isOwnSideChat: ownSideChat(t, owner: owner))
         }
@@ -5792,6 +5803,7 @@ extension ComposerController {
         var block = ComposerLogic.SendBlock(rewinding: threadRewindBusy, projectClone: projectCloneSendBlock)
         if case .thread(let id) = target {
             block.detailLoading = syncStatus.key == id.rawValue && syncStatus.value == .loading
+            block.handoff = shellThread?.handoff
             let setup = panel.timeline.worktreeSetup.snapshot.flatMap { $0.threadId == id.localId.rawValue ? $0 : nil }
             block.preparingWorktree = ComposerLogic.worktreeSetupBlocksSend(phase: setup?.phase, agentDone: setup?.agentStarted == true,
                                                                             runPreparing: projection?.runs.last?.status == .preparing)
@@ -5799,6 +5811,30 @@ extension ComposerController {
         composer.sendDisabledReason = !environments.canOperate(targetEnvironmentId) ? "This connection cannot change threads." // ChatView.tsx:11619-11620
             : block.reason ?? (questionRequestId == nil
                 ? ComposerAttachmentRules.sendBlockReason(currentAttachments, redirectsApproval: !requests.approvals.isEmpty) : nil)
+        updateHandoffBanner()
+    }
+
+    /// `useThreadHandoffBannerItem` (ThreadHandoffBanner.tsx:83-256 at 6316) for the open thread's shell.
+    private func updateHandoffBanner() {
+        guard case .thread(let id) = target, let shell = shellThread,
+              let item = ThreadHandoffBanner.item(threadId: id.localId.rawValue, handoff: shell.handoff, linkOrigin: shell.linkOrigin,
+                                                  canMove: handoffs?.canMove(id.environmentId) ?? false,
+                                                  canAdopt: environments.canOperate(id.environmentId),
+                                                  dismissed: handoffs?.dismissed ?? []) else {
+            panel.handoffKey = nil
+            return
+        }
+        if panel.handoffKey != item.id {
+            let banner = panel.lazyHandoffBanner.view
+            banner.apply(item.content)
+            let handoff = shell.handoff
+            banner.onAction = { [weak self] index in
+                guard let self else { return }
+                guard let index else { self.onHandoffAction?(.dismiss, id, handoff); return }
+                if item.actions.indices.contains(index) { self.onHandoffAction?(item.actions[index], id, handoff) }
+            }
+        }
+        panel.handoffKey = item.id
     }
 
     /// Enter while the environment is down (ChatView.tsx:8797-8811): a warning toast in one of three

@@ -843,7 +843,8 @@ public enum SidebarListBuilder {
         if statuses.contains(.failed) { return .failed }
         if threads.contains(where: {
             SidebarModel.resolveSidebarThreadStatus($0) == .ready && SidebarModel.hasUnseenCompletion(latestRun: $0.latestRun,
-                lastVisitedAt: SidebarModel.resolveThreadLastVisitedAt(server: $0.shell.lastVisitedAt, local: visits[$0.id]))
+                lastVisitedAt: SidebarModel.resolveThreadLastVisitedAt(server: $0.shell.lastVisitedAt, local: visits[$0.id]),
+                quiet: $0.shell.latestRunQuiet == true)
         }) { return .unread }
         return statuses.contains(.working) ? .working : nil
     }
@@ -906,7 +907,7 @@ public enum SidebarListBuilder {
         let isSelected = state.selectedThreadIds.contains(shell.id)
         // Not gated on the open thread: its visit clears Done (ThreadVisitTracker), while a timer wake and a
         // mark-unread on the open thread stay until the user acts (Sidebar.tsx:1262-1279).
-        let isUnread = SidebarModel.hasUnseenCompletion(latestRun: t.latestRun, lastVisitedAt: lastVisited)
+        let isUnread = SidebarModel.hasUnseenCompletion(latestRun: t.latestRun, lastVisitedAt: lastVisited, quiet: shell.latestRunQuiet == true)
         let isWoke = SidebarModel.isWoke(t, lastVisitedAt: lastVisited, nowMs: nowMs)
         let status = SidebarModel.resolveSidebarRowStatus(t, lastVisitedAt: lastVisited)
         let variant: SidebarRowModel.Variant = section == .snoozed || section == .settled || state.usesProjectFolders && section == .active ? .slim : .card

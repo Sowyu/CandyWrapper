@@ -29,8 +29,9 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var latestRunCompletedAt: Tristate<T3Timestamp>
     /// Stop reached the latest run (orchestrationV2.ts:1829). Absent on servers before 3473.
     public var latestRunStopRequested: Bool?
-    /// The latest run was a compaction T3 Code started and none of it failed (orchestrationV2.ts:1917). Absent before 3669.
-    public var latestRunSilent: Bool?
+    /// The latest run is a completed scheduled task run with no reply (6316 orchestrationV2.ts:2726, 013b4b8d2f): no
+    /// notification and no Done mark. Absent before 6316. It replaces `latestRunSilent`, which T3 dropped before 5258.
+    public var latestRunQuiet: Bool?
     /// The latest run answers a background-work progress wake, like a Monitor line (4928 orchestrationV2.ts:2234-2235).
     /// Absent from older servers.
     public var latestRunBackgroundWake: Bool?
@@ -71,6 +72,11 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var autoSettleDisabledAt: T3Timestamp?
     public var pinOrderKey: String?
     public var activeOrderKey: String?
+    /// When the Active order key was set (6316 orchestrationV2.ts:2770, 40a363ad7c). Absent before 6316.
+    public var activeOrderAt: T3Timestamp?
+    /// Subagents running on this thread, during an active run too (6316 orchestrationV2.ts:2749-2750, cdfc3a783e).
+    /// Absent means 0.
+    public var runningSubagentCount: Int?
     /// Absent on servers without visited tracking; the client then uses its own watermark.
     public var lastVisitedAt: Tristate<T3Timestamp>
     /// Open history the palette ranks by (orchestrationV2.ts:386-399, 451). Absent before Nightly 3669.
@@ -93,6 +99,10 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     public var group: ThreadGroup?
     /// Guest messages waiting for the owner to send or dismiss (orchestrationV2.ts:1930-1931). Absent before Nightly 3655.
     public var pendingGuestMessageCount: Int?
+    /// The linked environment whose agent started this work here (6316 orchestrationV2.ts:2714). Absent before 6316.
+    public var linkOrigin: ThreadLinkOrigin?
+    /// A move to a linked environment (6316 orchestrationV2.ts:2717). Absent before 6316.
+    public var handoff: ThreadHandoff?
     /// Whether this shell's server marks the background work the agent waits on (`awaited`), as servers do
     /// from Nightly 3655 (91ea0e18eb). Those servers always send `pendingGuestMessageCount`, which arrived in
     /// the same build (fb76594d7b), so its presence tells them apart from 3473.
@@ -267,6 +277,9 @@ public struct ThreadLineage: Codable, Hashable, Sendable {
     /// Client side, never on the wire: a task delegated from a thread the client lists, which shows under that
     /// parent (`delegatedUnderParent`, client-runtime state/threadShell.ts:731-753). Set when shells merge.
     public var delegatedUnderParent = false
+    /// Client side, never on the wire: the copy a move left behind, while the client lists the thread it continues
+    /// as (`movedThreadCopyKeys`, 6316 client-runtime state/threadShell.ts:86-119). Set when shells merge.
+    public var movedCopyOfListed = false
 
     private enum CodingKeys: String, CodingKey { case parentThreadId, relationshipToParent, rootThreadId, sideChat, workflowStep }
 
@@ -284,7 +297,7 @@ public struct ThreadLineage: Codable, Hashable, Sendable {
 
     /// `isShownUnderParent` negated (4928 client-runtime state/threadShell.ts:60-72): subagents, side chats and
     /// tasks delegated from a listed parent stay out of thread lists.
-    public var isListed: Bool { isListedLineage && !delegatedUnderParent }
+    public var isListed: Bool { isListedLineage && !delegatedUnderParent && !movedCopyOfListed }
 }
 
 /// `forkedFrom`: a union on `type` (`run`, `node`, `provider_thread`). Kept flat so a new type
@@ -331,16 +344,24 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
     /// The agent resumes when this work ends (orchestrationV2.ts:556-562). Servers before 3669
     /// don't send it.
     public var awaited: Bool
+    /// Awaited work that ends only after a person acts outside the thread, like a sign-in link: the thread asks
+    /// for input instead of showing Working (6316 orchestrationV2.ts:1333-1340, 29426f3f6a). Absent before 6316.
+    public var needsUserAction: Bool
+    /// When `needsUserAction` was last turned on, ISO text stamped by the projection.
+    public var needsUserActionAt: String?
 
-    public init(taskId: String, description: String? = nil, kind: BackgroundTaskKind, childThreadId: ThreadId? = nil, awaited: Bool = false) {
+    public init(taskId: String, description: String? = nil, kind: BackgroundTaskKind, childThreadId: ThreadId? = nil, awaited: Bool = false,
+                needsUserAction: Bool = false, needsUserActionAt: String? = nil) {
         self.taskId = taskId
         self.description = description
         self.kind = kind
         self.childThreadId = childThreadId
         self.awaited = awaited
+        self.needsUserAction = needsUserAction
+        self.needsUserActionAt = needsUserActionAt
     }
 
-    private enum CodingKeys: String, CodingKey { case taskId, description, kind, childThreadId, awaited }
+    private enum CodingKeys: String, CodingKey { case taskId, description, kind, childThreadId, awaited, needsUserAction, needsUserActionAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -349,6 +370,8 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         kind = try c.decodeIfPresent(BackgroundTaskKind.self, forKey: .kind) ?? .backgroundTask
         childThreadId = try c.decodeIfPresent(ThreadId.self, forKey: .childThreadId)
         awaited = try c.decodeIfPresent(Bool.self, forKey: .awaited) ?? false
+        needsUserAction = try c.decodeIfPresent(Bool.self, forKey: .needsUserAction) ?? false
+        needsUserActionAt = try c.decodeIfPresent(String.self, forKey: .needsUserActionAt)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -358,6 +381,8 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         try c.encode(kind, forKey: .kind)
         try c.encodeIfPresent(childThreadId, forKey: .childThreadId)
         if awaited { try c.encode(true, forKey: .awaited) }
+        if needsUserAction { try c.encode(true, forKey: .needsUserAction) }
+        try c.encodeIfPresent(needsUserActionAt, forKey: .needsUserActionAt)
     }
 }
 

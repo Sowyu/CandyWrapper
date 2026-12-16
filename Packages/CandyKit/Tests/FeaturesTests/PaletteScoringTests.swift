@@ -490,16 +490,19 @@ struct PaletteScoringTests {
 
     @Suite("recordThreadOpen") @MainActor
     struct RecordThreadOpen {
-        @Test("decays the open count, merges quick reopens, and keeps the latest picked queries")
+        /// 6316 paletteSearch.test.ts:718-750: a quick reopen advances `openedAt`, while dedupe and decay stay
+        /// anchored to `scoredAt`.
+        @Test("advances openedAt on quick reopens while keeping the open score deduped and decayed from scoredAt")
         func recordsOpens() {
             let first = PS.recordThreadOpen(nil, at: now, query: "  Upl ")
             #expect(first == ThreadOpens(openedAt: now, score: 1, picks: [Pick(query: "upl", at: now)]))
             let reopened = PS.recordThreadOpen(first, at: now + 60_000, query: "uploadthing")
-            #expect(reopened == ThreadOpens(openedAt: now, score: 1, picks: [
+            #expect(reopened == ThreadOpens(openedAt: now + 60_000, scoredAt: now, score: 1, picks: [
                 Pick(query: "uploadthing", at: now + 60_000), Pick(query: "upl", at: now),
             ]))
             let later = PS.recordThreadOpen(reopened, at: now + PS.searchRecencyHalfLifeMs, query: String(repeating: "x", count: 50))
             #expect(later.score == 1.5)
+            #expect(later.scoredAt == nil)
             #expect(later.picks.map(\.query) == [String(repeating: "x", count: 32), "uploadthing", "upl"])
             let repicked = PS.recordThreadOpen(later, at: later.openedAt + day, query: "upl")
             #expect(repicked.picks == [

@@ -173,9 +173,12 @@ public struct UserInputQuestion: Hashable, Sendable, Decodable {
     public var allowCustomAnswer: Bool?
     public var initialAnswer: String?
     public var required: Bool?
+    /// The fewest options a non-empty multi-select answer may check (6316 orchestrationV2.ts:1759-1760). Absent before 6316.
+    public var minSelections: Int?
 
     public init(id: String, header: String, question: String, options: [Option], multiSelect: Bool = false,
-                allowCustomAnswer: Bool? = nil, initialAnswer: String? = nil, required: Bool? = nil) {
+                allowCustomAnswer: Bool? = nil, initialAnswer: String? = nil, required: Bool? = nil, minSelections: Int? = nil) {
+        self.minSelections = minSelections
         self.id = id
         self.header = header
         self.question = question
@@ -186,7 +189,7 @@ public struct UserInputQuestion: Hashable, Sendable, Decodable {
         self.required = required
     }
 
-    private enum CodingKeys: String, CodingKey { case id, header, question, options, multiSelect, allowCustomAnswer, initialAnswer, required }
+    private enum CodingKeys: String, CodingKey { case id, header, question, options, multiSelect, allowCustomAnswer, initialAnswer, required, minSelections }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -197,6 +200,7 @@ public struct UserInputQuestion: Hashable, Sendable, Decodable {
         allowCustomAnswer = try c.decodeIfPresent(Bool.self, forKey: .allowCustomAnswer)
         initialAnswer = try c.decodeIfPresent(String.self, forKey: .initialAnswer)
         required = try c.decodeIfPresent(Bool.self, forKey: .required)
+        minSelections = try? c.decodeIfPresent(Int.self, forKey: .minSelections)
     }
 
     public var allowsCustomAnswer: Bool { allowCustomAnswer != false }
@@ -351,13 +355,17 @@ public enum UserInputAnswers {
             let trimmed = draft?.customAnswer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             custom = trimmed.isEmpty ? nil : trimmed
         }
-        if let custom, !custom.isEmpty { return .text(custom) }
+        // 6316 pendingUserInput.ts:66-71 (3c7d5356aa, #48334): text or attachments cannot stand in for a required
+        // minimum of checked options.
+        let selectionsRequired = question.multiSelect && question.required == true && question.minSelections != nil
+        if let custom, !custom.isEmpty, !selectionsRequired { return .text(custom) }
         let known = Set(question.options.map(\.identity))
         let selected = normalized(draft?.selectedOptionValues).filter { known.contains($0) }
         let attachmentOnly: UserInputAnswer? = question.allowsCustomAnswer && (draft?.attachmentCount ?? 0) > 0 ? .text("") : nil
         if question.multiSelect {
-            if !selected.isEmpty { return .values(selected) }
-            return custom.map { .text($0) } ?? attachmentOnly
+            if selected.isEmpty { return selectionsRequired ? nil : custom.map { .text($0) } ?? attachmentOnly }
+            // An agent rejects an answer below its minimum (6316 :94-96).
+            return selected.count >= (question.minSelections ?? 1) ? .values(selected) : nil
         }
         if let first = selected.first { return .text(first) }
         return custom.map { .text($0) } ?? attachmentOnly

@@ -17,6 +17,22 @@ struct ServerConfigFeedTests {
         await supervisor.disconnect()
     }
 
+    /// A6: machine load events only for a server that advertises `hostPressure` (6316 rpc.ts:2541, ws.ts:2704).
+    @Test func hostPressureOptInRequiresTheCapability() async throws {
+        for (capabilities, expected) in [(["hostPressure"], JSONValue.bool(true)), ([], nil)] as [([String], JSONValue?)] {
+            let harness = Harness([.succeed], serverCapabilities: Set(capabilities))
+            let supervisor = ConnectionSupervisor(dependencies: harness.dependencies)
+            let feed = ServerConfigFeed(supervisor: supervisor)
+            await feed.start()
+            await supervisor.connect()
+            #expect(await eventually { harness.lastSocket?.sent.isEmpty == false })
+            let socket = try #require(harness.lastSocket)
+            #expect(requests(socket).first?.payload["hostPressure"] == expected)
+            await feed.stop()
+            await supervisor.disconnect()
+        }
+    }
+
     private func snapshot(_ name: String, providers: JSONValue = .array([])) -> JSONValue {
         .object([
             "version": .number(1), "type": .string("snapshot"),

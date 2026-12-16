@@ -1153,6 +1153,37 @@ final class ThreadController {
             }
         }
         panel.model.reviewLinkRequest = { [weak self] item in self?.reviewLinkRequest(item) }
+        // An agent's move request (6316 HandoffRequestCard.tsx:73-135): the machines from `threadHandoff.options`, then
+        // `threadHandoff.start` with the request's id, or `threadHandoff.cancel` with it to decline. All need `orchestration:operate`.
+        panel.model.canMoveThreads = { [weak self] in
+            guard let self, let env = self.openThreadId?.environmentId else { return false }
+            return self.environments.canOperate(env)
+        }
+        panel.model.handoffOptions = { [weak self] in
+            guard let self, let thread = self.openThreadId, let env = thread.environmentId else { return ([], nil) }
+            do {
+                let reply = try await self.environments.request(env, ThreadHandoffRPC.options,
+                                                                ThreadHandoffRPC.optionsInput(threadId: thread.localId))
+                return (ThreadHandoffOption.list(reply), nil)
+            } catch {
+                return ([], (error as? RPCClientError)?.typedError?.message ?? "Could not ask the linked machines.")
+            }
+        }
+        panel.model.answerHandoffRequest = { [weak self] item, target, projectId in
+            guard let self, let env = self.openThreadId?.environmentId else { return "The thread could not be moved." }
+            do {
+                if let target {
+                    _ = try await self.environments.request(env, ThreadHandoffRPC.start, ThreadHandoffRPC.startInput(
+                        threadId: item.threadId, environmentId: target, projectId: projectId, turnItemId: item.id))
+                } else {
+                    _ = try await self.environments.request(env, ThreadHandoffRPC.cancel,
+                                                            ThreadHandoffRPC.cancelInput(threadId: item.threadId, turnItemId: item.id))
+                }
+                return nil
+            } catch {
+                return (error as? RPCClientError)?.typedError?.message ?? "The thread could not be moved."
+            }
+        }
         lineage.providers = { [weak composer] env in composer?.providers(env) ?? [] }
         lineage.selectedModel = { [weak composer] in composer?.selectedModel }
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }
@@ -2177,6 +2208,19 @@ final class ThreadController {
         view.autoresizingMask = [.width, .height]
         return view
     }()
+    /// "Open on X" on a moved thread's banner (ThreadHandoffBanner.tsx:185-217 at 6316): the copy there through this
+    /// client's own connection when it has one, else read over the link from the thread's environment.
+    func openMovedThread(from id: ThreadId, _ handoff: ThreadHandoff) {
+        guard let there = handoff.threadId, let via = id.environmentId else { return }
+        if environments.session(handoff.environmentId) != nil, environments.hasShell(handoff.environmentId) {
+            open(there.localId.scoped(to: handoff.environmentId))
+            return
+        }
+        openLinkedThread(LinkedThreadSurfaceTarget(viaEnvironmentId: via, environmentId: handoff.environmentId,
+                                                   threadId: there.localId.rawValue,
+                                                   label: environments.label(handoff.environmentId) ?? handoff.label, title: nil))
+    }
+
     /// `openLinkedThreadRead` (5258 lib/sideChatPane.ts:93-113): a linked thread opens as a right panel tab, or on the
     /// main screen for the "Main view" setting, a Cmd-click or a middle click.
     private func openLinkedThread(_ target: LinkedThreadSurfaceTarget) {

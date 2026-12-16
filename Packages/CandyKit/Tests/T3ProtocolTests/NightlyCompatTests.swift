@@ -175,6 +175,57 @@ struct NightlyCompatTests {
         #expect(configSeen && shellThreads >= 1 && threadSeen)
     }
 
+    /// fixtures/transcripts/28-nightly-6316.jsonl (sandbox 6316, one haiku turn, CandyWrapper's own payloads plus
+    /// `hostPressure`): config without `linkedEnvironmentsEnabled`, the shell, the thread with its tool switch, the
+    /// agent tools list and the move options of a server with no links.
+    @Test func recorded6316ConfigShellAndThreadDecode() throws {
+        var configSeen = false, settingsSeen = false, shellThreads = 0, threadSeen = false, pressure = false, tools = false, options = false
+        for frame in try WireTests.load("28-nightly-6316") where frame.dir == "recv" && frame.kind == "ws" {
+            let value = try JSONDecoder().decode(JSONValue.self, from: frame.bodyData)
+            let id = value["requestId"]?.stringValue
+            if id == "1", let config = value["exit"]?["value"] {
+                let decoded = try config.decode(as: ServerProviderConfig.self)
+                #expect(decoded.capabilities.contains("threadImport") && decoded.capabilities.contains("hostPressure"))
+                configSeen = true
+            }
+            if id == "2", let settings = value["exit"]?["value"] {
+                #expect(settings["linkedEnvironmentsEnabled"] == nil && settings["promptSuggestionsEnabled"] == .bool(true))
+                settingsSeen = true
+            }
+            if id == "8", let list = value["exit"]?["value"] {
+                #expect(list["mcpServers"]?.arrayValue != nil && list["skills"]?.arrayValue != nil)
+                tools = true
+            }
+            if id == "11", let list = value["exit"]?["value"] {
+                #expect(list["options"] == .array([]))
+                options = true
+            }
+            for item in value["values"]?.arrayValue ?? [] {
+                if id == "3", item["type"]?.stringValue == "hostPressureUpdated" { pressure = true }
+                // The shell subscribes before the thread exists, so the thread arrives as updates.
+                if id == "4", case .threadUpdated(_, _, let thread) = try item.decode(as: ShellStreamItem.self) {
+                    shellThreads += 1
+                    #expect(thread.handoff == nil && thread.lineage.isListed)
+                }
+                if id == "7" {
+                    let decoded = try item.decode(as: ThreadStreamItem.self)
+                    if case .unknownEvent(_, let type) = decoded, type != "thread.tool-overrides-updated" { Issue.record("unknown 6316 event \(type)") }
+                    if let projection = item["projection"] {
+                        _ = try projection.decode(as: ThreadProjection.self)
+                        threadSeen = true
+                    }
+                }
+            }
+        }
+        #expect(configSeen)
+        #expect(settingsSeen)
+        #expect(shellThreads >= 1)
+        #expect(threadSeen)
+        #expect(tools)
+        #expect(options)
+        #expect(pressure)
+    }
+
     @Test func futureRecordedConfigAndFramesDecode() throws {
         var unknown = 0, configSeen = false
         for frame in try WireTests.load("21-future-server") where frame.dir == "recv" {

@@ -343,6 +343,10 @@ struct ThreadActionMenuTests {
         #expect(organize?.disabled == false)
         s.canShareWithGuest = true
         #expect(ThreadActionMenu.sidebarItems(s).contains { $0.id == "share-guest" && $0.label == "Share with guest…" })
+        // Two of them fold under Hand off (6316 threadActionMenu.logic.ts:443-460).
+        var moving = s
+        moving.canContinueElsewhere = true
+        #expect(ThreadActionMenu.sidebarItems(moving).first { $0.id == "hand-off" }?.children.map(\.id) == ["continue-elsewhere", "share-guest"])
         s.canOperate = false
         let locked = ThreadActionMenu.sidebarItems(s).first { $0.id == "organize" }
         #expect(locked?.disabled == true && locked?.children.allSatisfy(\.disabled) == true)

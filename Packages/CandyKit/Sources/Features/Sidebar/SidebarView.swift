@@ -123,6 +123,9 @@ public final class SidebarContentView: DSView {
     /// desktop app (SidebarUpdatePill.tsx:111-113); hidden until the app shows it.
     public let updatePill = SidebarUpdatePillView()
     private var ditherPillWidth: CGFloat = 28
+    /// `SidebarHostPressureWarning` after the update pill (SidebarChrome.tsx:327-329 at 6316); hidden while no
+    /// connected machine is stalling. Set its machines with `update`.
+    public let hostPressureButton = SidebarHostPressureButton()
 
     public var actions = SidebarActions() { didSet { wireActions() } }
     public private(set) var snapshot: ShellSnapshot?
@@ -1317,14 +1320,18 @@ public final class SidebarContentView: DSView {
         if accountRow.superview == nil {
             addSubview(accountRow, positioned: .above, relativeTo: scrollArea)
             addSubview(updatePill, positioned: .above, relativeTo: accountRow)
+            addSubview(hostPressureButton, positioned: .above, relativeTo: accountRow)
         }
+        // The warning keeps the row's last slot, so the update pill and the rest make room for it.
+        let warnSide: CGFloat = accountFooter ? 28 : 32
+        let warnRoom: CGFloat = hostPressureButton.isHidden ? 0 : warnSide + 4
         accountRow.isHidden = !accountFooter
         if accountFooter {
             for b in [settingsButton, pullRequestsButton, issuesButton, usageButton] { b.isHidden = true }
             // The update button sits inside the row at its right, a quiet 28pt control (the user, 2026-10-22).
             // A pass that grows it into a capsule moves it to a line of its own under the name, the card's width.
             ditherPillWidth = capsuleLine ? max(28, capsuleWidth) : 28
-            accountRow.trailingReserve = updatePill.isHidden || capsuleLine ? 0 : ditherPillWidth + 4
+            accountRow.trailingReserve = (updatePill.isHidden || capsuleLine ? 0 : ditherPillWidth + 4) + warnRoom
             accountRow.frame = NSRect(x: SidebarAccountRowView.inset, y: menuTop, width: max(0, w - 2 * SidebarAccountRowView.inset),
                                       height: accountHeight)
         }
@@ -1337,13 +1344,13 @@ public final class SidebarContentView: DSView {
         if updatePill.capsule != nil, !updatePill.isHidden, !accountFooter {
             let start = isOnUtilityPage ? 8 : fx
             let flex: CGFloat = 1 + (isOnUtilityPage ? 1 : 0) + (noticeInRow ? 1 : 0)
-            pillRoom = max(32, (w - 8 - start - (flex - 1) * 4) / flex) + 4
+            pillRoom = max(32, (w - 8 - warnRoom - start - (flex - 1) * 4) / flex) + 4
             // Redesign: Back keeps only its own width, so the capsule's status isn't cut to a word or two.
             if capy, isOnUtilityPage, !noticeInRow {
-                pillRoom = max(32, w - 8 - 8 - backButton.fittingWidth - 4) + 4
+                pillRoom = max(32, w - 8 - 8 - warnRoom - backButton.fittingWidth - 4) + 4
             }
         }
-        let rowEnd = w - 8 - pillRoom
+        let rowEnd = w - 8 - pillRoom - warnRoom
         // Back and the notice are both `flex-1 min-w-0`, so they split the row.
         let backWidth = max(0, noticeInRow ? (rowEnd - 8 - 4) / 2 : rowEnd - 8)
         backButton.frame = NSRect(x: 8, y: menuTop, width: backWidth, height: 32)
@@ -1353,10 +1360,14 @@ public final class SidebarContentView: DSView {
         }
         if accountFooter {
             let pillY = capsuleLine ? menuTop + SidebarAccountRowView.height : menuTop + (SidebarAccountRowView.height - 28) / 2
-            updatePill.frame = NSRect(x: w - 8 - 8 - ditherPillWidth, y: pillY, width: ditherPillWidth, height: 28)
+            // A capsule on its own line leaves the name row's end to the warning.
+            let pillWarnRoom = capsuleLine ? 0 : warnRoom
+            updatePill.frame = NSRect(x: w - 8 - 8 - pillWarnRoom - ditherPillWidth, y: pillY, width: ditherPillWidth, height: 28)
+            hostPressureButton.frame = NSRect(x: w - 8 - 8 - 28, y: menuTop + (SidebarAccountRowView.height - 28) / 2, width: 28, height: 28)
         } else {
             let pw = updatePill.capsule == nil ? 32 : updatePill.capsuleWidth(available: max(32, pillRoom - 4), side: 32)
-            updatePill.frame = NSRect(x: w - 8 - pw, y: menuTop, width: pw, height: 32)
+            updatePill.frame = NSRect(x: w - 8 - warnRoom - pw, y: menuTop, width: pw, height: 32)
+            hostPressureButton.frame = NSRect(x: w - 8 - 32, y: menuTop, width: 32, height: 32)
         }
         // Redesign's 48pt rows: a 12pt fade left a cut row reading as a clipped line, so its edges fade over half a row.
         let fade = capy ? RedesignTokens.Space.xl : 12

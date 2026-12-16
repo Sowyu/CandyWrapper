@@ -78,6 +78,11 @@ public struct ProjectedSubagent: Sendable, Equatable {
     public var remoteChild: RemoteTaskChild? = nil
     /// The task's own title; nil where `title` fell back to the prompt.
     public var ownTitle: String? = nil
+    /// An `idle` provider-native child that is still alive and waits to be woken, like an Antigravity swarm worker
+    /// (6316 orchestrationV2.ts:1189-1194, e3c46dd671). Absent before 6316.
+    public var parked = false
+    /// `orchestrationV2SubagentDisplayStatus` (orchestrationV2.ts:1207-1212): a parked child reads as waiting.
+    public var displayStatus: String { status == "idle" && parked ? "waiting" : status }
 
     public init(id: String, childThreadId: ThreadId?, origin: String, driver: String, providerInstanceId: String, title: String,
                 model: String?, status: String, progress: String?, result: String?, startedAt: T3Timestamp?, completedAt: T3Timestamp?) {
@@ -108,6 +113,7 @@ public struct ProjectedSubagent: Sendable, Equatable {
             .compactMap { $0 }.first { !$0.isEmpty }
         remoteChild = RemoteTaskChild(json["remoteChild"])
         ownTitle = json["title"]?.stringValue
+        parked = json["parked"]?.boolValue == true
     }
 
     /// `liveSubagent` (ThreadRelationshipsControl.tsx:177-194): while the child thread has a live run, the
@@ -215,7 +221,7 @@ public enum ThreadRelationships {
                 // RT/threadRelationships.ts:101-111).
                 let shell = byId[child]
                 let status = shell?.activityRunStatus?.rawValue
-                    ?? (shell?.latestRunId != nil && !isWorkActive(s.status) ? shell!.status.rawValue : s.status)
+                    ?? (shell?.latestRunId != nil && !isWorkActive(s.status) ? shell!.status.rawValue : s.displayStatus)
                 add(ThreadRelationshipEdge(sourceThreadId: owner, targetThreadId: child, kind: .subagent, status: status))
             }
             for transfer in projection.contextTransfers {

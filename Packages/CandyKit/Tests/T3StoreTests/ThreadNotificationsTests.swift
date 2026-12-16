@@ -109,13 +109,13 @@ struct ThreadNotificationsTests {
         #expect(t.settle(environmentId: "env-1", threads: [completed(run: "run-3", at: "2026-09-13T11:00:00.000Z")]).map(\.title) == ["Thread completed"])
     }
 
-    /// 0345e852ed: a compaction T3 Code started (`latestRunSilent`) completes quietly too.
-    @Test func silentRunDoesNotAnnounceCompletion() {
+    /// 6316 013b4b8d2f: a scheduled check that ended with no reply (`latestRunQuiet`) completes quietly too.
+    @Test func quietRunDoesNotAnnounceCompletion() {
         var t = ThreadNotificationTracker()
         _ = t.settle(environmentId: "env-1", threads: [running()])
-        var compacted = completed(run: "run-2", at: "2026-09-13T10:00:00.000Z")
-        compacted.latestRunSilent = true
-        #expect(t.settle(environmentId: "env-1", threads: [compacted]).isEmpty)
+        var quiet = completed(run: "run-2", at: "2026-09-13T10:00:00.000Z")
+        quiet.latestRunQuiet = true
+        #expect(t.settle(environmentId: "env-1", threads: [quiet]).isEmpty)
     }
 
     /// 4928 (#24493): what finished during a disconnect notifies on reconnect, once; a notified one does not replay.

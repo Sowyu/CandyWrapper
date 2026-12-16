@@ -20,12 +20,22 @@ public enum SecretRequests {
         public var label: String
         public var placeholder: String
         public var secret: Bool
+        /// May be left empty; the answer then omits it (6316 client-runtime secretRequest.ts:54, 73-79).
+        public var optional = false
+        public init(key: String, label: String, placeholder: String, secret: Bool, optional: Bool = false) {
+            self.key = key; self.label = label; self.placeholder = placeholder; self.secret = secret; self.optional = optional
+        }
     }
 
-    /// `secretRequestInputs` (:47-67): one masked input for a single-secret card, else one per field.
+    /// `secretRequestInputs` (6316 :60-82): one masked input for a single-secret card, else one per field. An optional
+    /// field's label reads "<label> (optional)".
     public static func inputs(label: String, placeholder: String?, fields: [TurnItem.SecretRequestField]?) -> [Input] {
         guard let fields else { return [Input(key: "", label: label, placeholder: placeholder ?? defaultPlaceholder, secret: true)] }
-        return fields.map { Input(key: $0.name, label: $0.label, placeholder: $0.placeholder ?? "", secret: $0.secret != false) }
+        return fields.map {
+            let optional = $0.optional == true
+            return Input(key: $0.name, label: optional ? "\($0.label) (optional)" : $0.label, placeholder: $0.placeholder ?? "",
+                         secret: $0.secret != false, optional: optional)
+        }
     }
     /// `secretRequestPageUrl` (5258 packages/contracts/src/secretRequest.ts:7-15): only an http(s) page with a host,
     /// so an agent cannot make the card open another scheme. `href` follows the URL standard's spelling for what
@@ -130,10 +140,14 @@ public enum SecretRequests {
         switch answer {
         case .decline: reply = .object(["type": .string("decline")])
         case .values(let typed):
-            let entries = inputs(label: "", placeholder: nil, fields: fields).map {
-                ($0.key, (typed[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            // 6316 secretRequest.ts:327-333: every required input needs a value, an empty optional one is left out,
+            // and at least one value goes.
+            var entries: [(String, String)] = []
+            for input in inputs(label: "", placeholder: nil, fields: fields) {
+                let value = (typed[input.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { entries.append((input.key, value)) } else if !input.optional { return nil }
             }
-            guard entries.allSatisfy({ !$0.1.isEmpty }) else { return nil }
+            guard !entries.isEmpty else { return nil }
             reply = fields == nil
                 ? .object(["type": .string("save"), "secret": .string(entries[0].1)])
                 : .object(["type": .string("save"), "values": .object(Dictionary(entries.map { ($0.0, JSONValue.string($0.1)) }, uniquingKeysWith: { a, _ in a }))])

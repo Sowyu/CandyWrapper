@@ -248,8 +248,14 @@ public enum ComposerLogic {
             self.rewinding = rewinding; self.detailLoading = detailLoading
             self.preparingWorktree = preparingWorktree; self.projectClone = projectClone
         }
+        /// `threadHandoffSendBlockReason` (6316 chat/ThreadHandoffBanner.tsx:39-48): the copy a move leaves
+        /// behind takes no messages. Comes before every other reason but the missing workspace (ChatView.tsx:4409-4412).
+        public var handoff: ThreadHandoff?
         public var reason: String? {
-            rewinding ? "Rewinding conversation" : detailLoading ? "Messages loading"
+            if let handoff, handoff.closesComposer {
+                return handoff.state == .departing ? "Moving to \(handoff.label)" : "Continues on \(handoff.label)"
+            }
+            return rewinding ? "Rewinding conversation" : detailLoading ? "Messages loading"
                 : preparingWorktree ? "Preparing worktree" : projectClone
         }
     }

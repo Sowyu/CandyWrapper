@@ -2,7 +2,7 @@
 //
 // Usage: swift record.swift <baseURL> <tokenFile> <outFile> <scenario> [pairingToken]
 //   tokenFile   bearer token cache for this (sandbox) server; created on first pairing.
-//   scenario    basic | turn | turn2 | threads | composer | requests | queue | git | settings | issues | side-chat | nightly5258
+//   scenario    basic | turn | turn2 | threads | composer | requests | queue | git | settings | issues | side-chat | nightly5258 | nightly6316
 // Secrets (access token, ws ticket, pairing token) and the account email are
 // redacted when the transcript is written.
 import Foundation
@@ -692,6 +692,48 @@ case "nightly5258":
     })
     try await request("vcs.refreshStatus", ["cwd": repo])
     await pause(22)
+
+case "nightly6316":
+    // Nightly 6316 (nightly-diff-6316-wire.md section 5): config and settings as CandyWrapper asks for them today,
+    // the config feed with `hostPressure` (A6), the shell, then one tiny haiku turn on a new thread with the
+    // per-thread tool reads and switch (A2) and the move options on a server with no links (A1).
+    let repo = ProcessInfo.processInfo.environment["DEMO_REPO"]!
+    try await request("server.getConfig")
+    try await request("server.getSettings")
+    try await request("subscribeServerConfig", ["environmentThemes": true, "usageLimitSources": true, "usageLimitsCommand": true,
+                                                "workspaceSnapshotsOnDemand": true, "hostPressure": true])
+    try await request("orchestration.subscribeShell", ["requestCompletionMarker": true])
+    await pause(0.5)
+    let projectId = uuid()
+    try await request("projects.mutate", ["type": "project.create", "commandId": uuid(), "projectId": projectId,
+                                         "title": "wire-6316-demo", "workspaceRoot": repo])
+    await pause(1)
+    let threadId = uuid()
+    try await request("orchestration.dispatchCommand", [
+        "type": "thread.create", "createdBy": "user", "creationSource": "web", "commandId": uuid(),
+        "threadId": threadId, "projectId": projectId, "title": "New thread",
+        "modelSelection": ["instanceId": "claudeAgent", "model": "claude-haiku-5-5"],
+        "runtimeMode": "full-access", "interactionMode": "default", "branch": NSNull(), "worktreePath": NSNull(),
+    ])
+    await pause(0.5)
+    try await request("orchestration.subscribeThread", ["threadId": threadId, "requestCompletionMarker": true,
+                                                        "acceptBoundedSnapshot": true, "acceptCompactTurnItems": true])
+    await pause(0.5)
+    try await request("tools.list", ["threadId": threadId])
+    try await request("tools.list", ["projectId": projectId])
+    try await request("orchestration.dispatchCommand", ["type": "thread.tool-overrides.set", "commandId": uuid(), "threadId": threadId,
+                                                        "toolOverrides": ["mcpServers": ["wire-demo": false], "skills": [:] as [String: Any]]])
+    await pause(0.5)
+    try await request("threadHandoff.options", ["threadId": threadId])
+    try await request("orchestration.dispatchCommand", [
+        "type": "message.dispatch", "createdBy": "user", "creationSource": "web", "commandId": uuid(),
+        "threadId": threadId, "messageId": uuid(), "text": "Reply with one word: hi",
+        "attachments": [] as [Any], "titleSeed": "hi", "dispatchMode": ["type": "start_immediately"],
+    ])
+    _ = await waitFor("turn completion", timeout: 180, { e in
+        (e["type"] as? String) == "run.updated" && ["completed", "failed", "interrupted"].contains(payload(e)["status"] as? String ?? "")
+    })
+    await pause(2)
 
 case "settings":
     // The WP7.7b settings pages' reads: config (settings, providers, capabilities), source control discovery,

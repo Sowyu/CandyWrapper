@@ -45,6 +45,8 @@ public struct TurnItemType: OpenStringEnum {
     public static let linkRequest: Self = "link_request"
     /// An agent asks to send a problem report to the T3 team (orchestrationV2.ts:1897-1907 at 5258).
     public static let feedbackRequest: Self = "feedback_request"
+    /// An agent asks to move its thread to another machine (6316 orchestrationV2.ts:2121-2150).
+    public static let handoffRequest: Self = "handoff_request"
     public static let subagent: Self = "subagent"
     public static let dynamicTool: Self = "dynamic_tool"
     public static let notification: Self = "notification"
@@ -55,6 +57,7 @@ public struct TurnItemType: OpenStringEnum {
         "approval_request", "checkpoint", "run_interrupt_request", "run_interrupt_result",
         "system_notice", "error", "compaction", "handoff", "fork", "thread_created",
         "secret_request", "subagent", "dynamic_tool", "notification", "link_request", "feedback_request",
+        "handoff_request",
     ]
 
     /// Unknown types are dropped from projections and turn `turn-item.updated` into an
@@ -195,6 +198,16 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
     public var approvalPushHooks: JSONValue? { type == .approvalRequest ? self["pushHooks"] : nil }
     /// `command_execution.completionWake`: the provider wakes the agent when the command finishes (:1802).
     public var completionWake: String? { string("completionWake") }
+    /// `assistant_message.mediaSizes`: the pixel sizes of local images the finished message embeds, keyed by the
+    /// normalized markdown destination, so placeholders take their size before the asset URL arrives (6316
+    /// orchestrationV2.ts:1693-1698, b5d79cfb35). Absent before 6316; entries below 1 pixel are dropped.
+    public var mediaSizes: [String: CGSize] {
+        guard type == .assistantMessage, let sizes = self["mediaSizes"]?.objectValue else { return [:] }
+        return sizes.compactMapValues { size in
+            guard let w = size["width"]?.doubleValue, let h = size["height"]?.doubleValue, w >= 1, h >= 1 else { return nil }
+            return CGSize(width: w, height: h)
+        }
+    }
 
     /// `OrchestrationV2SecretRequestField` (5258 orchestrationV2.ts:1841-1846). `secret: false` shows what the user
     /// types, such as an email.
@@ -203,8 +216,10 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
         public var label: String
         public var placeholder: String?
         public var secret: Bool?
-        public init(name: String, label: String, placeholder: String? = nil, secret: Bool? = nil) {
-            self.name = name; self.label = label; self.placeholder = placeholder; self.secret = secret
+        /// May be left empty; the answer then omits it (6316 orchestrationV2.ts:2060-2071, 272152df31). Absent before 6316.
+        public var optional: Bool?
+        public init(name: String, label: String, placeholder: String? = nil, secret: Bool? = nil, optional: Bool? = nil) {
+            self.name = name; self.label = label; self.placeholder = placeholder; self.secret = secret; self.optional = optional
         }
     }
 

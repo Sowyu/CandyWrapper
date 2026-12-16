@@ -436,6 +436,8 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     /// `usageLimitSources`: never in a snapshot; `usageLimitSourcesUpdated` fills it and it survives snapshots.
     public var usageLimitSources: [UsageLimitSourceSnapshot] = []
     public var environmentThemes: [JSONValue] = []
+    /// Stream-only like `usageLimitSources`: the last `hostPressureUpdated` (6316 server.ts:1183, 1385-1389).
+    public var hostPressure: HostPressure?
     /// `environment.platform.os` (`darwin`, `linux`, `win32`).
     public var platformOS: String?
     /// `ServerConfig.cwd`: where the server runs; the Welcome page's install terminal starts there.
@@ -563,6 +565,8 @@ public enum ServerConfigEvent: Decodable, Sendable {
     /// `usageLimitSourcesUpdated` (server.ts:830-843), sent to subscribers that pass `usageLimitSources: true`.
     case usageLimitSourcesUpdated([UsageLimitSourceSnapshot])
     case environmentThemesUpdated([JSONValue])
+    /// `hostPressureUpdated` (6316 server.ts:1385-1389), sent to subscribers that pass `hostPressure: true`.
+    case hostPressureUpdated(HostPressure)
     case other(String)
 
     private enum CodingKeys: String, CodingKey { case type, config, providers, settings, payload, keybindings, sources, issues, themes }
@@ -592,6 +596,7 @@ public enum ServerConfigEvent: Decodable, Sendable {
         case "usageLimitSourcesUpdated":
             let payload = try c.nestedContainer(keyedBy: CodingKeys.self, forKey: .payload)
             self = .usageLimitSourcesUpdated(UsageLimitSourceSnapshot.list(try payload.decodeIfPresent(JSONValue.self, forKey: .sources)))
+        case "hostPressureUpdated": self = .hostPressureUpdated(try c.decode(HostPressure.self, forKey: .payload))
         default: self = .other(type)
         }
     }
