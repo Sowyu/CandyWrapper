@@ -38,16 +38,19 @@ public enum OrchestrationCommands {
                                     messageId: String, text: String, context: JSONValue? = nil,
                                     attachments: [JSONValue] = [],
                                     workspaceStrategy: JSONValue = .object(["type": .string("root")]),
-                                    generateTitle: Bool = true) -> JSONValue {
+                                    generateTitle: Bool = true, group: ThreadGroup? = nil) -> JSONValue {
         var message: [String: JSONValue] = ["messageId": .string(messageId), "text": .string(text), "attachments": .array(attachments)]
         // Inline chips' records ride only when there are any (commands.ts:680-684).
         if let context { message["context"] = context }
-        return .object([
+        var payload: [String: JSONValue] = [
             "commandId": .string(commandId), "creationSource": .string("web"), "threadId": .string(threadId),
             "projectId": .string(projectId), "title": .string(title), "generateTitle": .bool(generateTitle),
             "modelSelection": modelSelection, "runtimeMode": .string(runtimeMode),
             "interactionMode": .string(interactionMode), "workspaceStrategy": workspaceStrategy,
             "initialMessage": .object(message),
-        ])
+        ]
+        // The group a group draft starts in, only when it has one (6316 commands.ts:947).
+        if let group { payload["group"] = ThreadGroup.json(group) }
+        return .object(payload)
     }
 }

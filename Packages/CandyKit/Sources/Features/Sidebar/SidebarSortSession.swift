@@ -226,7 +226,28 @@ extension SidebarListView: NSDraggingSource {
         guard let window else { return }
         if ditherDrag?.session === session { return moveDitherDrag(to: window.convertPoint(fromScreen: screenPoint)) }
         guard sort?.session === session else { return }
-        moveSort(to: window.convertPoint(fromScreen: screenPoint))
+        let point = window.convertPoint(fromScreen: screenPoint)
+        updateFolderDrop(at: point)
+        moveSort(to: point)
+    }
+
+    /// The folder header a dragged thread would move to (6316 Sidebar.tsx:2037-2135, #53170): another project's folder
+    /// on the same machine, for one movable idle thread, which the owner decides with `canDropOnFolder`.
+    private func folderDropHeader(at windowPoint: NSPoint) -> SidebarRowBase? {
+        guard let s = sort, let canDropOnFolder else { return nil }
+        let p = convert(windowPoint, from: nil)
+        return visible.values.first { row in
+            guard case .projectHeader(let h)? = row.item, h.folder, !row.isHidden, row.frame.contains(p) else { return false }
+            return canDropOnFolder(s.id, h.key)
+        }
+    }
+
+    func updateFolderDrop(at windowPoint: NSPoint?) {
+        let row = windowPoint.flatMap(folderDropHeader(at:))
+        guard row !== folderDropRow else { return }
+        folderDropRow?.isFileDragOver = false
+        row?.isFileDragOver = true
+        folderDropRow = row
     }
 
     public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
@@ -234,7 +255,15 @@ extension SidebarListView: NSDraggingSource {
             // A drop on the composer takes the threads as context; the list commits only a drop in itself.
             return endDitherDrag(commit: NSApp.currentEvent?.type != .keyDown && operation != .copy)
         }
-        guard sort?.session === session else { return }
+        guard let s = sort, s.session === session else { return }
+        // A release on a folder header asks to move the thread there; the rows go home.
+        if let header = folderDropRow, case .projectHeader(let h)? = header.item, NSApp.currentEvent?.type != .keyDown {
+            updateFolderDrop(at: nil)
+            endSort(commit: false)
+            onFolderThreadDrop?(s.id, h.key)
+            return
+        }
+        updateFolderDrop(at: nil)
         // Escape cancels; a release anywhere beside the list drops (SidebarPointerSensor).
         endSort(commit: NSApp.currentEvent?.type != .keyDown)
     }

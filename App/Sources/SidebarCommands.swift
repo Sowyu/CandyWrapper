@@ -183,6 +183,12 @@ final class SidebarCommands {
         }
         sidebar.list.canSortDrop = { [weak self] id, from, target in self?.planSortDrop(id, from: from, target) != nil }
         sidebar.list.onSortDrop = { [weak self] id, from, target in self?.sortDrop(id, from: from, target) }
+        // A thread dropped on another project's folder opens Move to project with it picked (6316 #53170).
+        sidebar.list.canDropOnFolder = { [weak self] id, key in self?.folderDropTarget(id, key) != nil }
+        sidebar.list.onFolderThreadDrop = { [weak self] id, key in
+            guard let self, let thread = self.shell(id), let target = self.folderDropTarget(id, key) else { return }
+            self.moveWorkspace(thread, preselected: target)
+        }
         ledger.onChange = { [weak self] in self?.undoNoticeChanged() }
     }
 
@@ -904,6 +910,11 @@ final class SidebarCommands {
         items.append(MenuItem("Custom…") { [weak self] in
             self?.requestCustomSnooze { wake in self?.snooze(id, until: wake) }
         })
+        // A Woke row's menu leads with Dismiss (6316 SidebarThreadRow.tsx:533-546, #55660).
+        let row = sidebar?.shownItems.lazy.compactMap { if case .row(let r) = $0, r.id == id { r } else { nil } }.first
+        if row?.topStatus == .woke, let sidebar {
+            items.insert(contentsOf: [MenuItem("Dismiss Woke notification") { [weak sidebar] in sidebar?.actions.acknowledgeWake(id) }, .separator], at: 0)
+        }
         MenuPopupView.show(items, from: anchor, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4, fallbackAxisSide: .none))
     }
 
@@ -984,6 +995,7 @@ final class SidebarCommands {
             state.groups = ThreadGroups.joinable(groupedThreads, targets: [thread])
         }
         if let env = thread.id.environmentId, let config = threads.composer.config(env) {
+            state.canMoveWorkspace = ThreadWorkspaceMove.canMove(thread, capabilities: config.capabilities, canOperate: state.canOperate)
             state.canTurnIntoProject = ProjectCommands.canTurnIntoProject(
                 worktreePath: thread.worktreePath, projectRoot: snapshot?.projects.first { $0.id == thread.projectId }?.workspaceRoot,
                 scratchRoot: config.scratchWorkspaceRoot, capabilities: config.capabilities)
@@ -1063,6 +1075,7 @@ final class SidebarCommands {
         case "archive": archive(id)
         case "share-guest": if let window { guestShare?.present(id, in: window) }
         case "continue-elsewhere": if let window { handoffs?.present(id, in: window) }
+        case "move-workspace": moveWorkspace(thread)
         case "popout": threads.togglePopout(id)
         case "group": addToGroup([thread])
         case "ungroup": setGroup([thread], nil)
@@ -1071,6 +1084,71 @@ final class SidebarCommands {
                 setGroup([thread], target)
             }
         }
+    }
+
+    // MARK: Move to project (6316 ThreadWorkspaceDialog.tsx:85-296, state/threadWorkspace.ts)
+
+    private var workspaceHost: ModalHost?
+    /// Folder drop answers for the drag in flight, keyed by thread and header, until the shell moves on; a drag asks on
+    /// every pointer move.
+    private var folderDropCache: (sequence: Int, answers: [String: ProjectId?])?
+
+    /// The project a thread dropped on the folder `key` moves to (Sidebar.tsx:2037-2135): one that can move and is
+    /// idle, onto another project of that folder on the thread's machine.
+    private func folderDropTarget(_ id: ThreadId, _ key: String) -> ProjectId? {
+        let sequence = snapshot?.snapshotSequence ?? 0
+        if folderDropCache?.sequence != sequence { folderDropCache = (sequence, [:]) }
+        let cacheKey = id.rawValue + "\n" + key
+        if let answer = folderDropCache?.answers[cacheKey] { return answer }
+        var answer: ProjectId?
+        if let thread = shell(id), canMoveWorkspace(thread), SidebarModel.runtimeCanArchive(presented(thread).runtime),
+           let s = snapshot,
+           let group = SidebarModel.buildProjectGroups(s.projects, preferredEnvironmentId: sidebar?.state.environments.primaryId).first(where: { $0.key == key }),
+           !group.memberProjectIds.contains(thread.projectId) {
+            answer = group.members.first { $0.id.environmentId == thread.id.environmentId && $0.archivedAt == nil }?.id
+        }
+        folderDropCache?.answers[cacheKey] = answer
+        return answer
+    }
+
+    /// Whether the thread may move to another project here (`canMoveThreadWorkspace`). A 5258 server says no.
+    func canMoveWorkspace(_ thread: ThreadShell) -> Bool {
+        guard let env = thread.id.environmentId, let config = threads.composer.config(env) else { return false }
+        return ThreadWorkspaceMove.canMove(thread, capabilities: config.capabilities, canOperate: environments.canOperate(env))
+    }
+
+    /// `openThreadWorkspaceDialog(thread, "project", projectId?)`: a drop on a project folder preselects it. A request
+    /// replaces an open one. The dialog closes on success with "Thread workspace updated"; a failure stays in it.
+    func moveWorkspace(_ thread: ThreadShell, preselected: ProjectId? = nil, mode: ThreadWorkspaceDialog.Mode = .project) {
+        guard let window, let env = thread.id.environmentId else { return }
+        workspaceHost?.close()
+        let projects = (snapshot?.projects ?? []).filter { $0.id.environmentId == env }
+        let dialog = ThreadWorkspaceDialog(mode: mode, thread: thread, projects: projects,
+                                           scratchRoot: threads.composer.config(env)?.scratchWorkspaceRoot, preselected: preselected)
+        let host = ModalHost.present(dialog, in: window)
+        workspaceHost = host
+        host.onDismiss = { [weak self, weak host] in if self?.workspaceHost === host { self?.workspaceHost = nil } }
+        dialog.onCancel = { [weak host] in host?.close() }
+        dialog.onMove = { [weak self, weak dialog, weak host] target in
+            let wire: ThreadWorkspaceMove.Destination = switch target {
+            case .project(let id): .project(id.localId)
+            case .scratch: .scratch
+            }
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    _ = try await self.environments.request(env, ThreadWorkspaceMove.method,
+                                                            ThreadWorkspaceMove.input(threadId: thread.id.localId, target: wire))
+                    dialog?.finish(error: nil)
+                    host?.close()
+                    self.toast("Thread workspace updated", nil, .success)
+                } catch {
+                    let message = (error as? RPCClientError)?.typedError?.message
+                    dialog?.finish(error: message ?? "Could not change the workspace.")
+                }
+            }
+        }
+        DispatchQueue.main.async { [weak dialog] in dialog?.focusSearch() }
     }
 
     // MARK: Thread groups (6316 ThreadGroupDialog.tsx:117-283, SidebarThreadGroup.tsx:462-568)
@@ -1107,17 +1185,33 @@ final class SidebarCommands {
         }
     }
 
-    /// The heading's menu. "New thread in group" is left out until drafts carry a group.
+    /// The heading's menu (6316 SidebarThreadGroup.tsx:471-567).
     func showGroupMenu(_ h: SidebarGroupHeaderModel, event: NSEvent?, view: NSView) {
         let all = (snapshot?.threads ?? []).filter { $0.archivedAt == nil && $0.group?.id == h.groupId && groupsEnabled($0) }
         guard !all.isEmpty else { return }
         let shown = all.filter { h.memberIds.contains($0.id) }
         let presets = SnoozePresets.resolve(now: Date(), presets: snoozeSettings(all[0].id))
         var items: [ThreadMenuItem] = []
+        // One project starts the thread at once; several open a submenu, with the machine when they span machines.
+        let projects = snapshot?.projects ?? []
+        let destinations = ThreadGroupNewThread.destinations(members: all, projectLabel: { [environments] id in
+            guard let p = projects.first(where: { $0.id == id }), p.archivedAt == nil,
+                  let env = id.environmentId, environments.canOperate(env),
+                  self.sidebar?.state.threadGroupEnvironments.contains(env) == true else { return nil }
+            return p.title
+        }, environmentLabel: { [environments] in environments.label($0) })
+        if destinations.count > 1 {
+            items.append(ThreadMenuItem("new-thread-in-group", "New thread in group", children: destinations.map {
+                ThreadMenuItem("new-thread-in-group:\($0.projectId.rawValue)", $0.projectLabel, detail: $0.environmentLabel)
+            }))
+        } else {
+            items.append(ThreadMenuItem("new-thread-in-group", "New thread in group", disabled: destinations.isEmpty))
+        }
         if h.section == .pinned || h.section == .active {
             items.append(h.section == .pinned ? ThreadMenuItem("unpin", "Unpin group") : ThreadMenuItem("pin", "Pin group"))
         }
         items.append(h.section == .settled ? ThreadMenuItem("unsettle", "Reopen group") : ThreadMenuItem("settle", "Settle group"))
+        items[1].separatorBefore = true
         if h.section == .snoozed {
             items.append(ThreadMenuItem("unsnooze", "Wake group"))
         } else {
@@ -1131,11 +1225,20 @@ final class SidebarCommands {
         items.append(ThreadMenuItem("ungroup", "Ungroup threads"))
         let point = event.map { view.convert($0.locationInWindow, from: nil) } ?? NSPoint(x: 0, y: view.bounds.maxY)
         ThemedItemContextMenu.show(items, in: view, at: point) { [weak self] choice in
-            self?.performGroup(choice, h, all: all, shown: shown, presets: presets)
+            let only = destinations.first.map { "new-thread-in-group:\($0.projectId.rawValue)" } ?? choice
+            self?.performGroup(choice == "new-thread-in-group" ? only : choice, h, all: all, shown: shown, presets: presets)
         }
     }
 
     private func performGroup(_ choice: String, _ h: SidebarGroupHeaderModel, all: [ThreadShell], shown: [ThreadShell], presets: [SnoozePreset]) {
+        // `handleNewThread(projectRef, { group })` (Sidebar.tsx:4116-4119): a draft that joins the group when sent.
+        if choice.hasPrefix("new-thread-in-group:") {
+            let id = ProjectId(String(choice.dropFirst("new-thread-in-group:".count)))
+            guard let project = snapshot?.projects.first(where: { $0.id == id }),
+                  let group = ThreadGroupNewThread.sendGroup(all.first?.group, groupsEnabled: true, threads: all) else { return }
+            threads.newThread(in: project, group: group)
+            return
+        }
         guard checkThreadOperations(all) else { return }
         let snoozeAll: @MainActor (Date) -> Void = { [weak self] wake in for t in shown { self?.snooze(t.id, until: wake) } }
         switch choice {

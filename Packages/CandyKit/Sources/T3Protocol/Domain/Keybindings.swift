@@ -403,6 +403,9 @@ public struct Keymap: Sendable, Equatable {
         ("mod+o", "editor.openFavorite", nil),
         ("mod+shift+[", "thread.previous", nil),
         ("mod+shift+]", "thread.next", nil),
+        // 6316 shared/keybindings.ts:166-167 (#36480): Ctrl+Tab's recent threads.
+        ("ctrl+tab", "thread.recent.next", "isDesktop"),
+        ("ctrl+shift+tab", "thread.recent.previous", "isDesktop"),
         ("mod+shift+c", "thread.copyReference", "!terminalFocus"),
         ("mod+shift+s", "thread.settle", "!terminalFocus"),
         ("mod+shift+p", "thread.pin", "!terminalFocus"),

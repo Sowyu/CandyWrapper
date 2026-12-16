@@ -35,8 +35,25 @@ struct SidebarActionWiringTests {
         window.contentView = nil
     }
 
-    /// A woken row keeps its Woke pill beside the hover actions, never under them, and the pill dismisses the wake.
-    @Test func wokePillSitsBesideTheActionsAndDismisses() throws {
+    /// In the default themes a woken row shows a blue alarm on its snooze button instead of a Woke pill
+    /// (6316 Icons.tsx:690-700); Dismiss Woke notification lives in the snooze menu.
+    @Test func wokeRowShowsTheAlarmOnTheSnoozeButton() throws {
+        let content = SidebarContentView()
+        content.now = { SidebarPreview.referenceNow }
+        let window = host(content)
+        content.setSnapshot(SidebarPreview.snapshot(projects: [SidebarPreview.project("p1", "demo-repo")], threads: [
+            SidebarPreview.thread("w1", "Add a mode", project: "p1", kind: .read, minutesAgo: 400,
+                                  extra: ["snoozedUntil": SidebarPreview.iso(10), "snoozedAt": SidebarPreview.iso(60)]),
+        ]), animated: false)
+        content.list.layoutSubtreeIfNeeded()
+        let card = try #require(content.list.rowView("thread:w1") as? SidebarCardRowView)
+        #expect(card.row?.topStatus == .woke && card.wokeButton.isHidden && card.snoozeButton.wokeAlarm)
+        window.contentView = nil
+    }
+
+    /// Capy's woken row keeps its Woke pill beside the hover actions, never under them, and the pill dismisses the wake.
+    @Test(.disabled("Capy only since 6316; the default-theme card has no pill"))
+    func wokePillSitsBesideTheActionsAndDismisses() throws {
         let content = SidebarContentView()
         content.now = { SidebarPreview.referenceNow }
         let window = host(content)

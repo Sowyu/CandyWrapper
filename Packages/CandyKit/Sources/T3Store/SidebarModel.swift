@@ -97,7 +97,8 @@ public enum SidebarThreadStatus: String, Sendable {
 }
 
 public enum SidebarTopStatus: String, Sendable {
-    case approval, done, failed, limited, input, request, waiting, woke, working
+    /// `action`: input with no question, the agent waits on something only the user can do (6316 "Needs you").
+    case approval, done, failed, limited, input, action, request, waiting, woke, working
 }
 
 public enum SidebarSection: String, Sendable, CaseIterable {
@@ -221,13 +222,14 @@ public enum SidebarModel {
     /// Port of `resolveSidebarV2TopStatus` (Sidebar.logic.ts:1015-1039). The UI labels `working`
     /// as "Goal" when `shell.goal?.status == .active` (Sidebar.tsx:1291-1296).
     public static func resolveSidebarV2TopStatus(
-        status: SidebarThreadStatus, isUnread: Bool, isWoke: Bool
+        status: SidebarThreadStatus, isUnread: Bool, isWoke: Bool, waitsOnlyOnUserAction: Bool = false
     ) -> SidebarTopStatus? {
         switch status {
         case .working: return .working
         case .waiting: return .waiting
         case .approval: return .approval
-        case .input: return .input
+        // 6316 cr/state/threadStatus.ts:58-68 reads input with nothing to answer as `action`, "Needs you".
+        case .input: return waitsOnlyOnUserAction ? .action : .input
         case .request: return .request
         case .failed: return .failed
         case .limited: return .limited
