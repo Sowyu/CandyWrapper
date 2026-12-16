@@ -452,7 +452,7 @@ final class ComposerController {
         }
         composer.onSteerNextQueued = { [weak self] in
             guard let self, case .thread = target else { return false }
-            let queue = panel.queue.state
+            let queue = self.panel.queue.state
             guard let item = queue.items.first, let first = item.runId, queue.canSend(item), !queueBusy else { return false }
             sendQueued(first)
             return true

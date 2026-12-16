@@ -309,6 +309,40 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     }
 
     public var active: RightPanelSurface? { surfaces.first { $0.id == activeSurfaceId } }
+
+    /// The tabs that hold another conversation: a side chat or a linked thread (`isConversationSurface`, 6316
+    /// rightPanelStore.ts:1815-1817). The Subagents list counts too here, since a pop-out has no lineage controller.
+    // ponytail: Subagents hides in a pop-out though T3 shows it; give the pop-out a ThreadLineageController if it's missed
+    public static func isConversation(_ surface: RightPanelSurface) -> Bool {
+        switch surface {
+        case .sideChat, .linkedThread, .subagents: true
+        default: false
+        }
+    }
+
+    /// The panel as a thread pop-out shows it, without the conversation tabs, which wait in the store for the thread
+    /// to return (`withoutConversationSurfaces`, 6316 rightPanelStore.ts:1819-1834). A hidden active tab hands over to
+    /// the first tab left, and with none left the panel is the empty, closed one.
+    public func withoutConversations() -> RightPanelState {
+        let kept = surfaces.filter { !Self.isConversation($0) }
+        guard kept.count != surfaces.count else { return self }
+        var next = self
+        next.surfaces = kept
+        if let id = activeSurfaceId, kept.contains(where: { $0.id == id }) { return next }
+        guard let first = kept.first else { return RightPanelState() }
+        next.activeSurfaceId = first.id
+        return next
+    }
+
+    /// A pop-out's panel written back to the store: its own tabs and state, and after them the conversation tabs
+    /// the stored panel had, which the pop-out never showed.
+    public func keepingConversations(of stored: RightPanelState) -> RightPanelState {
+        let hidden = stored.surfaces.filter(Self.isConversation)
+        guard !hidden.isEmpty else { return self }
+        var next = self
+        next.surfaces += hidden.filter { tab in !surfaces.contains { $0.id == tab.id } }
+        return next
+    }
     public var isEmpty: Bool { !isOpen && activeSurfaceId == nil && surfaces.isEmpty && proactiveSubagentsKey == nil }
 
     /// `upsertSurface`: opens the panel on the surface, adding it at the end when new.
