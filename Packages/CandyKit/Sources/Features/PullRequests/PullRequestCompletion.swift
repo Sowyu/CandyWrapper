@@ -94,11 +94,11 @@ public enum PullRequestCompletionLogic {
         switch trigger.kind {
         case .mention:
             return (options?.authors ?? []).filter {
-                $0.login.lowercased().contains(needle) || ($0.name?.lowercased().contains(needle) ?? false)
+                SearchFold.contains($0.login, needle) || SearchFold.contains($0.name ?? "", needle)
             }.prefix(limit).map(Completion.mention)
         case .reference:
             return (options?.references ?? []).filter {
-                $0.reference.hasPrefix(trigger.sigil) && (String($0.number).hasPrefix(needle) || $0.title.lowercased().contains(needle))
+                $0.reference.hasPrefix(trigger.sigil) && (String($0.number).hasPrefix(needle) || SearchFold.contains($0.title, needle))
             }.prefix(limit).map(Completion.reference)
         }
     }

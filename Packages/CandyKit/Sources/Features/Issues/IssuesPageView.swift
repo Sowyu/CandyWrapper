@@ -347,7 +347,7 @@ public final class IssuesPageView: DSView {
         items.append(.separator)
         // Labels and Assignee filter as you type (4928 IssueListFilterPickers.tsx:170-294): chosen ones lead, so
         // one the first page lacks can still be cleared, and at most 30 show.
-        let matches: @Sendable (String, [String?]) -> Bool = { needle, fields in needle.isEmpty || fields.contains { $0?.lowercased().contains(needle) == true } }
+        let matches: @Sendable (String, [String?]) -> Bool = { needle, fields in fields.contains { SearchFold.contains($0 ?? "", needle) } || needle.isEmpty }
         let chosen = m.labels
         let labelItems: @MainActor (String) -> [MenuItem] = { [weak self] query in
             let needle = query.trimmingCharacters(in: .whitespaces).lowercased()

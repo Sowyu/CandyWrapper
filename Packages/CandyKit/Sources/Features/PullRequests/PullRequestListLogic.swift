@@ -212,7 +212,7 @@ public enum PullRequestListLogic {
     public static func matchesQuery(_ e: Entry, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return true }
-        return "#\(e.number) \(e.title) \(e.repository) \(e.headBranch) \(e.author?.login ?? "")".lowercased().contains(q)
+        return SearchFold.contains("#\(e.number) \(e.title) \(e.repository) \(e.headBranch) \(e.author?.login ?? "")", q)
     }
 
     /// `filterPullRequestsByInvolvement`.
@@ -292,19 +292,19 @@ public enum PullRequestListLogic {
     /// 70 every word in the title, 60 branch, 50 author, 40 repository, 30 any word, 10 the host
     /// matched something the row does not show.
     public static func score(_ e: Entry, _ query: String) -> Int {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = SearchFold.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !needle.isEmpty else { return 0 }
         let number = needle.hasPrefix("#") ? String(needle.dropFirst()) : needle
         // A number in the title still ranks by the title (pullRequestList.logic.ts, #33692).
         if String(e.number) == number { return 100 }
-        let title = e.title.lowercased()
+        let title = SearchFold.fold(e.title)
         let terms = needle.split(whereSeparator: \.isWhitespace).map(String.init)
         if title == needle { return 90 }
         if title.contains(needle) { return 80 }
         if terms.count > 1, terms.allSatisfy({ title.contains($0) }) { return 70 }
-        if e.headBranch.lowercased().contains(needle) { return 60 }
-        if (e.author?.login ?? "").lowercased().contains(needle) { return 50 }
-        if e.repository.lowercased().contains(needle) { return 40 }
+        if SearchFold.fold(e.headBranch).contains(needle) { return 60 }
+        if SearchFold.fold(e.author?.login ?? "").contains(needle) { return 50 }
+        if SearchFold.fold(e.repository).contains(needle) { return 40 }
         if terms.contains(where: { title.contains($0) }) { return 30 }
         return 10
     }
