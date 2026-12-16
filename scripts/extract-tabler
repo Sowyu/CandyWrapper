@@ -142,6 +142,7 @@ LUCIDE_TO_TABLER = {
     "triangle-alert": "alert-triangle",
     "type": "letter-t",
     "undo-2": "arrow-back-up",
+    "ungroup": "unlink",
     "unlink-2": "unlink",
     "unplug": "plug-connected-x",
     "user-lock": "user-shield",

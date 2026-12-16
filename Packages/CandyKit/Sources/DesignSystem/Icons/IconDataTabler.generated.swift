@@ -1443,6 +1443,16 @@ extension IconName {
                 IconElement(.path(d: "M9 14l-4 -4l4 -4")),
                 IconElement(.path(d: "M5 10h11a4 4 0 1 1 0 8h-1")),
             ])
+        case .ungroup: // unlink
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M17 22v-2")),
+                IconElement(.path(d: "M9 15l6 -6")),
+                IconElement(.path(d: "M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464")),
+                IconElement(.path(d: "M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463")),
+                IconElement(.path(d: "M20 17h2")),
+                IconElement(.path(d: "M2 7h2")),
+                IconElement(.path(d: "M7 2v2")),
+            ])
         case .unlink2: // unlink
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M17 22v-2")),
