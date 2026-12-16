@@ -1880,20 +1880,25 @@ final class ThreadController {
         // A subagent's request wakes a snoozed thread too (T3 f4df794777); only a snoozed thread needs the scan.
         let request = shell.snoozedUntil == nil ? nil : PendingSubagentRequests.byThread(sidebar.snapshot?.threads ?? [])[id]
         let thread = SidebarThread(shell, pendingSubagentRequest: request)
-        if let wake = SidebarModel.threadWokeAt(thread, nowMs: now), acknowledgedWake != id.rawValue + wake.raw,
+        let wokeAt = SidebarModel.threadWokeAt(thread, nowMs: now)
+        if let wake = wokeAt, acknowledgedWake != id.rawValue + wake.raw,
            SidebarModel.isWoke(thread, lastVisitedAt: SidebarModel.resolveThreadLastVisitedAt(server: shell.lastVisitedAt,
                                                                                              local: sidebar.state.localVisits[id]), nowMs: now) {
             acknowledgedWake = id.rawValue + wake.raw
             acknowledgeWake(id, at: wake)
         }
-        switch visits.decide(shell, routeKey: id.rawValue, local: sidebar.state.localVisits[id], nowMs: now) {
+        switch visits.decide(shell, routeKey: id.rawValue, local: sidebar.state.localVisits[id], nowMs: now, wokeAt: wokeAt) {
         case .none: break
         case .local(let time): sidebar.state.localVisits[id] = time
         case .dispatch(let time, let delay):
             let send: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
-                self.visits.didDispatch(shell, routeKey: id.rawValue, nowMs: TimestampFormat.nowMs())
-                Task { _ = try? await self.environments.dispatch(id, ThreadCommands.visit(id.localId, visitedAt: time)) }
+                self.visits.didDispatch(shell, routeKey: id.rawValue, nowMs: TimestampFormat.nowMs(), watermark: time)
+                Task { [weak self] in
+                    do { _ = try await self?.environments.dispatch(id, ThreadCommands.visit(id.localId, visitedAt: time)) } catch {
+                        self?.visits.didFail(routeKey: id.rawValue)
+                    }
+                }
             }
             guard delay > 0 else { return send() }
             let work = DispatchWorkItem { MainActor.assumeIsolated { send() } }
