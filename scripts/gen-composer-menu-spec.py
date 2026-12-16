@@ -14,7 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESEARCH = os.environ.get("CANDY_RESEARCH") or os.path.expanduser("~/CandyWrapper-research")
 LUCIDE = os.path.join(RESEARCH, "downloads/lucide-static-0.564.0/package/icons")
 ASSETS = os.path.join(RESEARCH, "t3-client-assets")
-PIERRE = open(glob.glob(os.path.join(ASSETS, "pierre-icons-*.js"))[0], encoding="utf-8").read()
+# pierre's sprite chunk is pierre-icons-*.js up to 5258 and PierreEntryIcon-*.js at 6316.
+PIERRE = open((glob.glob(os.path.join(ASSETS, "pierre-icons-*.js")) + glob.glob(os.path.join(ASSETS, "PierreEntryIcon-*.js")))[0], encoding="utf-8").read()
 
 def lucide(name, cls, stroke="2"):
     src = open(os.path.join(LUCIDE, name + ".svg")).read()
@@ -107,7 +108,8 @@ cases = [
     {"name": "chips", "html": chips, "native": {"case": "chips"}, "wrapperStyle": "display:block;width:560px"},
 ]
 import glob
-MAIN_CHUNK = glob.glob(os.path.expanduser("~/CandyWrapper-research/t3-client-assets/main-*.js"))[0]
+# `~` keeps the account name out of the spec; scripts/component-reference.swift expands it.
+MAIN_CHUNK = glob.glob(os.path.join(ASSETS, "main-*.js"))[0].replace(os.path.expanduser("~"), "~", 1)
 # The stored appearance mode keeps the dark page dark when main applies its palette (useTheme.ts:162-172).
 PREPARE = ("(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') ? s.dataset.dark : s.dataset.light), "
            "localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), "

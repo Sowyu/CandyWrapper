@@ -11,6 +11,7 @@
 // `viewportWidth` (optional) sets the CSS viewport width; defaults to 900 for existing specs.
 // `prepare` (optional) is a JS expression run once per theme after load, awaited if it returns a
 // promise, for markup that T3 builds at runtime (Shiki highlighting in the markdown spec).
+// `file://~/` in it is the home folder.
 // `stylesheets` (optional) lists additional local CSS paths (repo-relative or ~/).
 // `scales` (optional) captures each device scale; scale 1 has no suffix, others use @Nx.
 // Without `scales`, filenames and the default 2x captures stay unchanged.
@@ -158,7 +159,8 @@ for captureScale in scales {
         try await send("Page.navigate", ["url": try page(theme: theme).absoluteString])
         await sleep(1)
         _ = try await evaluate("document.fonts.ready.then(() => true)")
-        if let prepare = spec["prepare"] as? String {
+        // `file://~/` stands for the home folder, so specs name T3's client chunks without an account name.
+        if let prepare = (spec["prepare"] as? String)?.replacingOccurrences(of: "file://~/", with: "file://\(NSHomeDirectory())/") {
             // The first import of T3's client chunks in a fresh profile can navigate the page, which
             // drops the evaluation. Reload once and run it again.
             var result = try await evaluate(prepare)

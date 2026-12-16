@@ -9,7 +9,7 @@
   "light",
   "dark"
  ],
- "prepare": "(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') ? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), import('file:///Users/administrator/CandyWrapper-research/t3-client-assets/main-DQt6qdcN.js').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'ok'))",
+ "prepare": "(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') ? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), import('file://~/CandyWrapper-research/t3-client-assets/main-DlfDjoAh.js').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'ok'))",
  "cases": [
   {
    "wrapperStyle": "display:block;width:692px",

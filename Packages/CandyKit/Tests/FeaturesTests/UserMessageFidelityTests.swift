@@ -15,17 +15,18 @@ struct UserMessageFidelityTests {
     static let ceilings: FidelityCeilings = [
         "userMessage": .init(0.06),
     ]
-    /// "model-switch" drew 4928's divider above the message; 6316 moved the switch to a note under it (#53249), so its
-    /// reference is out of date until it is recaptured.
-    static let harnessed: Set<String> = ["burst", "file-card", "quote-card", "media.above-text", "media.image-only", "media.collage"]
+    /// "model-switch" is 6316's note under the message that switched (#53249).
+    static let harnessed: Set<String> = ["burst", "file-card", "quote-card", "media.above-text", "media.image-only", "media.collage",
+                                         "model-switch"]
     /// The rows hold their model weakly.
     static var model: ThreadViewModel?
 
-    static func row(_ text: String, next: Bool = false, previous: Bool = false, attachments: [JSONValue] = [], model: ThreadViewModel? = nil) -> UserMessageRowView {
+    static func row(_ text: String, next: Bool = false, previous: Bool = false, attachments: [JSONValue] = [], model: ThreadViewModel? = nil,
+                    projected: ProjectedTurnItem? = nil) -> UserMessageRowView {
         let message = ChatMessage(id: MessageId("m-\(text.count)-\(next)-\(previous)"), role: .user, text: text,
                                   createdAt: T3Timestamp("2026-10-29T12:00:00Z"), attachments: attachments)
         var row = TimelineRow(id: message.id.rawValue, createdAt: message.createdAt,
-            kind: .message(message, projectedItem: nil, showAssistantMeta: false,
+            kind: .message(message, projectedItem: projected, showAssistantMeta: false,
                            showAssistantCopyButton: false, assistantCopyStreaming: false))
         row.groupedWithNext = next
         row.groupedWithPrevious = previous
@@ -75,6 +76,12 @@ struct UserMessageFidelityTests {
                                                    end: 40 + native["text"]!.count, prefix: "the loader reads the file, then ",
                                                    suffix: " before it", comment: native["comment"])
             let v = row(citation.markdown)
+            v.frame = NSRect(x: 8, y: 8, width: width, height: v.height(forWidth: width))
+            return [v]
+        case "model-switch":
+            let item = ThreadRows6316RenderTests.item(#"{"id":"u1","type":"user_message","runId":"run-1","status":"completed","text":"x","modelSwitch":{"from":{"instanceId":"claudeAgent","model":""#
+                + native["from"]! + #""},"to":{"instanceId":"claudeAgent","model":""# + native["to"]! + #""}}}"#)
+            let v = row(native["text"]!, projected: item)
             v.frame = NSRect(x: 8, y: 8, width: width, height: v.height(forWidth: width))
             return [v]
         default:

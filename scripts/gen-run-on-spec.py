@@ -69,7 +69,8 @@ def cn_strings(src, start, end):
     body = src[src.index(start):src.index(end, src.index(start))]
     return " ".join(re.findall(r'"([^"]*)"', body))
 
-surface = subprocess.check_output(["git", "-C", os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(T3)))), "show", "v0.1.11-nightly.20261119.4928:apps/web/src/components/chat/ComposerSurface.tsx"], text=True)
+# CANDY_T3_SOURCE (a checkout's apps/web/src) reads the surface at another tag, as gen-git-spec.py does.
+surface = open(os.path.join(os.environ["CANDY_T3_SOURCE"], "components/chat/ComposerSurface.tsx")).read() if os.environ.get("CANDY_T3_SOURCE") else subprocess.check_output(["git", "-C", os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(T3)))), "show", "v0.1.11-nightly.20261119.4928:apps/web/src/components/chat/ComposerSurface.tsx"], text=True)
 SHELL = cn_strings(surface, '"@container/composer-surface', "className,\n")
 OUTLINE = cn_strings(surface, "const outlineClasses", ";\n")
 SEAM = ""

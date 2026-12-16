@@ -3,7 +3,7 @@ task added (partials items 4, 5, 17, 18 and 19).
 
 - The plan's Save to workspace dialog (ProposedPlanCard.tsx:244-283) and the Implement split with its chevron
   (ComposerPrimaryActions.tsx:225-258).
-- The citation comment editor in its popover (AssistantCitationCommentEditor.tsx:35-101, AssistantCitationChip.tsx:194-205).
+- The citation comment editor in its popover (AssistantCitationCommentEditor.tsx:161-311 at 6316, AssistantCitationChip.tsx:194-205).
 - The item inspector's rich blocks (V2ItemInspector.tsx:180-424): a file change with its changes list, web search
   results, a dynamic tool's arguments and output, a checkpoint with Roll back, and a fork.
 - AttachmentFilePreview's header (AttachmentFilePreview.tsx:284-349), in the draft dialog and inline in the right panel.
@@ -72,8 +72,13 @@ def comment_editor(value):
             f'<div class="{P_VIEWPORT} {P_PAD["compact"]} not-data-transitioning:overflow-y-auto" data-slot="popover-viewport">'
             '<div data-citation-comment-editor="true">'
             f'<textarea aria-label="Comment on selected text" placeholder="Add an optional comment..." rows="2" class="{TEXTAREA}">{html.escape(value)}</textarea>'
-            # AssistantCitationCommentEditor.tsx:121-145 (4928): idle speech controls render nothing.
-            '<div class="mt-2 flex flex-wrap items-center justify-end gap-2"><div class="flex gap-2">' + btn("outline", "xs", "Cancel") + btn("default", "xs", "Save") + '</div></div>'
+            # AssistantCitationCommentEditor.tsx:223-311 (6316): idle speech controls render nothing; with Send offered,
+            # Cancel is ghost-muted, Save carries its ↵ hint and Send its ⌘↵ hint, in a gap-1.5 row.
+            '<div class="mt-2 flex flex-wrap items-center justify-end gap-2"><div class="flex items-center gap-1.5">'
+            + btn("ghost-muted", "xs", "Cancel")
+            + btn("default", "xs", 'Save<span aria-hidden="true" class="hidden text-primary-foreground/70 sm:inline">↵</span>')
+            + btn("outline", "xs", 'Send<span aria-hidden="true" class="hidden text-muted-foreground sm:inline">⌘↵</span>')
+            + '</div></div>'
             '</div></div></div>')
 cases.append({"name": "citation.empty", "html": comment_editor(""), "wrapperStyle": "display:inline-block;--available-height:600px;margin-bottom:64px",
               "native": {"kind": "citation", "comment": ""}})

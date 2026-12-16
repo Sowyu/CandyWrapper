@@ -53,7 +53,8 @@ def lucide(name, cls=""):
             f'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-{name} {cls}" aria-hidden="true">{inner}</svg>')
 
 # T3's sprite: `file-tree-builtin-<token>` symbols and the tree chevron.
-sprite = open(glob.glob(os.path.join(ASSETS, "pierre-icons-*.js"))[0], encoding="utf-8").read()
+# pierre's sprite chunk is pierre-icons-*.js up to 5258 and PierreEntryIcon-*.js at 6316.
+sprite = open((glob.glob(os.path.join(ASSETS, "pierre-icons-*.js")) + glob.glob(os.path.join(ASSETS, "PierreEntryIcon-*.js")))[0], encoding="utf-8").read()
 def symbol(sym_id):
     m = re.search(r'<symbol id="' + re.escape(sym_id) + r'" viewBox="([^"]*)">(.*?)</symbol>', sprite, re.S)
     return m.group(1), re.sub(r"\s+", " ", m.group(2)).strip()
