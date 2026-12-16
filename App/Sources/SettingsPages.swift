@@ -418,7 +418,11 @@ extension SettingsController {
         a.hasAgentFeedbackEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("agentFeedback")
         }
-        a.hasMcpGatewayEnvironment = !mcpIssues().isEmpty || pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
+        // From the servers' own configs: the palette searches settings before the Settings page fills `pageContext`.
+        a.hasMcpGatewayEnvironment = environments.environmentIds.contains { id in
+            guard environments.state(id)?.status == .connected, let config = composer?.config(id), let raw = config.settings.raw.objectValue else { return false }
+            return McpServerList.showsTools(raw) || McpStartupFailure.attentionCount(McpStartupFailure.entries(providers: config.providers, settings: raw)) > 0
+        }
         // 6316 useAvailableSettingsSearchItems.ts:60-65: a connected environment honors Fast worktree checkout.
         a.hasFastWorktreeCheckoutEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("fastWorktreeCheckout")

@@ -112,7 +112,7 @@ public final class CommandPaletteView: DSView {
     public let input = InputView(placeholder: CommandPaletteView.rootPlaceholder, size: .lg)
     private let decoration = BoxDecorationLayer()
     private let footerLayer = BoxDecorationLayer()
-    private let footerRule = CALayer()
+    let footerRule = CALayer()
     private var searchIcon = IconView(name: .search)
     /// The input's start addon at the root: the search glass, or Add project's folder while a path is typed
     /// (`isBrowsing ? { startAddon: <FolderPlusIcon /> }`, CommandPalette.tsx:3494-3500).
@@ -356,7 +356,7 @@ public final class CommandPaletteView: DSView {
             DispatchQueue.main.async { [weak self] in self?.scrollHighlightIntoView() }
         }
         // Footer: `px-4 py-2.5`, groups `gap-3`, each a KbdGroup `gap-1` of keys and text.
-        footerLayer.layout(boxSize: bounds.size)
+        placeFooter()
         var x = inner.minX + 16
         for group in footerGroups {
             let w = group.intrinsicContentSize.width
@@ -419,8 +419,10 @@ public final class CommandPaletteView: DSView {
         needsLayout = true
     }
 
-    public override func updateLayer() {
-        // The footer layer covers only the footer strip.
+    public override func updateLayer() { placeFooter() }
+
+    /// The footer's fill and rule cover only the footer strip. They follow a resize too, which doesn't always redraw.
+    private func placeFooter() {
         let inner = bounds.insetBy(dx: 1, dy: 1)
         footerLayer.layout(boxSize: CGSize(width: inner.width, height: footerHeight))
         footerLayer.frame.origin = CGPoint(x: inner.minX - footerLayer.outset, y: inner.maxY - footerHeight - footerLayer.outset)

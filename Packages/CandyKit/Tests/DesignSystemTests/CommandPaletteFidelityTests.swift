@@ -2,6 +2,18 @@ import AppKit
 import Testing
 @testable import DesignSystem
 
+@MainActor struct CommandPaletteLayoutTests {
+    /// The footer's rule was placed only on a redraw, so a palette that shrank to "No matching…" left it at the old height.
+    @Test func footerRuleFollowsAResize() {
+        let v = CommandPaletteView(content: .empty(message: nil, actionsOnly: false))
+        for height: CGFloat in [420, 190] {
+            v.frame = NSRect(x: 0, y: 0, width: CommandPaletteView.width, height: height)
+            v.layoutSubtreeIfNeeded()
+            #expect(v.footerRule.frame.minY > height - 60 && v.footerRule.frame.maxY < height)
+        }
+    }
+}
+
 /// The whole command palette popup against T3's markup in Chromium (spec from
 /// scripts/gen-command-palette-spec.py). Report: report-command-palette.html.
 @MainActor @Suite(.fidelity)
