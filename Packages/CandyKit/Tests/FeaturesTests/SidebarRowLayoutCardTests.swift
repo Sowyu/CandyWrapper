@@ -57,6 +57,42 @@ import T3Store
         #expect(!hidden.timeInSlot && hidden.statusInSlot)
     }
 
+    @Test func fitGrowsAWrappedTitleOnlyWhenItNeedsTheLine() {
+        let fit = SidebarRowLayouts.resolve(Self.with("middle", ["title:wrap"]))
+        #expect(SidebarCardLines.titleGrows(fit))
+        let one = SidebarCardLines.resolve(fit, titleFitsOneLine: true) { _ in true }
+        #expect(one.height == 82 && !one.titleWraps)
+        #expect(SidebarCardLines.resolve(fit, titleFitsOneLine: false) { _ in true }.height == 102)
+        // Same height and the top line always reserve it.
+        #expect(!SidebarCardLines.titleGrows(SidebarRowLayouts.setSameHeight(fit, true)))
+        // Drafts take a card with every item, the title on one line, at least 64.
+        #expect(SidebarDraftRowModel.height(fit) == 82 && SidebarDraftRowModel.height(SidebarRowLayouts.default) == 82)
+        let rows = SidebarRowLayoutEditor.previewRows(fit, several: false, selected: nil, cardWidth: 248)
+        let short = rows.first { $0.title == "Rename the settings sections" }, long = rows.first { $0.title.hasPrefix("Find out why") }
+        #expect(short?.cardLines?.height == 82 && long?.cardLines?.height == 102)
+    }
+
+    @Test func folderRowsJoinTheOtherLinesUnderTheTitle() {
+        let all: (SidebarRowToken) -> Bool = { _ in true }
+        // Default: nothing beside the title, one line of the bottom items; an outline row ends it with PR and agents.
+        let folder = SidebarCardLines.folder(SidebarRowLayouts.default, outline: false, hasContent: all)
+        #expect(folder.titleLine.isEmpty)
+        #expect(folder.meta?.map(\.id) == [.environment, .spacer, .terminals, .subagents, .pullRequest, .issues, .agents])
+        let outline = SidebarCardLines.folder(SidebarRowLayouts.default, outline: true, hasContent: all)
+        #expect(outline.meta?.map(\.id) == [.environment, .spacer, .terminals, .subagents, .issues, .pullRequest, .agents])
+        // Nothing to show: a folder row folds the line and its agents join the title; an outline row keeps it.
+        let bare = SidebarCardLines.folder(SidebarRowLayouts.default, outline: false) { $0.id == .agents }
+        #expect(bare.meta == nil && bare.titleLine.map(\.id) == [.agents])
+        #expect(SidebarCardLines.folder(SidebarRowLayouts.default, outline: true) { $0.id == .agents }.meta != nil)
+        // The title's line keeps its other items.
+        let beside = SidebarCardLines.folder(SidebarRowLayouts.resolve(Self.with("middle", ["title", "branch:compact"])),
+                                             outline: false, hasContent: all)
+        #expect(beside.titleLine.map(\.id) == [.branch])
+        // Randomize draws one mix per seed.
+        let a = SidebarRowLayoutEditor.randomSamples(seed: 7).map(\.title), b = SidebarRowLayoutEditor.randomSamples(seed: 7).map(\.title)
+        #expect(a == b && Set(a).count == 8)
+    }
+
     static func with(_ line: String, _ items: [String]) -> StoredSidebarRowLayout {
         var layout = SidebarRowLayouts.defaultStored; layout[line] = items; return layout
     }

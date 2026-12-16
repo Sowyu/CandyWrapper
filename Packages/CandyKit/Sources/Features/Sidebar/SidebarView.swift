@@ -414,7 +414,7 @@ public final class SidebarContentView: DSView {
         state.redesignOneLineRows = c.string("redesignSidebarRows") == "one"
         state.groupTint = c.bool("sidebarThreadGroupTint")
         let rowLayout = SidebarRowLayouts.resolve(SidebarRowLayouts.stored(c["sidebarRowLayout"]))
-        if state.rowLayout != rowLayout { state.rowLayout = rowLayout }
+        if state.rowLayout != rowLayout { state.rowLayout = rowLayout; needsLayout = true }
         let working = c.bool("sidebarWorkingShelfEnabled")
         if state.workingShelfEnabled != working {
             // Off resets the tracker; on starts from a fresh baseline (`inboxReturns.observe(null)`).
@@ -931,6 +931,7 @@ public final class SidebarContentView: DSView {
         }
         m.branch = thread.branch
         m.worktree = SidebarThreadHoverCardModel.worktreeDisplay(thread.worktreePath)
+        m.hostPressureNote = state.hostPressureNotes[id]
         // Sidebar.tsx:1243-1255, 1350-1355: the checkout's status when the thread has a branch; only a
         // Current checkout thread (no worktree) can be on another branch.
         if thread.branch != nil, thread.worktreePath == nil, let env = id.environmentId, let root = project?.workspaceRoot {
@@ -1383,6 +1384,9 @@ public final class SidebarContentView: DSView {
         if scrollArea.fadeSize != fade { scrollArea.fadeSize = fade }
         scrollArea.frame = NSRect(x: 0, y: listTop, width: w, height: max(0, footerTop - listTop))
         list.frame.size.width = w
+        // Fit's growing titles wrap at the cards' width, so their heights follow it.
+        let cardWidth = !state.dither && SidebarCardLines.titleGrows(state.rowLayout) ? w - 2 * SidebarListView.padding : 0
+        if state.cardWidth != cardWidth { state.cardWidth = cardWidth }
         list.needsLayout = true
         // T3 scrolls the open row into view on mount (sidebar/routeReveal.ts:36-66). A snapshot set before the
         // sidebar had a window reveals on its first sized layout instead of waiting for the next rebuild.

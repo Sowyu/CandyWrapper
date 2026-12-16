@@ -82,6 +82,17 @@ public struct SidebarRowModel: Equatable, Sendable {
     public var runningSubagents = 0
     /// A default-theme card's lines from Appearance's row layout; nil under Redesign, which keeps its own rows.
     public var cardLines: SidebarCardLines? = nil
+    /// The machine load note when this thread's agent is among the heaviest on a strained machine
+    /// (SidebarThreadHostPressure.tsx): a warning icon after the pin.
+    public var hostPressureNote: String? = nil
+    /// Appearance's row layout in the default themes, for folder and outline rows; nil under Redesign.
+    public var rowLayout: SidebarRowLayout? = nil
+
+    /// A two-line folder row's or a group member's lines from the row layout; nil for other rows.
+    var folderLines: SidebarCardLines.FolderLines? {
+        guard let rowLayout, !dither, folderMultiline || groupOutline != nil else { return nil }
+        return SidebarCardLines.folder(rowLayout, outline: groupOutline != nil) { hasContent($0) }
+    }
 
     /// The one-line row's title takes 500 and the full text color: the thread waits on the user or has output
     /// they haven't read.
@@ -335,6 +346,14 @@ public struct SidebarDraftRowModel: Equatable, Sendable {
     public var projectIcon: ProjectIconSource? = nil
     public var preview: String
     public var isActive: Bool
+    /// The `li`: `py-0.5` around `h-[4.875rem]` by default; the default themes follow the row layout.
+    public var height: CGFloat = 82
+
+    /// `draftCardHeightRem` (6316 SidebarDraftBlock.tsx:43-67): a card with every item of the layout showing and a
+    /// growing title on one line, never shorter than the draft's own two lines.
+    public static func height(_ layout: SidebarRowLayout) -> CGFloat {
+        max(64, SidebarCardLines.resolve(layout, titleFitsOneLine: true) { _ in true }.height)
+    }
 }
 
 /// `SidebarSearchResultRow` (Sidebar.tsx:2229-2380).
@@ -431,10 +450,10 @@ public enum SidebarItem: Equatable, Sendable {
         // Dither (after Capy): a two-line card, title then a small meta line.
         case .row(let r) where r.dither && r.oneLine: SidebarItem.oneLineHeight
         // An outline row always keeps its meta line: `py-1.5`, the 24pt title line, `mt-0.5` and the 16pt line.
-        case .row(let r) where r.groupOutline != nil && !r.dither: 54
+        case .row(let r) where r.groupOutline != nil && !r.dither: r.folderLines?.meta == nil ? 36 : 54
         case .row(let r): r.variant == .card ? (r.dither ? 48 : r.cardLines?.height ?? (!r.hasMetaLine ? 64 : 82))
-            : r.folderMultiline && r.hasMetaLine ? 54 : 36
-        case .draft: 82 // `li py-0.5` around `h-[4.875rem]`
+            : r.folderMultiline && (r.folderLines.map { $0.meta != nil } ?? r.hasMetaLine) ? 54 : 36
+        case .draft(let d): d.height
         case .showMore: 36
         case .shelfHeader: 32
         case .draftDivider: 13 // `my-1.5 h-px`
@@ -542,6 +561,11 @@ public struct SidebarListState: Equatable, Sendable {
     public var groupTint = false
     /// `sidebarRowLayout`, resolved once per change. Redesign's rows don't read it.
     public var rowLayout = SidebarRowLayouts.default
+    /// A card row's width, set only while the layout's title grows under Fit, so a resize rebuilds no other layout.
+    public var cardWidth: CGFloat = 0
+    /// Threads whose agent weighs on a strained, connected machine, with the note their icon reads
+    /// (`HostPressureWarning.threadNotes`).
+    public var hostPressureNotes: [ThreadId: String] = [:]
 
     public init(activeThreadId: ThreadId? = nil) { self.activeThreadId = activeThreadId }
 
@@ -562,7 +586,7 @@ public struct SidebarListState: Equatable, Sendable {
             && a.hiddenThreadTags == b.hiddenThreadTags && a.titleTypings == b.titleTypings
             && a.pendingSync == b.pendingSync
             && a.threadGroupEnvironments == b.threadGroupEnvironments && a.toggledGroupKeys == b.toggledGroupKeys && a.groupTint == b.groupTint
-            && a.rowLayout == b.rowLayout
+            && a.rowLayout == b.rowLayout && a.cardWidth == b.cardWidth && a.hostPressureNotes == b.hostPressureNotes
     }
 }
 
@@ -679,7 +703,8 @@ public enum SidebarListBuilder {
                 let project = ctx.projectById[d.projectId]
                 return (SidebarDraftRowModel(id: d.id, projectLabel: ctx.groupByProject[d.projectId]?.label ?? project?.title,
                                              projectTitle: project?.title, projectIcon: project.map(ProjectIconSource.init),
-                                             preview: preview, isActive: d.id == state.activeDraftId),
+                                             preview: preview, isActive: d.id == state.activeDraftId,
+                                             height: state.dither ? 82 : SidebarDraftRowModel.height(state.rowLayout)),
                         d.createdAt)
             }
             .sorted { $0.1 > $1.1 }
@@ -992,9 +1017,13 @@ public enum SidebarListBuilder {
         model.branch = shell.branch.flatMap { $0.isEmpty ? nil : $0 }
         model.isWorktree = !(shell.worktreePath?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
         model.runningSubagents = shell.runningSubagentCount ?? 0
+        if !state.dither { model.rowLayout = state.rowLayout }
+        model.hostPressureNote = state.hostPressureNotes[shell.id]
         if !state.dither, model.variant == .card {
             let m = model
-            model.cardLines = SidebarCardLines.resolve(state.rowLayout) { m.hasContent($0) }
+            let fits = SidebarCardLines.titleGrows(state.rowLayout) && state.cardWidth > 0
+                ? SidebarCardLines.titleFitsOneLine(m, layout: state.rowLayout, cardWidth: state.cardWidth) : nil
+            model.cardLines = SidebarCardLines.resolve(state.rowLayout, titleFitsOneLine: fits) { m.hasContent($0) }
         }
         return model
     }

@@ -14,6 +14,8 @@ final class HostPressureController {
     private weak var button: SidebarHostPressureButton?
     private var dismissals: [HostPressureDismissal]
     private var expiry: Timer?
+    /// The rows' load icons (SidebarThreadHostPressure.tsx), whatever the warning's hides: only on a new sample.
+    var onThreadNotes: (([ThreadId: String]) -> Void)? { didSet { sync() } }
 
     init(environments: Environments, composer: ComposerController, button: SidebarHostPressureButton) {
         self.environments = environments
@@ -40,6 +42,10 @@ final class HostPressureController {
     private func sync() {
         let now = Date().timeIntervalSince1970 * 1000
         button?.update(strained(now: now))
+        let connected = environments.environmentIds.compactMap { env in
+            environments.state(env)?.phase == .connected ? composer?.config(env)?.hostPressure.map { (env, $0) } : nil
+        }
+        onThreadNotes?(HostPressureWarning.threadNotes(connected, bytes: DiagnosticsFormat.bytes))
         expiry?.invalidate()
         expiry = nil
         if let next = HostPressureDismissal.nextExpiry(dismissals, now: now) {
