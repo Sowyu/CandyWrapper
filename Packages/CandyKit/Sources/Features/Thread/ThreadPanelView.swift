@@ -439,6 +439,11 @@ public final class ThreadPanelView: DSView {
         if timeline.revealFindEntry(entryId) { pendingCitation = nil; timeline.focusCitedEntry(entryId) }
     }
     public let timeline = TimelineView()
+    /// A side chat's pane: its file links offer no "Open diff" (`TimelineContext.guest`).
+    public var isSideChat: Bool {
+        get { timeline.context.guest }
+        set { timeline.context.guest = newValue }
+    }
     /// Redesign: the thread's project and title over the rows under the header.
     private let threadTitle = DitherThreadTitleView()
     /// Redesign: the fade at the window's top edge (`ThreadHeaderShadeView`).
