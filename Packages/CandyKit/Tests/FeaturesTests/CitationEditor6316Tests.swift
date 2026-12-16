@@ -20,15 +20,15 @@ struct CitationEditor6316Tests {
 
     @Test func escapeAndCancelAskBeforeDroppingAChangedComment() {
         let editor = AssistantCitationCommentEditorView(comment: "old")
-        var cancelled = 0, escaped = 0
+        var cancelled = 0
         editor.onCancel = { cancelled += 1 }
-        editor.onEscape = { escaped += 1 }
-        // Unchanged: Escape closes as before.
+        // Unchanged: Escape is Cancel, so a fresh chip goes (6316 AssistantCitationCommentEditor.tsx:164-173).
         #expect(editor.handle(.escape))
-        #expect(escaped == 1 && !editor.confirmingDiscard)
+        #expect(cancelled == 1 && !editor.confirmingDiscard)
+        cancelled = 0
         editor.input.text = "new 新しい"
         #expect(editor.handle(.escape))
-        #expect(editor.confirmingDiscard && escaped == 1)
+        #expect(editor.confirmingDiscard && cancelled == 0)
         // Escape again keeps editing; the text stays.
         #expect(editor.handle(.escape))
         #expect(!editor.confirmingDiscard && editor.input.text == "new 新しい")
