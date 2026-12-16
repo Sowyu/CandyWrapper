@@ -311,13 +311,13 @@ final class SidebarCommands {
             }
             return true
         }
-        // `thread.pin` pins the open thread, or unpins a pinned one.
         // `thread.popout`, unbound by default (6316 keybindings.ts:49): the open thread into its own window.
         shortcuts.on("thread.popout") { [weak self] call in
             guard let self, self.threads.panel.window != nil, let id = self.threads.openThreadId else { return false }
             if !call.isRepeat, self.threads.popouts.canPopout(id) { self.threads.togglePopout(id) }
             return true
         }
+        // `thread.pin` pins the open thread, or unpins a pinned one.
         shortcuts.on("thread.pin") { [weak self] _ in
             guard let self, self.threads.panel.window != nil else { return false }
             if let id = self.threads.openThreadId, let thread = self.shell(id) {

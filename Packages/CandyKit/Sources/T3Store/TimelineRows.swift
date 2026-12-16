@@ -950,10 +950,11 @@ public enum TimelineRows {
         }
         guard !childrenByRun.isEmpty else { return entries }
         return entries.filter { entry in
-            guard let work = entry.work, !WorkLog.displayIndicatesFailure(work),
+            guard let work = entry.work,
                   let item = work.projectedItem?.item ?? work.structuredPayload, item.type == .dynamicTool,
                   let run = item.runId, item.status == .running || item.status == .completed,
-                  T3McpTools.definition(item.toolName)?.summaryAction == "delegate" else { return true }
+                  T3McpTools.definition(item.toolName)?.summaryAction == "delegate",
+                  !WorkLog.displayIndicatesFailure(work) else { return true }
             let output = ThreadWebContent.compactOutput(item.output)
             guard !output.failed, let task = output.data?["taskId"]?.stringValue else { return true }
             return childrenByRun[run]?.contains(task) != true
