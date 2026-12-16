@@ -329,6 +329,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let anchor = event.type == .rightMouseDown ? nil : NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4)
             commands?.showThreadMenu(id, event: event, view: view, anchor: anchor, rename: { [weak threads] in threads?.panel.header.beginTitleRename() })
         }
+        threads.popouts.threadMenu = { [weak commands] id, event, view, anchor, rename in
+            commands?.showThreadMenu(id, event: event, view: view, anchor: anchor, rename: rename)
+        }
         orchestratorCleanup = OrchestratorCleanupRunner(environments: environments)
         sidebar.actions.openSettings = { [weak settings] in settings?.open() }
         sidebar.accountRow.onOpenMachines = { [weak settings] in settings?.open(.connections) }
@@ -480,6 +483,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commands?.closeUtilityPage()
             threads?.open(ThreadId(EnvironmentScope.key(env, local.rawValue)))
         }
+        coordinator.popout = { [weak threads] env, local, reveal in
+            guard let popouts = threads?.popouts else { return (false, false) }
+            let id = ThreadId(EnvironmentScope.key(env, local.rawValue))
+            guard popouts.isPoppedOut(id) else { return (false, false) }
+            let focused = NSApp.isActive && popouts.isKey(id)
+            if reveal { popouts.raise(id) }
+            return (true, focused)
+        }
         settings.chooseNotificationMode = { [weak coordinator] mode in await coordinator?.choose(mode) }
         shortcuts?.onKeyDown = { [weak coordinator] in coordinator?.noteUserGesture() }
         notifications = coordinator
@@ -603,6 +614,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A collapsed sidebar hides the undo notice, so text fields keep their own undo (AppSidebarLayout.tsx:267-268 in 3473).
         threads.popouts.shortcutContext = { [weak shortcuts] in shortcuts?.context() ?? KeybindingContext() }
+        threads.popouts.runMainCommand = { [weak shortcuts, weak window] call in
+            guard shortcuts?.perform(call) == true else { return false }
+            window?.makeKeyAndOrderFront(nil)
+            return true
+        }
         shortcuts.undoClaimsShortcut = { [weak layout, weak commands] in layout?.isOpen == true && commands?.ledger.claimsShortcut == true }
         shortcuts.releaseUndoShortcut = { [weak commands] in commands?.ledger.releaseShortcut() }
         shortcuts.observeTextEdits()

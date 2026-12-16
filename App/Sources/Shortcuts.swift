@@ -141,6 +141,9 @@ final class Shortcuts {
     }
 
     func on(_ command: String, _ handler: @escaping (Invocation) -> Bool) { handlers[command] = handler }
+    /// Runs a command another window's key resolved, as if its key were pressed here (a pop-out's
+    /// `runMainWindowCommand`).
+    func perform(_ invocation: Invocation) -> Bool { handlers[invocation.command]?(invocation) ?? false }
 
     func on(_ commands: [String], _ handler: @escaping (Invocation) -> Bool) { for c in commands { handlers[c] = handler } }
 

@@ -25,6 +25,9 @@ final class ThreadNotificationCoordinator: NSObject {
     var toasts: () -> ToastViewport? = { nil }
     /// Leaves Settings or a utility page and opens the thread (environment, local thread id).
     var navigate: (String, ThreadId) -> Void = { _, _ in }
+    /// The thread's pop-out window, if it has one: `reveal` brings it forward and says whether it did
+    /// (`revealThreadPopout`), `focused` says whether it is the key window (`isThreadPopoutFocused`).
+    var popout: (_ environmentId: String, _ threadId: ThreadId, _ reveal: Bool) -> (out: Bool, focused: Bool) = { _, _, _ in (false, false) }
 
     private var settings: ClientSettings { ClientSettingsStore.shared.current }
     private var mode: ThreadNotificationMode { ThreadNotificationMode(rawValue: settings.string("notificationMode")) ?? .off }
@@ -176,9 +179,13 @@ final class ThreadNotificationCoordinator: NSObject {
     }
 
     private func deliver(_ event: ThreadNotificationEvent) {
+        // 6316 ThreadNotificationCoordinator.tsx:212-223: a thread watched in its own focused window gets no toast
+        // or system notification, and the main window, showing only a placeholder for it, takes a toast.
+        let out = popout(event.environmentId, event.threadId, false)
         let route = ThreadNotificationRoute.route(event, mode: mode, inAppEnabled: inAppEnabled, focused: windowFocused,
-                                                  openThread: openThread(), permissionGranted: permissionGranted)
+                                                  openThread: out.out ? nil : openThread(), permissionGranted: permissionGranted)
         if route.sound { sound.play(event.kind) }
+        if out.focused { return }
         if route.toast { showToast(event) }
         if route.system { post(event) }
     }
@@ -200,6 +207,7 @@ final class ThreadNotificationCoordinator: NSObject {
         var toastId = 0
         let toast = ToastView(title: event.title, message: event.threadTitle, kind: kind, actionTitle: "Open thread", action: { [weak self, weak viewport] in
             viewport?.dismiss(toastId)
+            if self?.popout(event.environmentId, event.threadId, true).out == true { return }
             self?.navigate(event.environmentId, event.threadId)
         }, leadingIcon: icon)
         toastId = viewport.show(toast)
@@ -255,6 +263,8 @@ final class ThreadNotificationCoordinator: NSObject {
     /// A notification click: focus the window and open the thread (ThreadNotificationCoordinator.tsx:222-229).
     private func open(environmentId: String, threadId: String) {
         NSApp.activate()
+        // A popped-out thread's window comes forward, and the main window stays where it is (ThreadNotificationCoordinator.tsx:282).
+        if popout(environmentId, ThreadId(threadId), true).out { return }
         window?.makeKeyAndOrderFront(nil)
         navigate(environmentId, ThreadId(threadId))
     }

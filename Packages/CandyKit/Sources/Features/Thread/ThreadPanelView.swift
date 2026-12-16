@@ -470,7 +470,11 @@ public final class ThreadPanelView: DSView {
     public let environmentBanner = EnvironmentBannerView()
     public var showsEnvironmentBanner = false { didSet { if showsEnvironmentBanner != oldValue { needsLayout = true } } }
     /// Redesign's header controls sit in the window's tab band, so its chat starts at the panel's top.
-    private var chatTop: CGFloat { isEmbedded || ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 0 : ThreadHeaderView.height }
+    private var chatTop: CGFloat { (isEmbedded && !popoutHeader) || ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 0 : ThreadHeaderView.height }
+    /// A pop-out window's chat keeps the thread's header, its title, rename, menu and cost, without the panel and
+    /// terminal toggles, since the window has neither (6316 ThreadPopoutHost.tsx draws the whole ChatView).
+    // ponytail: Redesign's header lives in the main window's tab band, so a Redesign pop-out has none; give it a band when pop-outs leave Labs
+    public var popoutHeader = false { didSet { if popoutHeader != oldValue { needsLayout = true } } }
     /// A side chat's chat inside its parent's right panel (`ChatView embedded`, SideChatPane.tsx:184-189): no
     /// header of its own and no right panel; the side chat pane's header sits above it.
     /// A linked thread's bar stands in the composer's place before the first page arrives (LinkedThreadPane.tsx:200-232).
@@ -2608,7 +2612,8 @@ public final class ThreadPanelView: DSView {
         updateTimelineStatus()
         placePanelToggles()
         header.syncPill()
-        header.isHidden = chat == 0 || ditherHeader || isEmbedded
+        header.isHidden = chat == 0 || ditherHeader || (isEmbedded && !popoutHeader)
+        if popoutHeader { header.toggles.forEach { $0.isHidden = true } }
         timeline.isHidden = chat == 0
         header.frame = NSRect(x: 0, y: 0, width: chat, height: ThreadHeaderView.height)
         fileDropOverlay.frame = NSRect(x: 8, y: chatTop + 8, width: max(0, chat - 16), height: max(0, bounds.height - chatTop - 16))
