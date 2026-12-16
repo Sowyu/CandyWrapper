@@ -183,6 +183,45 @@ public enum PromptLinks {
 // MARK: Resolution against what this client knows (packages/client-runtime/src/promptLinks.ts)
 
 extension PromptLinks {
+    /// `DEFAULT_HOSTED_APP_URL` (shared connectAuth.ts): copied links open on T3's hosted app, so anyone's T3 reads them.
+    public static let hostedAppURL = "https://app.t3.codes"
+
+    /// `promptLinkFor` after the caller trimmed the prompt (copyPromptLink.ts at 6316): nil when the prompt is over
+    /// 8,000 UTF-16 units or has nothing visible.
+    public static func newThreadLink(prompt: String, repository: String? = nil, provider: String? = nil, model: String? = nil) -> String? {
+        guard prompt.utf16.count <= maxPromptLength, !sanitize(prompt).text.isEmpty else { return nil }
+        var params = [("prompt", prompt)]
+        if let repository { params.append(("repo", repository)) }
+        if let provider, !provider.isEmpty {
+            params.append(("provider", provider))
+            if let model, !model.isEmpty { params.append(("model", model)) }
+        }
+        return hostedAppURL + "/new?" + params.map { formEncode($0.0) + "=" + formEncode($0.1) }.joined(separator: "&")
+    }
+
+    /// The `repo` value for a project's repository grouping key (`promptLinkRepositoryOf`, `buildNewThreadLink`):
+    /// `owner/name` on GitHub, the repository's web URL on other hosts.
+    public static func repositoryParameter(groupingKey: String) -> String? {
+        let parts = groupingKey.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return parts[0].lowercased() == "github.com" ? parts[1] : "https://\(parts[0])/\(parts[1])"
+    }
+
+    /// `URLSearchParams` serialization: letters, digits and `*-._` stay, a space is `+`, the rest is UTF-8 percent escapes.
+    static func formEncode(_ s: String) -> String {
+        var out = ""
+        for byte in s.utf8 {
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "*"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"):
+                out.unicodeScalars.append(Unicode.Scalar(byte))
+            case UInt8(ascii: " "): out += "+"
+            default: out += String(format: "%%%02X", byte)
+            }
+        }
+        return out
+    }
+
     /// A link's `owner/name` is GitHub's. GitCafe syncs a repository two-way with GitHub under the same path, so a
     /// checkout cloned from git.cafe counts as the linked repository (promptLinks.ts:21-23 at 3814).
     static let repositoryHosts = ["github.com", "git.cafe", "staging.git.cafe"]

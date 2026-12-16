@@ -70,4 +70,20 @@ struct PromptLinksTests {
         #expect(PromptLinks.project(in: projects, for: .init(owner: "pingdotgg", name: "t3code"))?.id.rawValue == "staging")
         #expect(PromptLinks.project(in: Array(projects.prefix(1)), for: .init(owner: "pingdotgg", name: "t3code")) == nil)
     }
+
+    /// `buildNewThreadLink` writes what `parseNewThreadLink` reads, encoded as `URLSearchParams` would.
+    @Test func writesLinksItReads() throws {
+        let repo = try #require(PromptLinks.repositoryParameter(groupingKey: "github.com/pingdotgg/t3code"))
+        let link = try #require(PromptLinks.newThreadLink(prompt: "Swear count & rating?\nüber 100%", repository: repo,
+                                                          provider: "claudeAgent", model: "opus"))
+        #expect(link == "https://app.t3.codes/new?prompt=Swear+count+%26+rating%3F%0A%C3%BCber+100%25&repo=pingdotgg%2Ft3code&provider=claudeAgent&model=opus")
+        let query = String(link.dropFirst("https://app.t3.codes/new?".count))
+        #expect(PromptLinks.parseNewThread(query) == .success(.new(prompt: .init(text: "Swear count & rating?\nüber 100%", hiddenCharacters: 0),
+                                                                   repository: .init(owner: "pingdotgg", name: "t3code"),
+                                                                   provider: "claudeagent", model: "opus")))
+        #expect(PromptLinks.newThreadLink(prompt: "hi", model: "opus") == "https://app.t3.codes/new?prompt=hi")
+        #expect(PromptLinks.repositoryParameter(groupingKey: "bitbucket.org/pingdotgg/t3code") == "https://bitbucket.org/pingdotgg/t3code")
+        #expect(PromptLinks.newThreadLink(prompt: "\u{200B}") == nil)
+        #expect(PromptLinks.newThreadLink(prompt: String(repeating: "a", count: 8_001)) == nil)
+    }
 }

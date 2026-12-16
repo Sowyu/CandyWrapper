@@ -212,6 +212,17 @@ final class ComposerController {
             }), timeout: 0)
     }
 
+    /// `composerPromptLink` (copyPromptLink.ts at 6316): the open composer's prompt as a hosted-app link, with context
+    /// chips as their labels, and with `repository` the composer's model too. Nil when the prompt can't make a link.
+    func promptLink(repository: String?, withContext: Bool) -> String? {
+        let raw = ComposerInlineTokens.contextLabels(composer.text)
+        let prompt = UserMessagePresentation.isAttachmentOnlyBootstrapPrompt(raw) ? "" : ComposerLogic.trimMessageText(raw)
+        guard withContext else { return PromptLinks.newThreadLink(prompt: prompt) }
+        let selection = pickers.current
+        let driver = selection.entry?.driver
+        return PromptLinks.newThreadLink(prompt: prompt, repository: repository, provider: driver, model: driver == nil ? nil : selection.modelSlug)
+    }
+
     /// `resolvePromptLinkModelSelection` (client-runtime promptLinks.ts:72-105) picked into the open draft. Returns
     /// the note when the link's model isn't used (NewThreadLinkView.tsx:121-127).
     func pickLinkedModel(provider: String, model: String?) -> String? {

@@ -45,7 +45,7 @@ public enum KeybindingsLogic {
         "workspace.focusNext", "workspace.focusPrevious", "sidebar.toggle", "navigation.back", "navigation.forward", "terminal.toggle", "terminal.split", "terminal.splitVertical",
         "terminal.new", "terminal.close", "rightPanel.toggle", "rightPanel.new", "threadPanel.toggle", "rightPanel.toggleMaximized",
         "rightPanel.close", "view.reopenClosed", "pullRequest.copyNumber", "diff.toggle", "preview.toggle", "preview.refresh",
-        "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "commandPalette.toggle", "filePicker.toggle",
+        "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "preview.find", "commandPalette.toggle", "filePicker.toggle",
         "projectSearch.toggle", "usage.open", "theme.select", "appearance.cycle", "themeEditor.toggle", "composer.stash",
         "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.host", "composer.cycleHost",
         "composer.effort", "composer.increaseEffort", "composer.decreaseEffort", "composer.mode", "composer.workspace",
@@ -99,6 +99,7 @@ public enum KeybindingsLogic {
         case "thread.recent.previous": return "Recent Threads: Previous"
         case "chat.citeSelection": return "Chat: Cite Selection"
         case "preview.focusUrl": return "Preview: Focus URL"
+        case "preview.find": return "Preview: Find on Page"
         case "view.reopenClosed": return "Reopen Closed Tab"
         // KeybindingsSettings.logic.ts at 5258 (#30459): the shortcut also closes Usage.
         case "usage.open": return "Usage: Toggle"

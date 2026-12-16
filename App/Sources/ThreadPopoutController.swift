@@ -249,6 +249,15 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
         }
         chatComposer.registerShortcuts(shortcuts)
         surfaces.registerShortcuts(shortcuts, panel: p.chat)
+        // A pop-out cycles its own areas; it has no sidebar (`startWorkspaceFocusIn`, workspaceFocus.ts at 6316).
+        let focus = WorkspaceFocus(window: { [weak chat = p.chat] in chat?.window }) { [weak chat = p.chat, weak chatComposer, weak surfaces] in
+            guard let chat, let surfaces else { return [] }
+            return WorkspaceFocus.threadAreas(panel: chat, sidebar: nil, sidebarFocus: nil,
+                                              focusComposer: { chatComposer?.focusComposer() }, terminal: surfaces.terminal)
+        }
+        shortcuts.on(["workspace.focusNext", "workspace.focusPrevious"]) { call in
+            focus.move(call.command == "workspace.focusNext" ? 1 : -1)
+        }
         // The app-wide commands a pop-out has no place for run in the main window, which comes forward
         // (`MAIN_WINDOW_COMMANDS`, ThreadPopoutHost.tsx:65-86 at 6316).
         for command in Self.mainWindowCommands {

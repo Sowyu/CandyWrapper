@@ -876,6 +876,43 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
         }
     }
 
+    // MARK: Keyboard focus
+
+    /// F6 lands on the conversation itself, T3's scroller with `data-workspace-focus-default` (workspaceFocus.ts at 6316).
+    /// A click never focuses it, so the composer keeps the keys.
+    public var takesKeyboardFocus = false
+    public override var acceptsFirstResponder: Bool { takesKeyboardFocus }
+    public override func resignFirstResponder() -> Bool {
+        takesKeyboardFocus = false
+        return true
+    }
+
+    /// The keys a focused scroller takes in a browser: arrows, page keys, Home, End and Space.
+    public override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
+    public override func doCommand(by selector: Selector) {
+        let page = max(40, viewport.height - 40), line: CGFloat = 40
+        let y: CGFloat
+        switch NSStringFromSelector(selector) {
+        case "moveUp:", "scrollLineUp:": y = viewport.minY - line
+        case "moveDown:", "scrollLineDown:": y = viewport.minY + line
+        case "pageUp:", "scrollPageUp:": y = viewport.minY - page
+        case "pageDown:", "scrollPageDown:": y = viewport.minY + page
+        case "scrollToBeginningOfDocument:", "moveToBeginningOfDocument:": y = 0
+        case "scrollToEndOfDocument:", "moveToEndOfDocument:": y = maxScroll
+        default: return super.doCommand(by: selector)
+        }
+        keyScroll(y)
+    }
+    public override func insertText(_ string: Any) {
+        guard (string as? String) == " " else { return super.insertText(string) }
+        keyScroll(viewport.minY + (NSEvent.modifierFlags.contains(.shift) ? -1 : 1) * max(40, viewport.height - 40))
+    }
+    /// Moves like a user scroll, so following the end and tiling react as they do to the wheel.
+    private func keyScroll(_ y: CGFloat) {
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), maxScroll)))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
     private func setScroll(_ y: CGFloat) {
         let target = min(max(0, y), maxScroll)
         guard target != viewport.minY else { return }

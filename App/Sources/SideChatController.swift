@@ -198,17 +198,13 @@ final class SideChatController {
     // MARK: Keys
 
     /// Keys pressed in the side chat's pane run its own table first (useChatShortcuts.ts:26-30, 75-95 at 4928).
-    /// F6 from the main chat moves into the shown side chat's composer.
-    // ponytail: F6 visits only the two chats; port workspaceFocus.ts's area cycle (sidebar, panel) when F6 is asked for elsewhere
     func registerShortcuts(_ shortcuts: Shortcuts) {
         windowShortcuts = shortcuts
         shortcuts.nested = { [weak self] in self?.focusedShortcuts() }
-        shortcuts.on(["workspace.focusNext", "workspace.focusPrevious"]) { [weak self] call in
-            guard let s = self?.shown, s.pane.window != nil, let composer = s.composer else { return false }
-            if !call.isRepeat { composer.focusComposer() }
-            return true
-        }
     }
+
+    /// The window's F6 cycle, which the side chat's own table holds back otherwise.
+    var moveWorkspaceFocus: ((Int) -> Bool)?
 
     private func focusedShortcuts() -> Shortcuts? {
         guard let s = shown, let responder = s.pane.window?.firstResponder as? NSView, responder.isDescendant(of: s.pane) else { return nil }
@@ -250,10 +246,8 @@ final class SideChatController {
         let chatComposer = embedded.composer
         s.shortcuts.context = { [weak self] in self?.windowShortcuts?.context() ?? KeybindingContext() }
         chatComposer.registerShortcuts(s.shortcuts)
-        // Shift+F6 (and F6) from the side chat goes back to the main chat's composer.
         s.shortcuts.on(["workspace.focusNext", "workspace.focusPrevious"]) { [weak self] call in
-            if !call.isRepeat { self?.composer?.focusComposer() }
-            return true
+            self?.moveWorkspaceFocus?(call.command == "workspace.focusNext" ? 1 : -1) ?? false
         }
         embedded.onProjection = { [weak self, weak s] projection in
             guard let self, let s, let projection else { return }

@@ -456,8 +456,21 @@ final class SidebarCommands {
     @discardableResult
     func copyThreadReference() -> String? {
         guard let target = threadReferenceTarget else { return nil }
+        return copyReference(target)
+    }
+
+    @discardableResult
+    func copyReference(_ target: ThreadReferenceClipboard) -> String? {
         if target.write(to: .general) { toast(target.title, target.description, .success) }
         return target.value
+    }
+
+    /// The thread menu's Copy link for the open thread, whatever the panel shows. The palette lists it as a second
+    /// row when `threadReferenceTarget` copies something else (CommandPalette.tsx:622-638 at 6316).
+    var threadLinkTarget: ThreadReferenceClipboard? {
+        guard let id = threads.openThreadId, let env = id.environmentId else { return nil }
+        let title = sidebar?.snapshot?.threads.first { $0.id == id }?.title ?? id.localId.rawValue
+        return ThreadReferenceClipboard(threadId: id.localId.rawValue, title: title, environmentId: env)
     }
 
     /// What `thread.copyReference` copies, nil when there is none.

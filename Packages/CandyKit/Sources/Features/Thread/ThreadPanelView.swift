@@ -858,6 +858,31 @@ public final class ThreadPanelView: DSView {
         window?.makeFirstResponder(controls[next])
         return true
     }
+    // MARK: Workspace areas (F6)
+
+    /// The right panel's stop in the F6 cycle, nil while it is closed. A sheet panel is modal, so it keeps focus.
+    public var workspacePanelArea: NSView? {
+        rightPanelOpen && !rightPanel.isHiddenOrHasHiddenAncestor && rightPanel.frame.width > 0 ? rightPanel : nil
+    }
+    /// The chat column's stops, nil while the maximized panel covers it (`data-chat-column-maximized-away`).
+    public var workspaceChatVisible: Bool { !(rightPanelOpen && rightPanelMaximized) && !timeline.isHiddenOrHasHiddenAncestor }
+
+    /// `focusArea` for the panel (workspaceFocus.ts at 6316): a side chat's message input, then the open surface's
+    /// first control, then the active tab.
+    public func focusRightPanelArea() -> Bool {
+        guard let window, workspacePanelArea != nil else { return false }
+        let targets = rightPanelSheetFocusTargets()
+        let tabs = targets.filter { $0 is PanelTabView }
+        let surface = targets.filter { !($0 is PanelTabView) && !$0.isDescendant(of: rightPanel.add) }
+        let input = surface.first { $0 is ComposerView || ($0 as? NSTextView)?.isEditable == true }
+        let active = tabs.first { ($0 as? PanelTabView)?.isActive == true }
+        for target in [input, surface.first, active].compactMap({ $0 }) {
+            if let composer = target as? ComposerView { composer.focus(); if composer.isEditorFocused { return true } }
+            else if window.makeFirstResponder(target) { return true }
+        }
+        return false
+    }
+
     private func rightPanelSheetFocusTargets() -> [NSView] {
         func collect(_ view: NSView) -> [NSView] {
             guard !view.isHiddenOrHasHiddenAncestor else { return [] }

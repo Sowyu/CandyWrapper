@@ -452,13 +452,27 @@ final class PaletteCommands {
                                             self?.threads.composer.openThreadFind()
                                         }, keepOpen: false)))
         }
-        if let target = commands.threadReferenceTarget {
+        // "Find on page in browser" while the browser is the open panel tab (CommandPalette.tsx:1692-1704 at 6316).
+        if threads.openThreadId != nil, threads.browser.isPanelOpen {
+            actions.append(PaletteEntry(value: "find-in-browser-page", searchTerms: ["find", "search", "browser", "preview", "page"],
+                                        title: "Find on page in browser", icon: .textSearch, shortcutCommand: "preview.find",
+                                        action: .run({ [weak self] in self?.threads.browser.findOnPage() }, keepOpen: false)))
+        }
+        actions += promptLinkEntries()
+        let reference = commands.threadReferenceTarget
+        if let target = reference {
             actions.append(PaletteEntry(value: "action:copy-thread-reference", searchTerms: ["copy", "pull request", "pr link", "thread", "thread id", "reference"],
                                         title: "Copy " + Self.lowercasedLead(target.title.replacingOccurrences(of: " copied", with: "")), description: target.description,
                                         icon: .link, shortcutCommand: "thread.copyReference",
                                         action: .run({ [weak self] in self?.commands.copyThreadReference() }, keepOpen: false)))
         }
-        // "Link pull request to thread" and "Show linked pull requests" (CommandPalette.tsx:1963-1990).
+        // The thread's own link stays findable while the row above copies a panel tab's or a pull request's.
+        if let link = commands.threadLinkTarget, link.value != reference?.value {
+            actions.append(PaletteEntry(value: "action:copy-thread-link", searchTerms: ["copy", "thread", "thread id", "link", "reference"],
+                                        title: "Copy thread", description: link.description, icon: .link,
+                                        action: .run({ [weak self] in self?.commands.copyReference(link) }, keepOpen: false)))
+        }
+        // "Link pull request to thread" and "Show linked items" (CommandPalette.tsx:1788-1818 at 6316).
         if let id = threads.openThreadId, let env = id.environmentId {
             let prs = threads.pullRequests!
             let multiple = prs.capabilities.has(env, "threadPullRequests")
@@ -467,14 +481,25 @@ final class PaletteCommands {
                                             title: "Link pull request to thread", icon: .link2,
                                             action: .run({ [weak prs] in DispatchQueue.main.async { prs?.openLinkDialog() } }, keepOpen: false)))
                 if multiple {
-                    let links = sidebar?.snapshot?.threads.first { $0.id == id }?.pullRequests ?? []
-                    var show = PaletteEntry(value: "action:open-thread-pull-requests", searchTerms: ["pull requests", "linked", "stack", "prs"],
-                                            title: "Show linked pull requests", icon: .link2,
+                    let shell = sidebar?.snapshot?.threads.first { $0.id == id }
+                    var show = PaletteEntry(value: "action:open-thread-pull-requests", searchTerms: ["pull requests", "issues", "linked", "stack", "prs"],
+                                            title: "Show linked items", icon: .link2,
                                             action: .run({ [weak self] in self?.threads.panel.mutatePanel { $0.open(.pullRequests); return [] } }, keepOpen: false))
-                    show.isDisabled = ThreadPullRequests.visible(links).isEmpty
+                    show.isDisabled = ThreadPullRequests.visible(shell?.pullRequests ?? []).isEmpty && (shell?.issues?.values ?? []).isEmpty
                     actions.append(show)
                 }
             }
+        }
+        // "Show subagents" (CommandPalette.tsx:1820-1838 at 6316): the thread's subagent records, waiting subagent tasks
+        // or running count. The lineage controller's overview is the panel's own list.
+        if let id = threads.openThreadId, let shell = sidebar?.snapshot?.threads.first(where: { $0.id == id }) {
+            let has = threads.lineage.overview?.rows.isEmpty == false || (shell.runningSubagentCount ?? 0) > 0
+                || shell.backgroundTasks.contains { $0.kind == .subagent }
+            var show = PaletteEntry(value: "action:open-thread-subagents", searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+                                    title: "Show subagents", icon: .bot,
+                                    action: .run({ [weak self] in self?.threads.panel.mutatePanel { $0.open(.subagents); return [] } }, keepOpen: false))
+            show.isDisabled = !has
+            actions.append(show)
         }
         // "Share with guest" (CommandPalette.tsx:1373-1385 at 3669), where the thread's environment offers it.
         if let id = threads.openThreadId, let guestShare, guestShare.canShare(id.environmentId) {
@@ -484,14 +509,6 @@ final class PaletteCommands {
                                             DispatchQueue.main.async { if let window = self?.window { guestShare?.present(id, in: window) } }
                                         }, keepOpen: false)))
         }
-        // "Use T3 Code in another app (MCP)" (CommandPalette.tsx:1710-1736 at 4928), on the open thread's environment.
-        actions.append(PaletteEntry(value: "action:use-in-another-app",
-                                    searchTerms: ["mcp", "connector", "another app", "poke", "claude", "chatgpt", "grok", "muse", "instinct", "openclaw", "hermes"],
-                                    title: "Use T3 Code in another app (MCP)", icon: .plug,
-                                    action: .run({ [weak self] in
-                                        let env = self?.threads.openThreadId?.environmentId
-                                        DispatchQueue.main.async { self?.settings.presentUseInAnotherApp(env) }
-                                    }, keepOpen: false)))
         // "Restart agent session" (CommandPalette.tsx:1993-2036).
         if let id = threads.openThreadId, let thread = sidebar?.snapshot?.threads.first(where: { $0.id == id }) {
             actions.append(PaletteEntry(value: "action:restart-agent-session",
@@ -529,6 +546,19 @@ final class PaletteCommands {
                                     title: "Toggle theme editor", icon: .palette, shortcutCommand: "themeEditor.toggle",
                                     action: .run({ ThemeEditorController.shared.toggle(initialAppearance: ThemeLibrary.shared.resolvedAppearance) },
                                                  keepOpen: false)))
+        // "Turn on/off boring sidebar" once Labs' warning is accepted (CommandPalette.tsx:532-534, 1984-1998 at 6316).
+        // Redesign names the Labs row for what it does, so its command follows.
+        let client = ClientSettingsStore.shared.current
+        if client.bool("labsWarningAccepted") {
+            let on = client.bool("boringSidebarEnabled")
+            let redesign = ThemeRuntime.isDither(dark: NSApp.effectiveAppearance.isDark)
+            let title = redesign ? (on ? "Turn off project folders in the sidebar" : "Turn on project folders in the sidebar")
+                : (on ? "Turn off boring sidebar" : "Turn on boring sidebar")
+            actions.append(PaletteEntry(value: "action:toggle-boring-sidebar",
+                                        searchTerms: ["toggle boring sidebar", "group by project", "project folders", "Boring sidebar (group by project)"],
+                                        title: title, icon: .folder,
+                                        action: .run({ ClientSettingsStore.shared.update(["boringSidebarEnabled": .bool(!on)]) }, keepOpen: false)))
+        }
         if sidebar?.showsPullRequests == true {
             actions.append(PaletteEntry(value: "action:pull-requests", searchTerms: ["pull requests", "prs", "pr", "github", "review", "merge", "branch"],
                                         title: "Open pull requests", icon: .gitPullRequestArrow,
@@ -540,6 +570,14 @@ final class PaletteCommands {
                                         title: "Open issues", icon: .circleDot,
                                         action: .run({ [weak self] in self?.openUtility(.issues) }, keepOpen: false)))
         }
+        // "Use T3 Code in another app (MCP)" (CommandPalette.tsx:2046-2074 at 6316), on the open thread's environment.
+        actions.append(PaletteEntry(value: "action:use-in-another-app",
+                                    searchTerms: ["mcp", "connector", "another app", "poke", "claude", "chatgpt", "grok", "muse", "instinct", "openclaw", "hermes"],
+                                    title: "Use T3 Code in another app (MCP)", icon: .plug,
+                                    action: .run({ [weak self] in
+                                        let env = self?.threads.composer.targetEnvironmentId ?? self?.threads.openThreadId?.environmentId
+                                        DispatchQueue.main.async { self?.settings.presentUseInAnotherApp(env) }
+                                    }, keepOpen: false)))
         // `action:workflows` (5258 CommandPalette.tsx:1787-1797), once a connected server has workflows on.
         if commands.workflowsReachable {
             actions.append(PaletteEntry(value: "action:workflows", searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
@@ -549,6 +587,16 @@ final class PaletteCommands {
         actions.append(PaletteEntry(value: "action:usage", searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
                                     title: "Open usage", icon: .chartNoAxesColumn, shortcutCommand: "usage.open",
                                     action: .run({ [weak self] in self?.openUtility(.usage) }, keepOpen: false)))
+        // F6's area cycle (CommandPalette.tsx:2097-2112 at 6316). It moves once the palette has closed and focus is back.
+        for direction in [1, -1] {
+            let title = direction == 1 ? "Focus Next Workspace Area" : "Focus Previous Workspace Area"
+            actions.append(PaletteEntry(value: "action:workspace-focus:\(direction)", searchTerms: [title, "accessibility", "navigation", "focus", "F6"],
+                                        title: title, icon: .monitor,
+                                        shortcutCommand: direction == 1 ? "workspace.focusNext" : "workspace.focusPrevious",
+                                        action: .run({ [weak self] in
+                                            DispatchQueue.main.async { self?.threads.workspaceFocus?.move(direction) }
+                                        }, keepOpen: false)))
+        }
         actions.append(PaletteEntry(value: "action:settings", searchTerms: ["settings", "preferences", "configuration", "keybindings"],
                                     title: "Open settings", icon: .settings,
                                     action: .run({ [weak self] in self?.settings.open() }, keepOpen: false)))
@@ -583,6 +631,34 @@ final class PaletteCommands {
     private func threadActionEntries() -> [PaletteEntry] {
         guard let id = threads.openThreadId, let menu = commands.paletteThreadMenu(id) else { return [] }
         return PaletteThreadActions.entries(menu.items) { choice in DispatchQueue.main.async { menu.run(choice) } }
+    }
+
+    /// "Copy prompt link" and, when the project has a repository, "Copy prompt link with repo and model"
+    /// (CommandPalette.tsx:1708-1757 at 6316): the open thread's or draft's composer prompt as a hosted-app link.
+    private func promptLinkEntries() -> [PaletteEntry] {
+        guard !settings.isOpen, !commands.isUtilityPageOpen, let composer = threads.composer,
+              let plain = composer.promptLink(repository: nil, withContext: false) else { return [] }
+        var entries = [PaletteEntry(value: "action:copy-prompt-link", searchTerms: ["copy", "share", "prompt", "link"],
+                                    title: "Copy prompt link", icon: .link,
+                                    action: .run({ [weak self] in self?.copyPromptLink(plain) }, keepOpen: false))]
+        let project = composer.activeProjectId.flatMap { id in snapshot?.projects.first { $0.id == id } }
+        if let identity = project?.repositoryIdentity,
+           let repository = PromptLinks.repositoryParameter(groupingKey: ChangeRequestURL.canonicalRepositoryKey(identity.groupingKey)),
+           let link = composer.promptLink(repository: repository, withContext: true) {
+            entries.append(PaletteEntry(value: "action:copy-prompt-link-with-context",
+                                        searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
+                                        title: "Copy prompt link with repo and model", icon: .link,
+                                        action: .run({ [weak self] in self?.copyPromptLink(link) }, keepOpen: false)))
+        }
+        return entries
+    }
+
+    /// `copyPromptLink`: T3 toasts only a failure.
+    private func copyPromptLink(_ link: String) {
+        NSPasteboard.general.clearContents()
+        if !NSPasteboard.general.setString(link, forType: .string) {
+            threads.panel.toasts.show(ToastView(title: "Could not copy the prompt link", message: "An error occurred.", kind: .error))
+        }
     }
 
     private func newThreadInPage() -> PalettePage? {

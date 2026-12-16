@@ -214,6 +214,13 @@ final class TerminalController {
     /// `terminalFocus`.
     var isFocused: Bool { focusedAttachment != nil }
 
+    /// F6 into the open drawer's active terminal (`.xterm-helper-textarea`, workspaceFocus.ts at 6316).
+    func focusDrawer() -> Bool {
+        guard state.open, let id = state.resolvedActiveId, let a = drawerHost.attachments[id] else { return false }
+        a.surface.focus()
+        return true
+    }
+
     /// The bytes T3 sends for Cmd/Option+Left/Right, Cmd+Backspace and Ctrl+L/Cmd+K on macOS.
     static func keyData(_ event: NSEvent) -> String? {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])

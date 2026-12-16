@@ -710,6 +710,8 @@ final class ThreadController {
     private(set) var lineage: ThreadLineageController!
     private(set) var repositories: RepositorySectionsController!
     private(set) var sideChats: SideChatController!
+    /// F6's area cycle in the main window, made with its shortcuts.
+    private(set) var workspaceFocus: WorkspaceFocus?
     private(set) var linkedThreads: LinkedThreadController!
     private(set) var popouts: ThreadPopoutController!
     /// The thread whose `PoppedOutThreadState` the main window shows.
@@ -1643,6 +1645,19 @@ final class ThreadController {
         }
         composer.registerShortcuts(shortcuts)
         sideChats.registerShortcuts(shortcuts)
+        let focus = WorkspaceFocus(window: { [weak panel] in panel?.window }) { [weak self] in
+            guard let self, let terminal = self.terminal else { return [] }
+            let sidebar = self.sidebar
+            return WorkspaceFocus.threadAreas(panel: self.panel, sidebar: sidebar, sidebarFocus: { [weak sidebar] in
+                guard let sidebar else { return false }
+                return sidebar.window?.makeFirstResponder(sidebar.list) ?? false
+            }, focusComposer: { [weak self] in self?.composer.focusComposer() }, terminal: terminal)
+        }
+        workspaceFocus = focus
+        sideChats.moveWorkspaceFocus = { [weak focus] direction in focus?.move(direction) ?? false }
+        shortcuts.on(["workspace.focusNext", "workspace.focusPrevious"]) { [weak focus] call in
+            focus?.move(call.command == "workspace.focusNext" ? 1 : -1) ?? false
+        }
         terminal.registerShortcuts(shortcuts)
         scripts.registerShortcuts(shortcuts)
         git.registerShortcuts(shortcuts)
