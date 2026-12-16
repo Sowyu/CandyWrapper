@@ -205,9 +205,17 @@ final class BrowserController {
         states[key] = state
         guard thread == threadId else { return }
         let surfacesBefore = panel.panelState.surfaces
+        let panelTabBefore = panel.panelState.active?.browserTabId
         if Set(state.sessions.keys) != Set(before.sessions.keys) || state.panelTabIds.hidden != before.panelTabIds.hidden {
             let tabs = state.panelTabIds
             if state.listLoaded { panel.mutatePanel { $0.reconcileBrowser(tabIds: tabs.all, hidden: tabs.hidden); return [] } }
+        }
+        // The panel's tab closed: the active tab follows the panel's next surface, not the newest session, so the
+        // browser shortcut reopens what the panel shows (`followPreviewSessions`, agentOpenedPreviews.ts at 6316, #53149).
+        if let gone = panelTabBefore, state.sessions[gone] == nil,
+           let next = panel.panelState.active?.browserTabId, state.sessions[next] != nil, state.activeTabId != next {
+            state.setActive(next)
+            states[key] = state
         }
         checkReveals(state, key: key, surfaces: surfacesBefore)
         if let tab = miniTab[key], state.listLoaded, state.sessions[tab] == nil { miniTab[key] = nil }
@@ -231,6 +239,8 @@ final class BrowserController {
             let surface = surfaces.first { $0.browserTabId == session.tabId }
             if let surface, requested?.force == true {
                 panel.mutatePanel { $0.activate(surface.id); return [] }
+                // `revealServerTabs` makes the revealed tab the active one too (agentOpenedPreviews.ts at 6316, #53149).
+                states[key]?.setActive(session.tabId)
             } else if surface == nil || !panel.panelState.isOpen, ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
                 miniTab[key] = session.tabId
             }

@@ -55,6 +55,8 @@ final class PullRequestDetailBinding {
     var onStatus: ((String, PullRequestStateTone) -> Void)?
     /// A write landed; the list or the thread's status behind it may have moved.
     var onActed: ((String) -> Void)?
+    /// A detail read arrived, with its environment: the page's rows take its merge verdict.
+    var onDetail: ((String, PullRequestDetail) -> Void)?
     private(set) var environmentId: String?
     private(set) var target: PullRequestSurfaceTarget?
     private(set) var detail: PullRequestDetail?
@@ -264,6 +266,7 @@ final class PullRequestDetailBinding {
                 if let url = self.pendingReveal { self.pendingReveal = nil; self.follow(url) }
                 self.loadStack()
                 self.onStatus?(target.surfaceId, PullRequestStateTone(state: d.state, isDraft: d.isDraft))
+                if let env = self.environmentId { self.onDetail?(env, d) }
                 self.loadActivity(gen: gen)
                 self.loadChangeBreakdown(gen: gen)
                 self.readLinkedThreads()

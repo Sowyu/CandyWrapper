@@ -4,6 +4,28 @@ import T3Protocol
 /// The Pull Requests page's list logic (apps/web/src/components/pullRequest/pullRequestList.logic.ts
 /// and the route's own constants, routes/_chat.pull-requests.tsx:210-276).
 public enum PullRequestListLogic {
+    /// A row takes a detail read's merge verdict: hosts work it out lazily, so the list can say unknown while a
+    /// later detail read of the same open pull request knows (`acceptsObservedMergeability` and
+    /// `withObservedPullRequestMergeability`, client-runtime/src/state/pullRequests.ts at 6316, #54666). The detail
+    /// carries no `observedAt` here, so one no older than the row counts as the later arrival.
+    public static func withObservedMergeability(_ entries: [PullRequestListEntry], environmentId: String,
+                                                detail: PullRequestDetail) -> [PullRequestListEntry]? {
+        guard detail.state == "open", detail.mergeability != "unknown" else { return nil }
+        var changed = false
+        let detailTime = T3Timestamp.parseEpochMs(detail.updatedAt) ?? 0
+        let next = entries.map { entry -> PullRequestListEntry in
+            guard entry.environmentId == environmentId, entry.url == detail.url, entry.state == "open",
+                  entry.mergeability != detail.mergeability, entry.headBranch == detail.headBranch,
+                  entry.baseBranch == detail.baseBranch,
+                  detailTime >= T3Timestamp.parseEpochMs(entry.updatedAt) ?? 0 else { return entry }
+            var e = entry
+            e.mergeability = detail.mergeability
+            changed = true
+            return e
+        }
+        return changed ? next : nil
+    }
+
     /// Final rows stay cached during a timed or activation refresh. The user also requests closed
     /// PRs here; T3 3234 only skips merged PRs (#19374). Explicit refresh does not use this filter.
     public static func periodicRefreshState(_ state: String) -> String? {
