@@ -22,6 +22,8 @@ public struct EnvironmentRegistration: Codable, Sendable, Equatable, Identifiabl
     /// The T3 Connect route, when the machine was added from the signed-in account (T3's
     /// `RelayConnectionRegistration`, or a relay route on a paired machine).
     public var relay: RelayLink?
+    /// Pinned on this device (T3's `pinnedEnvironmentIds`, connection/storage.ts:791-834): listed first under "Pinned".
+    public var pinned = false
 
     public var id: String { environmentId }
 
@@ -64,7 +66,7 @@ public struct EnvironmentRegistration: Codable, Sendable, Equatable, Identifiabl
         self.createdAt = createdAt
     }
 
-    enum CodingKeys: String, CodingKey { case environmentId, sshAlias, sshTarget, label, httpBaseURL, alternateRoutes, machine, enabled, createdAt, relay }
+    enum CodingKeys: String, CodingKey { case environmentId, sshAlias, sshTarget, label, httpBaseURL, alternateRoutes, machine, enabled, createdAt, relay, pinned }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -78,6 +80,7 @@ public struct EnvironmentRegistration: Codable, Sendable, Equatable, Identifiabl
         enabled = try c.decode(Bool.self, forKey: .enabled)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         relay = try c.decodeIfPresent(RelayLink.self, forKey: .relay)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
 }
 
@@ -291,6 +294,25 @@ public struct EnvironmentCatalog: Sendable {
             var all = read()
             guard let i = all.firstIndex(where: { $0.environmentId == environmentId }) else { return }
             all[i].enabled = enabled
+            try write(all)
+        }
+    }
+
+    public func setPinned(_ pinned: Bool, environmentId: String) throws {
+        try locked {
+            var all = read()
+            guard let i = all.firstIndex(where: { $0.environmentId == environmentId }), all[i].pinned != pinned else { return }
+            all[i].pinned = pinned
+            try write(all)
+        }
+    }
+
+    /// The server's new label after a rename, so the saved row and the sidebar show it before the next pairing.
+    public func setLabel(_ label: String, environmentId: String) throws {
+        try locked {
+            var all = read()
+            guard let i = all.firstIndex(where: { $0.environmentId == environmentId }), all[i].label != label else { return }
+            all[i].label = label
             try write(all)
         }
     }
