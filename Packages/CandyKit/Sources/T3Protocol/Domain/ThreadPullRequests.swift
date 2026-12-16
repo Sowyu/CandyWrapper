@@ -318,8 +318,11 @@ public enum ThreadPullRequests {
     }
 
     /// `sortPullRequestListLines` (:66-98): stacks move whole, by their best line; Number groups by repository.
-    // ponytail: ranks from the link's synced snapshot; T3 reads live statuses for Ready and Blocked
-    // (`linkedLiveStatusesAtom`). Read them when a stale snapshot sorts a pull request wrong.
+    // ponytail: ranks from the link's synced snapshot. T3 6316 overlays live statuses for Ready and Blocked
+    // (ThreadPullRequestsPanel.tsx:511-539, 575-600), read from `sharedPullRequestSummaries`
+    // (apps/web/src/state/pullRequests.ts:770-801): in-session list, detail and checks answers, summaries
+    // saved in localStorage, the restored detail cache and pending edits, matched by fork-aware references.
+    // Port that cache, saved across launches, when a stale snapshot sorts a pull request wrong.
     public static func sorted(_ lines: [Line], by sort: Sort) -> [Line] {
         guard sort != .updated else { return lines }
         func rank(_ line: Line) -> Int {
