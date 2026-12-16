@@ -100,6 +100,36 @@ public struct TimelineRow: Sendable, Hashable, Identifiable {
     public var groupedWithPrevious = false
     /// The message above is a steer too, so the steer label shows once.
     public var continuesSteer = false
+    /// The working row's and a turn fold's subagents: how many still run, and for the working row the group that folds
+    /// the turn's work and agents together (`TurnAgents`, MessagesTimeline.logic.ts:522-524, 589-591, 629-631 at 6316).
+    public var agents: TurnAgents?
+    /// "Show N more" or "Show less" under the last subagent row of a turn (`AgentDisclosure`, :526-530, 699).
+    public var agentDisclosure: AgentDisclosure?
+
+    public struct TurnAgents: Sendable, Hashable {
+        public var running: Int
+        /// Set on the working row only: the `collapsed-work:<run>` group, which is open unless the user folded it.
+        public var groupId: String?
+        public var expanded: Bool
+        public init(running: Int, groupId: String? = nil, expanded: Bool = true) {
+            self.running = running
+            self.groupId = groupId
+            self.expanded = expanded
+        }
+    }
+
+    public struct AgentDisclosure: Sendable, Hashable {
+        /// `agents:<run>`, toggled through `expandedWorkGroupIds`.
+        public var groupId: String
+        /// Rows past the limit.
+        public var count: Int
+        public var expanded: Bool
+        public init(groupId: String, count: Int, expanded: Bool) {
+            self.groupId = groupId
+            self.count = count
+            self.expanded = expanded
+        }
+    }
     /// A turn or attempt fold's deferred anchors (`Kind.turnFold`).
     public var deferredWorkItemIds: [String] {
         switch kind {
@@ -132,6 +162,8 @@ public struct TimelineRow: Sendable, Hashable, Identifiable {
     var isWorkLog: Bool {
         switch kind {
         case .work, .workToggle, .workLive, .thinking: true
+        // Subagent rows are lines of the work log (`timelineRowIsWorkLog`, MessagesTimeline.logic.ts:2892-2903 at 6316).
+        case .event(let p, _, _): p.item.type == .subagent
         default: false
         }
     }
@@ -161,6 +193,9 @@ public struct TimelineRowsInput: Sendable {
     public var zen = false
     /// Zen's live answer line for the Thinking row, read before the filter (`liveAnswerPreview`, MessagesTimeline.tsx:1188-1189 at 4928).
     public var liveAnswerPreview: String?
+    /// Child threads that wait on the user, by what they wait on (`subagentRequests`, MessagesTimeline.logic.ts:1880 at 6316).
+    /// Their subagent rows always show, also in a folded turn.
+    public var subagentRequests: [ThreadId: PendingSubagentRequest] = [:]
 
     public init(
         entries: [TimelineEntry], latestRun: TimelineLatestRun? = nil, runningRunId: RunId? = nil,
@@ -232,7 +267,7 @@ public struct TimelineRowsInput: Sendable {
             && isCompacting == other.isCompacting && providerStarting == other.providerStarting && pendingApprovals == other.pendingApprovals
             && runlessWorkActive == other.runlessWorkActive && activeTurnStartedAt == other.activeTurnStartedAt
             && expandedRunIds == other.expandedRunIds && expandedAttemptIds == other.expandedAttemptIds
-            && expandedWorkGroupIds == other.expandedWorkGroupIds
+            && expandedWorkGroupIds == other.expandedWorkGroupIds && subagentRequests == other.subagentRequests
     }
 }
 
@@ -355,13 +390,19 @@ public enum TimelineRows {
         return settled ? nil : latestRun.runId
     }
 
-    /// `liveSubagentCardEntryIds` (L:832-860): adjacent subagent cards of one run and provider
-    /// turn stay visible while any member's child still works.
+    /// How many subagent rows a turn shows before "Show N more" (`INLINE_AGENT_LIMIT`, MessagesTimeline.logic.ts:520 at 6316).
+    public static let inlineAgentLimit = 3
+
+    /// `liveSubagentCardEntryIds` (MessagesTimeline.logic.ts:965-991 at 6316): a small batch of adjacent subagent rows
+    /// of one run and provider turn stays visible while any member's child still works. A batch over the inline
+    /// limit folds with its turn; the working and fold rows count its live members instead.
     static func liveSubagentCardEntryIds(_ entries: [TimelineEntry]) -> Set<String> {
         var visible = Set<String>()
         var batch: [TimelineEntry] = []
         func flush() {
-            if batch.contains(where: { isWorkActive($0.eventItem!.item.status) }) { visible.formUnion(batch.map(\.id)) }
+            if batch.count <= inlineAgentLimit, batch.contains(where: { isWorkActive($0.eventItem!.item.status) }) {
+                visible.formUnion(batch.map(\.id))
+            }
             batch = []
         }
         for entry in entries {
@@ -386,6 +427,71 @@ public enum TimelineRows {
         case .event(let row):
             return entry.isPersistentResourceCard || row.item.type == .subagent ? (row.item.runId ?? runlessKey) : nil
         case .proposedPlan, .htmlRender, .mcpApp: return nil
+        }
+    }
+
+    /// The turns subagent rows group by (`groupTimelineEntriesByTurn`, MessagesTimeline.logic.ts:1186-1282 at 6316), in
+    /// order, with their subagent entries, and the last prompt's runless key. A resumed subagent keeps the turn that
+    /// started it, like the turn folds. A finished child's wake that the previous turn launched joins that turn too,
+    /// and when it reports completed delegated tasks it lands in `completedWakeIds`: the launching turn already shows
+    /// their result. `separateWakeRunIds` keeps the live run's wakes apart.
+    static func subagentTurns(_ entries: [TimelineEntry], separateWakeRunIds: Set<RunId>)
+        -> (turns: [(runId: RunId, agents: [TimelineEntry])], runlessKey: RunId?, completedWakeIds: Set<String>)
+    {
+        var promptIndexByRunId: [RunId: Int] = [:]
+        for (index, entry) in entries.enumerated() where startsResponse(entry) {
+            if let runId = entry.message?.runId ?? entry.work?.runId, promptIndexByRunId[runId] == nil { promptIndexByRunId[runId] = index }
+        }
+        var order: [RunId] = []
+        var agents: [RunId: [TimelineEntry]] = [:]
+        var runlessKey: RunId?, responseKey: RunId?, previousKey: RunId?
+        var wakeTarget: [RunId: RunId] = [:]
+        var taskRuns: [String: RunId] = [:], threadRuns: [String: RunId] = [:]
+        var completedWakeIds = Set<String>()
+        for (index, entry) in entries.enumerated() {
+            if let wake = entry.work, wake.itemType == .notification, let wakeRun = wake.runId, let previous = previousKey,
+               wakeRun != previous, !separateWakeRunIds.contains(wakeRun),
+               let item = wake.projectedItem?.item, wakeMatches(item, run: previous, taskRuns: taskRuns, threadRuns: threadRuns)
+            {
+                wakeTarget[wakeRun] = previous
+                if item.string("outcome") == "completed", NotificationSource.kind(item["source"]) == "delegated_task" {
+                    completedWakeIds.insert(entry.id)
+                }
+            } else if startsResponse(entry) {
+                let boundaryRunId = entry.message?.runId ?? entry.work?.runId
+                runlessKey = boundaryRunId == nil ? RunId("runless:\(entry.id)") : nil
+                responseKey = boundaryRunId ?? runlessKey
+                previousKey = responseKey
+                continue
+            }
+            if let m = entry.message, m.role == .user { continue }
+            guard let ownRunId = foldRunId(entry, runlessKey: runlessKey) else { continue }
+            let resolved = responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId
+            let runId = wakeTarget[resolved] ?? resolved
+            previousKey = runId
+            guard let item = entry.eventItem?.item, item.type == .subagent else { continue }
+            if let task = item.string("subagentId") { taskRuns[task] = runId }
+            if let child = item.string("childThreadId") { threadRuns[child] = runId }
+            if agents[runId] == nil { order.append(runId) }
+            agents[runId, default: []].append(entry)
+        }
+        return (order.map { ($0, agents[$0] ?? []) }, runlessKey, completedWakeIds)
+    }
+
+    /// `createSubagentWakeMatcher().matches` (client-runtime state/subagentRuntime.ts:107-137 at 6316): a settled
+    /// notification about tasks or a child thread that `run` launched.
+    static func wakeMatches(_ item: TurnItem, run: RunId, taskRuns: [String: RunId], threadRuns: [String: RunId]) -> Bool {
+        guard item.type == .notification, let outcome = item.string("outcome"), outcome != "updated", outcome != "unknown" else { return false }
+        let source = item["source"]
+        switch NotificationSource.kind(source) {
+        case "delegated_task":
+            let ids = source?["taskIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            return !ids.isEmpty && ids.allSatisfy { taskRuns[$0] == run }
+        case "subagent":
+            if let sourceRun = item.string("sourceRunId") { return RunId(sourceRun) == run }
+            return source?["childThreadId"]?.stringValue.flatMap { threadRuns[$0] } == run
+        default:
+            return false
         }
     }
 
@@ -852,6 +958,62 @@ public enum TimelineRows {
         func runIsActiveResponse(_ runId: RunId?) -> Bool {
             runId.map { activeResponseRunIds.contains($0) } ?? runlessWorkActive
         }
+
+        // Each subagent is its own row in its turn's work (MessagesTimeline.logic.ts:2023-2083 at 6316, #54172): at most
+        // three, running first, then "Show N more". Failed, waiting and needs-your-input ones always show, also in a
+        // folded turn. The working row folds the live turn's work and agents together, and a fold row counts the live ones.
+        var separateWakeRunIds = activeResponseRunIds
+        if let latest = input.latestRun, latest.status != .completed { separateWakeRunIds.insert(latest.runId) }
+        let agentTurns = Self.subagentTurns(entries, separateWakeRunIds: separateWakeRunIds)
+        collapsed.formUnion(agentTurns.completedWakeIds)
+        var agentDisclosures: [String: TimelineRow.AgentDisclosure] = [:]
+        var agentsByRun: [RunId: TimelineRow.TurnAgents] = [:]
+        var workingAgents: TimelineRow.TurnAgents?
+        for turn in agentTurns.turns {
+            let active = input.isWorking && !head
+                && (turn.runId == unsettled || (runlessWorkActive && turn.runId == agentTurns.runlessKey))
+            var running: [String] = [], settled: [String] = []
+            var live = 0
+            for entry in turn.agents {
+                let item = entry.eventItem!.item
+                let isLive = isWorkActive(item.status)
+                if isLive { live += 1 }
+                if item.status == .failed || item.status == .waiting
+                    || item.string("childThreadId").map({ input.subagentRequests[ThreadId($0)] != nil }) == true
+                {
+                    collapsed.remove(entry.id)
+                    collapsedSuperseded.remove(entry.id)
+                    continue
+                }
+                if !collapsed.contains(entry.id), !collapsedSuperseded.contains(entry.id) {
+                    if isLive { running.append(entry.id) } else { settled.append(entry.id) }
+                }
+            }
+            let groupId = "collapsed-work:\(turn.runId.rawValue)"
+            let folded = active && input.expandedWorkGroupIds.contains(groupId)
+            if active { workingAgents = TimelineRow.TurnAgents(running: live, groupId: groupId, expanded: !folded) }
+            else { agentsByRun[turn.runId] = TimelineRow.TurnAgents(running: live) }
+            let count = running.count + settled.count - inlineAgentLimit
+            let listId = "agents:\(turn.runId.rawValue)"
+            let listExpanded = input.expandedWorkGroupIds.contains(listId)
+            if folded || (count > 0 && !listExpanded) {
+                collapsed.formUnion((running + settled).dropFirst(folded ? 0 : inlineAgentLimit))
+            }
+            if !folded, count > 0,
+               let last = turn.agents.last(where: { !collapsed.contains($0.id) && !collapsedSuperseded.contains($0.id) }) {
+                agentDisclosures[last.id] = TimelineRow.AgentDisclosure(groupId: listId, count: count, expanded: listExpanded)
+            }
+            if folded {
+                // The folded live turn keeps only what needs the user: failures and pending approvals.
+                for entry in entries where entry.work != nil && (runId(entry) ?? agentTurns.runlessKey) == turn.runId {
+                    let work = entry.work!
+                    if pendingApproval(entry) == nil, !shownAsFinalAnswerOnly(entry, pendingApprovalRequestIds: Set(approvals.keys)),
+                       !WorkLog.displayIndicatesFailure(work) {
+                        collapsed.insert(entry.id)
+                    }
+                }
+            }
+        }
         func isInActiveRun(_ entry: WorkLogEntry) -> Bool {
             input.isWorking && entry.toolLifecycleStatus == .inProgress
                 && (entry.runId.map { $0 == unsettled } ?? runlessWorkActive)
@@ -863,7 +1025,7 @@ public enum TimelineRows {
         // Contiguous trailing work of the active run collapses into one live row that survives
         // between actions (#8984).
         var activeToolEntries: [TimelineEntry] = []
-        if input.isWorking, !head, unsettled != nil || runlessWorkActive {
+        if input.isWorking, !head, workingAgents?.expanded != false, unsettled != nil || runlessWorkActive {
             var tailAttemptId: RunAttemptId??
             var index = entries.count - 1
             while index >= activeTurnHeaderIndex {
@@ -962,7 +1124,9 @@ public enum TimelineRows {
         func appendWorkingRow() {
             if compactionOnlyRunFinished || zenAnswerLanded { return }
             if runningCompactionRunId != nil, activeCompactionRunId == nil { return }
-            rows.append(TimelineRow(id: workingRowId, createdAt: compactionStartedAt ?? input.activeTurnStartedAt, kind: .working(compacting: compactingLabel)))
+            var row = TimelineRow(id: workingRowId, createdAt: compactionStartedAt ?? input.activeTurnStartedAt, kind: .working(compacting: compactingLabel))
+            row.agents = workingAgents
+            rows.append(row)
         }
 
         var index = 0
@@ -987,10 +1151,12 @@ public enum TimelineRows {
             }
             if let fold = folds[entry.id] {
                 let deferred = deferredAnchors.isEmpty ? [] : deferredAnchors.filter { fold.entryIds.contains($0.entryId) && !supersededDeferredIds.contains($0.itemId) }.map(\.itemId)
-                rows.append(TimelineRow(
+                var foldRow = TimelineRow(
                     id: "turn-fold:\(fold.runId.rawValue)", createdAt: fold.createdAt,
                     kind: .turnFold(runId: fold.runId, label: fold.label, expanded: input.expandedRunIds.contains(fold.runId),
-                                    deferredWorkItemIds: deferred)))
+                                    deferredWorkItemIds: deferred))
+                foldRow.agents = agentsByRun[fold.runId]
+                rows.append(foldRow)
             }
             if collapsed.contains(entry.id) { continue }
             if let fold = attemptFolds[entry.id] {
@@ -1099,9 +1265,12 @@ public enum TimelineRows {
                     prev.item.type == .subagent, prev.item.runId == row.item.runId, prev.item.providerTurnId == row.item.providerTurnId
                 {
                     rows[rows.count - 1].kind = .event(prev, subagents: (subagents ?? [prev]) + [row], resourceSummary: summary)
+                    rows[rows.count - 1].agentDisclosure = agentDisclosures[entry.id]
                     continue
                 }
-                rows.append(TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .event(row, subagents: nil, resourceSummary: false)))
+                var eventRow = TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .event(row, subagents: nil, resourceSummary: false))
+                eventRow.agentDisclosure = agentDisclosures[entry.id]
+                rows.append(eventRow)
 
             case .message(let message, _) where message.runId != nil && IdleCompaction.isCommand(message):
                 let run = message.runId!
@@ -1136,7 +1305,8 @@ public enum TimelineRows {
         }
         // `replyIsStreaming` (MessagesTimeline.logic.ts:2386-2390 at 5258, #41060): no Thinking under a reply that streams.
         let replyIsStreaming: Bool = if case .message(let m, _)? = entries.last?.kind { m.role == .assistant && m.streaming } else { false }
-        if input.isWorking, input.latestRun?.turnEnded != true, !head, !replyIsStreaming, !hasActiveCompaction, !compactionOnlyRunFinished,
+        if input.isWorking, input.latestRun?.turnEnded != true, !head, workingAgents?.expanded != false, !replyIsStreaming,
+           !hasActiveCompaction, !compactionOnlyRunFinished,
            latestToolFailed || (!hasActivityRow && approvals.isEmpty) {
             // A failed latest tool hands the row back to thinking; its group stays reachable.
             if latestToolFailed, let anchor = activeAnchor {

@@ -34,7 +34,9 @@ final class TurnFoldRowView: TimelineRowView {
         let sameRow = self.item?.id == item.id
         super.configure(item)
         guard case .turnFold(_, let text, let expanded, _) = item.row.kind else { return }
-        label.text = WorkHistorySkeletonView.label(text, item.ui)
+        // `WorkDisclosure` (TimelineWorkGroupRows.tsx:358-394 at 6316): a folded turn counts the agents still running.
+        let running = expanded ? 0 : item.row.agents?.running ?? 0
+        label.text = WorkHistorySkeletonView.label(text, item.ui) + WorkingRowView.activeAgents(running)
         skeleton = WorkHistorySkeletonView.update(skeleton, in: self, showing: item.ui.deferredWorkLoading)
         setAccessibilityValue(item.ui.deferredWorkLoading ? "Loading work history" : nil)
         chevron.setRotation(expanded ? 90 : 0, motion: sameRow ? .morph : .none)

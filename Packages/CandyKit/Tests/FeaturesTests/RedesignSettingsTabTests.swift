@@ -120,7 +120,7 @@ import T3Protocol
 
     @Test func searchFindsTheTabAndEveryRow() {
         let ids = ["redesign", "accent-color", "redesign-gradient-animate", "redesign-project-avatars", "redesign-reading-width",
-                   "redesign-inset-panel", "redesign-sidebar-rows", "redesign-stacked-picker", "redesign-picker-account",
+                   "redesign-inset-panel", "redesign-subagents-panel", "redesign-sidebar-rows", "redesign-stacked-picker", "redesign-picker-account",
                    "redesign-legacy-compact-send"]
         #expect(SettingsSearch.search("redesign").first?.id == "redesign")
         for word in ["background", "dither", "halftone"] {
@@ -144,7 +144,7 @@ import T3Protocol
         page.frame = NSRect(x: 0, y: 0, width: 800, height: page.height(forWidth: 800))
         page.layoutSubtreeIfNeeded()
         let order = ["redesign", "accent-color", "redesign-gradient-animate", "redesign-project-avatars", "redesign-reading-width",
-                     "redesign-inset-panel", "redesign-sidebar-rows", "redesign-stacked-picker", "redesign-picker-account",
+                     "redesign-inset-panel", "redesign-subagents-panel", "redesign-sidebar-rows", "redesign-stacked-picker", "redesign-picker-account",
                      "redesign-legacy-compact-send"]
         let ys = order.compactMap { id in page.anchor(id).map { page.convert($0.bounds, from: $0).minY } }
         #expect(ys.count == order.count)

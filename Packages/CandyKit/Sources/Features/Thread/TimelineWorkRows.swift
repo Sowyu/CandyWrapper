@@ -389,7 +389,7 @@ final class WorkRowView: WorkRowBase {
     private var entries: [(entry: WorkLogEntry, detail: WorkDetail, open: Bool)] = []
     private var isGroupBody = false
     /// Subagent notification cards by entry index (`SimpleWorkEntryRow`); nil draws the work line.
-    private var cards: [SubagentCardLinkView?] = []
+    private var cards: [SubagentLineView?] = []
     /// An open thought's markdown by entry index (`ReasoningTraceContent`, MessagesTimeline.tsx:5739).
     private var traces: [ReasoningTraceView?] = []
     /// A group body of only thoughts draws them as one trace and no lines (MessagesTimeline.tsx:3447-3449).
@@ -485,10 +485,10 @@ final class WorkRowView: WorkRowBase {
         groupTrace?.isHidden = true
         for (i, (e, detail, open)) in entries.enumerated() {
             if let card = SubagentCardPresentation.notificationCard(e, records: item.ui.subagentRecords) {
-                let view = cards[i] ?? SubagentCardLinkView()
+                let view = cards[i] ?? SubagentLineView()
                 if cards[i] == nil { cards[i] = view; addSubview(view) }
                 view.isHidden = false
-                view.configure(card)
+                view.configure(card, attention: nil)
                 view.action = { [weak self] in
                     guard let child = card.child else { return }
                     self?.context.model?.onOpenThread?(child)
@@ -622,7 +622,7 @@ final class WorkRowView: WorkRowBase {
         if traceOnly, let t = groupTrace { return t.height(forWidth: ReasoningTraceView.width(in: width)) + 4 }
         var h: CGFloat = 0
         for i in entries.indices {
-            h += isCard(i) ? SubagentCardLinkView.height
+            h += isCard(i) ? SubagentLineView.height
                 : rowPad * 2 + 24 + (failure(i)?.height(forWidth: width - 4) ?? 0) + detailHeight(i, width)
         }
         return h + (isGroupBody ? 4 : blockPadding)
@@ -641,8 +641,8 @@ final class WorkRowView: WorkRowBase {
             let start = y
             defer { spans.append(start...max(start, y - 0.001)) }
             if isCard(i), let card = cards[i] {
-                card.frame = NSRect(x: 0, y: y, width: bounds.width, height: SubagentCardLinkView.height)
-                y += SubagentCardLinkView.height
+                card.frame = NSRect(x: 0, y: y, width: bounds.width, height: SubagentLineView.height)
+                y += SubagentLineView.height
                 continue
             }
             y += rowPad
@@ -976,10 +976,42 @@ final class WorkingRowView: TimelineRowView {
         addSubview(compactingLabel)
         rule.fill = TL.c(\.border, 0.6)
         addSubview(rule)
+        agentsLabel.lineHeight = TL.relaxed
+        addSubview(agentsLabel)
+        addSubview(agentsChevron)
+        agentsChevron.isHidden = true
+        onClick = { [weak self] in
+            guard let self, let group = self.item?.row.agents?.groupId else { return }
+            self.context.model?.toggleGroup(group)
+        }
+    }
+
+    /// " · 2 active agents" after a folded turn's label (`WorkDisclosure`, TimelineWorkGroupRows.tsx:386-391 at 6316).
+    static func activeAgents(_ count: Int) -> String {
+        count <= 0 ? "" : count == 1 ? " · 1 active agent" : " · \(count) active agents"
+    }
+
+    /// With subagents in the turn the row is a disclosure that folds the turn's work and agents together
+    /// (`WorkingTimelineRow`, TimelineWorkGroupRows.tsx:396-436 at 6316): the count while folded, then a chevron.
+    private let agentsLabel = LabelView("", font: TL.tabular(14), color: TL.c(\.mutedForeground))
+    private let agentsChevron = IconView(name: .chevronRight, size: 14, strokeColor: TL.c(\.mutedForeground))
+
+    override func hoverChanged() {
+        super.hoverChanged()
+        let color = hovered && item?.row.agents != nil ? TL.c(\.foreground) : TL.c(\.mutedForeground)
+        agentsLabel.color = color
+        agentsChevron.strokeColor = color
     }
 
     override func configure(_ item: TimelineItem) {
         super.configure(item)
+        let agents = item.row.agents
+        agentsLabel.text = agents.map { $0.expanded ? "" : Self.activeAgents($0.running) } ?? ""
+        agentsChevron.isHidden = agents == nil
+        agentsChevron.setRotation(agents?.expanded == true ? 90 : 0, motion: .none)
+        setAccessibilityRole(agents == nil ? .group : .button)
+        setAccessibilityExpanded(agents?.expanded ?? false)
+        hoverChanged()
         startMs = item.row.createdAt?.epochMs
         let compactingText: String? = if case .working(let c) = item.row.kind { c } else { nil }
         compacting = compactingText != nil
@@ -1016,7 +1048,7 @@ final class WorkingRowView: TimelineRowView {
         let value = seconds < 60 ? "\(seconds)s" : formatDuration(Double(seconds) * 1000)
         compactingLabel.text = "Compacting for " + value
         label.text = "Working for " + value
-        if compacting { needsLayout = true }
+        if compacting || item?.row.agents != nil { needsLayout = true }
         if let ticker {
             ticker.set(prefix: "Working for ", value: value, animated: animated)
             needsLayout = true
@@ -1039,6 +1071,11 @@ final class WorkingRowView: TimelineRowView {
             compactingLabel.frame = NSRect(x: 4 + 12 + 6, y: label.frame.minY, width: ceil(compactingLabel.textWidth), height: TL.relaxed)
         }
         rule.frame = NSRect(x: 0, y: 36, width: bounds.width, height: 1)
+        // The count and chevron follow the label, `gap-1`.
+        let end = compacting ? compactingLabel.frame.maxX : ticker.map { $0.frame.minX + ceil($0.textWidth) } ?? label.frame.minX + ceil(label.textWidth)
+        let aw = ceil(agentsLabel.textWidth)
+        agentsLabel.frame = NSRect(x: end, y: label.frame.minY, width: aw, height: TL.relaxed)
+        agentsChevron.frame = NSRect(x: end + aw + 4, y: label.frame.minY + (TL.relaxed - 14) / 2, width: 14, height: 14)
     }
 }
 

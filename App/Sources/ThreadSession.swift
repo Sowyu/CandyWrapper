@@ -901,6 +901,21 @@ final class ThreadController {
                                                        label: environments.label(remote.environmentId) ?? remote.label, title: title))
         }
         lineage.guest.canOperate = { [weak environments] env in environments?.canOperate(env) ?? true }
+        // `openSideThread` (6316 lib/sideChatPane.ts:82-100): the Subagents panel opens a child as a tab beside its
+        // parent, or in place of it for the "Main view" setting, a Cmd-click or a middle click.
+        lineage.openSideThread = { [weak self] id in
+            guard let self else { return }
+            let event = NSApp.currentEvent
+            let intent = SideThreadOpen.intent(command: event?.modifierFlags.contains(.command) == true,
+                                               middleButton: event?.type == .otherMouseUp && event?.buttonNumber == 2)
+            let place = SideThreadOpen.resolve(preference: ClientSettingsStore.shared.current.string("sideThreadOpenTarget"), intent: intent,
+                                               panelAvailable: openThreadId != nil && openThreadId?.environmentId == id.environmentId)
+            if place == .panel {
+                panel.mutatePanel { $0.openSideChat(id.localId); return [] }
+            } else {
+                open(id)
+            }
+        }
         lineage.openThreadInTab = { [weak self] id in
             if let inTab = self?.sidebar?.onOpenInNewTab { inTab(id) } else { self?.open(id) }
         }

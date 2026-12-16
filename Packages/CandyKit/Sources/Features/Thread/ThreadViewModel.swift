@@ -425,7 +425,8 @@ public final class ThreadViewModel {
             rowsWanted = false
             threadRowsPending = true
             findOpenedRuns = []; findOpenedAttempts = []; findOpenedMessages = []
-            expandedRunIds = []; expandedAttemptIds = []; expandedWorkGroupIds = []
+            expandedRunIds = []; expandedAttemptIds = []
+            expandedWorkGroupIds = projection.flatMap { agentListsByThread[$0.thread.id] } ?? []
             deferredWorkFailedRows = []; deferredWorkLoadingAnchors = []; deferredWorkCheck = false
             expandedEntries = []; expandedMessages = []; expandedPlans = []
             dropOutputs()
@@ -520,7 +521,28 @@ public final class ThreadViewModel {
             }
         }
     }
-    func toggleGroup(_ id: String) { expandedWorkGroupIds.formSymmetricDifference([id]); derive() }
+    func toggleGroup(_ id: String) {
+        expandedWorkGroupIds.formSymmetricDifference([id])
+        // "Show N more" stays as the user left it when they come back to the thread.
+        if id.hasPrefix("agents:"), let thread = projection?.thread.id {
+            agentListsByThread[thread] = expandedWorkGroupIds.filter { $0.hasPrefix("agents:") }
+        }
+        derive()
+    }
+    /// Child threads that wait on the user (`PendingSubagentRequests.byThread`); their rows always show.
+    public var subagentRequests: [ThreadId: PendingSubagentRequest] = [:] {
+        didSet { if subagentRequests != oldValue { derive() } }
+    }
+    /// What a child thread waits on the user for, as its line says it (V2LifecycleRow.tsx:547-549 at 6316).
+    func subagentAttention(_ child: ThreadId?) -> String? {
+        switch child.flatMap({ subagentRequests[$0] }) {
+        case .approval?: "Needs approval"
+        case .userInput?: "Needs input"
+        case nil: nil
+        }
+    }
+    /// The subagent lists the user opened, per thread, for this session.
+    private var agentListsByThread: [ThreadId: Set<String>] = [:]
     func toggleEntry(_ id: String) {
         expandedEntries.formSymmetricDifference([id])
         if !expandedEntries.contains(id), outputs[id] != nil { scheduleEviction(id) }
@@ -553,7 +575,8 @@ public final class ThreadViewModel {
         let request = TimelinePipeline.Request(
             projection: projection, projectionChanged: projectionDirty, expandedRunIds: expandedRunIds,
             expandedAttemptIds: expandedAttemptIds, expandedWorkGroupIds: expandedWorkGroupIds, pending: pending,
-            toolCallVisibility: ClientSettingsStore.shared.current.string("toolCallVisibility"), startingInstanceId: startingInstanceId)
+            toolCallVisibility: ClientSettingsStore.shared.current.string("toolCallVisibility"), startingInstanceId: startingInstanceId,
+            subagentRequests: subagentRequests)
         projectionDirty = false
         let pipeline = self.pipeline
         guard (projection?.visibleTurnItems.count ?? 0) >= backgroundRowsThreshold else {

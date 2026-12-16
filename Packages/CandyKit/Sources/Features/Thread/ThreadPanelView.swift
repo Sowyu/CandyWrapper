@@ -630,12 +630,9 @@ public final class ThreadPanelView: DSView {
     /// The stash count tab on the dock's right (`ComposerStashBadge`); hidden at zero.
     public let stashBadge = ComposerStashBadgeView()
     public var showsStashBadge = false { didSet { if showsStashBadge != oldValue { needsLayout = true } } }
-    /// While the subagent panel is open: a click outside it or its pill closes it, Esc disarms a Stop or closes it.
-    private var subagentPanelMonitor: Any?
-    /// Redesign's subagent strip: a pill left of Queued while subagents run or wait, which opens the panel over the
-    /// row. Both are built the first time a thread has subagents; `ThreadLineageController` feeds them.
+    /// Redesign's subagent strip: a pill left of Queued while subagents run or wait, which shows and hides the
+    /// Subagents tab in the right panel. Built the first time a thread has subagents; `ThreadLineageController` feeds it.
     public let lazySubagentPill = LazyView { SubagentStripPillView() }
-    public let lazySubagentPanel = LazyView { SubagentStripPanelView() }
     /// Redesign, on a delegated task thread: "Back to <parent>" at the left of the pill row. Nil hides it.
     public let lazyParentPill = LazyView { DitherParentPillView() }
     /// Redesign's Scroll to end, a pill in the row above the composer (the user, 2026-11-21: "just move it over here
@@ -648,24 +645,8 @@ public final class ThreadPanelView: DSView {
     public var parentPillTitle: String? { didSet { if parentPillTitle != oldValue { needsLayout = true } } }
     public var onOpenParentPill: (() -> Void)?
     public var showsSubagentStrip = false { didSet { if showsSubagentStrip != oldValue { needsLayout = true } } }
-    public var subagentStripExpanded = false {
-        didSet {
-            guard subagentStripExpanded != oldValue else { return }
-            lazySubagentPill.loaded?.expanded = subagentStripExpanded
-            // Redesign: the panel rises from its pill as the right panel slides in, and leaves as a still image.
-            let moves = window != nil && ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-            if moves, !subagentStripExpanded, let panel = lazySubagentPanel.loaded, !panel.isHidden, panel.superview === self {
-                leaveAsStill(panel, vertical: true)
-            }
-            needsLayout = true
-            if moves, subagentStripExpanded {
-                layoutSubtreeIfNeeded()
-                if let panel = lazySubagentPanel.loaded, !panel.isHidden, let layer = panel.layer {
-                    RedesignMotion.panel(layer, entering: true, vertical: true)
-                }
-            }
-        }
-    }
+    /// The right panel shows the Subagents tab, which the pill reads as open.
+    var subagentsPanelShown: Bool { panelState.isOpen && panelState.active == .subagents }
     /// Every background task is a subagent the strip already shows, so the waiting indicator under the composer stays
     /// hidden while the strip is on.
     public var subagentStripCoversBackgroundWork = false { didSet { if subagentStripCoversBackgroundWork != oldValue { needsLayout = true } } }
@@ -767,6 +748,31 @@ public final class ThreadPanelView: DSView {
             else if let run = latest?.id { diffPanel.open(runId: run, filePath: nil) }
         }
     }
+    /// The thread the Subagents panel was last offered for, so its first offer on a thread can be told apart.
+    private var subagentsOfferThread: ThreadId?
+
+    /// Opens the Subagents panel by itself when `keys`, the running top-level subagents, has one it was never
+    /// offered. Default themes follow T3's proactive panels (6316 useProactivePanels.ts:136-190,
+    /// rightPanelStore.ts:1070-1097): on with `proactivePanelsEnabled`, and a thread opened with subagents running
+    /// opens it too. Redesign has its own switch, on by default, and opens it only for a subagent that starts while
+    /// the thread shows. Neither opens it in the sheet layout, takes a tab the user has open, or moves the focus.
+    // ponytail: T3's ordering against a linked pull request and its loading deferrals are left out, port them if
+    // the two panels start fighting over a finished turn.
+    public func offerSubagentsPanel(_ keys: Set<String>) {
+        guard !applyingProjection, !switchingThread, window != nil, !isHiddenOrHasHiddenAncestor, !isDraft,
+              let id = model.projection?.thread.id else { return }
+        let first = subagentsOfferThread != id
+        subagentsOfferThread = id
+        let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        let settings = ClientSettingsStore.shared.current
+        let enabled = settings.bool(redesign ? "redesignSubagentsPanel" : "proactivePanelsEnabled") && viewportWidth > 980
+        var next = panelState
+        next.offerSubagents(keys, opening: enabled && !(redesign && first))
+        guard next != panelState else { return }
+        setPanelState(next, animated: true)
+        onPanelChange?(next, [])
+    }
+
     /// The top fade (a user decision, 2026-10-21, instead of T3's header bar and `topbar-scroll-fade`): the rows run
     /// on under the thread header and fade out toward the panel's top, so no band marks the header. Over an opaque
     /// background it is a background-colored overlay, which costs scrolling nothing. Redesign has no fade: an open
@@ -947,11 +953,8 @@ public final class ThreadPanelView: DSView {
         }
         lazySubagentPill.configure { [weak self] pill in
             pill.isHidden = true
-            pill.expanded = self?.subagentStripExpanded ?? false
-            pill.onToggle = { [weak self] in self?.subagentStripExpanded.toggle() }
-        }
-        lazySubagentPanel.configure { [weak self] panel in
-            panel.isHidden = true
+            pill.expanded = self?.subagentsPanelShown ?? false
+            pill.onToggle = { [weak self] in self?.mutatePanel { $0.toggle(.subagents); return [] } }
         }
         // Above every attachment (`z-20`), under the drawers and menus.
         bannerStack.isHidden = true
@@ -1375,6 +1378,7 @@ public final class ThreadPanelView: DSView {
         let focusLeaves = wasOpen && !open && !rightPanel.isSheet
             && (window?.firstResponder as? NSView)?.isDescendant(of: rightPanel) == true
         panelState = state
+        lazySubagentPill.loaded?.expanded = subagentsPanelShown
         updateMaximizeControl()
         rightPanel.isHidden = !open
         if (!open || state.active?.kind != .diff), lazyDiffPanel.loaded?.toolCallTarget != nil {
@@ -1853,11 +1857,9 @@ public final class ThreadPanelView: DSView {
         waitingIndicator.isHidden = true
         ringPill.isHidden = true
         lazySubagentPill.loaded?.isHidden = true
-        lazySubagentPanel.loaded?.isHidden = true
         lazyParentPill.loaded?.isHidden = true
         lazyScrollToEndPill.loaded?.isHidden = true
         timeline.hostsScrollToEnd = false
-        watchSubagentPanel(false)
         if composer.contextWindowMeter.superview !== composer {
             composer.addSubview(composer.contextWindowMeter)
             composer.needsLayout = true
@@ -2112,7 +2114,7 @@ public final class ThreadPanelView: DSView {
 
     private var ditherDockViews: [ComposerBannerView?] {
         [approvalPanel, lazyQuestionPanel.loaded, tasksView, lazyPlanFollowUpBanner.loaded, activityRow, stashBadge,
-         commandMenu, lazyStashMenu.loaded, lazySubagentPill.loaded, lazySubagentPanel.loaded]
+         commandMenu, lazyStashMenu.loaded, lazySubagentPill.loaded]
     }
     /// The pills and cards Redesign showed on the last pass, to animate what comes and goes.
     private var ditherShown: [NSView] = []
@@ -2384,21 +2386,7 @@ public final class ThreadPanelView: DSView {
         // The `/` menu and the stash list float as panels over the timeline and win while open.
         let menuShown = menus.isOpen && visible
         let stashShown = !menuShown && stashMenuOpen && visible
-        // The subagent panel opens from its pill the same way; the `/` menu and the stash list win.
-        // While this panel is open the timeline's inset grows by its height, so it covers no last lines.
-        var insetTop = top
-        if stripOn && subagentStripExpanded && !menuShown && !stashShown {
-            let panel = lazySubagentPanel.view
-            if panel.superview !== self { addSubview(panel, positioned: .above, relativeTo: queue) }
-            let maxH = min((window?.contentView?.bounds.height ?? bounds.height) * 0.4, max(96, top - gap - 24))
-            let h = panel.preferredHeight(maxHeight: maxH)
-            panel.frame = NSRect(x: x, y: top - gap - h, width: width, height: h)
-            insetTop = panel.frame.minY
-            shown.append(panel)
-            watchSubagentPanel(true)
-        } else {
-            watchSubagentPanel(false)
-        }
+        let insetTop = top
 
         // Show what is placed, hide the rest, all floating.
         let candidates: [ComposerBannerView?] = [environmentBanner, lazyNoticeBanner.loaded, lazyServerUpdateBanner.loaded,
@@ -2456,29 +2444,6 @@ public final class ThreadPanelView: DSView {
             if terminalOpen { needsLayout = true }
         }
         if isDraft { timeline.isHidden = true }
-    }
-
-    private func watchSubagentPanel(_ on: Bool) {
-        guard on != (subagentPanelMonitor != nil) else { return }
-        if let monitor = subagentPanelMonitor { NSEvent.removeMonitor(monitor); subagentPanelMonitor = nil; return }
-        subagentPanelMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
-            nonisolated(unsafe) let event = event
-            let swallow = MainActor.assumeIsolated { () -> Bool in
-                guard let self, event.window === self.window, self.subagentStripExpanded,
-                      let panel = self.lazySubagentPanel.loaded else { return false }
-                if event.type == .keyDown {
-                    guard event.keyCode == 53 else { return false }
-                    if !panel.cancelStop() { self.subagentStripExpanded = false }
-                    return true
-                }
-                for view in [panel, self.lazySubagentPill.loaded].compactMap({ $0 }) as [NSView] where !view.isHidden {
-                    if view.bounds.contains(view.convert(event.locationInWindow, from: nil)) { return false }
-                }
-                self.subagentStripExpanded = false
-                return false
-            }
-            return swallow ? nil : event
-        }
     }
 
     /// New pills rise and fade in, leaving ones sink and fade out (`RedesignMotion.pill`), and when the set changes the
