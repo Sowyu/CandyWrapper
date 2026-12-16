@@ -125,20 +125,53 @@ final class FilesController {
         }
     }
 
-    /// fileContextMenu.ts:85-170: use the host's capabilities and the existing native menu adapter.
+    /// fileContextMenu.ts:85-170 for the host's items, then FileBrowserPanel.tsx:264-273 at 6316: `Open preview`
+    /// for Markdown (#30027), `Download` (#43833), `Copy path` (#43360), `Copy mention` and `Add to chat`.
     private func showFileMenu(_ path: String, from view: NSView, event: NSEvent) {
-        guard let workspace, let config = serverConfig?(workspace.environmentId) else { return }
+        guard let workspace else { return }
+        let config = serverConfig?(workspace.environmentId)
         let absolute = path.hasPrefix("/") ? path : (workspace.cwd as NSString).appendingPathComponent(path)
+        let isFile = panel.filesPanel.model.rows.first { $0.path == path }.map { !$0.isDirectory } ?? false
         var items: [ThreadMenuItem] = []
-        if config.availableEditors.contains("file-manager") {
+        if isFile, FilePreviewKind.of(path) == .markdown { items.append(ThreadMenuItem("open-preview", "Open preview")) }
+        if let config, config.availableEditors.contains("file-manager") {
             items.append(ThreadMenuItem("open", "Open"))
             if let reveal = OpenInEditors.revealLabel(config) { items.append(ThreadMenuItem("reveal", reveal)) }
         }
-        let editors = OpenInEditors.options(available: config.availableEditors).filter { $0.id != "file-manager" }
+        let editors = OpenInEditors.options(available: config?.availableEditors ?? []).filter { $0.id != "file-manager" }
         if !editors.isEmpty { items.append(ThreadMenuItem("editors", "Open with", children: editors.map { ThreadMenuItem($0.id, $0.label) })) }
-        guard !items.isEmpty else { return }
+        if isFile { items.append(ThreadMenuItem("download", "Download")) }
+        items += [ThreadMenuItem("copy-path", "Copy path"), ThreadMenuItem("copy-mention", "Copy mention"), ThreadMenuItem("add-to-chat", "Add to chat")]
         let menu = SidebarCommands.nativeMenu(items) { [weak self] action in
             guard let self else { return }
+            let mention = FileMentions.serialize(path) ?? path
+            switch action {
+            case "open-preview":
+                FileSurfaceView.preferRenderedMarkdown()
+                openFile(path, line: nil)
+                return
+            case "download":
+                guard let shell = environments.session(workspace.environmentId) else {
+                    panel.toasts.show(ToastView(title: "Could not download file", message: "Reconnect to the environment and try again.", kind: .error))
+                    return
+                }
+                let resource: JSONValue = .object(["_tag": .string("draft-workspace-file"), "cwd": .string(workspace.cwd),
+                                                   "path": .string(path), "disposition": .string("attachment")])
+                saveHostFile(resource, shell: shell, name: (path as NSString).lastPathComponent, failure: "Could not download file")
+                return
+            case "copy-path", "copy-mention":
+                NSPasteboard.general.clearContents()
+                if !NSPasteboard.general.setString(action == "copy-path" ? absolute : mention, forType: .string) {
+                    panel.toasts.show(ToastView(title: action == "copy-path" ? "Failed to copy path" : "Failed to copy mention", message: "An error occurred.", kind: .error))
+                }
+                return
+            case "add-to-chat":
+                if !panel.composer.insertMentionAtEnd(mention) {
+                    panel.toasts.show(ToastView(title: "Unable to add to chat", message: "The chat isn't ready to accept input right now.", kind: .error))
+                }
+                return
+            default: break
+            }
             let editor = action == "open" || action == "reveal" ? "file-manager" : action
             Task {
                 do { _ = try await environments.request(workspace.environmentId, "shell.openInEditor", OpenInEditors.launchInput(cwd: absolute, editor: editor, reveal: action == "reveal")) }
@@ -376,9 +409,10 @@ final class FilesController {
                     guard let self, self.workspace?.environmentId == ws.environmentId, self.workspace?.cwd == ws.cwd else { group.cancelAll(); return }
                     var model = self.panel.filesPanel.model
                     model.loading.remove(dir)
-                    if let entries { model.setChildren(entries, of: dir) }
+                    let onlyChild = entries.flatMap { model.setChildren($0, of: dir) }
                     if dir.isEmpty { self.panel.filesPanel.errorText = entries == nil ? "Unable to load folder." : nil }
                     self.panel.filesPanel.model = model
+                    if let onlyChild { self.loadDirectories([onlyChild]) }
                     start()
                 }
             }
@@ -572,7 +606,8 @@ final class FilesController {
         let path = attachment.name
         let fresh = surface.attachment?.name != attachment.name || surface.path != path || attachmentShown != attachment.id
         surface.attachment = .init(name: attachment.name, sizeBytes: attachment.sizeBytes, inline: true,
-                                   onSave: { [weak self] in self?.onSaveAttachment?(attachment) })
+                                   onSave: { [weak self] in self?.onSaveAttachment?(attachment) },
+                                   onAttach: { [weak self] in await self?.addAttachmentToDraft(attachment, environmentId: ws.environmentId) })
         surface.show(path: path, revealLine: nil)
         shownFile = nil
         guard fresh || force else { return }
@@ -756,7 +791,37 @@ final class FilesController {
         return text
     }
 
-    private func saveHostFile(_ resource: JSONValue, shell: ShellSession, name: String) {
+    /// `Add to chat` on a sent attachment (ChatView.tsx and AttachmentFilePreview.tsx at 6316, #47797): the file
+    /// downloads next to pasted files and joins the draft as a dropped file would.
+    private func addAttachmentToDraft(_ attachment: SentAttachmentSurface, environmentId: String) async {
+        let fail = { [weak self] (message: String) in
+            _ = self?.panel.toasts.show(ToastView(title: "Unable to add to chat", message: message, kind: .error))
+        }
+        guard let onFiles = panel.composer.onFiles else { fail("The chat isn't ready to accept input right now."); return }
+        guard let shell = environments.session(environmentId) else { fail("Reconnect to the environment and try again."); return }
+        let resource: JSONValue = .object(["_tag": .string("attachment"), "attachmentId": .string(attachment.id), "fileName": .string(attachment.name),
+                                           "mimeType": .string(attachment.mimeType), "disposition": .string("attachment")])
+        let folder = panel.composer.pasteDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            let reply = try await shell.supervisor.request("assets.createUrl", payload: .object(["resource": resource]))
+            guard let relative = reply["relativeUrl"]?.stringValue,
+                  let source = URL(string: relative, relativeTo: shell.http.baseURL)?.absoluteURL else { fail("The file could not be loaded. Try again."); return }
+            let (temporary, response) = try await URLSession.shared.download(from: source)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                try? FileManager.default.removeItem(at: temporary)
+                fail("The file could not be loaded. Try again.")
+                return
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent((attachment.name as NSString).lastPathComponent.isEmpty ? "file" : (attachment.name as NSString).lastPathComponent)
+            try FileManager.default.moveItem(at: temporary, to: file)
+            onFiles([ComposerIncomingFile(url: file, name: attachment.name, mimeType: attachment.mimeType)])
+        } catch {
+            fail("The attachment is unavailable.")
+        }
+    }
+
+    private func saveHostFile(_ resource: JSONValue, shell: ShellSession, name: String, failure: String = "Could not save file") {
         guard let window = panel.window else { return }
         let save = NSSavePanel()
         save.nameFieldStringValue = name
@@ -772,7 +837,7 @@ final class FilesController {
                     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw CocoaError(.fileReadUnknown) }
                     if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
                     else { try FileManager.default.moveItem(at: temporary, to: destination) }
-                } catch { _ = self?.panel.toasts.show(ToastView(title: "Could not save file", message: error.localizedDescription, kind: .error)) }
+                } catch { _ = self?.panel.toasts.show(ToastView(title: failure, message: error.localizedDescription, kind: .error)) }
             }
         }
     }
