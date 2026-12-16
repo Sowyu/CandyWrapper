@@ -203,8 +203,10 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
         public var label: String
         public var placeholder: String?
         public var secret: Bool?
-        public init(name: String, label: String, placeholder: String? = nil, secret: Bool? = nil) {
-            self.name = name; self.label = label; self.placeholder = placeholder; self.secret = secret
+        /// May be left empty; the answer then omits it (6316 orchestrationV2.ts:2060-2071, 272152df31). Absent before 6316.
+        public var optional: Bool?
+        public init(name: String, label: String, placeholder: String? = nil, secret: Bool? = nil, optional: Bool? = nil) {
+            self.name = name; self.label = label; self.placeholder = placeholder; self.secret = secret; self.optional = optional
         }
     }
 
