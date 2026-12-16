@@ -288,11 +288,35 @@ final class PullRequestsPageController {
     }
 
     private func submitSearch(_ text: String) {
+        if openPastedReference(text) { return }
         searchTask?.cancel(); searchTask = nil
         query = text
         sentQuery = text.trimmingCharacters(in: .whitespacesAndNewlines)
         pageSize = PullRequestListLogic.pageSize
         reload(keepRows: true)
+    }
+
+    /// A pasted pull request URL opens it in the panel, as a click on that link would, and the search empties
+    /// (`openPullRequestReference`, PullRequestsPage.tsx at 6316, #53159). False leaves the text to search.
+    private func openPastedReference(_ text: String) -> Bool {
+        guard let reference = ChangeRequestURL.reference(text), let parsed = ChangeRequestURL.parse(reference) else { return false }
+        for env in capableEnvironments where capabilities.has(env, "pullRequests") {
+            let projects = (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == env }
+            // The host's project lends itself when no project here owns the repository (`lendHostProject`).
+            guard let project = projects.first(where: { $0.repositoryIdentity?.owns(parsed) == true })
+                    ?? projects.first(where: { $0.repositoryIdentity?.pullRequestHost == parsed.host }) else { continue }
+            let owns = project.repositoryIdentity?.owns(parsed) == true
+            let host = capabilities.has(env, "threadPullRequests") ? parsed.authority ?? parsed.host : nil
+            container.mutate {
+                $0.openPullRequest(PullRequestSurfaceTarget(environmentId: env, projectId: project.id.localId.rawValue, host: host,
+                                                            repository: owns ? project.repositoryIdentity?.pullRequestRepository ?? parsed.repository : parsed.repository,
+                                                            number: parsed.number, url: reference))
+            }
+            page.search.input.text = ""
+            submitSearch("")
+            return true
+        }
+        return false
     }
 
     /// `refreshFromHost`: `pullRequests.invalidate` on every environment read, then the list.
