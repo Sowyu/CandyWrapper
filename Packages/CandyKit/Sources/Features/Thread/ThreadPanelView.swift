@@ -1043,8 +1043,12 @@ public final class ThreadPanelView: DSView {
         registerForDraggedTypes([.fileURL])
         threadFileDrop.onFiles = { [weak self] urls in self?.composer.onFiles?(urls.map { ComposerIncomingFile(url: $0) }) }
         threadFileDrop.onHighlight = { [weak self] highlighted in self?.fileDropOverlay.isHidden = !highlighted }
+        timeline.opensAtLastUserMessage = ClientSettingsStore.shared.current.bool("openThreadsAtLastUserMessage")
         ClientSettingsStore.shared.observe { [weak self] keys in
             if keys.contains("chatWidth") || keys.contains("persistComposerContextStrip") || keys.contains("redesignReadingWidth") { self?.needsLayout = true }
+            if keys.contains("openThreadsAtLastUserMessage") {
+                self?.timeline.opensAtLastUserMessage = ClientSettingsStore.shared.current.bool("openThreadsAtLastUserMessage")
+            }
         }
         header.toggles[0].onPressedChange = { [weak self] _ in
             guard let self else { return }

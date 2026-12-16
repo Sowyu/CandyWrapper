@@ -384,7 +384,16 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         addHub.iconSize = 12
         usageProviders.headerAction = addHub
         addHub.action = { [weak self] in self?.openAddHub() }
-        var advancedRows: [any SettingsGroupRow] = [healthRow!]
+        // 6316 ProviderSettingsPanel.tsx:1184-1200 (#55152): first in Advanced, no reset. A 5258 server lacks the key.
+        // ponytail: not disabled for a client without providers:manage, the server refuses the write; gate it when hosts grant less
+        let autoUpdate = serverSwitch("provider-auto-update",
+                                      "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
+                                      key: "autoUpdateProviders", reset: nil, label: "Automatically update provider CLIs")
+        binder.add { [weak self, weak autoUpdate] in
+            guard let self else { return }
+            autoUpdate?.isHidden = !self.context.scope.allStore("autoUpdateProviders")
+        }
+        var advancedRows: [any SettingsGroupRow] = [autoUpdate, healthRow!]
         if !DesignGeometry.usesClassic(self) { advancedRows.append(idleCompactionRow()) }
         // Text generators sit between Usage providers and Advanced (ProviderSettingsPanel.tsx:1148-1165 at 4928).
         textGenerators.host = self
@@ -1231,7 +1240,7 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         if !readOnly, let env = environment?.id {
             if presentation.targetVersion != nil {
                 if ProviderVersionAdvisoryLogic.canInstallRecommended(p) { run = { [weak self] in self?.runUpdate(env, p, target: presentation.targetVersion) } }
-            } else if ProviderVersionAdvisoryLogic.canUpdate(p) {
+            } else if ProviderVersionAdvisoryLogic.canUpdate(p) || ProviderVersionAdvisoryLogic.reinstallCommand(p) != nil {
                 run = { [weak self] in if !updating { self?.runUpdate(env, p, target: nil) } }
             }
         }

@@ -96,7 +96,8 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         case .general: return [
             .init(.general, scope: true, [G("behavior", "Composer and chat", rows: ["language", "time-format", "response-streaming", "skills-in-slash-menu",
                                                                                "composer-rich-text", "send-shortcut", "resize-image-attachments",
-                                                                               "follow-up-behavior", "side-thread-open-target"])]),
+                                                                               "follow-up-behavior", "side-thread-open-target",
+                                                                               "open-threads-at-last-user-message", "usage-limits-show-used"])]),
             .init(.general, [G("behavior", "Diffs and panels", rows: ["hide-whitespace-changes", "default-diff-file-state", "diff-layout",
                                                                       "proactive-panels"]),
                              G("confirmations", nil, rows: ["unpin-confirmation", "archive-confirmation", "delete-confirmation",
@@ -112,7 +113,7 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
             .init(.providers),
         ]
         case .threads: return [
-            .init(.general, scope: true, [G("organization", "Sidebar", rows: ["project-grouping", "project-order", "working-shelf",
+            .init(.general, scope: true, [G("organization", "Sidebar", rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf",
                                                                               "auto-settle-merged-threads", "auto-settle-inactive-threads",
                                                                               "days-before-auto-settle", "auto-settle-keep-pull-requests"])]),
             .init(.general, [G("organization", "Usage limits", rows: ["auto-resume-limited-threads", "snooze-limited-threads",

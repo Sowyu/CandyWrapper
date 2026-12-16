@@ -286,6 +286,7 @@ public final class SidebarContentView: DSView {
         addSubview(environmentPill)
         ClientSettingsStore.shared.observe { [weak self] keys in
             if keys.contains("environmentIdentificationMode") { self?.applyStage() }
+            if keys.contains("hiddenNavigationEntries") { self?.needsLayout = true }
         }
         addSubview(scrollArea)
         addSubview(brand)
@@ -1279,6 +1280,11 @@ public final class SidebarContentView: DSView {
         }
         let capy = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         var listTop: CGFloat = capyBrand ? rowY + searchHeight + 2 : 100
+        // Settings > General > Navigation entries (6316 SidebarChrome.tsx:241-320) hides these links on this device.
+        let navSettings = ClientSettingsStore.shared.current
+        let showsPullRequests = self.showsPullRequests && NavigationEntries.isShown("pullRequests", navSettings)
+        let showsIssues = self.showsIssues && NavigationEntries.isShown("issues", navSettings)
+        let showsUsage = NavigationEntries.isShown("usage", navSettings)
         for row in [navRows[0], navRows[1], issuesNavRow, navRows[2], navRows[3]] {
             if row.superview == nil { addSubview(row) }
             row.isHidden = !capy || row === navRows[1] && !showsPullRequests || row === issuesNavRow && !showsIssues
@@ -1308,7 +1314,8 @@ public final class SidebarContentView: DSView {
         var fx: CGFloat = 8
         for b in [settingsButton, pullRequestsButton, issuesButton, usageButton] {
             // Dither's nav rows hold Settings, Pull requests and Issues.
-            b.isHidden = isOnUtilityPage || b === pullRequestsButton && !showsPullRequests || b === issuesButton && !showsIssues || capy && b !== usageButton
+            b.isHidden = isOnUtilityPage || b === pullRequestsButton && !showsPullRequests || b === issuesButton && !showsIssues
+                || b === usageButton && !showsUsage || capy && b !== usageButton
             if b.isHidden { continue }
             b.frame = NSRect(x: fx, y: menuTop, width: 32, height: 32)
             fx += 36

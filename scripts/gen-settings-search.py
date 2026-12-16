@@ -139,8 +139,7 @@ UNPORTED_PATHS = {"/settings/voice", "/settings/secrets", "/settings/tools"}
 UNPORTED_IDS = {"screen-reader-announcements", "keep-awake-while-agents-work", "ghq-clone-layout", "welcome-page", "text-generators",
                 "device-sources",
                 # 6316 rows owned by other agents or not drawn yet (docs/research/nightly-diff-6316-settings-panels.md S6, S10).
-                "sidebar-row-layout", "minimap-system-audio", "navigation-entries", "open-threads-at-last-user-message",
-                "usage-limits-show-used", "provider-auto-update", "mcp-url"}
+                "sidebar-row-layout", "minimap-system-audio", "mcp-url"}
 
 
 def swift_string(literal):

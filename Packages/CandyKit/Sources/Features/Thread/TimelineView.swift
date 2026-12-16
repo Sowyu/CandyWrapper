@@ -57,7 +57,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 
     private(set) var items: [TimelineItem] = []
     private var heights: [CGFloat] = []
-    private var tops: [CGFloat] = []
+    private(set) var tops: [CGFloat] = []
     private var indexById: [String: Int] = [:]
     private var measured: [String: (width: CGFloat, item: TimelineItem, height: CGFloat)] = [:]
     private var visible: [String: TimelineRowView] = [:]
@@ -472,13 +472,27 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     /// Replaces the rows. Unchanged rows keep their views and heights. `change` says which rows
     /// differ from the current ones, so an update on a long thread touches only those.
     func setItems(_ new: [TimelineItem], change: TimelineChange = .all) {
+        var opening: Anchor?
         if change == .thread {
             dropSpares()
             followsEnd = true
             lastNearTopId = nil
             context.releasePages()
+            openingPending = opensAtLastUserMessage
         }
-        let anchor = captureAnchor()
+        // "Open threads at your last message" (6316 useTimelinePositionRestore.ts:83-98): the last user message
+        // sits CHAT_LIST_ANCHOR_OFFSET (16) below the top, the reply under it. A thread without one opens at the end.
+        // The rows can land after the switch, so the first update with rows takes it, unless the reader scrolled.
+        // Held as the disclosure anchor through this pass's tiling, so rows measured above it don't push it down.
+        if openingPending, !new.isEmpty {
+            openingPending = false
+            if followsEnd, let i = Self.lastUserMessageIndex(new) {
+                followsEnd = false
+                disclosureRowId = new[i].id
+                opening = Anchor(id: new[i].id, offset: topClearance + 16, disclosure: true)
+            }
+        }
+        let anchor = opening ?? captureAnchor()
         let old = items
         items = new
         if old.isEmpty != new.isEmpty { onEmptyChanged?() }
@@ -798,7 +812,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     }
 
     private var contentHeight: CGFloat { document.frame.height }
-    private var viewport: NSRect { scrollView.contentView.bounds }
+    var viewport: NSRect { scrollView.contentView.bounds }
     private var maxScroll: CGFloat { max(0, contentHeight - viewport.height) }
 
     /// First row whose bottom is below `y`.
@@ -822,6 +836,17 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     // MARK: Anchoring
 
     struct Anchor { var id: String; var offset: CGFloat; var disclosure = false }
+
+    /// Client setting `openThreadsAtLastUserMessage`, read when a thread opens.
+    public var opensAtLastUserMessage = false
+    private var openingPending = false
+
+    static func lastUserMessageIndex(_ items: [TimelineItem]) -> Int? {
+        items.lastIndex { item in
+            if case .message(let m, _, _, _, _) = item.row.kind { return m.role == .user }
+            return false
+        }
+    }
 
     func captureAnchor() -> Anchor? {
         if let id = disclosureRowId, let i = indexById[id], i < tops.count, tops.count == items.count {

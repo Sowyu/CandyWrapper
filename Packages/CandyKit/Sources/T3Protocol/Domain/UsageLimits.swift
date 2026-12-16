@@ -476,6 +476,10 @@ public enum UsageLimitsLogic {
     /// `remainingPercent`: quota left, 0...100.
     public static func remainingPercent(_ w: UsageLimitWindow) -> Int { Int(UsageFormat.jsRound(100 - max(0, min(100, w.usedPercent)))) }
 
+    /// `usageLimitDisplayPercent` (6316 packages/shared/src/usageLimits.ts:868): with "Show usage consumed" on,
+    /// bars and figures count up from 0% used instead of down from 100% left.
+    public static func displayPercent(_ remaining: Int, showUsed: Bool) -> Int { showUsed ? 100 - remaining : remaining }
+
     /// `elapsedShare`: how far into the window the clock is, 0...1, or nil without a length or reset.
     public static func elapsedShare(_ w: UsageLimitWindow, nowMs: Int64) -> Double? {
         guard let reset = w.resetMs, let mins = w.windowDurationMins else { return nil }

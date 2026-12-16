@@ -5,6 +5,15 @@ import T3Protocol
 /// Colors and marks the usage views share (usageProviders.ts:16-45, usageBreakdown.ts:46-55).
 @MainActor
 public enum UsageStyle {
+    /// Client setting `usageLimitsShowUsed` (6316 contracts/settings.ts:447). Views read it when they are built;
+    /// the usage views rebuild on every limits update, and Settings shows in place of them.
+    public static var showUsed: Bool { ClientSettingsStore.shared.current.bool("usageLimitsShowUsed") }
+
+    /// "42% used" or "58% left" for a window with `remaining` percent left.
+    public static func percentText(_ remaining: Int, showUsed: Bool = UsageStyle.showUsed) -> String {
+        showUsed ? "\(100 - remaining)% used" : "\(remaining)% left"
+    }
+
     /// `PROVIDER_PRESENTATION[provider].color`.
     public static func color(_ p: UsageProviderKind) -> NSColor {
         switch p {

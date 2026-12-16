@@ -32,12 +32,28 @@ public enum ProviderVersionAdvisoryLogic {
                                 updateCommand: target != nil || latestIsIncompatible ? nil : advisory?["updateCommand"]?.stringValue,
                                 strong: status != "graceful", targetVersion: target, warning: status != "supported" && status != "unknown")
         }
-        guard let advisory, let status = advisory["status"]?.stringValue, status != "current", status != "unknown", !latestIsIncompatible else { return nil }
+        guard let advisory, let status = advisory["status"]?.stringValue, status != "current", status != "unknown", !latestIsIncompatible else {
+            // 6316 ProviderInstanceCard.tsx:893-905 (#44023): with no update to offer, an installation missing its
+            // platform package offers its own update command as a reinstall, in the warning style.
+            guard enabled, let command = reinstallCommand(p) else { return nil }
+            return Presentation(title: "Reinstall needed", detail: "This installation is missing files it needs to start. Reinstall it to fix it.",
+                                updateCommand: command, strong: true, targetVersion: nil, warning: true)
+        }
         let label = "Update available"
         let version = ProvidersLogic.versionLabel(advisory["latestVersion"]?.stringValue)
         return Presentation(title: label,
                             detail: advisory["message"]?.stringValue ?? (version.map { "\(label): install \($0)." } ?? "\(label): install the latest provider version."),
                             updateCommand: advisory["updateCommand"]?.stringValue, strong: false, targetVersion: nil, warning: false)
+    }
+
+    /// `getProviderReinstallCommand` (6316 providerStatus.ts:212-229): installed, failing to start with npm's
+    /// "Missing optional dependency", no version, and an update command the server can run.
+    public static func reinstallCommand(_ p: ServerProvider) -> String? {
+        let latest = p.compatibilityAdvisory?["latestVersionStatus"]?.stringValue
+        guard p.installed, p.status == .error, p.version == nil, p.message?.contains("Missing optional dependency") == true,
+              latest != "broken", latest != "unsupported", p.versionAdvisory?["canUpdate"]?.boolValue == true,
+              let command = p.versionAdvisory?["updateCommand"]?.stringValue, !command.isEmpty else { return nil }
+        return command
     }
 
     /// `isProviderSettingsUpdateCandidate`: one click may update it.

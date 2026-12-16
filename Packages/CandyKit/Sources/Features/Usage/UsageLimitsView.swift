@@ -110,7 +110,7 @@ public final class UsageLimitWindowsView: DSView {
         let color = UsageStyle.barColor(driver: driver)
         rows = windows.map { w in
             let label = UsageStyle.label(w.label, 12, color: Themed.color(\.mutedForeground))
-            let pct = UsageStyle.label("\(UsageLimitsLogic.remainingPercent(w))% left", 12, .medium, tabular: true)
+            let pct = UsageStyle.label(UsageStyle.percentText(UsageLimitsLogic.remainingPercent(w)), 12, .medium, tabular: true)
             let bar = UsageLimitWindowBar(color: color, window: w, nowMs: nowMs)
             let pace = UsageLimitsLogic.pace(w, nowMs: nowMs).map(usagePaceIcon)
             let resets = UsageStyle.label(UsageLimitsLogic.resetsIn(w, nowMs: nowMs) ?? "", 12, color: Themed.color(\.mutedForeground), tabular: true)
@@ -153,19 +153,25 @@ final class UsageLimitWindowBar: DSView {
     let color: NSColor
     let remaining: Int
     let timeLeft: Int?
+    /// "Show usage consumed": the fill and the pace tick count used, not left (UsageLimits.tsx:136-142 at 6316).
+    let showUsed: Bool
+    var displayed: Int { UsageLimitsLogic.displayPercent(remaining, showUsed: showUsed) }
+    var tick: Int? { timeLeft.map { UsageLimitsLogic.displayPercent($0, showUsed: showUsed) } }
     private var tip: TooltipController?
 
-    init(color: NSColor, window w: UsageLimitWindow, nowMs: Int64) {
+    init(color: NSColor, window w: UsageLimitWindow, nowMs: Int64, showUsed: Bool = UsageStyle.showUsed) {
         self.color = color
+        self.showUsed = showUsed
         remaining = UsageLimitsLogic.remainingPercent(w)
         timeLeft = UsageLimitsLogic.elapsedShare(w, nowMs: nowMs).map { Int(UsageFormat.jsRound((1 - $0) * 100)) }
         super.init(frame: .zero)
         let resetsIn = UsageLimitsLogic.resetsIn(w, nowMs: nowMs)
-        var lines = ["\(remaining)% left" + (timeLeft.map { " · \($0)% of the window left" } ?? "")]
+        let figure = UsageStyle.percentText(remaining, showUsed: showUsed)
+        var lines = [figure + (timeLeft.map { " · \($0)% of the window left" } ?? "")]
         if timeLeft != nil { lines.append("The line is where even spending would be.") }
         if let at = w.resetsAt { lines.append("Resets \(UsageTime.upcoming(at, nowMs: nowMs))" + (resetsIn.map { " · \($0)" } ?? "")) }
         tip = TooltipController.attach(to: self, text: lines.joined(separator: "\n"))
-        setAccessibilityLabel("\(w.label): \(remaining)% left" + (timeLeft.map { ", \($0)% of the window left" } ?? "") + (resetsIn.map { ", \($0)" } ?? ""))
+        setAccessibilityLabel("\(w.label): \(figure)" + (timeLeft.map { ", \($0)% of the window left" } ?? "") + (resetsIn.map { ", \($0)" } ?? ""))
     }
 
     override var wantsUpdateLayer: Bool { false }
@@ -179,7 +185,7 @@ final class UsageLimitWindowBar: DSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let at = Self.paceMark(timeLeft: timeLeft, width: bounds.width)
+        let at = Self.paceMark(timeLeft: tick, width: bounds.width)
         if let at {
             ctx.saveGState()
             ctx.clip(to: [CGRect(x: -1, y: -1, width: at - 3 + 1, height: bounds.height + 2),
@@ -189,8 +195,8 @@ final class UsageLimitWindowBar: DSView {
         ctx.addPath(CGPath(roundedRect: track, cornerWidth: track.height / 2, cornerHeight: track.height / 2, transform: nil))
         ctx.setFillColor(Themed.color(\.muted).cgColor(in: self))
         ctx.fillPath()
-        if remaining > 0 {
-            let fill = CGRect(x: 0, y: 6, width: bounds.width * CGFloat(remaining) / 100, height: track.height)
+        if displayed > 0 {
+            let fill = CGRect(x: 0, y: 6, width: bounds.width * CGFloat(displayed) / 100, height: track.height)
             ctx.addPath(CGPath(roundedRect: fill, cornerWidth: min(fill.width, fill.height) / 2, cornerHeight: fill.height / 2, transform: nil))
             ctx.setFillColor(color.cgColor(in: self))
             ctx.fillPath()
@@ -412,7 +418,7 @@ final class UsagePoolCardView: BoxView, SettingsGroupRow {
     let pool: UsageLimitPoolWindow
     private let title: LabelView
     private let big: LabelView
-    private let left = UsageStyle.label("left", 14, color: Themed.color(\.mutedForeground))
+    private let left = UsageStyle.label(UsageStyle.showUsed ? "used" : "left", 14, color: Themed.color(\.mutedForeground))
     private let pace: NSView?
     private let refill: TextBlockView?
     private let note: TextBlockView?
@@ -438,7 +444,7 @@ final class UsagePoolCardView: BoxView, SettingsGroupRow {
             return t
         }
         title = UsageStyle.label(label ?? w.label, 14, .medium)
-        big = UsageStyle.label("\(w.remainingPercent)%", 30, .semibold, tabular: true, lineHeight: 36)
+        big = UsageStyle.label("\(UsageLimitsLogic.displayPercent(w.remainingPercent, showUsed: UsageStyle.showUsed))%", 30, .semibold, tabular: true, lineHeight: 36)
         pace = w.pace.map(usagePaceIcon)
         // UsageLimitsPooled.tsx:610-637 at 5258: the next reset still ahead (#42037) and when it lands (#42499, #42502).
         refill = w.resets.first(where: { $0.at > nowMs && $0.restoresPercent > 0 }).flatMap { next -> TextBlockView? in
@@ -565,11 +571,17 @@ final class UsagePoolSegmentView: ControlView {
     let creditCount: Int
     /// `paceRemainingPercent`: where even spending would be, as the tick in a gap (UsageLimitsPooled.tsx:345-393).
     let timeLeft: Int?
+    /// "Show usage consumed" (UsageLimitsPooled.tsx:384-470 at 6316): the fill counts used and the refill hatch
+    /// sits at the fill's end instead of the bar's.
+    let showUsed: Bool
+    var displayed: Int { UsageLimitsLogic.displayPercent(remaining, showUsed: showUsed) }
+    var tick: Int? { timeLeft.map { UsageLimitsLogic.displayPercent($0, showUsed: showUsed) } }
 
     init(account: UsageLimitAccount, window: UsageLimitWindow, reset: UsageLimitPoolWindow.Reset?, refillPercent: Double = 100, color: NSColor,
-         nowMs: Int64, index: Int, columns: Int, showAccountName: Bool) {
+         nowMs: Int64, index: Int, columns: Int, showAccountName: Bool, showUsed: Bool = UsageStyle.showUsed) {
         self.account = account; self.limitWindow = window; self.reset = reset; self.color = color; self.nowMs = nowMs; self.index = index
         self.refillPercent = refillPercent
+        self.showUsed = showUsed
         remaining = UsageLimitsLogic.remainingPercent(window)
         resetsIn = UsageLimitsLogic.resetsIn(window, nowMs: nowMs)
         creditCount = account.limits.resetCredits?.availableCount ?? 0
@@ -577,7 +589,7 @@ final class UsagePoolSegmentView: ControlView {
         number = UsageStyle.label("\(index)", 10, .semibold, color: Themed.color(\.foreground, 0.8), tabular: true, lineHeight: 14)
         number.alignment = .center
         name = showAccountName ? UsageAccountName.make(account, font: DSFont.ui(12, weight: .medium)) : nil
-        percent = UsageStyle.label("\(remaining)%", 12, .semibold, tabular: true)
+        percent = UsageStyle.label("\(UsageLimitsLogic.displayPercent(remaining, showUsed: showUsed))%", 12, .semibold, tabular: true)
         plateText = UsageStyle.label(resetsIn?.replacingOccurrences(of: "resets in ", with: "↻ ") ?? "", 11, tabular: true)
         ticket = creditCount > 0 ? IconView(name: .ticket, size: 12, strokeColor: Themed.color(\.foreground)) : nil
         credits = creditCount > 0 ? UsageStyle.label((resetsIn != nil ? "· " : "") + "\(creditCount)", 11, .semibold, tabular: true) : nil
@@ -590,7 +602,7 @@ final class UsagePoolSegmentView: ControlView {
         plate.layer?.cornerRadius = 4
         setAccessibilityRole(.button)
         let who = account.displayName ?? account.email.map(UsageLimitsLogic.accountInitials) ?? account.driver
-        setAccessibilityLabel("\(who): \(remaining)% left" + (resetsIn.map { ", \($0)" } ?? "") + (timeLeft.map { ", \($0)% of the window left" } ?? "")
+        setAccessibilityLabel("\(who): \(UsageStyle.percentText(remaining, showUsed: showUsed))" + (resetsIn.map { ", \($0)" } ?? "") + (timeLeft.map { ", \($0)% of the window left" } ?? "")
                               + (creditCount > 0 ? ", \(creditCount) reset \(creditCount == 1 ? "credit" : "credits") banked" : ""))
         configure()
     }
@@ -619,7 +631,7 @@ final class UsagePoolSegmentView: ControlView {
         }
         percent.frame = NSRect(x: x, y: (bounds.height - 16) / 2, width: ceil(percent.textWidth) + 1, height: 16)
         // Redesign: a pace tick near the start cut through the percent ("6|8%"), so the percent steps right of it.
-        if ThemeRuntime.isDither(dark: effectiveAppearance.isDark), let at = UsageLimitWindowBar.paceMark(timeLeft: timeLeft, width: bounds.width),
+        if ThemeRuntime.isDither(dark: effectiveAppearance.isDark), let at = UsageLimitWindowBar.paceMark(timeLeft: tick, width: bounds.width),
            at > percent.frame.minX - 4, at < percent.frame.maxX + 4 {
             percent.frame.origin.x = at + 6
         }
@@ -628,7 +640,7 @@ final class UsagePoolSegmentView: ControlView {
         if let credits { pw += (plateText.text.isEmpty ? 0 : 6) + 12 + 2 + ceil(credits.textWidth) + 1 }
         var px = bounds.width - 8 - pw - 12
         // Redesign: a pace tick under the plate cut through its text, so the plate steps left of the tick when it fits.
-        if ThemeRuntime.isDither(dark: effectiveAppearance.isDark), let at = UsageLimitWindowBar.paceMark(timeLeft: timeLeft, width: bounds.width),
+        if ThemeRuntime.isDither(dark: effectiveAppearance.isDark), let at = UsageLimitWindowBar.paceMark(timeLeft: tick, width: bounds.width),
            at > px - 4, at < px + pw + 12 + 4, at - 6 - pw - 12 >= percent.frame.maxX + 6 {
             px = at - 6 - pw - 12
         }
@@ -645,14 +657,14 @@ final class UsagePoolSegmentView: ControlView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds
         let shape = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        let at = UsageLimitWindowBar.paceMark(timeLeft: timeLeft, width: r.width)
+        let at = UsageLimitWindowBar.paceMark(timeLeft: tick, width: r.width)
         ctx.saveGState()
         ctx.addPath(shape)
         ctx.clip()
         if let at { ctx.clip(to: [CGRect(x: -1, y: -1, width: at - 2, height: r.height + 2), CGRect(x: at + 3, y: -1, width: r.width - at - 2, height: r.height + 2)]) }
         ctx.setFillColor(Themed.color(\.muted).cgColor(in: self))
         ctx.fill(r)
-        let fillW = r.width * CGFloat(remaining) / 100
+        let fillW = r.width * CGFloat(displayed) / 100
         if fillW > 0 {
             ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: fillW, height: r.height), cornerWidth: min(6, fillW / 2), cornerHeight: 6, transform: nil))
             let dark = effectiveAppearance.isDark
@@ -665,7 +677,7 @@ final class UsagePoolSegmentView: ControlView {
         // (UsageLimitsPooled.tsx at 5258, #30407).
         if remaining < 100, reset != nil, refillPercent > 0 {
             let hatchW = r.width * CGFloat(min(Double(100 - remaining), refillPercent)) / 100
-            let spent = CGRect(x: r.width - hatchW, y: 0, width: hatchW, height: r.height)
+            let spent = CGRect(x: (showUsed ? fillW : r.width) - hatchW, y: 0, width: hatchW, height: r.height)
             ctx.saveGState()
             ctx.clip(to: spent)
             ctx.setStrokeColor(color.withAlphaComponent(0.2).cgColor(in: self))
@@ -730,7 +742,7 @@ final class UsagePoolLegendRow: ControlView {
         badge = UsageStyle.label("\(s.index)", 10, .semibold, color: Themed.color(\.foreground, 0.8), tabular: true, lineHeight: 16)
         badge.alignment = .center
         name = UsageAccountName.make(s.account, font: DSFont.ui(14, weight: .medium))
-        percent = UsageStyle.label("\(s.remaining)%", 14, .semibold, tabular: true)
+        percent = UsageStyle.label("\(s.displayed)%", 14, .semibold, tabular: true)
         let r = s.resetsIn?.replacingOccurrences(of: "resets in ", with: "↻ ") ?? ""
         trail = UsageStyle.label(r + (s.creditCount > 0 ? (r.isEmpty ? "" : " · ") + "🎟 \(s.creditCount)" : ""), 11, color: Themed.color(\.mutedForeground), tabular: true)
         trail.alignment = .right
@@ -831,12 +843,12 @@ final class UsageSegmentPopoverContent: DSView {
         let where_ = a.environments.isEmpty ? a.sourceLabel : a.environments.map(\.label).joined(separator: ", ")
         if let w = where_ { rows.append((a.environments.isEmpty ? "Via" : "Signed in", w)) }
         if !rows.isEmpty { section(rows) }
-        var rows2: [(String, String)] = [("Left", "\(s.remaining)%")]
+        var rows2: [(String, String)] = [(s.showUsed ? "Used" : "Left", "\(s.displayed)%")]
         if let at = s.limitWindow.resetsAt {
             rows2.append(("Resets", UsageTime.upcoming(at, nowMs: s.nowMs) + (s.resetsIn.map { " · " + $0.replacingOccurrences(of: "resets in ", with: "in ") } ?? "")))
         }
         // UsageLimitsPooled.tsx:193
-        if let t = s.timeLeft { rows2.append(("Even pace", "\(t)% left by now")) }
+        if let t = s.timeLeft { rows2.append(("Even pace", s.showUsed ? "\(100 - t)% used by now" : "\(t)% left by now")) }
         if let r = s.reset, r.restoresPercent > 0 { rows2.append(("Restores", "+\(r.restoresPercent)% of pool")) }
         section(rows2)
         // UsageLimitsPooled.tsx (#34106): a row per reset choice, `flex-col gap-1.5`.
