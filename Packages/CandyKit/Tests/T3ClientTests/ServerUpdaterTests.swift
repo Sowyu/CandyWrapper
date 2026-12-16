@@ -95,6 +95,24 @@ struct ServerUpdaterTests {
         await #expect(throws: ServerUpdater.Failure("Trial did not become ready.")) { try await update.value }
     }
 
+    /// The update's one-second retry, decided on while the connection waited, used to cancel the attempt that had
+    /// started in the meantime.
+    @Test func aLateRetryLeavesARunningAttemptAlone() async throws {
+        let calls = CallCounter()
+        let s = ConnectionSupervisor(dependencies: .init(connect: {
+            _ = await calls.next()
+            try await Task.sleep(for: .seconds(3600))
+            throw ConnectionFailure.transient("never")
+        }))
+        await s.connect()
+        #expect(await eventually { await calls.count == 1 })
+        #expect(await s.state.phase == .connecting)
+        await s.retryIfWaiting()
+        await settle()
+        #expect(await calls.count == 1)
+        await s.disconnect()
+    }
+
     @Test func aTypedFailureReadsLikeT3() async throws {
         let (s, h) = await connected(1)
         let caps = ServerUpdateCapabilities(["serverSelfUpdate": .string("boot-service")])

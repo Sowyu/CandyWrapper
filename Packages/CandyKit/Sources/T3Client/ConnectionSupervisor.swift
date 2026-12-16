@@ -398,6 +398,13 @@ public actor ConnectionSupervisor {
         evaluate()
     }
 
+    /// Retries only while nothing is being tried: a retry decided on a moment ago must not cancel an attempt that has
+    /// started since.
+    public func retryIfWaiting() {
+        guard state.phase == .backoff || state.phase == .blocked(.authentication) else { return }
+        retryNow()
+    }
+
     /// One NWPathMonitor update, numbered in the order the monitor delivered it. A late older update is dropped.
     public func pathUpdated(online isOnline: Bool, moved: Bool, sequence: Int) {
         guard sequence > pathSequence else { return }

@@ -65,7 +65,7 @@ public enum ServerUpdater {
                 guard state.phase == .backoff || state.phase == .blocked(.authentication) else { continue }
                 try? await Task.sleep(for: nudgeInterval)
                 if Task.isCancelled { return }
-                await supervisor.retryNow()
+                await supervisor.retryIfWaiting()
             }
         }
         defer { nudge.cancel() }
