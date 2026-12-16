@@ -20,8 +20,10 @@ final class WorkflowRunFeedView: DSView {
     var agentModel: ((WorkflowThreadTarget) -> WorkflowAgentModel?)?
     /// `@2xl/feed`: the feed's scroll area is 672pt or wider, so what happened sits beside the timeline.
     var wide = false { didSet { if wide != oldValue { timeline.wide = wide; needsLayout = true } } }
-    /// The thread the pane beside the run shows, so its step's button reads as pressed.
-    var openThread: WorkflowThreadTarget?
+    /// What the viewer over the run shows, so its chip or its step's button reads as pressed (:325-338). The caller
+    /// sets the feed again after a change, which redraws the step's button.
+    var shownItem: WorkflowLinkedItem? { didSet { if shownItem != oldValue { syncChipsOpen() } } }
+    private var openThread: WorkflowThreadTarget? { if case .thread(let t)? = shownItem { t } else { nil } }
 
     private let partOf = WorkflowTextButton("")
     private let title = TextBlockView()
@@ -106,7 +108,6 @@ final class WorkflowRunFeedView: DSView {
 
     /// "What the run touched" (WorkflowRunFeed.tsx:582-597): one chip each, small when the run's title already
     /// says its title.
-    // ponytail: no per-step chips under the shown step (:659-670) yet, add them when a run touches several items.
     private func setReferences(_ references: [WorkflowRunReference], runTitle: String) {
         guard references != shownReferences else { return }
         shownReferences = references
@@ -118,6 +119,34 @@ final class WorkflowRunFeedView: DSView {
             addSubview(c)
             return c
         }
+        syncChipsOpen()
+    }
+
+    /// The shown step's chips (:659-670): what that step touched, small, under its card. With one reference the
+    /// run's header already says it, so none.
+    private var stepChips: [WorkflowReferenceChipView] = []
+    private var stepChipsKey = ""
+    private func setStepChips(_ step: String?) {
+        let touched = step.map { s in shownReferences.count > 1 ? shownReferences.filter { $0.steps.contains(s) } : [] } ?? []
+        let key = "\(step ?? "")|" + touched.map { "\($0.kind):\($0.key):\($0.title):\($0.state ?? "")" }.joined(separator: "|")
+        guard key != stepChipsKey else { return }
+        stepChipsKey = key
+        stepChips.forEach { $0.removeFromSuperview() }
+        stepChips = touched.map { r in
+            let c = WorkflowReferenceChipView(r.subject, state: r.state, small: true)
+            c.onOpen = { [weak self] in self?.onOpenReference?(r.subject) }
+            c.setAccessibilityHelp("What this step touched")
+            addSubview(c)
+            return c
+        }
+        syncChipsOpen()
+        needsLayout = true
+    }
+    /// Chips for tests: the shown step's labels.
+    var stepChipLabels: [String] { stepChips.compactMap { $0.accessibilityLabel() } }
+
+    private func syncChipsOpen() {
+        for c in referenceChips + stepChips { c.open = c.item == shownItem }
     }
 
     func set(node: WorkflowRunNode?, parent: WorkflowRun?, detail: WorkflowRunDetail?, error: String?, notHere missing: Bool, nowMs clock: Int64) {
@@ -130,6 +159,7 @@ final class WorkflowRunFeedView: DSView {
         for v in [partOf, title, state, stop, chip, meta, status] as [NSView] { v.isHidden = node == nil }
         guard let node else {
             setReferences([], runTitle: "")
+            setStepChips(nil)
             hasFeed = false
             timeline.set(items: [], live: false)
             for v in [timeline, panel, pausePanel, nothing, loosePause] as [NSView] { v.isHidden = true }
@@ -166,6 +196,7 @@ final class WorkflowRunFeedView: DSView {
             if run.status == "paused" { fillPause(loosePause, run: run, name: nil, attempts: Int(run.pauses), reason: run.detail, nowMs: nowMs, kept: kept) }
             looseCards.forEach { $0.removeFromSuperview() }
             looseCards = (hidesQuestions ? [] : node.questions).map { q in let c = questionCard(q, inline: false); addSubview(c); return c }
+            setStepChips(nil)
             needsLayout = true
             return
         }
@@ -277,6 +308,7 @@ final class WorkflowRunFeedView: DSView {
 
         // What happened (:567-636).
         let shownBeat = beats.first { "step:\($0.name)" == shown }
+        setStepChips(shownBeat?.name)
         let shownQuick = rows.first { if case .quick = $0 { return $0.key == shown }; return false }
         pauseAbove = shownBeat != nil && shownBeat == pausedAt
         pausePanel.isHidden = !pauseAbove
@@ -607,6 +639,18 @@ final class WorkflowRunFeedView: DSView {
             let h = panel.height(forWidth: pw)
             set(panel, NSRect(x: px, y: bottom, width: pw, height: h))
             bottom += h
+        }
+        if !stepChips.isEmpty {
+            // `mt-4 flex flex-wrap gap-1.5` (:665-668).
+            bottom += 16
+            var x: CGFloat = 0
+            for c in stepChips {
+                let cw = min(c.preferredWidth, pw)
+                if x > 0, x + cw > pw { x = 0; bottom += c.height + 6 }
+                set(c, NSRect(x: px + x, y: bottom, width: cw, height: c.height))
+                x += cw + 6
+            }
+            bottom += stepChips[0].height
         }
         if !nothing.isHidden {
             set(nothing, NSRect(x: px, y: bottom, width: pw, height: 16))

@@ -56,7 +56,7 @@ final class LinkedThreadController {
 
     /// A shell for the via environment arrived or changed: the shown pane follows it.
     func sync() {
-        for s in [shown, page].compactMap({ $0 }) {
+        for s in [shown, page, embedded].compactMap({ $0 }) {
             if let shell = environments.session(s.target.viaEnvironmentId) { s.session?.attach(shell) }
         }
     }
@@ -81,6 +81,27 @@ final class LinkedThreadController {
         s.page?.removeFromSuperview()
         page = nil
         onBandTitle?(nil)
+    }
+
+    /// An agent's thread on a linked environment over its workflow run (6316 WorkflowThreadPane.tsx:44-53): the same
+    /// read-only pane as a tab's, streaming through the run's environment until `releaseEmbedded`.
+    private var embedded: Shown?
+    /// The embedded pane connected this client to the thread's environment, so its own connection can show it.
+    var onEmbeddedConnected: (() -> Void)?
+
+    func embed(_ target: LinkedThreadSurfaceTarget) -> NSView {
+        releaseEmbedded()
+        let s = Shown(target: target)
+        embedded = s
+        start(s)
+        return s.pane
+    }
+
+    func releaseEmbedded() {
+        guard let s = embedded else { return }
+        s.session?.end()
+        s.pane.removeFromSuperview()
+        embedded = nil
     }
 
     private func show(_ target: LinkedThreadSurfaceTarget?) {
@@ -170,11 +191,14 @@ final class LinkedThreadController {
                 self.panel.toasts.show(ToastView(title: "Connected to \(target.label)", message: "This device is paired with it and can use its threads.",
                                                  kind: .success))
                 // A pane closed or replaced since is not moved again.
+                // Over a workflow run the thread stays where it is, now through its own connection
+                // (useWorkflowThreadOpen.ts turns "direct").
+                if s === self.embedded { self.onEmbeddedConnected?(); return }
                 guard s === self.shown || s === self.page else { return }
                 if !fromPage { self.panel.mutatePanel { _ = $0.close(target.surfaceId); return [] } }
                 self.openConnected?(ThreadId(target.threadId).scoped(to: target.environmentId))
             case .manual(_, let host):
-                if s === self.shown || s === self.page { self.addWithCode?(host) }
+                if s === self.shown || s === self.page || s === self.embedded { self.addWithCode?(host) }
             case .unreachable:
                 break
             }
@@ -191,7 +215,7 @@ final class LinkedThreadController {
     }
 
     private func syncPane(_ s: Shown) {
-        guard s === shown || s === page else { return }
+        guard s === shown || s === page || s === embedded else { return }
         s.pane.bar.action?.isEnabled = s.connect != .connecting
         s.pane.showConnectNotice(LinkedThreadConnect.notice(s.connect, label: s.target.label))
         let target = s.target

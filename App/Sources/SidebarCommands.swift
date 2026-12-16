@@ -61,6 +61,22 @@ final class SidebarCommands {
         c.threadShell = { [weak self] id in self?.shell(id) }
         c.providers = { [weak self] env in self?.threads.composer.providers(env) ?? [] }
         c.capabilities = threads.pullRequests.capabilities
+        c.makeThreadChat = { [weak self] id, chat in
+            guard let self, let sidebar = self.sidebar else { return nil }
+            return EmbeddedThreadChat(id: id, chat: chat, sidebar: sidebar, environments: self.environments, mainComposer: self.threads.composer)
+        }
+        c.popouts = threads.popouts
+        c.linkedThreads = threads.linkedThreads
+        c.openIssuePage = { [weak self] target in
+            guard let self else { return }
+            self.openUtilityPage(.issues)
+            self.issuesPage.container.mutate { $0.openIssue(target) }
+        }
+        c.openPullRequestPage = { [weak self] target in
+            guard let self else { return }
+            self.openUtilityPage(.pullRequests)
+            self.pullRequestsPage.container.mutate { $0.openPullRequest(target) }
+        }
         return c
     }()
     /// `navigate({ to: "/workflows", search: { env, run } })`: the Workflows page on one run.

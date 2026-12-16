@@ -61,8 +61,13 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     public var onResume: ((String, @escaping @MainActor (String?) -> Void) -> Void)?
     /// Opens an agent's or a question's thread.
     public var onOpenThread: ((WorkflowThreadTarget) -> Void)?
-    /// The issue's or pull request's own view, shown over the run (WorkflowReferences.tsx:150-204); nil opens its URL.
+    /// The issue's or pull request's own view, shown over the run (WorkflowReferences.tsx:150-204); nil shows the
+    /// card for a kind with no view (:177-203).
     public var linkedView: ((WorkflowRunSubject) -> NSView?)? { get { inbox.linkedView } set { inbox.linkedView = newValue } }
+    /// An agent's thread over the run (WorkflowThreadPane.tsx); nil opens it with `onOpenThread`.
+    public var threadView: ((WorkflowThreadTarget) -> NSView?)? { get { inbox.threadView } set { inbox.threadView = newValue } }
+    /// "Open on its own page" for an item over the run (WorkflowReferences.tsx:101-151), nil for a kind with no page.
+    public var linkedPage: ((WorkflowRunSubject) -> (() -> Void)?)? { get { inbox.linkedPage } set { inbox.linkedPage = newValue } }
     public var onCloseLinked: (() -> Void)? { get { inbox.onCloseLinked } set { inbox.onCloseLinked = newValue } }
     public func closeLinked() { inbox.closeLinked() }
     /// Opens the definition files (WorkflowsPage.tsx:335-347); the button shows only while it is set and the page

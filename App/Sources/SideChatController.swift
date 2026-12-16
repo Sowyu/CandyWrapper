@@ -49,8 +49,9 @@ final class SideChatController {
         let chat = ThreadPanelView()
         /// "Context from · parent", the chat's list header.
         let contextDivider = TimelineParentLinkView()
-        var session: ThreadSession?
-        var composer: ComposerController?
+        var embedded: EmbeddedThreadChat?
+        var session: ThreadSession? { embedded?.session }
+        var composer: ComposerController? { embedded?.composer }
         /// The side chat's composer chords and F6, run while focus is in its pane.
         let shortcuts = Shortcuts()
         var projection: ThreadProjection?
@@ -220,8 +221,7 @@ final class SideChatController {
     private func show(_ local: ThreadId?) {
         requested = local
         if let old = shown {
-            old.session?.end()
-            old.composer?.tearDown()
+            old.embedded?.end()
             old.pane.removeFromSuperview()
             shown = nil
         }
@@ -230,9 +230,12 @@ final class SideChatController {
         let id = local.scoped(to: env)
         let s = Shown(id: id)
         shown = s
+        // The chat sits in its pane before its composer is made, as before the two chats shared `EmbeddedThreadChat`.
         s.chat.isEmbedded = true
         s.chat.model.environmentId = env
         s.pane.content = s.chat
+        let embedded = EmbeddedThreadChat(id: id, chat: s.chat, sidebar: sidebar, environments: environments, mainComposer: composer)
+        s.embedded = embedded
         s.pane.onClose = { [weak self] in self?.panel.mutatePanel { $0.close("side-chat:" + local.rawValue) } }
         s.pane.onDelete = { [weak self] in self?.confirmDelete(id) }
         s.pane.onAddToChat = { [weak self] in self?.addToChat(id) }
@@ -244,9 +247,7 @@ final class SideChatController {
             self?.openThread(id)
         }
         s.pane.onStopSubagent = { [weak self] in self?.stopShownSubagent() }
-        let chatComposer = ComposerController(panel: s.chat, sidebar: sidebar, environments: environments, embeddedIn: composer)
-        s.composer = chatComposer
-        chatComposer.showThread(id)
+        let chatComposer = embedded.composer
         s.shortcuts.context = { [weak self] in self?.windowShortcuts?.context() ?? KeybindingContext() }
         chatComposer.registerShortcuts(s.shortcuts)
         // Shift+F6 (and F6) from the side chat goes back to the main chat's composer.
@@ -254,26 +255,18 @@ final class SideChatController {
             if !call.isRepeat { self?.composer?.focusComposer() }
             return true
         }
-        let session = ThreadSession(threadId: id, panel: s.chat, sidebar: nil, cache: environments.threadCache)
-        session.onProjection = { [weak self, weak s, weak chatComposer] projection, onlyStreamingText in
-            if onlyStreamingText {
-                chatComposer?.projectionTextChanged(projection, threadId: id)
-                return
-            }
-            chatComposer?.projectionChanged(projection, threadId: id)
+        embedded.onProjection = { [weak self, weak s] projection in
             guard let self, let s, let projection else { return }
             // The tab's title follows the first projection and a renamed one.
             let retitled = s.projection?.thread.title != projection.thread.title
             s.projection = projection
             if retitled { self.sync() } else { self.syncPane() }
         }
-        session.onStatus = { [weak self, weak s, weak chatComposer] status in
-            chatComposer?.threadStatusChanged(status, threadId: id)
+        embedded.onStatus = { [weak self, weak s] status in
             s?.status = status
             self?.syncPane()
         }
-        if let shellSession = environments.session(env) { session.attach(shellSession) }
-        s.session = session
+        embedded.attach()
         panel.sideChatHost.show(s.pane)
         syncPane()
     }
