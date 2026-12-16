@@ -285,9 +285,11 @@ public struct MarkdownContextChips: Equatable {
                 return MarkdownContextChip(look: ComposerChipLook(kind: .pullRequest(state: pr.displayState), label: "#\(pr.number)"),
                                            action: .openURL(pr.url), tooltip: pr.title, accessibility: "Open pull request #\(pr.number): \(pr.title)")
             }
-            // ponytail: a review comment shows its text as a tooltip; T3 opens UserMessageReviewCommentCard in a popover. Port it when review comments are sent from here
-            return MarkdownContextChip(look: ComposerChipLook(kind: .reviewComment, label: recordLabel), action: .none,
-                                       tooltip: record["text"]?.stringValue, accessibility: "Review comment, \(recordLabel)")
+            // UserMessageContextChips.tsx:543-600 at 6316: the chip opens UserMessageReviewCommentCard.
+            // ponytail: a file quote is a chip like any comment; T3 draws it as a card with its first two lines highlighted (`FileQuoteCard`), port it with the user message row
+            let kind = ReviewCommentDetailsView.isFileQuote(record) ? "File excerpt" : "Review comment"
+            return MarkdownContextChip(look: ComposerChipLook(kind: .reviewComment, label: recordLabel), action: .reviewComment(record),
+                                       tooltip: nil, accessibility: "\(kind), \(recordLabel). Show details")
         default:
             // ponytail: element and preview-annotation records (desktop browser only) show as unavailable; port their popovers with the browser picker
             return unavailable
@@ -385,6 +387,8 @@ public struct MarkdownContextChip {
         case openURL(String)
         /// A terminal excerpt's popover (TerminalContextInlineChip.tsx:19-47).
         case terminal(JSONValue)
+        /// A sent review comment or file excerpt's popover.
+        case reviewComment(JSONValue)
         case skill(ServerProviderSkill)
     }
     public var look: ComposerChipLook

@@ -27,14 +27,19 @@ public final class AssistantSelectionToolbar: BoxView {
         super.init(frame: .zero)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel("Selection actions")
+        boxStyle = Self.card
+        ([cite] + [askInSideChat].compactMap { $0 }).forEach(addSubview)
+        frame.size = intrinsicContentSize
+    }
+
+    /// The card every selection toolbar sits on, the file one too (FileSelectionToolbar.tsx:250-260 at 6316).
+    static var card: BoxStyle {
         var box = PopupSurface.opaque.box(radius: 8)
         box.beforeShadows = []
         box.shadows = [BoxShadow(y: 10, blur: 15, spread: -3, color: PopupSurface.stockShadow(Themed.black(0.1))),
                        BoxShadow(y: 4, blur: 6, spread: -4, color: PopupSurface.stockShadow(Themed.black(0.1))),
                        PopupSurface.redesignFloating]
-        boxStyle = box
-        ([cite] + [askInSideChat].compactMap { $0 }).forEach(addSubview)
-        frame.size = intrinsicContentSize
+        return box
     }
 
     private var buttons: [ButtonView] { [cite] + [askInSideChat].compactMap { $0 } }

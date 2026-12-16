@@ -792,6 +792,11 @@ public final class MarkdownView: DSView {
                 .show(from: view, placement: PopupPlacement(side: .top, align: .center, sideOffset: 4, fallbackAxisSide: .end))
             return
         }
+        if case .reviewComment(let record) = chip.action {
+            PopoverView(content: ReviewCommentDetailsView(record: record), padding: .compact, width: .lg)
+                .show(from: view, placement: PopupPlacement(side: .top, align: .center, sideOffset: 4, fallbackAxisSide: .end))
+            return
+        }
         onContextChip?(chip.action, view)
     }
 
