@@ -98,6 +98,8 @@ final class ComposerController {
     var openThread: ((ThreadId) -> Void)?
     /// "Open provider setup" on the provider status banner: Settings, Providers.
     var openProviderSetup: (() -> Void)?
+    /// Opens the Add provider wizard over this window for an environment: its id, label and the instance ids it has.
+    var presentAddProvider: ((_ environment: String, _ label: String, _ existing: Set<String>, _ window: NSWindow) -> Void)?
     /// Opens the Usage page, from a usage limit row in the thread details card.
     var openUsagePage: (() -> Void)?
     /// The provider status the user dismissed (`dismissedProviderStatusBannerKey`).
@@ -107,6 +109,10 @@ final class ComposerController {
     var handoffs: ThreadHandoffController?
     /// Opens a new thread in the open thread's project, leaving the thread (`handleNewThreadInActiveProject`).
     var onNewThread: (() -> Void)?
+    /// The sidebar's send-and-next plan for a thread: open the next card, or a new thread at the end of the list.
+    var planNextThread: ((ThreadId) -> (() -> Void)?)?
+    /// Send-and-next sends waiting to land, by thread.
+    private var advanceAfterSend: [ThreadId: () -> Void] = [:]
     /// The draft picker's "Add project" row.
     /// Add project, with the draft whose project picker asked for it (`OpenAddProject.draftId` at 5258, #42889).
     var onAddProject: ((String?) -> Void)?
@@ -341,6 +347,8 @@ final class ComposerController {
     private var sendAfterRetry: [String: (text: String, mode: ComposerLogic.SendMode, background: Bool)] = [:]
     /// Images still being prepared per draft key: they hold their attachment slots.
     private var preparingImages: [String: Int] = [:]
+    /// Drafts with a `:skill` file read in flight; a send waits until it lands.
+    private var skillReads: Set<String> = []
     /// Bumped when a draft is discarded, so images it was still preparing are dropped (#36732).
     private var preparingGenerations: [String: Int] = [:]
     /// `/clear` armed per thread key (freshSessionArms.ts at 4928): the next message starts a fresh provider session.
@@ -399,6 +407,7 @@ final class ComposerController {
             menuState.peerLinks = host.menuState.peerLinks
             openThread = host.openThread
             openProviderSetup = host.openProviderSetup
+            presentAddProvider = host.presentAddProvider
             openUsagePage = host.openUsagePage
             host.embedded = self
         } else {
@@ -428,7 +437,24 @@ final class ComposerController {
             self.applyClientSettings()
             if keys.contains("effortDisplay") { self.refresh() }
         }
-        composer.onSend = { [weak self] text, mode, background in self?.send(text, mode: mode, background: background) }
+        composer.onSend = { [weak self] text, mode, background in
+            if case .thread(let id) = self?.target { self?.advanceAfterSend[id] = nil }
+            self?.send(text, mode: mode, background: background)
+        }
+        // `composer.sendAndNextThread`: the next card is planned before the send, since starting a turn can move this
+        // thread in the list, and opens once the turn is under way (useComposerSend.ts:1605-1610 at 6316).
+        composer.onSendAndNext = { [weak self] text, mode in
+            guard let self else { return }
+            if case .thread(let id) = target { advanceAfterSend[id] = planNextThread?(id) }
+            send(text, mode: mode)
+        }
+        composer.onSteerNextQueued = { [weak self] in
+            guard let self, case .thread = target else { return false }
+            let queue = panel.queue.state
+            guard let item = queue.items.first, let first = item.runId, queue.canSend(item), !queueBusy else { return false }
+            sendQueued(first)
+            return true
+        }
         // `compactThreadContext` (ChatComposer.tsx:4315-4330) then `onCompactContext` (ChatView.tsx:8651-8654):
         // `/compact` runs as its own turn and the draft stays.
         composer.contextWindowMeter.onCompact = { [weak self] in
@@ -464,6 +490,13 @@ final class ComposerController {
         pickers.onBlocked = { [weak self] reason in self?.report(.modelChangeBlocked(reason), key: nil) }
         // ponytail: Settings has no page per provider, so Manage lands on Providers; deep-link when it gets one
         pickers.onManageProvider = { [weak self] _ in self?.openProviderSetup?() }
+        // The rail's Add provider needs `providers:manage` (ChatComposer.tsx:1215-1226 at 6316). CandyWrapper has no
+        // managed policy, so T3's `allowedDrivers` gate has nothing to read.
+        pickers.onAddProvider = { [weak self] in self?.openAddProvider() }
+        pickers.canAddProvider = { [weak self] in
+            guard let self, presentAddProvider != nil, let env = targetEnvironmentId else { return false }
+            return environments.authSession(env).map { $0.grants(AuthScopes.providersManage) } ?? true
+        }
         // #33511: an opened picker asks a 4928 server for newly released models; older servers would drop the
         // field and probe every provider, so they get nothing (ProviderModelPicker.tsx:139-150).
         pickers.onModelPickerOpen = { [weak self] in
@@ -508,6 +541,11 @@ final class ComposerController {
         queue.onOpenThread = { [weak panel] in panel?.model.onOpenThread?($0) }
         queue.onOpenScheduledTask = { [weak panel] in panel?.model.onOpenScheduledTask?($0) }
         queue.onRemove = { [weak self] runId in self?.queueCommand("queued-run.cancel", ["runId": .string(runId.rawValue)]) }
+        queue.onReorder = { [weak self] runId, before in
+            self?.queueCommand("queued-run.reorder", ["runId": .string(runId.rawValue), "beforeRunId": before.map { .string($0.rawValue) } ?? .null]) {
+                .queueReorder(Self.message($0))
+            }
+        }
         queue.onSteer = { [weak self] runId in self?.sendQueued(runId) }
         queue.onEdit = { [weak self] item in self?.beginEdit(item) }
         queue.onCancelEdit = { [weak self] in self?.endEdit() }
@@ -1048,12 +1086,22 @@ final class ComposerController {
             if !call.isRepeat { self.stashShortcut() }
             return true
         }
-        // `thread.stop` (no default key): interrupts a running turn, else leaves the key alone.
+        // `thread.stop` (Escape by default since 6316, sh/keybindings.ts:103-107): interrupts a running turn, else leaves
+        // the key alone. T3 runs the Escape binding only when nothing else took the key (useChatShortcuts.ts:225, 257-270,
+        // #57030), so an open menu, popover, find bar, stash list, queued edit or input method composition keeps it.
         shortcuts.on("thread.stop") { [weak self] call in
             guard let self, self.isActive, self.composer.runState.canInterrupt else { return false }
-            if !call.isRepeat { self.stop() }
+            if NSApp.currentEvent?.keyCode == 53, self.escapeBelongsElsewhere { return false }
+            if !call.isRepeat, !self.composer.requestStop() { self.stop() }
             return true
         }
+    }
+
+    /// Something open would close on Escape, so the key is not a stop (`deferEscapeStop`, `ESCAPE_LAYER_SELECTOR`).
+    private var escapeBelongsElsewhere: Bool {
+        let window = composer.window
+        return panel.menus.isOpen || panel.stashMenuOpen || panel.findOpen || queuedEdit != nil
+            || composer.editorHasMarkedText || PopupHost.hasOpenLayer(in: window) || ModalHost.isPresented(in: window)
     }
 
     /// The composer shows for a thread or draft in this window.
@@ -1579,6 +1627,12 @@ final class ComposerController {
         return true
     }
 
+    /// Puts `text` in a thread's saved draft before its composer shows it (a side chat opened from a selection).
+    func seedPrompt(_ threadKey: String, _ text: String) {
+        prompts[threadKey] = text
+        scheduleSave()
+    }
+
     private func hasUserContent(_ session: DraftSession, prompt: String) -> Bool {
         DraftProjectMove.hasUserContent(prompt: prompt, attachmentCount: draftAttachments[session.draftId]?.count ?? 0)
     }
@@ -1824,6 +1878,7 @@ final class ComposerController {
     private func refreshThreadState() {
         panel.model.commandOutputEnabled = targetEnvironmentId.flatMap { serverConfigs[$0] }?.capabilities.contains("commandOutputStreaming") == true
         panel.model.inlineSkills = menuProvider?.skills(cwd: menuCwd) ?? []
+        composer.attachOffersFolder = canPickFolder && !ThemeRuntime.isDither(dark: composer.effectiveAppearance.isDark)
         restoreThreadFindForRoute()
 
         syncWorktreeSetup()
@@ -2179,6 +2234,11 @@ final class ComposerController {
                       layoutApproved: Bool = false) {
         guard !threadRewindBusy, !declineInFlight else { return }
         let sentText = text
+        // A `:skill` read still running would leave its instructions out (pendingDraftWork.ts:77-89 at 6316).
+        if let key = attachmentKey, skillReads.contains(key) {
+            toast(.info, "Still inserting skill instructions into this message.", "Send again once they appear in the draft.")
+            return
+        }
         // A send now would leave a still-compressing image out of the turn, so it waits and goes once they finish
         // (#37547, ChatComposer.tsx `useSubmitAfterPreparingImages` at 4928).
         if let key = draftKey, (preparingImages[key] ?? 0) > 0 {
@@ -2650,6 +2710,9 @@ final class ComposerController {
             }
             let runtimeChange = picks.runtimeModeToPersist, interactionChange = picks.interactionModeToPersist
             let referencedRecords = ComposerContext.referencedIds(trimmed).compactMap { referenced[$0] }
+            // The agent reloads its skills on `/reload-skills`; the menu's cached list needs a fresh scan too
+            // (useComposerSend.ts:1745-1753, providerSkills.ts:165-170 at 6316, #31309).
+            let reloadSkills = ComposerMenus.isSkillReloadCommand(trimmed) ? pickers.current.instanceId.map { ($0, menuCwd) } : nil
             Task { [weak self, command] in
                 var attachments = attachments, command = command
                 if awaitingUploads {
@@ -2694,11 +2757,18 @@ final class ComposerController {
                     if let picksKey, let freshArm { self?.disarmFreshSession(picksKey, arm: freshArm) }
                     self?.sentSnapShots(attachments)
                     if let picksKey { self?.pickers.store.didSend(picksKey) }
+                    if let (instance, cwd) = reloadSkills {
+                        var payload: [String: JSONValue] = ["instanceId": .string(instance.rawValue), "fresh": .bool(true)]
+                        if let cwd { payload["cwd"] = .string(cwd) }
+                        Task { _ = try? await supervisor.request("server.refreshProviders", payload: .object(payload)) }
+                    }
                     self?.refresh()
                     // `composer.sendAndNewThread`: the thread keeps running; a fresh composer opens
                     // in its project while the user still looks at it (ChatView.tsx:10020-10027).
                     if background, self?.target == .thread(threadId) { self?.onNewThread?() }
+                    if let advance = self?.advanceAfterSend.removeValue(forKey: threadId), self?.target == .thread(threadId) { advance() }
                 } catch {
+                    self?.advanceAfterSend[threadId] = nil
                     self?.restoreAttachments(attachments, key: picksKey)
                     self?.sendFailed(error, messageId: messageId, text: text, draft: nil, key: picksKey, planFollowUp: planFollowUp)
                 }
@@ -3989,6 +4059,7 @@ extension ComposerController {
             self?.startSearches(trigger)
         }
         menus.onPick = { [weak self] item in self?.picked(item) }
+        menus.onExpandSkill = { [weak self] item, trigger, prompt in self?.expandSkill(item, trigger: trigger, prompt: prompt) }
         composer.chipLook = { [weak self] token in self?.chipLook(token) ?? ComposerChipLook.basic(token) }
         // `modelMentionKeysAtom` (ModelMentionChip.tsx at 4928): a reference chips while the server lists its model.
         composer.knownModel = { [weak self] instance, model in
@@ -4147,7 +4218,8 @@ extension ComposerController {
                                                  skills: provider?.skills(cwd: cwd) ?? [],
                                                  showSkills: ClientSettingsStore.shared.current.bool("showSkillsInSlashMenu"),
                                                  compactAvailable: compact, freshSessionAvailable: freshSessionCommandAvailable,
-                                                 sideChat: sideChatSlash?())
+                                                 sideChat: sideChatSlash?(), textBefore: before,
+                                                 nativeCommandsShadowSkills: provider?.driver == "antigravity")
             return .init(items: items, emptyText: ComposerMenus.emptyText(kind: .slashCommand, loading: workspaceSkillsScanning))
         case .skill:
             let items = ComposerMenus.skillItems(query: trigger.query, provider: providerKey, skills: provider?.skills(cwd: cwd) ?? [])
@@ -4170,7 +4242,12 @@ extension ComposerController {
                 excluding: targetEnvironmentId ?? "") : []
             // Models follow threads and machines, before files (useComposerMenuItems.ts:237-241 at 4928).
             let models = ComposerModelMentions.items(query: trigger.query, entries: pickers.context.catalog.entries)
-            return .init(items: machines + threads + models + ComposerMenus.pathItems(entries), emptyText: ComposerMenus.emptyText(kind: .path, loading: loading))
+            // Other projects on this machine, after models and before files (useComposerMenuItems.ts:254-262 at 6316).
+            let projects = ComposerMenus.projectItems(query: trigger.query, projects: (sidebar?.snapshot?.projects ?? []).compactMap { p in
+                guard let env = targetEnvironmentId, p.id.environmentId == env else { return nil }
+                return .init(id: p.id.rawValue, title: p.title, workspaceRoot: p.workspaceRoot, archived: p.archivedAt != nil, isScratch: isScratch(p))
+            })
+            return .init(items: machines + threads + models + projects + ComposerMenus.pathItems(entries), emptyText: ComposerMenus.emptyText(kind: .path, loading: loading))
         case .pullRequest:
             let env = targetEnvironmentId ?? ""
             let linked = ThreadPullRequests.visible(shellThread?.pullRequests ?? [])
@@ -4412,6 +4489,36 @@ extension ComposerController {
     }
 
     // MARK: Picks and chips
+
+    /// `:name` picked (ChatComposer.tsx:2497-2545 and 2630-2652 at 6316): read the skill file and replace the token
+    /// with its instructions, only if the draft, its prompt and the caret are where the pick left them.
+    private func expandSkill(_ item: ComposerMenuItem, trigger: ComposerTrigger, prompt: String) {
+        guard case .skill(let name, _, _) = item.kind, let env = targetEnvironmentId, let cwd = menuCwd,
+              let key = attachmentKey, !skillReads.contains(key),
+              let skill = menuProvider?.skills(cwd: cwd).first(where: { $0.name == name }) else { return }
+        skillReads.insert(key)
+        let environments = environments
+        Task { [weak self] in
+            let reply = try? await withThrowingTaskGroup(of: JSONValue?.self) { group in
+                group.addTask { try await environments.request(env, "projects.readFile", .object(["cwd": .string(cwd), "relativePath": .string(skill.path)])) }
+                group.addTask { try await Task.sleep(for: .seconds(15)); return nil }
+                defer { group.cancelAll() }
+                return try await group.next() ?? nil
+            }
+            guard let self else { return }
+            skillReads.remove(key)
+            guard attachmentKey == key, targetEnvironmentId == env, menuCwd == cwd,
+                  composer.isUnchanged(expected: prompt, caretAt: trigger.rangeEnd) else { return }
+            guard let reply, let instructions = ComposerMenus.skillInstructions(contents: reply["contents"]?.stringValue ?? "",
+                                                                               exists: reply["exists"]?.boolValue ?? true,
+                                                                               truncated: reply["truncated"]?.boolValue ?? false) else {
+                toast(.error, "Couldn't insert skill instructions. Choose a complete, readable local skill file.", nil)
+                return
+            }
+            composer.replace(NSRange(location: trigger.rangeStart, length: trigger.rangeEnd - trigger.rangeStart), with: instructions + "\n",
+                             expected: prompt, caretAt: trigger.rangeEnd)
+        }
+    }
 
     private func picked(_ item: ComposerMenuItem) {
         switch item.kind {
@@ -4843,7 +4950,35 @@ extension ComposerController {
     fileprivate func attachPressed() {
         if questionRequestId != nil { attachToQuestion(); return }
         if ThemeRuntime.isDither(dark: composer.effectiveAppearance.isDark) { openPlusMenu(); return }
-        pickFiles()
+        guard canPickFolder else { pickFiles(); return }
+        // `ComposerAttachButton` (ComposerAttachmentStrip.tsx:805-875 at 6316): Files… or Folder….
+        MenuPopupView.show([
+            MenuItem("Files…", icon: .file) { [weak self] in self?.pickFiles() },
+            MenuItem("Folder…", icon: .folder) { [weak self] in self?.pickFolder() },
+        ], from: composer.attach)
+    }
+
+    /// A folder is a path on this Mac, so only the local environment takes one (ChatComposer.tsx:3821-3833 at 6316).
+    private var canPickFolder: Bool { questionRequestId == nil && targetEnvironmentId != nil && targetEnvironmentId == environments.primaryId }
+
+    /// `openAddProvider` (ChatComposer.tsx:1215-1220 at 6316): the wizard over the chat, for the composer's environment.
+    private func openAddProvider() {
+        guard let env = targetEnvironmentId, let window = composer.window else { return }
+        let existing = Set(config(env).flatMap { ServerSettingsValues($0.settings.raw)["providerInstances"].objectValue?.keys.map { $0 } } ?? [])
+        presentAddProvider?(env, environments.label(env) ?? env, existing, window)
+    }
+
+    /// `pickComposerFolder` (ChatComposer.tsx:3834-3845 at 6316): the picker starts in the project's folder.
+    private func pickFolder() {
+        guard let window = composer.window, target != nil else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        if let cwd = menuCwd { picker.directoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
+        picker.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = picker.url else { return }
+            MainActor.assumeIsolated { self?.addFiles([ComposerIncomingFile(url: url)]) }
+        }
     }
 
     /// Redesign's "+" menu, after Capy's: attach, then what the `@`, `#` and `$` menus insert, each hinted by
@@ -4859,6 +4994,7 @@ extension ComposerController {
             }
         }
         var items = [ComposerPlusMenuItem("Upload attachment", icon: .paperclip) { [weak self] in self?.pickFiles() }]
+        if canPickFolder { items.append(ComposerPlusMenuItem("Reference folder", icon: .folder) { [weak self] in self?.pickFolder() }) }
         items.append(ComposerPlusMenuItem("Threads", icon: .messagesSquare, shortcut: "@", startsGroup: true, action: trigger("@", threads: true)))
         if menuProject != nil { items.append(ComposerPlusMenuItem("Pull requests", icon: .gitPullRequestArrow, shortcut: "#", action: trigger("#"))) }
         if menuProvider?.skills(cwd: menuCwd).isEmpty == false {
@@ -5251,8 +5387,15 @@ extension ComposerController {
                    file.mimeType.isEmpty || file.mimeType == "application/octet-stream" { image.mimeType = inferred }
                 images.append(image)
             case .file:
-                guard let limit else { error = "This server does not support file attachments."; continue }
                 let size = (try? file.url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])).flatMap { $0.isDirectory == true ? 0 : $0.fileSize } ?? 0
+                // A file that can't upload goes in as its path when the agent can read this Mac's disk
+                // (`canFallbackLocalFileToPath`, folderDrop.ts:72-85 and useComposerAttachmentIntake.ts:270-292 at 6316).
+                // ponytail: no runtime-mode ceiling or limits are ported, add their checks when they are.
+                if size > 0, limit == nil || size > limit!, env == environments.primaryId, pickers.current.runtimeMode == .fullAccess {
+                    composer.insertAtCaret(ComposerInlineTokens.fileLink(file.url.path) + " ")
+                    continue
+                }
+                guard let limit else { error = "This server does not support file attachments."; continue }
                 if size <= 0 { error = "'\(file.name)' is empty or could not be read."; continue }
                 if size > limit { error = ComposerAttachmentRules.tooLargeMessage(file.name, limit); continue }
                 // The same file again replaces its attach-again marker in place, chip and all (composerDraftStore.ts:3530-3560).
@@ -6101,7 +6244,13 @@ extension ComposerController {
         let entryId = UUID().uuidString.lowercased()
         let entry = PromptStashEntry(id: entryId, createdAt: Self.isoNow(), prompt: prompt, files: stashedFiles.isEmpty ? nil : stashedFiles,
                                      unreadableImageNames: [], pendingImageCount: images.count, records: records.isEmpty ? nil : records)
-        let (evicted, written) = stash.stash(entry)
+        let (full, written) = stash.stash(entry)
+        if full {
+            stashInFlight.remove(snapshot)
+            toast(.warning, "Stash is full",
+                  "The stash holds \(PromptStashStore.maxEntries) prompts. Restore or delete one to make room; the composer was left as-is.")
+            return
+        }
         guard written else {
             stashInFlight.remove(snapshot)
             toast(.error, "Could not stash this prompt", "The stash could not be written to disk, so the composer was left as-is.")
@@ -6116,11 +6265,6 @@ extension ComposerController {
         // An image-only prompt leaves the text unchanged, so nothing else redraws the attachment chips.
         refresh()
         pulseStashBadge()
-        if let evicted {
-            for file in evicted.files ?? [] { deleteUpload(file.attachmentId, environmentId: file.environmentId) }
-            toast(.warning, "Oldest stashed prompt discarded",
-                  "The stash holds \(PromptStashStore.maxEntries) prompts; the oldest was removed to make room.")
-        }
         guard !images.isEmpty else { stashInFlight.remove(snapshot); return }
         let directory = stash.directory
         Task { [weak self] in

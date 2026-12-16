@@ -83,6 +83,21 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
     var jumpLabel: (@MainActor (Int) -> String?)? { didSet { reload() } }
     /// Redesign's card "Manage": opens the provider's settings. Nil hides the button.
     var onManage: (@MainActor (ProviderInstanceId) -> Void)? { didSet { card = nil; reload() } }
+    /// The rail's pinned "Add provider" (ModelPickerSidebar.tsx:249-276 at 6316): set when this machine's user may add one.
+    /// Nil leaves the rail as it was.
+    var onAddProvider: (@MainActor () -> Void)? {
+        didSet {
+            if onAddProvider == nil { addProviderButton?.removeFromSuperview(); addProviderButton = nil }
+            else if addProviderButton == nil {
+                let b = RailButtonView(kind: .add)
+                b.onPress = { [weak self] in self?.onAddProvider?() }
+                addSubview(b)
+                addProviderButton = b
+            }
+            needsLayout = true
+        }
+    }
+    private var addProviderButton: RailButtonView?
     /// Redesign follows Capy's picker (2026-10-22): search across the top over a hairline, a slim rail whose pick sits on
     /// a rounded fill, the provider's card over a "Models" label, and one-line rows with a check at the right.
     var capy: Bool { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
@@ -554,7 +569,7 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
 
     override func layout() {
         super.layout()
-        defer { layoutNotices() }
+        defer { layoutNotices(); layoutAddProvider() }
         listCard.isHidden = !detailed
         if stacked { layoutStacked(); return }
         if detailed { layoutDetailed(); return }
@@ -604,6 +619,18 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
             y += row.frame.height + Self.rowGap
         }
         emptyLabel.frame = NSRect(x: 8, y: 8, width: list.bounds.width - 16, height: 20)
+    }
+
+    /// Add provider sits at the rail's foot (`shrink-0 p-1 pt-0`), or after the tabs when they run across the top.
+    /// ponytail: the rail doesn't scroll, so a rail full enough to reach the foot runs under it; scroll it if that happens.
+    private func layoutAddProvider() {
+        guard let b = addProviderButton else { return }
+        b.isHidden = !sections.showsRail
+        let count = CGFloat(allRailButtons.count)
+        b.frame = if stacked { NSRect(x: 6 + count * 36, y: 4, width: 32, height: 32) }
+            else if detailed { NSRect(x: 6, y: bodyHeight - 6 - 32, width: 32, height: 32) }
+            else if capy { NSRect(x: 4, y: bodyHeight - 4 - 32, width: 32, height: 32) }
+            else { NSRect(x: 4, y: bodyHeight - 4 - 36, width: 36, height: 36) }
     }
 
     /// Redesign: search across the top over a full-width hairline, then the rail and the list under it.
@@ -908,7 +935,8 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
 
 /// One rail button: Favorites (filled 20pt star) or a provider instance (20pt glyph in a 24pt box).
 final class RailButtonView: ControlView {
-    enum Kind { case favorites, instance(ProviderInstanceEntry) }
+    /// `add` is the rail's pinned "Add provider" (ModelPickerSidebar.tsx:249-276 at 6316).
+    enum Kind { case favorites, instance(ProviderInstanceEntry), add }
     let kind: Kind
     var isDisabled = false { didSet { alphaValue = isDisabled ? 0.5 : 1; window?.invalidateCursorRects(for: self) } }
     final var onPress: (@MainActor () -> Void)?
@@ -919,6 +947,15 @@ final class RailButtonView: ControlView {
     private var glyphSize: CGFloat { capy ? 16 : 20 }
 
     var entryId: ProviderInstanceId? { if case .instance(let e) = kind { e.id } else { nil } }
+    /// The rail tab this button picks; nil for Add provider.
+    private var tab: ModelPickerRail? {
+        switch kind {
+        case .favorites: .favorites
+        case .instance(let e): .instance(e.id)
+        case .add: nil
+        }
+    }
+    private var isSelectedTab: Bool { tab.map { (superview as? ModelPickerView)?.isRailSelected($0) == true } ?? false }
 
     init(kind: Kind, badge: ProviderBadge? = nil) {
         self.kind = kind
@@ -926,6 +963,7 @@ final class RailButtonView: ControlView {
         switch kind {
         case .favorites: glyph = IconView(name: .star, size: size)
         case .instance(let e): glyph = ProviderIcon.make(driver: e.driver, displayName: e.displayName, size: size, badge: badge)
+        case .add: glyph = IconView(name: .plus, size: size)
         }
         super.init(frame: .zero)
         scalesWhenPressed = false
@@ -940,13 +978,14 @@ final class RailButtonView: ControlView {
         switch kind {
         case .favorites: setAccessibilityLabel("Favorites")
         case .instance(let e): setAccessibilityTitle(badge == nil ? e.displayName : "\(e.displayName), new")
+        case .add: setAccessibilityLabel("Add provider"); setTooltip("Add provider")
         }
         restyle()
     }
 
     /// `aria-pressed` on the selected rail entry.
     override func isAccessibilitySelected() -> Bool {
-        (superview as? ModelPickerView)?.isRailSelected(entryId.map { .instance($0) } ?? .favorites) == true
+        isSelectedTab
     }
     override func isAccessibilityEnabled() -> Bool { !isDisabled }
 
@@ -965,6 +1004,10 @@ final class RailButtonView: ControlView {
     }
 
     func restyle() {
+        // `text-muted-foreground hover:text-foreground`.
+        if case .add = kind, let plus = glyph as? IconView {
+            plus.strokeColor = state.hovered ? Themed.color(\.foreground) : Themed.color(\.mutedForeground)
+        }
         if case .favorites = kind, let star = glyph as? IconView {
             let selected = (superview as? ModelPickerView)?.isRailSelected(.favorites) == true
             star.strokeColor = capy && !selected ? Themed.color(\.contrastMutedForeground) : Themed.color(\.contrastForeground)
@@ -978,7 +1021,7 @@ final class RailButtonView: ControlView {
         let lit = !isDisabled && (state.hovered || picker?.isRailFocused(self) == true)
         if capy {
             // Capy's rail: the pick sits on a rounded fill, a hover on a fainter one.
-            let selected = picker?.isRailSelected(entryId.map { .instance($0) } ?? .favorites) == true
+            let selected = isSelectedTab
             fill.cornerRadius = RedesignTokens.Radius.control
             let alpha: CGFloat? = selected ? 0.09 : lit ? 0.05 : nil
             Motion.setBackground(fill, alpha.map { Themed.color(\.contrastForeground, $0).cgColor(in: self) })

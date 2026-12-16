@@ -42,12 +42,12 @@ public struct KeybindingTarget: Equatable, Sendable {
 public enum KeybindingsLogic {
     /// `STATIC_KEYBINDING_COMMANDS` (contracts keybindings.ts:59-116), in contract order.
     public static let staticCommands: [String] = [
-        "sidebar.toggle", "navigation.back", "navigation.forward", "terminal.toggle", "terminal.split", "terminal.splitVertical",
+        "workspace.focusNext", "workspace.focusPrevious", "sidebar.toggle", "navigation.back", "navigation.forward", "terminal.toggle", "terminal.split", "terminal.splitVertical",
         "terminal.new", "terminal.close", "rightPanel.toggle", "rightPanel.new", "threadPanel.toggle", "rightPanel.toggleMaximized",
         "rightPanel.close", "view.reopenClosed", "pullRequest.copyNumber", "diff.toggle", "preview.toggle", "preview.refresh",
         "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "commandPalette.toggle", "filePicker.toggle",
         "projectSearch.toggle", "usage.open", "theme.select", "appearance.cycle", "themeEditor.toggle", "composer.stash",
-        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.host", "composer.cycleHost",
+        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.host", "composer.cycleHost",
         "composer.effort", "composer.increaseEffort", "composer.decreaseEffort", "composer.mode", "composer.workspace",
         "composer.previousWorktree", "composer.branch", "chat.new",
         "chat.newLocal", "chat.newWithoutProject", "chat.find", "editor.openFavorite", "usage.cost", "usage.tokens", "usage.limits",
@@ -87,9 +87,15 @@ public enum KeybindingsLogic {
         case "composer.sendAlternate": return "Composer: Opposite Queue or Steer Action"
         case "composer.sendBackground": return "Composer: Start in Background"
         case "composer.sendAndNewThread": return "Composer: Send and Start New Thread"
+        // KeybindingsSettings.logic.ts:553-622 at 6316.
+        case "composer.sendAndNextThread": return "Composer: Send and Go to Next Thread"
+        case "workspace.focusNext": return "Focus Next Workspace Area"
+        case "workspace.focusPrevious": return "Focus Previous Workspace Area"
         case "thread.steerQueuedMessage": return "Queue: Send First Queued Message"
         case "thread.editQueuedMessage": return "Queue: Edit Last Queued Message"
-        case "thread.copyReference": return "Pull Request: Copy Link or Thread"
+        case "thread.copyReference": return "Copy Link: Right Panel or Thread"
+        case "chat.citeSelection": return "Chat: Cite Selection"
+        case "preview.focusUrl": return "Preview: Focus URL"
         case "view.reopenClosed": return "Reopen Closed Tab"
         // KeybindingsSettings.logic.ts at 5258 (#30459): the shortcut also closes Usage.
         case "usage.open": return "Usage: Toggle"

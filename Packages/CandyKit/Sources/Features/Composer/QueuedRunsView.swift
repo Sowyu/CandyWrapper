@@ -29,6 +29,8 @@ public final class QueuedRunsView: ComposerBannerView {
     public var onCancelEdit: (() -> Void)?
     public var onSteer: ((RunId) -> Void)?
     public var onRemove: ((RunId) -> Void)?
+    /// `queued-run.reorder`: the run and the run it goes before, nil for the end.
+    public var onReorder: ((RunId, RunId?) -> Void)?
     /// The height or the count changed.
     public var onHeightChange: (() -> Void)?
     /// `thread.editQueuedMessage` and `thread.steerQueuedMessage` labels for the last row's Edit and
@@ -95,6 +97,7 @@ public final class QueuedRunsView: ComposerBannerView {
                           busy: isBusy || item.runId == nil,
                           canSend: state.canSend(item),
                           editBlocked: editBlockedReason != nil,
+                          moves: item.runId != nil && item.runId == editingRunId ? nil : state.moves(i),
                           editTip: editBlockedReason ?? "Edit in the composer" + (i == queued - 1 && item.runId != nil ? editShortcutLabel.map { " (\($0))" } ?? "" : ""),
                           steerTip: ComposerLogic.queuedSteerTip(state, item)
                             + (i == 0 ? steerShortcutLabel.map { " (\($0))" } ?? "" : ""))
@@ -107,6 +110,13 @@ public final class QueuedRunsView: ComposerBannerView {
     fileprivate func cancelEdit() { onCancelEdit?() }
     fileprivate func steer(_ i: Int) { if let id = state.items[safe: i]?.runId { onSteer?(id) } }
     fileprivate func remove(_ i: Int) { if let id = state.items[safe: i]?.runId { onRemove?(id) } }
+    /// Moving the last collapsed row down shows the whole queue, so the row stays in view (QueuedRunsControl.tsx:290-291).
+    fileprivate func move(_ i: Int, down: Bool) {
+        guard !isBusy, let id = state.items[safe: i]?.runId, let moves = state.moves(i),
+              case .some(let before) = down ? moves.down : moves.up else { return }
+        if down, !showAllQueue, state.items.count > 3, i == visibleCount - 1 { expand() }
+        onReorder?(id, before)
+    }
 
     // MARK: Drawing and layout
 
@@ -167,6 +177,9 @@ private final class ModernQueuedRowView: DSView {
     private let edit = bannerButton(nil, icon: .pencil, variant: .ghostMuted, size: .iconXs, tip: "Edit queued message")
     private let send = bannerButton("Send now", icon: .arrowUp, variant: .ghostMuted, size: .xs, tip: "Send now")
     private let remove = bannerButton(nil, icon: .x, variant: .ghostMuted, size: .iconXs, tip: "Remove from queue")
+    // QueuedRunsControl.tsx:362-400 at 6316: shown on hover, but always holding their place in the row.
+    private let moveUp = bannerButton(nil, icon: .chevronUp, variant: .ghostMuted, size: .iconXs, tip: "Move up")
+    private let moveDown = bannerButton(nil, icon: .chevronDown, variant: .ghostMuted, size: .iconXs, tip: "Move down")
     private let cancel = ButtonView("Cancel", variant: .ghost, size: .xs)
     private let status = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     /// Redesign: the solid control bar behind the row's actions, so they never sit on the picture.
@@ -194,8 +207,12 @@ private final class ModernQueuedRowView: DSView {
         bubble.addSubview(text); bubble.addSubview(fold)
         actionBar.isHidden = true
         actionBar.layer?.borderWidth = 1
-        for view in [bubble, sender, timestamp, source, actionBar, send, edit, remove, cancel, status] as [NSView] { addSubview(view) }
-        for button in [send, edit, remove, cancel] { button.smoothsFont = true }
+        for view in [bubble, sender, timestamp, source, actionBar, moveUp, moveDown, send, edit, remove, cancel, status] as [NSView] { addSubview(view) }
+        for button in [moveUp, moveDown, send, edit, remove, cancel] { button.smoothsFont = true }
+        _ = TooltipController.attach(to: moveUp, text: "Move up")
+        _ = TooltipController.attach(to: moveDown, text: "Move down")
+        moveUp.action = { [weak self] in guard let self else { return }; owner?.move(index, down: false) }
+        moveDown.action = { [weak self] in guard let self else { return }; owner?.move(index, down: true) }
         send.action = { [weak self] in guard let self else { return }; owner?.steer(index) }
         edit.action = { [weak self] in guard let self else { return }; owner?.edit(index) }
         remove.action = { [weak self] in guard let self else { return }; owner?.remove(index) }
@@ -206,7 +223,10 @@ private final class ModernQueuedRowView: DSView {
     }
 
     func configure(_ item: ComposerLogic.QueueState.Item, editing: Bool, busy: Bool, canSend: Bool,
-                   editBlocked: Bool, editTip: String, steerTip: String) {
+                   editBlocked: Bool, moves: (up: RunId??, down: RunId??)?, editTip: String, steerTip: String) {
+        moveUp.isHidden = moves == nil; moveDown.isHidden = moves == nil
+        moveUp.isEnabled = !busy && moves.map { if case .some = $0.up { true } else { false } } == true
+        moveDown.isEnabled = !busy && moves.map { if case .some = $0.down { true } else { false } } == true
         if item.runId != message?.runId { open = false }
         let imageIds = item.message?.attachments.compactMap { $0["type"]?.stringValue == "image" ? $0["id"]?.stringValue : nil } ?? []
         if imageIds != thumbnailIds {
@@ -334,7 +354,11 @@ private final class ModernQueuedRowView: DSView {
         let y = bubble.frame.maxY + 4 + inset
         let barRight = bounds.width
         var right = redesign ? barRight - inset : bounds.width - 4
-        for view in [remove, edit, cancel, status, send] as [NSView] where !view.isHidden {
+        moveUp.alphaValue = hovered ? 1 : 0; moveDown.alphaValue = hovered ? 1 : 0
+        // Redesign's bar grows to take them on hover instead of keeping an empty stretch of bar at rest.
+        let moves: [NSView] = redesign && !hovered ? [] : [moveDown, moveUp]
+        if moves.isEmpty { moveUp.frame = .zero; moveDown.frame = .zero }
+        for view in [remove, edit, cancel, status, send] + moves where !view.isHidden {
             let w = view === status ? ceil(status.textWidth) + 8 : view.intrinsicContentSize.width
             right -= w; view.frame = NSRect(x: right, y: y + (24 - (view === status ? 16 : 24)) / 2, width: w, height: view === status ? 16 : 24); right -= 2
         }

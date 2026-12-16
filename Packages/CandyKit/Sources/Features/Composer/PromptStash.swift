@@ -78,13 +78,13 @@ public struct PromptStashEntry: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// The stash queue (`usePromptStashStore`): newest first, at most 20, written at once on every
+/// The stash queue (`usePromptStashStore`): newest first, at most 100, written at once on every
 /// change. T3 keeps it in the browser's localStorage; here it is a JSON file plus the image
 /// files in one directory. Last write wins across windows, like T3's tabs.
 @MainActor
 public final class PromptStashStore {
     /// `MAX_STASH_ENTRIES`.
-    public static let maxEntries = 20
+    public static let maxEntries = 100
     /// `MAX_STASH_ENTRY_ATTACHMENT_CHARS`: the image budget of one entry, in data-URL characters.
     public static let maxEntryAttachmentChars = 2_700_000
 
@@ -137,15 +137,15 @@ public final class PromptStashStore {
         }
     }
 
-    /// `stashEntry`: prepends, evicting the oldest past the cap. Nothing changes when the write fails.
-    public func stash(_ entry: PromptStashEntry) -> (evicted: PromptStashEntry?, written: Bool) {
-        var next = [entry] + entries
-        let evicted = next.count > Self.maxEntries ? next.removeLast() : nil
-        guard persist(next) else { return (nil, false) }
+    /// `stashEntry`: prepends. A full stash refuses instead of dropping the oldest prompt (promptStashStore.ts:21 and
+    /// useComposerStash.ts:744-756 at 6316, #43183). Nothing changes when it is full or the write fails.
+    public func stash(_ entry: PromptStashEntry) -> (full: Bool, written: Bool) {
+        guard entries.count < Self.maxEntries else { return (true, false) }
+        let next = [entry] + entries
+        guard persist(next) else { return (false, false) }
         entries = next
-        if let evicted { removeImages(of: evicted) }
         onChange?()
-        return (evicted, true)
+        return (false, true)
     }
 
     /// `takeEntry`: removes and returns an entry (restore and delete). The caller removes the

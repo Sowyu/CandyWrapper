@@ -26,6 +26,7 @@ public enum PopupSurface {
     static func stock(_ color: NSColor) -> NSColor {
         NSColor(name: nil) { ThemeRuntime.isDither(dark: $0.isDark) ? .clear : WindowGlass.resolve(color, in: $0) }
     }
+    public static func stockShadow(_ color: NSColor) -> NSColor { stock(color) }
 
     /// Redesign's floating shadow, clear in every other theme.
     public static var redesignFloating: BoxShadow {

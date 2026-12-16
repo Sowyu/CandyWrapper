@@ -1318,6 +1318,14 @@ final class ThreadController {
                 host.close(popup, returnFocus: false)
             }
         }
+        // Ask in side chat (ChatView.tsx:3444-3446 at 6316, #50871): a side chat whose unsent draft holds the citation.
+        // ponytail: the button shows even when side chats can't start, and its click explains why; hide it per thread
+        // if that reads as broken.
+        panel.model.onAskSelectionInSideChat = { [weak self] messageId, selection in
+            guard let self, let id = self.openThreadId, let env = id.environmentId else { return }
+            let citation = ThreadAssistantCitation.selection(environmentId: env, threadId: id.localId.rawValue, messageId: messageId, selection: selection)
+            Task { [weak self] in _ = await self?.sideChats.start(message: nil, draft: citation.markdown + " ") }
+        }
         // Save to workspace (ProposedPlanCard.tsx:105-163): `projects.writeFile` under the thread's workspace root.
         panel.model.onSavePlanToWorkspace = { [weak self] contents, filename in
             guard let self, let window = self.panel.window, let id = self.openThreadId, let env = id.environmentId else { return }

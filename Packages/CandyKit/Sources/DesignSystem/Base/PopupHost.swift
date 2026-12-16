@@ -387,6 +387,11 @@ public final class PopupHost: DSView {
         return host
     }
 
+    /// A menu, select or popover is open in `window`, so Escape is its to take. Tooltips don't count. Never creates a host.
+    public static func hasOpenLayer(in window: NSWindow?) -> Bool {
+        window?.contentView?.subviews.contains { ($0 as? PopupHost)?.popups.contains { !$0.isPassive } == true } == true
+    }
+
     // A transparent NSView says yes by default; over the top bar that let a press that opened a menu
     // drag the window when the pointer moved on to an item.
     public override var mouseDownCanMoveWindow: Bool { false }

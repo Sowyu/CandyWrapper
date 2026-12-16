@@ -90,7 +90,8 @@ import Testing
         #expect(keymap.label(for: "appearance.cycle") == "⌥⇧⌘A")
         #expect(keymap.label(for: "chat.newWithoutProject") == "⌥⌘N")
         #expect(keymap.label(for: "modelPicker.previousProvider", context: KeybindingContext(["modelPickerOpen": true])) == "⇧⌘Up")
-        #expect(keymap.label(for: "thread.stop") == nil)
+        // 6316 binds Escape to stop (keybindings.ts DEFAULT_KEYBINDINGS).
+        #expect(keymap.label(for: "thread.stop") == "Esc")
     }
 
     @Test func decodesTheServersResolvedConfig() throws {
@@ -122,7 +123,9 @@ import Testing
         #expect(!rules.isEmpty)
         // Every rule the recorded server sends (its version's defaults) is one of ours.
         let ours = Set(Keymap.defaultRules)
-        let missing = rules.filter { !ours.contains($0) }.map(\.command)
+        // The transcript predates 6316, which changed the thread jumps' when-clause and the usage period keys.
+        let changedSince = Set((1...9).map { "thread.jump.\($0)" } + ["usage.period.month", "usage.period.quarter"])
+        let missing = rules.filter { !ours.contains($0) && !changedSince.contains($0.command) }.map(\.command)
         #expect(missing.isEmpty, "server rules not in DEFAULT_KEYBINDINGS: \(missing)")
     }
 

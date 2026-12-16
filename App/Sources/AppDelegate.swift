@@ -279,6 +279,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return await settings.saveActions(writes)
         }
         threads.composer.openProviderSetup = { [weak settings] in settings?.open(.providers) }
+        // The model picker's Add provider: Settings' wizard over the chat, writing through Settings' context.
+        threads.composer.presentAddProvider = { [weak settings, weak threads] env, label, existing, window in
+            guard let settings else { return }
+            settings.setUpPageContext()
+            let context = settings.pageContext
+            if context.configs[env] == nil, let config = threads?.composer.config(env) { context.configs[env] = config }
+            let dialog = ProviderAddWizardView(context: context, environment: env, label: label, existing: existing)
+            let host = ModalHost.present(dialog, in: window)
+            dialog.close = { [weak host] in host?.close() }
+            dialog.onAddChatGptAccount = { [weak settings, weak host] in host?.close(animated: false); settings?.open(.providers) }
+        }
         threads.openEnvironments = { [weak settings] in settings?.open(.connections) }
         threads.addEnvironment = { [weak settings] host in settings?.openPairingLink(host: host ?? "", code: "") }
         threads.automations.openSettings = { [weak settings] env, taskId in settings?.openScheduledTasks(environmentId: env, taskId: taskId) }
@@ -290,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.pullRequests.capabilities.onChange = { [weak commands] in capabilityChange?(); commands?.syncIssuesEntry() }
         _ = environments.observe { [weak commands] in commands?.syncIssuesEntry() }
         threads.composer.openUsagePage = { [weak commands] in commands?.openUtilityPage(.usage) }
+        threads.composer.planNextThread = { [weak commands] id in commands?.planNextThread(id) }
         threads.panel.lazyDetailsCard.configure { [weak composer = threads.composer] _ in
             DispatchQueue.main.async { composer?.refreshDetailsUsage() }
         }

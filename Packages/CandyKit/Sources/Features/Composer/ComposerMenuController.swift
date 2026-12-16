@@ -17,6 +17,8 @@ public final class ComposerMenuController {
 
     public var itemsProvider: ((ComposerTrigger) -> Content)?
     public var onPick: ((ComposerMenuItem) -> Void)?
+    /// A skill picked from a `:` trigger: the item, the trigger and the prompt at the pick. Nil inserts `$name` instead.
+    public var onExpandSkill: ((ComposerMenuItem, ComposerTrigger, String) -> Void)?
     /// The trigger changed (the app starts or drops searches).
     public var onTriggerChange: ((ComposerTrigger?) -> Void)?
     /// The menu opened, closed or changed height.
@@ -119,6 +121,13 @@ public final class ComposerMenuController {
         pickLock = true
         DispatchQueue.main.async { [weak self] in self?.pickLock = false }
         let text = composer.editor.string
+        // `:name` reads the skill file and puts its instructions in place of the token (ChatComposer.tsx:2630-2652 at 6316).
+        if case .skill = item.kind, (text as NSString).length > trigger.rangeStart,
+           (text as NSString).character(at: trigger.rangeStart) == 0x3A, let expand = onExpandSkill {
+            highlighted = nil
+            expand(item, trigger, text)
+            return
+        }
         let replacement = ComposerMenus.replacement(for: item)
         let end = ComposerTriggers.replacementEnd(text, rangeEnd: trigger.rangeEnd, replacement: replacement)
         highlighted = nil

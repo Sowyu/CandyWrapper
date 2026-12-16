@@ -1030,9 +1030,10 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             if let key, onMenuKey(key) { return }
         }
         // composerCommandKey.ts:240-282 at 4928: after the menu, a bare Tab takes the suggestion and Escape dismisses it.
+        // Right arrow takes it too since 6316 (#49818).
         if let onSuggestionKey, !hasMarkedText(), string.isEmpty,
-           (event.keyCode == 48 && event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty) || event.keyCode == 53,
-           onSuggestionKey(event.keyCode == 48) { return }
+           ([48, 124].contains(event.keyCode) && event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty) || event.keyCode == 53,
+           onSuggestionKey(event.keyCode != 53) { return }
         if event.keyCode == 48, codeFenceAtCaret != nil, !hasMarkedText(),
            event.modifierFlags.intersection([.option, .command, .control]).isEmpty {
             if event.modifierFlags.contains(.shift) {

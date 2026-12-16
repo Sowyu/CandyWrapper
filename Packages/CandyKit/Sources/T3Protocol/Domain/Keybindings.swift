@@ -193,7 +193,7 @@ public struct KeybindingContext: Sendable, Equatable {
     public var values: [String: Bool]
     public init(_ values: [String: Bool] = [:]) {
         // `resolveContext` (web keybindings.ts:54-64): the desktop app.
-        self.values = ["isDesktop": true, "isWeb": false].merging(values) { $1 }
+        self.values = ["isDesktop": true, "isWeb": false, "isMac": true].merging(values) { $1 }
     }
     public subscript(_ key: String) -> Bool {
         get { values[key] ?? false }
@@ -296,7 +296,9 @@ public struct Keymap: Sendable, Equatable {
     /// and remapped rules stay as they are.
     public static func shortcut(_ rule: ResolvedKeybindingRule, _ context: KeybindingContext) -> KeybindingShortcut {
         var s = rule.shortcut
-        if context["composerRequiresModifier"], rule.command == "composer.sendAlternate" || rule.command == "composer.sendBackground", s.key == "enter", s.modKey,
+        // `resolveShortcutForComposerModifier` (shared keybindings.ts:441-460 at 6316) adds send-and-next.
+        if context["composerRequiresModifier"],
+           ["composer.sendAlternate", "composer.sendBackground", "composer.sendAndNextThread"].contains(rule.command), s.key == "enter", s.modKey,
            !s.metaKey, !s.ctrlKey, !s.altKey, !s.shiftKey {
             s.shiftKey = true
         }
@@ -345,6 +347,7 @@ public struct Keymap: Sendable, Equatable {
         ("mod+]", "navigation.forward", "!terminalFocus"),
         ("mod+j", "terminal.toggle", nil),
         ("mod+alt+b", "rightPanel.toggle", nil),
+        ("mod+alt+e", "rightPanel.toggleMaximized", nil),
         // New in 2994 (b1508672a, packages/shared/src/keybindings.ts:129). A client default, so 2861 servers get it too.
         ("mod+shift+b", "threadPanel.toggle", "!terminalFocus"),
         ("mod+t", "rightPanel.new", "rightPanelOpen && !terminalFocus"),
@@ -369,12 +372,17 @@ public struct Keymap: Sendable, Equatable {
         ("mod+alt+shift+a", "appearance.cycle", "!terminalFocus"),
         ("mod+alt+shift+t", "themeEditor.toggle", nil),
         ("mod+s", "composer.stash", "!terminalFocus"),
+        // 6316 (#49707, #56736): Escape stops a running turn unless a field other than an empty composer has the keys.
+        ("escape", "thread.stop", "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))"),
         ("mod+shift+enter", "thread.steerQueuedMessage", "!terminalFocus"),
         ("alt+arrowup", "thread.editQueuedMessage", "composerFocus"),
         ("mod+enter", "composer.sendAlternate", "composerFocus && turnRunning"),
         ("mod+enter", "composer.sendBackground", "composerFocus && draftThreadRoute"),
         ("mod+alt+enter", "composer.sendBackground", "composerFocus && draftThreadRoute"),
         ("mod+alt+enter", "composer.sendAndNewThread", "composerFocus && !draftThreadRoute"),
+        ("mod+enter", "composer.sendAndNextThread", "composerFocus && !draftThreadRoute && !turnRunning"),
+        ("ctrl+enter", "thread.steerQueuedMessage",
+         "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)"),
         ("mod+n", "chat.new", "!terminalFocus"),
         ("mod+shift+o", "chat.new", "!terminalFocus"),
         ("mod+shift+n", "chat.newLocal", "!terminalFocus"),
@@ -383,6 +391,8 @@ public struct Keymap: Sendable, Equatable {
         ("mod+shift+m", "modelPicker.toggle", "!terminalFocus"),
         ("mod+shift+h", "composer.host", "!terminalFocus"),
         ("mod+shift+e", "composer.effort", "!terminalFocus"),
+        ("ctrl+shift+,", "composer.decreaseEffort", "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)"),
+        ("ctrl+shift+.", "composer.increaseEffort", "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)"),
         ("mod+shift+a", "composer.mode", "!terminalFocus"),
         ("mod+shift+x", "composer.workspace", "!terminalFocus"),
         ("mod+shift+g", "composer.branch", "!terminalFocus"),
@@ -405,11 +415,14 @@ public struct Keymap: Sendable, Equatable {
         ("l", "usage.limits", "usagePageOpen"),
         ("mod+shift+1", "usage.period.day", "usagePageOpen"),
         ("mod+shift+2", "usage.period.week", "usagePageOpen"),
-        ("mod+shift+3", "usage.period.month", "usagePageOpen"),
-        ("mod+shift+4", "usage.period.quarter", "usagePageOpen"),
+        // Cmd+Shift+3 and 4 are macOS screenshots, so a Mac uses Mod+Alt (#54942).
+        ("mod+shift+3", "usage.period.month", "usagePageOpen && !isMac"),
+        ("mod+shift+4", "usage.period.quarter", "usagePageOpen && !isMac"),
+        ("mod+alt+3", "usage.period.month", "usagePageOpen && isMac"),
+        ("mod+alt+4", "usage.period.quarter", "usagePageOpen && isMac"),
     ]
     public static let defaultBindings: [Binding] = {
-        let threadJumps: [Binding] = threadJumpCommands.enumerated().map { ("mod+\($0.offset + 1)", $0.element, "isDesktop") }
+        let threadJumps: [Binding] = threadJumpCommands.enumerated().map { ("mod+\($0.offset + 1)", $0.element, "!modelPickerOpen && isDesktop") }
         let modelJumps: [Binding] = modelPickerJumpCommands.enumerated().map { ("mod+\($0.offset + 1)", $0.element, "modelPickerOpen && isDesktop") }
         return staticBindings + threadJumps + modelJumps + usageBindings
     }()

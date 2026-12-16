@@ -109,7 +109,8 @@ final class SideChatController {
     /// `useSideChat.open` (useSideChat.ts:20-130): forks the open thread's latest stable point, gives it the parent
     /// composer's permission mode, sends `message` when there is one and shows its tab. False when it did not start.
     @discardableResult
-    func start(message: SideChatMessage?) async -> Bool {
+    /// `draft` leaves that text unsent in the new side chat's composer (`openDraft`, useSideChat.ts:186-190 at 6316).
+    func start(message: SideChatMessage?, draft: String? = nil) async -> Bool {
         guard !starting, let parent = parentId(), let env = parent.environmentId else { return false }
         if let reason = SideChats.disabledReason(parentFacts()) {
             toast("Side chat not started", reason, kind: .warning)
@@ -161,6 +162,7 @@ final class SideChatController {
             composer.pickers.store.pickModel(scoped.rawValue, instance: selection.instanceId, model: selection.model,
                                              composer.pickers.context)
         }
+        if message == nil, let draft { composer?.seedPrompt(scoped.rawValue, draft) }
         // The parent may have changed while the fork ran; its own panel keeps the tab.
         guard parentId() == parent else { return true }
         panel.mutatePanel { $0.openSideChat(target); return [] }

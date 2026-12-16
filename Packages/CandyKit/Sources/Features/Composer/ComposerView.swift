@@ -156,6 +156,10 @@ public final class ComposerView: DSView {
     /// `background` submission intent: start the draft in the background, or send and open a new
     /// thread.
     public var onSend: ((_ text: String, _ mode: ComposerLogic.SendMode, _ background: Bool) -> Void)?
+    /// `composer.sendAndNextThread`: send, then open the next thread. Nil sends normally.
+    public var onSendAndNext: ((_ text: String, _ mode: ComposerLogic.SendMode) -> Void)?
+    /// Sends the first queued message; false when there is none to send.
+    public var onSteerNextQueued: (() -> Bool)?
     public var onStop: (() -> Void)?
     public var onResume: (() -> Void)?
     /// Every edit, for the per-thread draft.
@@ -166,6 +170,15 @@ public final class ComposerView: DSView {
     public var onQuestionPrevious: (() -> Void)?
     /// The attach button (`Attach files`); nil leaves it inert.
     public var onAttach: (() -> Void)?
+    /// The attach button opens Files… and Folder… (ComposerAttachmentStrip.tsx:836-875 at 6316), so it says so.
+    public var attachOffersFolder = false {
+        didSet {
+            guard attachOffersFolder != oldValue else { return }
+            let text = attachOffersFolder ? "Attach files or a folder" : "Attach files"
+            TooltipController.attach(to: attach, text: text)
+            attach.setAccessibilityLabel(text)
+        }
+    }
     /// Files above the editor: a question's answer files, and draft files without a chip.
     public let fileList = ComposerFileListView()
     /// The draft's images above the files (`expandedComposerImages`).
@@ -488,6 +501,22 @@ public final class ComposerView: DSView {
         window?.makeFirstResponder(editor)
     }
     public var isEditorFocused: Bool { window?.firstResponder === editor }
+    /// An input method is composing in the editor: Escape and Return belong to it.
+    public var editorHasMarkedText: Bool { editor.hasMarkedText() }
+    /// The editor's text is still `expected`, with the caret alone at `caretAt`.
+    public func isUnchanged(expected: String, caretAt: Int) -> Bool {
+        let caret = editor.selectedRange()
+        return editor.string == expected && caret.length == 0 && caret.location == caretAt
+    }
+
+    /// Replaces `range` of the editor's text, in the offsets the menus' triggers use, only while that text is still
+    /// `expected` and the caret still sits at `caretAt` with nothing selected. False leaves the prompt alone.
+    @discardableResult
+    public func replace(_ range: NSRange, with text: String, expected: String, caretAt: Int) -> Bool {
+        guard isUnchanged(expected: expected, caretAt: caretAt) else { return false }
+        editor.replace(range, with: text)
+        return true
+    }
     /// `isCaretAtStart`: a collapsed selection at offset 0.
     public var isCaretAtStart: Bool { editor.selectedRange() == NSRange(location: 0, length: 0) }
     public override var acceptsFirstResponder: Bool { true }
@@ -859,8 +888,26 @@ public final class ComposerView: DSView {
         }
         var mode = ComposerLogic.sendMode(running: runState.canInterrupt, alternate: intent == .alternate, steerByDefault: steerByDefault, canSteer: !isCompacting)
         if editingQueued { mode = queuedEditMode(alternate: intent == .alternate) }
+        // Steering or send-and-next from an empty composer sends the first queued message instead (#45418): send-and-next
+        // shares Mod+Shift+Enter with the queue key when sending needs a modifier (ChatComposer.tsx:2913-2930 at 6316).
+        let steersQueue = intent == .next && ComposerLogic.requiresModifier(sendShortcut, prompt: prompt) || intent == .alternate && mode == .steer
+        if steersQueue, !editingQueued, !isBusy, !hasContent, onSteerNextQueued?() == true { return true }
+        if intent == .next, let onSendAndNext {
+            guard !isBusy, sendDisabledReason == nil, !editorDisabled, hasContent || planFollowUp,
+                  ComposerLogic.lengthValidationMessage(prompt) == nil else { return true }
+            onSendAndNext(prompt, mode)
+            return true
+        }
         send(mode, background: intent == .background)
         // A send key never inserts a newline, even when nothing was sent.
+        return true
+    }
+
+    /// `requestStop`: a keyboard stop runs the Stop button's own path, so it shows the same stopping state (#57268).
+    /// False when the button is not Stop, and the caller stops by itself.
+    public func requestStop() -> Bool {
+        guard primary.face == .stop else { return false }
+        if !stopTracker.stopDisabled { primaryPressed() }
         return true
     }
 

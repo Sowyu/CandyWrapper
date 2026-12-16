@@ -15,8 +15,8 @@ enum ComposerRichText {
     private struct Frame { var delimiter: String; var start: Int; var mark: Mark; var spans: [Piece] = [] }
 
     /// `typing` false reads a whole draft, as `buildTiptapContent` does, where `_x_` is italic. Typing
-    /// and pasting keep a single `_` literal: the composer's italic rules only take `*`, so names like
-    /// `node_modules` or `_build_` stay as typed (composer-rich-text-doc.ts:136-148, bb76f1233c).
+    /// and pasting keep `_` and `__` literal: the composer's emphasis rules only take `*`, so names like
+    /// `node_modules`, `_build_` or `__init__.py` stay as typed (composer-rich-text-doc.ts:136-148, bb76f1233c).
     static func parse(_ text: String, typing: Bool = false) -> [Span] {
         pieces(text, typing: typing, track: false).map { Span(text: $0.text, marks: $0.marks) }
     }
@@ -111,7 +111,9 @@ enum ComposerRichText {
                     i += top.delimiter.utf16.count
                 } else if canOpen && (c != 126 || end - i >= 2) {
                     let length = c == 126 || end - i >= 2 ? 2 : 1
-                    if typing, c == 95, length == 1 { push(i, end, []); i = end; continue }
+                    // Typed `_` and `__` both stay text, so `__init__.py` survives the moment it reads `__init__`
+                    // (composer-rich-text-doc.ts:989 at 6316 parses typed lines with underscores off, #46863, #56036).
+                    if typing, c == 95 { push(i, end, []); i = end; continue }
                     let mark: Mark = c == 126 ? .strike : length == 2 ? .bold : .italic
                     if stack.contains(where: { $0.mark == mark }) { push(i, end, []); i = end; continue }
                     stack.append(Frame(delimiter: slice(i, i + length), start: i, mark: mark)); i += length

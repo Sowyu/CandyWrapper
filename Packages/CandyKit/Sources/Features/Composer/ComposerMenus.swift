@@ -25,10 +25,40 @@ public struct ComposerTrigger: Equatable, Sendable {
 }
 
 public enum ComposerTriggers {
-    private static func isWhitespace(_ c: unichar) -> Bool { c == 32 || c == 10 || c == 9 || c == 13 }
+    /// JavaScript's `\s`: tab, line feed, vertical tab, form feed, carriage return, BOM and every Unicode space
+    /// or line separator, so a full-width space or NBSP ends a token (composer-logic.ts:138 at 6316, #43302).
+    static func isWhitespace(_ c: unichar) -> Bool {
+        switch c {
+        case 9...13, 32, 0xFEFF: return true
+        case 0..<0xA0: return false
+        default:
+            guard let s = Unicode.Scalar(c) else { return false }
+            switch s.properties.generalCategory {
+            case .spaceSeparator, .lineSeparator, .paragraphSeparator: return true
+            default: return false
+            }
+        }
+    }
 
-    /// `detectComposerTrigger` (composer-logic.ts:262-310). A slash command only opens a line; `#`,
-    /// a currency sigil (`$`) and `@` open the whitespace-delimited token before the caret.
+    /// `SCRIPT_PUNCTUATION` (shared markdownLinks.ts:1285): punctuation or a symbol in the CJK symbols block, the
+    /// full-width forms block, or Arabic `،؛؟۔`. One unit long, so it can sit in a lookbehind.
+    static let scriptPunctuation = #"(?=[\x{3000}-\x{303F}\x{FF00}-\x{FFEF}\x{060C}\x{061B}\x{061F}\x{06D4}])[\p{P}\p{S}]"#
+    /// JavaScript's `\s` and `\S` as ICU classes; ICU's own `\s` misses vertical tab and BOM.
+    static let jsSpace = #"[\t\n\x{0B}\f\r\p{Z}\x{FEFF}]"#
+    static let jsNonSpace = #"[^\t\n\x{0B}\f\r\p{Z}\x{FEFF}]"#
+
+    static func isScriptPunctuation(_ c: unichar) -> Bool {
+        guard (0x3000...0x303F).contains(c) || (0xFF00...0xFFEF).contains(c) || [0x060C, 0x061B, 0x061F, 0x06D4].contains(c),
+              let s = Unicode.Scalar(c) else { return false }
+        switch s.properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+             .finalPunctuation, .otherPunctuation, .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol: return true
+        default: return false
+        }
+    }
+
+    /// `detectComposerTrigger` (composer-logic.ts:289-306 at 6316). A slash command opens a line or a word; `#`,
+    /// a currency sigil (`$`) and `@` open the token before the caret, or start after full-width punctuation in it.
     public static func detect(_ text: String, cursor: Int) -> ComposerTrigger? {
         let ns = text as NSString
         let cursor = max(0, min(ns.length, cursor))
@@ -47,18 +77,43 @@ public enum ComposerTriggers {
             if isPathWord(ns, wordStart: tokenStart, cursor: cursor) { return nil }
             return ComposerTrigger(kind: .slashCommand, query: String(token.dropFirst()), rangeStart: tokenStart, rangeEnd: cursor)
         }
-        if token.hasPrefix("#"), matches(pullRequestToken, token) {
-            return ComposerTrigger(kind: .pullRequest, query: String(token.dropFirst()), rangeStart: tokenStart, rangeEnd: cursor)
-        }
-        if let first = token.unicodeScalars.first, first.properties.generalCategory == .currencySymbol {
-            let sigil = String(first).utf16.count
-            let query = (token as NSString).substring(from: sigil)
-            // `$5`, `€9.99` and `$10k` are money, not skills (`isCurrencyAmountQuery`, composerTrigger.ts:61-68,141).
-            if matches(currencyAmount, query) { return nil }
-            return ComposerTrigger(kind: .skill, query: query, rangeStart: tokenStart, rangeEnd: cursor)
-        }
-        guard token.hasPrefix("@") else { return nil }
-        return ComposerTrigger(kind: .path, query: String(token.dropFirst()), rangeStart: tokenStart, rangeEnd: cursor)
+        if let pr = pullRequestTrigger(token, cursor: cursor) { return pr }
+        if let skill = skillTrigger(token, tokenStart: tokenStart, cursor: cursor) { return skill }
+        return pathTrigger(token, tokenStart: tokenStart, cursor: cursor)
+    }
+
+    /// `detectComposerPullRequestTrigger` (shared composerTrigger.ts:109-120): `#` opens a word or follows an opening bracket.
+    static func pullRequestTrigger(_ token: String, cursor: Int) -> ComposerTrigger? {
+        if let first = token.unicodeScalars.first, first == "@" || first.properties.generalCategory == .currencySymbol { return nil }
+        let ns = token as NSString
+        guard let m = pullRequestToken.firstMatch(in: token, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let r = m.range(at: 1)
+        let query = r.location == NSNotFound ? "" : ns.substring(with: r)
+        return ComposerTrigger(kind: .pullRequest, query: query, rangeStart: cursor - (query as NSString).length - 1, rangeEnd: cursor)
+    }
+
+    /// `detectComposerSkillTrigger` (shared composerTrigger.ts:131-143). `.some(nil)` is a money amount, which also
+    /// keeps the word out of the file menu; `nil` means the word has no skill sigil.
+    static func skillTrigger(_ token: String, tokenStart: Int, cursor: Int) -> ComposerTrigger?? {
+        let ns = token as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        // `:skill` expands a local skill's instructions into the prompt (`COLON_SKILL_TRIGGER_PATTERN`, :129 at 6316).
+        let colon = colonSkillToken.firstMatch(in: token, range: whole)
+        guard let m = colon ?? skillToken.firstMatch(in: token, range: whole) else { return nil }
+        let query = ns.substring(with: m.range(at: 1))
+        // `$5`, `$40mn`, `$5-10`, `$20/month` and `$10k.` are money, not skills (`isCurrencyAmountQuery`, :88-103).
+        if colon == nil, matches(currencyAmount, query) { return .some(nil) }
+        return ComposerTrigger(kind: .skill, query: query, rangeStart: tokenStart + m.range.location, rangeEnd: cursor)
+    }
+
+    /// `detectComposerPathTrigger` (shared composerTrigger.ts:152-163). `@table.tsx:266-271` already names lines, so
+    /// no file search opens and Return sends (`isLineReferenceQuery`, :105-107, #52564).
+    static func pathTrigger(_ token: String, tokenStart: Int, cursor: Int) -> ComposerTrigger? {
+        let ns = token as NSString
+        guard let m = pathToken.firstMatch(in: token, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let query = ns.substring(with: m.range(at: 1))
+        if matches(lineReference, query) { return nil }
+        return ComposerTrigger(kind: .path, query: query, rangeStart: tokenStart + m.range.location, rangeEnd: cursor)
     }
 
     /// `isPathWord` (shared composerTrigger.ts:48-63): a slash word with a second slash, like
@@ -69,8 +124,18 @@ public enum ComposerTriggers {
         return ns.substring(with: NSRange(location: wordStart + 1, length: end - wordStart - 1)).contains("/")
     }
 
-    private static let currencyAmount = try! NSRegularExpression(pattern: #"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$"#)
-    private static let pullRequestToken = try! NSRegularExpression(pattern: #"^#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$"#)
+    // shared composerTrigger.ts:86-91 at 6316. News style writes `$40mn`, `£1.2bn` and `$3tn`.
+    private static let amount = #"[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?"#
+    private static let currencyAmount = try! NSRegularExpression(pattern:
+        #"^\.?"# + amount + #"(?:[-–]\p{Sc}?(?:"# + amount + #")?)?(?:\+[A-Za-z]*|%)?(?:/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$"#)
+    private static let pullRequestToken = try! NSRegularExpression(pattern: #"(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$"#)
+    private static let skillToken = try! NSRegularExpression(pattern:
+        "(?:^|(?<=" + scriptPunctuation + "))\\p{Sc}((?:(?!" + scriptPunctuation + ")" + jsNonSpace + ")*)$")
+    /// `:` alone or before a letter, digit, `_` or `-`, so `12:30` and `:)` stay text.
+    private static let colonSkillToken = try! NSRegularExpression(pattern: "^:(?=[\\p{L}\\p{N}_-]|$)(" + jsNonSpace + "*)$")
+    private static let pathToken = try! NSRegularExpression(pattern:
+        "(?:^|(?<=" + scriptPunctuation + "))@((?:(?!" + scriptPunctuation + "@)" + jsNonSpace + ")*)$")
+    private static let lineReference = try! NSRegularExpression(pattern: #"[^:]:[0-9]+(?:-[0-9]+)?[^A-Za-z0-9_/\\]*$"#)
 
     static func matches(_ regex: NSRegularExpression, _ s: String) -> Bool {
         regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
@@ -307,10 +372,19 @@ public enum ComposerMenus {
     /// session T3 still treats as live (useComposerMenuItems.ts:280-290 at 4928, #30325).
     public static func slashItems(trigger: ComposerTrigger, provider: String, commands: [ServerProviderSlashCommand],
                                   skills: [ServerProviderSkill], showSkills: Bool, compactAvailable: Bool,
-                                  freshSessionAvailable: Bool = false, sideChat: SideChatSlash? = nil) -> [ComposerMenuItem] {
-        let menuSkills = showSkills ? ProviderSkills.dedupe(skills.filter(ProviderSkills.isUserInvocable)) : []
-        let skillNames = Set(menuSkills.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() })
-        let commandItems = commands.filter { !skillNames.contains($0.name.trimmingCharacters(in: .whitespaces).lowercased()) }
+                                  freshSessionAvailable: Bool = false, sideChat: SideChatSlash? = nil,
+                                  textBefore: String? = nil, nativeCommandsShadowSkills: Bool = false) -> [ComposerMenuItem] {
+        func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+        // Claude lists each skill as a command too, and those stay out even when skills are hidden (#49382). A provider
+        // whose same-named commands run natively keeps them, and its skill goes instead (#54145,
+        // `getProviderSlashCommandsForSlashMenu` and `dedupeSlashMenuItems`, providerSkills.ts:70-104 at 6316).
+        let invocable = skills.filter(ProviderSkills.isUserInvocable)
+        let skillNames = Set(invocable.map { key($0.name) })
+        let keepsCommands = showSkills && nativeCommandsShadowSkills
+        let shownCommands = keepsCommands ? commands : commands.filter { !skillNames.contains(key($0.name)) }
+        let commandNames = Set(shownCommands.map { key($0.name) })
+        let menuSkills = showSkills ? ProviderSkills.dedupe(invocable).filter { !keepsCommands || !commandNames.contains(key($0.name)) } : []
+        let commandItems = shownCommands
             .filter { $0.name != "compact" || compactAvailable }
             .filter { $0.name != "clear" || !freshSessionAvailable }
             .map { ComposerMenuItem(id: "provider-slash-command:\(provider):\($0.name)", kind: .providerCommand($0.name), label: "/\($0.name)",
@@ -319,7 +393,8 @@ public enum ComposerMenus {
             ComposerMenuItem(id: "skill:\(provider):\(s.name)", kind: .skill(name: s.name, sourceKind: ProviderSkills.sourceKind(s), viaSlash: true),
                              label: "/skill:\(s.name)", description: s.shortDescription ?? s.description ?? (s.scope.map { "\($0) skill" } ?? ""))
         }
-        let atStart = trigger.rangeStart == 0
+        // Only spaces before the `/` still count as the message start (`isTriggerAtPromptStart`, composerTrigger.ts:197-202, #54329).
+        let atStart = textBefore.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? (trigger.rangeStart == 0)
         let clear = freshSessionAvailable && atStart ? [clearCommand] : []
         let side = atStart ? sideChat.map(sideChatCommands) ?? [] : []
         let items = builtInCommands() + side + clear + (atStart ? commandItems : []) + skillItems
@@ -434,6 +509,45 @@ public enum ComposerMenus {
         let all = environments + linked.filter { !paired.contains($0.id) }.map { EnvironmentCandidate(id: $0.id, label: $0.label) }
         return all.filter { $0.id != excluding && $0.label.lowercased().contains(query) }.map {
             .init(id: "environment:\($0.id)", kind: .environment(id: $0.id, label: $0.label, machine: $0.machine), label: $0.label, description: "Machine")
+        }
+    }
+
+    /// `isSkillReloadCommand` (client-runtime providerSkills.ts:165-170 at 6316).
+    public static func isSkillReloadCommand(_ prompt: String) -> Bool {
+        ["/reload-skills", "/reload-plugins"].contains(prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// `providerSkillInstructions` (client-runtime providerSkills.ts:19-24 at 6316): the skill file without its
+    /// frontmatter, or nil for a missing, cut-off or empty file.
+    public static func skillInstructions(contents: String, exists: Bool = true, truncated: Bool) -> String? {
+        guard exists, !truncated else { return nil }
+        let body = MarkdownFrontmatter.mask(contents).trimmingCharacters(in: .whitespacesAndNewlines.union(["\u{FEFF}"]))
+        return body.isEmpty ? nil : body
+    }
+
+    public struct ProjectCandidate: Sendable {
+        public var id: String, title: String, workspaceRoot: String
+        public var archived = false, isScratch = false
+        public init(id: String, title: String, workspaceRoot: String, archived: Bool = false, isScratch: Bool = false) {
+            self.id = id; self.title = title; self.workspaceRoot = workspaceRoot; self.archived = archived; self.isScratch = isScratch
+        }
+    }
+
+    /// `matchComposerProjectItems` (client-runtime composerThreadItems.ts:23-48 at 6316): up to five
+    /// projects on this machine, matched on the folded title or the project's own folder name, never a parent folder
+    /// every project shares. A pick inserts the folder as a mention. `projects` are the machine's own.
+    public static func projectItems(query: String, projects: [ProjectCandidate]) -> [ComposerMenuItem] {
+        let folded = PaletteScoring.foldSearchQuery(query)
+        guard !folded.isEmpty else { return [] }
+        func base(_ path: String) -> String {
+            let trimmed = path.replacingOccurrences(of: #"[/\\]+$"#, with: "", options: .regularExpression)
+            return trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? trimmed
+        }
+        return projects.filter {
+            !$0.archived && !$0.isScratch
+                && (PaletteScoring.foldSearchQuery($0.title).contains(folded) || PaletteScoring.foldSearchQuery(base($0.workspaceRoot)).contains(folded))
+        }.prefix(5).map {
+            ComposerMenuItem(id: "project:\($0.id)", kind: .path(path: $0.workspaceRoot, isDirectory: true), label: $0.title, description: $0.workspaceRoot)
         }
     }
 
@@ -596,11 +710,88 @@ public struct ComposerInlineToken: Equatable, Sendable {
 }
 
 public enum ComposerInlineTokens {
+    // shared composerInlineTokens.ts:48-93 at 6316. A skill or file chip may start after full-width punctuation and
+    // inside emphasis markers, and sentence punctuation after it stays text (#52166, #52283, #50252 and the rest).
+    private static let sp = ComposerTriggers.scriptPunctuation
+    private static let space = ComposerTriggers.jsSpace
+    private static let skillTrailingEnd = space + #"|\z|"# + sp
+    private static let skillTrailingBoundary = "(?=" + skillTrailingEnd + #"|[*~.,;:!?…)\]}"'’”»]+(?="# + skillTrailingEnd + "))"
+    private static let skillAmount = #"[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?"#
     private static let skill = try! NSRegularExpression(pattern:
-        #"(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s)"#)
-    private static let mention = try! NSRegularExpression(pattern: #"(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)"#)
+        "((?:^|" + space + "|" + sp + ")[*~]*)\\p{Sc}(?!" + skillAmount + "(?:-" + skillAmount + ")?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))"
+            + #"(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)(?!:?\z)"# + skillTrailingBoundary)
+    private static let mention = try! NSRegularExpression(pattern:
+        "(^|" + space + #")@(?:"((?:\\.|[^"\\])*)"|([^\t\n\x{0B}\f\r\p{Z}\x{FEFF}@"]+))(?="# + space + ")")
     private static let citation = try! NSRegularExpression(pattern: #"\[Assistant quote\]\((t3-citation://v1/[^\s)]{1,160000})\)"#)
-    private static let fileLinkPattern = try! NSRegularExpression(pattern: #"(^|\s)\[((?:\\.|[^\]\\]){0,512})\]\(([^)\s]+)\)(?=\s)"#)
+    private static let fileLinkTrailing = #"*~)"'«“‘‹.,!?;:…’”»›"#
+    private static let fileLinkOpen = try! NSRegularExpression(pattern:
+        "((?:^|" + space + "|" + sp + #")[(*~"'“‘«»„‚‹›]*)\[((?:\\.|&#9[13];|&(?!#9[13];)|[^\[\]\\&]){0,512})\]\("#)
+    private static let fileLinkDestination = try! NSRegularExpression(pattern:
+        #"([^)\t\n\x{0B}\f\r\p{Z}\x{FEFF}]+)\)(?=["# + fileLinkTrailing + "]*(?:" + space + "|" + sp + "))")
+    private static let labelEscape = try! NSRegularExpression(pattern: #"\\(.)|&#9([13]);"#)
+
+    /// `stripTrailingMentionPunctuation` (composerInlineTokens.ts:95-113): sentence and full-width punctuation after
+    /// an unquoted `@path` is text, except a `)` or `）` that closes one opened inside the path.
+    static func stripTrailingMentionPunctuation(_ path: String) -> String {
+        let units = Array(path.utf16)
+        var extraParen = 0, extraWide = 0
+        for c in units {
+            switch c {
+            case 0x29: extraParen += 1
+            case 0xFF09: extraWide += 1
+            case 0x28: extraParen -= 1
+            case 0xFF08: extraWide -= 1
+            default: break
+            }
+        }
+        let trailing: Set<unichar> = Set(".,!?;:…’”»›".utf16)
+        var end = units.count
+        while end > 0 {
+            let c = units[end - 1]
+            if c == 0x29 {
+                if extraParen <= 0 { break }
+                extraParen -= 1
+            } else if c == 0xFF09 {
+                if extraWide <= 0 { break }
+                extraWide -= 1
+            } else if c == 0xFF08 || !(trailing.contains(c) || ComposerTriggers.isScriptPunctuation(c)) {
+                break
+            }
+            end -= 1
+        }
+        return String(utf16CodeUnits: units, count: end)
+    }
+
+    /// `fileLinkMatches` (composerInlineTokens.ts:118-145): `[label](path)` followed by whitespace or full-width
+    /// punctuation, maybe after closing quotes, brackets or sentence punctuation. A destination that failed once
+    /// fails for every later link starting before its end, so those are skipped and unclosed links stay linear.
+    static func fileLinkMatches(_ text: String) -> [(prefixEnd: Int, label: String, encodedPath: String, end: Int)] {
+        guard text.contains("](") else { return [] }
+        let ns = text as NSString
+        let length = ns.length
+        var out: [(prefixEnd: Int, label: String, encodedPath: String, end: Int)] = []
+        var from = 0, failedThrough = -1
+        let bounds: NSRegularExpression.MatchingOptions = [.withTransparentBounds, .withoutAnchoringBounds]
+        while from < length, let m = fileLinkOpen.firstMatch(in: text, options: bounds, range: NSRange(location: from, length: length - from)) {
+            let destinationStart = NSMaxRange(m.range)
+            let destination = destinationStart > failedThrough
+                ? fileLinkDestination.firstMatch(in: text, options: bounds.union(.anchored),
+                                                 range: NSRange(location: destinationStart, length: length - destinationStart))
+                : nil
+            guard let destination else {
+                if destinationStart > failedThrough {
+                    var run = destinationStart
+                    while run < length, ns.character(at: run) != 0x29, !ComposerTriggers.isWhitespace(ns.character(at: run)) { run += 1 }
+                    failedThrough = run
+                }
+                from = m.range.location + 1
+                continue
+            }
+            from = NSMaxRange(destination.range)
+            out.append((NSMaxRange(m.range(at: 1)), ns.substring(with: m.range(at: 2)), ns.substring(with: destination.range(at: 1)), from))
+        }
+        return out
+    }
     private static let scheme = try! NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9+.-]*:")
     private static let windowsDrive = try! NSRegularExpression(pattern: #"^[A-Za-z]:[\\/]"#)
     private static let scopedPackage = try! NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?:/[^\s@"]+)*$"#)
@@ -675,20 +866,37 @@ public enum ComposerInlineTokens {
             let range = NSRange(location: m.range.location + prefix, length: m.range.length - prefix)
             tokens.append(ComposerInlineToken(kind: kind, source: ns.substring(with: range), range: range))
         }
-        for m in fileLinkPattern.matches(in: text, range: all) {
-            let label = unescape(group(m, 2, in: ns) ?? "")
-            let encoded = group(m, 3, in: ns) ?? ""
+        for link in fileLinkMatches(text) {
+            let rawLabel = link.label as NSString
+            var label = ""
+            var at = 0
+            for e in labelEscape.matches(in: link.label, range: NSRange(location: 0, length: rawLabel.length)) {
+                label += rawLabel.substring(with: NSRange(location: at, length: e.range.location - at))
+                label += e.range(at: 1).location != NSNotFound ? rawLabel.substring(with: e.range(at: 1))
+                    : (rawLabel.substring(with: e.range(at: 2)) == "1" ? "[" : "]")
+                at = NSMaxRange(e.range)
+            }
+            label += rawLabel.substring(from: at)
+            let encoded = link.encodedPath
+            if encoded.hasPrefix("//") { continue }
             let path = encoded.removingPercentEncoding ?? encoded
             let base = path.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
             let external = ComposerTriggers.matches(scheme, path) && !ComposerTriggers.matches(windowsDrive, path)
             if path.isEmpty || external || label != base { continue }
-            add(m, .mention(path: path))
+            let range = NSRange(location: link.prefixEnd, length: link.end - link.prefixEnd)
+            tokens.append(ComposerInlineToken(kind: .mention(path: path), source: ns.substring(with: range), range: range))
         }
-        for m in mention.matches(in: text, range: all) {
-            let quoted = group(m, 2, in: ns)
-            let path = quoted.map(unescape) ?? group(m, 3, in: ns) ?? ""
-            if path.isEmpty || (quoted == nil && (ComposerTriggers.matches(scopedPackage, path) || ComposerTriggers.matches(decoratorCall, path))) { continue }
-            add(m, .mention(path: path))
+        if text.contains("@") {
+            for m in mention.matches(in: text, range: all) {
+                let quoted = group(m, 2, in: ns)
+                let raw = group(m, 3, in: ns) ?? ""
+                let path = quoted.map(unescape) ?? stripTrailingMentionPunctuation(raw)
+                if path.isEmpty || (quoted == nil && (ComposerTriggers.matches(scopedPackage, path) || ComposerTriggers.matches(decoratorCall, path))) { continue }
+                let start = m.range.location + m.range(at: 1).length
+                let trimmed = quoted == nil ? (raw as NSString).length - (path as NSString).length : 0
+                let range = NSRange(location: start, length: NSMaxRange(m.range) - start - trimmed)
+                tokens.append(ComposerInlineToken(kind: .mention(path: path), source: ns.substring(with: range), range: range))
+            }
         }
         for m in skill.matches(in: text, range: all) {
             guard let name = group(m, 2, in: ns), !name.isEmpty else { continue }

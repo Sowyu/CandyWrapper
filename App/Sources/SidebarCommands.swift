@@ -841,16 +841,20 @@ final class SidebarCommands {
 
     /// `planForwardNavigation` (Sidebar.tsx:3318-3346): parking the open thread moves to the next card
     /// in list order (wrapping), else a draft in its project. Nil when the thread is not the open one.
-    private func planForwardNavigation(_ id: ThreadId, leaving: Set<ThreadId> = []) -> (() -> Void)? {
+    private func planForwardNavigation(_ id: ThreadId, leaving: Set<ThreadId> = [], wrap: Bool = true) -> (() -> Void)? {
         guard routeThreadId == id, let sidebar else { return nil }
         let rows: [SidebarRowModel] = sidebar.shownItems.compactMap { if case .row(let r) = $0 { r } else { nil } }
         let project = shell(id).flatMap { t in snapshot?.projects.first { $0.id == t.projectId } }
         if let index = rows.firstIndex(where: { $0.id == id }),
-           let next = (rows[(index + 1)...] + rows[..<index]).first(where: { $0.action == .settle && !leaving.contains($0.id) }) {
+           let next = (rows[(index + 1)...] + (wrap ? rows[..<index] : [])).first(where: { $0.action == .settle && !leaving.contains($0.id) }) {
             return { [weak self] in self?.threads.open(next.id) }
         }
         return { [weak self] in self?.threads.newThread(in: project) }
     }
+
+    /// Send-and-next (`planNextThreadStable`, Sidebar.tsx:1899-1905 at 6316): the next card in list order, stopping at
+    /// the end with a new thread instead of wrapping. Planned before the send, since starting a turn can move the row.
+    func planNextThread(_ id: ThreadId) -> (() -> Void)? { planForwardNavigation(id, wrap: false) }
 
     // MARK: Snooze menu (Sidebar.tsx:573-640)
 
