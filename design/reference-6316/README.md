@@ -1,9 +1,10 @@
 # T3 Code reference screenshots, Nightly 6316
 
-Source: the official T3 Code web client **0.1.17-nightly.20261216.6316**, served by its own runtime. I captured it on 2026-12-17 with the default theme, at 1100x780 CSS px and 2x, like `../reference-4928/`. Only the settings screens whose 6316 route panel differs from the 4928 capture are here. `FeaturesTests/SettingsScreensFidelityTests` uses a file here when it exists and falls back to `../reference-4928/`.
+Source: the official T3 Code web client **0.1.17-nightly.20261216.6316**, served by its own runtime. I captured it on 2026-12-17 with the default theme, at 1100x780 CSS px and 2x, like `../reference-4928/`. Only the approval card and the settings screens whose 6316 route panel differs from the 4928 capture are here. `FeaturesTests/SettingsScreensFidelityTests` and `PanelScreensFidelityTests` use a file here when it exists and fall back to `../reference-4928/`.
 
 | File | What 6316 changed |
 |---|---|
+| 05-approval-request | A new card: the title with a shield, the command in its own box, then the buttons below it |
 | 16a, 16b, 16c settings-general | A new "Navigation entries" row moves the rows below it |
 | 49-settings-modal-general | The same row, in the settings dialog |
 | 17-settings-appearance | 0.1% of the panel differs |

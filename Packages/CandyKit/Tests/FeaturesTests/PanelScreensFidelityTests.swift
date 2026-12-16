@@ -27,11 +27,10 @@ struct PanelScreensFidelityTests {
         switch name {
         case "05-approval-request":
             let view = PendingApprovalInlineView()
-            let path = "/Users/Shared/cw-sandbox-4928/demo-repo/approval-4928.txt"
-            view.configure(PendingApproval(requestId: "r", requestKind: .command, createdAt: nil, detail: "printf 'hello' > \(path) && cat \(path)",
+            view.configure(PendingApproval(requestId: "r", requestKind: .command, createdAt: nil, detail: "printf 'hello' > note.txt && cat note.txt",
                                            appName: nil, options: nil, canRespond: true), threadId: "t", enabled: true)
-            // At 4928 the command wraps to two lines above the status row.
-            return (view, CGRect(x: 310, y: 242, width: 736, height: view.height(forWidth: 736)), "approval")
+            // The 6316 card starts at y 267, below its 6pt margin, which our row draws itself.
+            return (view, CGRect(x: 310, y: 261, width: 736, height: view.height(forWidth: 736)), "approval")
         case "07-palette-default":
             let items = [
                 CommandPaletteItem("New thread in ", icon: .squarePen, shortcut: "⇧⌘N", titleEmphasis: "demo-repo"),
@@ -169,7 +168,11 @@ struct PanelScreensFidelityTests {
         for theme in ["light", "dark"] {
             let (view, rect, key) = Self.surface(name, dark: theme == "dark")
             ceiling = key
-            let full = try #require(NSBitmapImageRep(data: Data(contentsOf: SidebarFidelityTests.repo.appendingPathComponent("design/reference-4928/\(name).\(theme).png"))))
+            // design/reference-6316 holds only the screens 6316 changed; the rest are still 4928's.
+            let recaptured = SidebarFidelityTests.repo.appendingPathComponent("design/reference-6316/\(name).\(theme).png")
+            let file = FileManager.default.fileExists(atPath: recaptured.path) ? recaptured
+                : SidebarFidelityTests.repo.appendingPathComponent("design/reference-4928/\(name).\(theme).png")
+            let full = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
             let ref = NSBitmapImageRep(cgImage: full.cgImage!.cropping(to: CGRect(x: rect.minX * 2, y: rect.minY * 2, width: rect.width * 2, height: rect.height * 2))!)
             let canvas = SidebarSearchFidelityTests.Canvas(frame: NSRect(origin: .zero, size: rect.size))
             view.frame = canvas.bounds

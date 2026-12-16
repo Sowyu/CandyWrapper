@@ -30,7 +30,8 @@ final class PendingApprovalInlineView: DSView {
     private var enabled = false
     private var canRemember = false
 
-    private static let pad: CGFloat = 12, gap: CGFloat = 10, boxPadX: CGFloat = 10, boxPadY: CGFloat = 8
+    /// `p-3` inside the card's 1px border.
+    private static let pad: CGFloat = 13, gap: CGFloat = 10, boxPadX: CGFloat = 10, boxPadY: CGFloat = 8
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -328,8 +329,11 @@ final class ApprovalTextBox: DSView {
         paragraph.minimumLineHeight = 20
         paragraph.maximumLineHeight = 20
         paragraph.lineBreakMode = .byWordWrapping
+        let font = command ? DSFont.mono(12) : DSFont.ui(12)
         let base: [NSAttributedString.Key: Any] = [
-            .font: command ? DSFont.mono(12) : DSFont.ui(12), .paragraphStyle: paragraph,
+            .font: font, .paragraphStyle: paragraph,
+            // A fixed line height puts the slack above the glyphs; CSS centers them, as in CodeFileView.
+            .baselineOffset: ((20 - (font.ascender - font.descender)) / 2).rounded() / 2,
             .foregroundColor: Themed.color(command ? \.foreground : \.mutedForeground)]
         let string = NSMutableAttributedString()
         for part in parts {
