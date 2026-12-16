@@ -302,8 +302,10 @@ public final class GeneralSettingsView: SettingsPageBase {
         rebindBoolSelect(fileState, key: "diffFilesCollapsed", trueValue: "collapsed", options: ["expanded", "collapsed"])
         let layout = clientSelect("diff-layout", "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.", key: "diffLayout",
                                   options: [("stacked", "Stacked"), ("split", "Split")], width: 160, reset: "diff layout")
-        let proactive = clientSwitch("proactive-panels", "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-                                     key: "proactivePanelsEnabled", reset: "proactive panels")
+        // 6316 SettingsPanels.tsx:1886-1906: the row also names active subagents.
+        let proactive = clientSwitch("proactive-panels", "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+                                     key: "proactivePanelsEnabled", reset: "proactive panels",
+                                     label: "Open subagents, pull requests, and changes panels proactively")
         let skills = clientSwitch("skills-in-slash-menu", "Also include skills in the / command menu. Skills always appear when you type $.",
                                   key: "showSkillsInSlashMenu", reset: "skills in slash menu")
         let rich = clientSwitch("composer-rich-text", "Show formatted Markdown as you type.", key: "composerRichTextEnabled", reset: "rich text composer")
@@ -364,7 +366,11 @@ public final class GeneralSettingsView: SettingsPageBase {
                                        "Start the window title with the thread's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens, and time trackers see it too.",
                                        key: "screenReaderWindowTitle", reset: "screen reader window title", label: "Screen reader window title",
                                        title: "Screen reader window title")
-        return section("behavior", "Behavior", [notifications, inApp, language, time, streaming, whitespace, fileState, layout, proactive, skills, rich]
+        // 6316 SettingsPanels.tsx:1355-1392 (#52130): after the send shortcut in Chat > Composer.
+        let resizeImages = clientSwitch("resize-image-attachments",
+                                        "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+                                        key: "resizeImageAttachments", reset: "image attachment resizing", label: "Resize image attachments")
+        return section("behavior", "Behavior", [notifications, inApp, language, time, streaming, whitespace, fileState, layout, proactive, skills, rich, resizeImages]
                        + [send, followUp, sideThread, toolCalls, windowTitle, updates, continueRow, backgroundActivityRow(), menuBar, haptics, railTicks, tooltips])
     }
 
@@ -484,7 +490,34 @@ public final class GeneralSettingsView: SettingsPageBase {
                     control: picker)
         _ = bindServerRow(r, keys: ["textGenerationModelSelection"], reset: "text generation model")
         binder.add { [weak picker] in picker?.refresh() }
-        return section("text-generation", "Text generation", [r, threadTitleInstructionsRow(), titleRewriteModelRow()])
+        return section("text-generation", "Text generation", [r, promptSuggestionsRow(), threadTitleInstructionsRow(), titleRewriteModelRow()])
+    }
+
+    static let promptSuggestionsDetail = "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change."
+
+    /// `PromptSuggestionsRow` (6316 SettingsPanels.tsx:1916-1955, placed after the text generation model at :2405;
+    /// #53066 moved it from Labs, #55495 made it default on). The default is on (`DEFAULT_SERVER_SETTINGS`), so reset
+    /// writes true and shows while the value is off or mixed. A server that omits the key reads as off
+    /// (`ServerSettingsFullWire`, contracts/settings.ts:1770-1777) and has no such RPC, so the row waits for the key.
+    private func promptSuggestionsRow() -> SettingsRowView {
+        let key = "promptSuggestionsEnabled"
+        let sw = SwitchView(isOn: false)
+        sw.setAccessibilityLabel("Suggest next prompt")
+        let r = row("prompt-suggestions", detail: Self.promptSuggestionsDetail, control: sw)
+        _ = bindServerRow(r, keys: [key], reset: "suggest next prompt",
+                          isDefault: { [weak self] in self.map { !$0.context.scope.isMixed([key]) && $0.server.bool(key) } ?? true },
+                          resetPatch: { [key: .bool(true)] })
+        sw.onChange = { [weak self, weak sw] on in
+            self?.context.patchServer([key: .bool(sw?.isMixed == true ? true : on)])
+        }
+        binder.add { [weak self, weak sw, weak r] in
+            guard let self, let sw else { return }
+            r?.isHidden = !self.context.scope.allStore(key)
+            let mixed = self.context.scope.isMixed([key])
+            sw.isMixed = mixed
+            sw.isOn = mixed ? false : self.server.bool(key)
+        }
+        return r
     }
 
     /// CandyWrapper's Rewrite title model, kept on this device (client setting `titleRewriteModel`). Unset, it shows the

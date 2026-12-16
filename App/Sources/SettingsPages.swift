@@ -403,6 +403,10 @@ extension SettingsController {
         a.hasAgentFeedbackEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("agentFeedback")
         }
+        // 6316 useAvailableSettingsSearchItems.ts:60-65: a connected environment honors Fast worktree checkout.
+        a.hasFastWorktreeCheckoutEnvironment = environments.environmentIds.contains {
+            environments.state($0)?.status == .connected && scopeCapabilities($0).contains("fastWorktreeCheckout")
+        }
         return a
     }
 

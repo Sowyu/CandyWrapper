@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DesignSystem
 import T3Protocol
 
@@ -46,16 +47,25 @@ public final class BetaSettingsView: SettingsPageBase {
         let redesign = ThemeRuntime.isDither(dark: false) || ThemeRuntime.isDither(dark: true)
         if redesign { folders.title = "Project folders in the sidebar" }
         // `BoringSidebarMultilineRow` (LabsSettingsPanel.tsx:54-80 at 4928, #26463), shown while the boring sidebar is on.
+        // 6316 (LabsSettingsPanel.tsx:213-235) says "then the items you place on the sidebar thread card in Appearance";
+        // CandyWrapper has no sidebar thread rows editor yet, so both themes keep the line that names what the row shows.
         let multiline = clientSwitch("boring-sidebar-multiline",
-            "In the boring sidebar, show folder threads on two lines: the title, then the branch, pull request, and agent.",
+            "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
             key: "boringSidebarMultilineRows", label: "Two-line folder rows", title: "Two-line folder rows")
-        if redesign { multiline.detail = "Show folder threads on two lines: the title, then the branch, pull request, and agent." }
-        binder.add { [weak self, weak folders, weak multiline] in
-            guard let self, let folders, let multiline else { return }
+        // `ThreadGroupsRow`, `ThreadGroupTintRow`, `ThreadPopoutWindowsRow` (6316 LabsSettingsPanel.tsx:167-256). The
+        // sidebar features behind them come separately; the keys and rows land here first. CandyWrapper is a desktop
+        // app, so pop-out windows always show (`threadPopoutsSupported`).
+        let groups = serverSwitch("thread-groups", Self.threadGroupsDetail, key: "threadGroupsEnabled", reset: nil, label: "Thread groups")
+        let groupTint = clientSwitch("thread-group-tint", Self.groupTintDetail, key: "sidebarThreadGroupTint", label: "Group color background")
+        let popouts = clientSwitch("thread-popout-windows", Self.popoutsDetail, key: "threadPopoutWindowsEnabled", label: "Thread pop-out windows")
+        binder.add { [weak self, weak folders, weak multiline, weak groups, weak groupTint, weak popouts] in
+            guard let self, let folders, let multiline, let groups, let groupTint, let popouts else { return }
             multiline.isHidden = !self.context.client.bool("boringSidebarEnabled")
+            // Servers before 6316 don't store the key (settings.ts:1608).
+            groups.isHidden = !self.context.scope.allStore("threadGroupsEnabled")
             // `devicePreference` (#42884, LabsSettingsPanel.tsx:64, :93, settingsLayout.tsx:384, :476-477).
             let inert = self.context.scope.isProjectScope ? Self.deviceReadOnlyReason : nil
-            for r in [folders, multiline] where r.inertReason != inert { r.inertReason = inert }
+            for r in [folders, multiline, groupTint, popouts] where r.inertReason != inert { r.inertReason = inert }
         }
         let guest = serverSwitch("guest-links", Self.guestDetail, key: "guestSharingEnabled", reset: nil, label: "Guest links")
         guest.title = "Guest links"
@@ -76,7 +86,8 @@ public final class BetaSettingsView: SettingsPageBase {
             let control = signedOut ? signIn : toggle
             if guest.control !== control { guest.control = control }
         }
-        // `LinkedEnvironmentsRow` (LabsSettingsPanel.tsx:101-128 at 3814), per environment like Guest links.
+        // `LinkedEnvironmentsRow` (LabsSettingsPanel.tsx:101-128 at 3814), per environment like Guest links. 6316 dropped
+        // the setting (#52140): links are always on there, so only a 3814 to 5258 server, which stores the key, shows it.
         let linked = serverSwitch("linked-environments-beta", Self.linkedDetail, key: "linkedEnvironmentsEnabled", reset: nil, label: "Linked environments")
         linked.title = "Linked environments"
         linked.detailLink = connections
@@ -85,21 +96,92 @@ public final class BetaSettingsView: SettingsPageBase {
             // Servers before Nightly 3814 can't link (settings.ts:1209, environment.ts:139-142).
             linked.isHidden = !self.context.scope.allStore("linkedEnvironmentsEnabled")
         }
-        // `PromptSuggestionsRow` (LabsSettingsPanel.tsx:189-213, #28047): the composer shows the provider's predicted next
-        // message. Servers before 4928 don't store the key, so the row waits for one that does.
-        let suggestions = serverSwitch("prompt-suggestions-beta",
-            "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
-            key: "promptSuggestionsEnabled", reset: nil, label: "Suggest next prompt")
-        binder.add { [weak self, weak suggestions] in
-            guard let self, let suggestions else { return }
-            suggestions.isHidden = !self.context.scope.allStore("promptSuggestionsEnabled")
-        }
+        // Suggest next prompt moved to Threads > Text generation at 6316 (#53066, GeneralSettingsView.promptSuggestionsRow).
         let (workflows, skippedRuns) = workflowRows()
+        // `BackgroundCompactionRow`, `McpGatewayRow`, `SimlockHostsRow` (6316 LabsSettingsPanel.tsx:401-490): server
+        // switches that wait for a server storing their key. The MCP servers page and the Simlock editor are not
+        // ported yet; the switches only set the flags the server reads.
+        let compaction = serverSwitch("background-compaction-beta", Self.compactionDetail, key: "backgroundCompactionEnabled", reset: nil, label: "Background compaction")
+        let gateway = serverSwitch("mcp-gateway-beta", Self.gatewayDetail, key: "mcpGatewayEnabled", reset: nil, label: "MCP gateway")
+        let simlock = serverSwitch("simlock-hosts", Self.simlockDetail, key: "simlockDeviceHostsEnabled", reset: nil, label: "Simlock device hosts")
+        simlock.detailLink = ("Devices", { [weak self] in self?.context.openSection?(.devices) })
+        // `FastWorktreeCheckoutRow` (:493-525): never at a project scope, and only while every connected machine in scope
+        // honors it (capability `fastWorktreeCheckout`, macOS servers).
+        let fastCheckout = serverSwitch("worktree-fast-checkout", Self.fastCheckoutDetail, key: "fastWorktreeCheckout", reset: nil, label: "Fast worktree checkout")
+        binder.add { [weak self, weak compaction, weak gateway, weak simlock, weak fastCheckout] in
+            guard let self else { return }
+            let scope = self.context.scope
+            compaction?.isHidden = !scope.allStore("backgroundCompactionEnabled")
+            gateway?.isHidden = !scope.allStore("mcpGatewayEnabled")
+            simlock?.isHidden = !scope.allStore("simlockDeviceHostsEnabled")
+            fastCheckout?.isHidden = scope.isProjectScope || !scope.allSupport("fastWorktreeCheckout")
+        }
         let feedback = agentFeedbackRow()
         // #33131 removed the Legacy features section: plan mode and the context window indicator.
-        items = [section("beta", "Beta", [folders, multiline, guest, linked, workflows, skippedRuns, suggestions, feedback]), candySection()]
+        // 6316 order (LabsSettingsPanel.tsx:120-134); Linked environments stays after Guest links for 5258 servers.
+        items = [section("beta", "Beta", [folders, multiline, groups, groupTint, popouts, guest, linked, workflows, skippedRuns,
+                                          compaction, gateway, simlock, fastCheckout, feedback]), candySection()]
+        warning.goBack.action = { [weak self] in self?.context.openSection?(.general) }
+        warning.accept.action = { [weak self] in self?.context.writeClient?(["labsWarningAccepted": .bool(true)]) }
+        addSubview(warning)
+        binder.add { [weak self] in self?.applyLock() }
         binder.refresh()
     }
+
+    // MARK: The one-time warning
+
+    let warning = LabsWarningView()
+    /// `labsWarningAccepted` is off: the rows sit behind the warning (LabsSettingsPanel.tsx:56-64).
+    private(set) var isLocked = false
+
+    private func applyLock() {
+        let locked = !context.client.bool("labsWarningAccepted")
+        guard locked != isLocked || warning.isHidden == locked else { return }
+        isLocked = locked
+        warning.isHidden = !locked
+        // `inert aria-hidden opacity-40 blur-xs` on the rows behind.
+        layerUsesCoreImageFilters = locked
+        layer?.masksToBounds = locked
+        for item in items {
+            item.alphaValue = locked ? 0.4 : 1
+            item.layerUsesCoreImageFilters = locked
+            item.wantsLayer = true
+            item.layer?.filters = locked ? CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 4]).map { [$0] } : nil
+        }
+        if locked { addSubview(warning, positioned: .above, relativeTo: nil) }
+        needsLayout = true
+        onHeightChange?()
+    }
+
+    /// The visible height of the scroll area the page sits in, which the warning centres in.
+    private var viewportHeight: CGFloat {
+        var v = superview
+        while let s = v, !(s is ScrollAreaView) { v = s.superview }
+        return (v ?? superview)?.bounds.height ?? 600
+    }
+
+    /// While locked the page is one screen tall, so nothing scrolls behind the warning.
+    public override func height(forWidth width: CGFloat) -> CGFloat {
+        let content = super.height(forWidth: width)
+        guard isLocked else { return content }
+        return max(min(content, viewportHeight), warning.neededHeight(width: width))
+    }
+
+    public override func layout() {
+        super.layout()
+        guard isLocked else { return }
+        warning.viewportWidth = window?.frame.width ?? bounds.width
+        warning.frame = bounds
+    }
+
+    static let threadGroupsDetail = "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate."
+    static let groupTintDetail = "Tint a thread group and its threads with the group's icon color."
+    static let popoutsDetail = "Open a thread in its own window, from its title or right-click menu."
+    /// `backgroundCompactionDescription` (6316 packages/client-runtime/src/contractLabels.ts:197).
+    static let compactionDetail = "Prepare context while the agent works with Codex, Claude, Pi, OpenCode 1.x. For OpenCode 2.3.1+, changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    static let gatewayDetail = "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts."
+    static let simlockDetail = "Let the Device panel lease simulators and emulators from your own Simlock pool, added in Devices. An alpha that may change or break. T3 Code never installs Simlock."
+    static let fastCheckoutDetail = "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
 
     isolated deinit { unsubscribe.forEach { $0() } }
 
