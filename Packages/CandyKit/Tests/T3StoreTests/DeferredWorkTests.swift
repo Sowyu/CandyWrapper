@@ -69,6 +69,21 @@ private func ids(_ p: ThreadProjection?) -> [String] { p?.visibleTurnItems.map(\
         #expect(await store.beginLoadEarlier()?.path.contains("deferTurns") == false)
     }
 
+    /// A jump opens the folds of the target's run, newest first; a plain work fold is not a deferred turn.
+    @Test func aJumpFindsTheDeferredTurnsThatMayHoldItsTarget() async {
+        let store = ThreadStore(threadId: "thread-1", onChange: {})
+        let other = turnItem(#"{"id":"o","type":"command_execution","runId":"r2","ordinal":9,"deferredWork":{"cursor":"k3","itemCount":3,"lastOrdinal":11,"deferredTurn":true}}"#)
+        await store.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 1, projection: projection([
+            command("w1", ordinal: 1, deferred: ("k1", 3, 3), turn: true), command("w5", ordinal: 5, deferred: ("k2", 3, 7), turn: true),
+            command("p", ordinal: 8, deferred: ("k4", 2, 8)), other, answer("a", ordinal: 12),
+        ])))
+        #expect(await store.deferredTurnAnchors() == ["o", "w5", "w1"])
+        #expect(await store.deferredTurnAnchors(runId: "r1") == ["w5", "w1"])
+        #expect(await store.reaches("m-a"))
+        #expect(await store.reaches("a"))
+        #expect(await !store.reaches("m-r"))
+    }
+
     @Test func aCheckpointOnlyFoldNeedsADeferredTurnPageByItsCursor() {
         let dt = Data(#"{"v":1,"seq":0,"st":"t","si":"x","p":3,"inclusive":true,"dt":true}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")

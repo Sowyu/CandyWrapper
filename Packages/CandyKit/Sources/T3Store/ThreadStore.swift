@@ -168,8 +168,10 @@ public actor ThreadStore {
     }
 
     /// Anchors whose fold leaves out replies or subagents, newest first (threads.ts:1058-1068 at 6316).
-    public func deferredTurnAnchors() -> [TurnItemId] {
-        (reducer.projection?.visibleTurnItems ?? []).filter { $0.item.deferredWork?.deferredTurn == true }.map(\.sourceItemId).reversed()
+    public func deferredTurnAnchors(runId: RunId? = nil) -> [TurnItemId] {
+        (reducer.projection?.visibleTurnItems ?? [])
+            .filter { $0.item.deferredWork?.deferredTurn == true && (runId == nil || $0.item.runId == runId) }
+            .map(\.sourceItemId).reversed()
     }
 
     /// Marks a load-earlier request as running and returns what to fetch, or nil.

@@ -84,6 +84,7 @@ final class ThreadSession {
         self.store = store
         relay.setStreaming { [weak self] streaming in Task { @MainActor in self?.requestPull(streaming: streaming) } }
         panel.onLoadEarlier = { [weak self] in self?.loadEarlier() }
+        panel.onLoadThrough = { [weak self] entryId, runId in self?.loadEarlier(opening: (entryId, runId.map { RunId($0) })) }
         panel.model.onLoadDeferredWork = { [weak self] anchors in await self?.loadDeferredWork(anchors) ?? false }
         shown = retained?.shown
         if retained != nil {
@@ -332,7 +333,7 @@ final class ThreadSession {
         case .loadEarlier:
             guard historyLoad == nil, shell != nil else { return }
             self.citation?.pages += 1
-            loadEarlier(throughEntryId: citation.messageId)
+            loadEarlier(throughEntryId: citation.messageId, opening: (citation.messageId, nil))
         case .found(let entryId, let runId):
             self.citation = nil
             panel.revealCitation(entryId: entryId, runId: runId)
@@ -342,7 +343,8 @@ final class ThreadSession {
         }
     }
 
-    private func loadEarlier(throughEntryId: String? = nil) {
+    /// `opening` is an entry a jump wants on screen, with its run when known (a find match has it, a citation doesn't).
+    private func loadEarlier(throughEntryId: String? = nil, opening: (entryId: String, runId: RunId?)? = nil) {
         guard historyLoad == nil, let shell else { return }
         if let linked { return loadEarlierLinked(shell, linked, throughEntryId: throughEntryId) }
         var http = shell.http
@@ -351,12 +353,12 @@ final class ThreadSession {
         http.timeout = 60
         let store = self.store, token = shell.token
         historyLoad = Task { [weak self] in
-            // A jump opens the folds of deferred turns first, newest first and two at a time, since the target may sit
-            // inside one (threads.ts:1058-1170 at 6316). A citation knows no run, so it takes T3's untargeted bound.
-            if let target = throughEntryId, await !store.reaches(target) {
-                let anchors = await store.deferredTurnAnchors()
+            // A jump opens the folds of deferred turns first, newest first, since the target may sit inside one
+            // (threads.ts:1058-1170 at 6316): every fold of the target's run, or two at a time when the run is unknown.
+            if let (target, runId) = opening, await !store.reaches(target) {
+                let anchors = await store.deferredTurnAnchors(runId: runId)
                 var expanded = false
-                for anchor in anchors.prefix(2) {
+                for anchor in runId == nil ? Array(anchors.prefix(2)) : anchors {
                     if await store.reaches(target) { break }
                     let (ok, reload) = await Self.loadDeferredWork([anchor.rawValue], store: store, http: http, token: token)
                     if reload {
@@ -366,7 +368,7 @@ final class ThreadSession {
                     }
                     expanded = expanded || ok
                 }
-                if await store.reaches(target) || (expanded && anchors.count > 2) {
+                if await store.reaches(target) || (expanded && runId == nil && anchors.count > 2) {
                     self?.historyLoad = nil
                     return
                 }
