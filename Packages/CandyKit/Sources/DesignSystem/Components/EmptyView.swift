@@ -202,13 +202,13 @@ public final class EmptyView: DSView {
 
     /// `EmptyMedia variant="icon"`: a 36px card with the icon, and two copies fanned out behind it
     /// (scale .84, rotate -10 and 10 degrees around their bottom corners, 2px apart, 1px up).
-    final class MediaView: DSView {
+    public final class MediaView: DSView {
         private let cards = [BoxDecorationLayer(), BoxDecorationLayer(), BoxDecorationLayer()]
         private let holders = [CALayer(), CALayer()]
         private let iconView: IconView
         let icon: IconName
 
-        init(icon: IconName) {
+        public init(icon: IconName) {
             self.icon = icon
             iconView = IconView(name: icon, size: 18)
             super.init(frame: NSRect(x: 0, y: 0, width: 36, height: 36))
@@ -223,7 +223,7 @@ public final class EmptyView: DSView {
             addSubview(iconView)
         }
 
-        override func layout() {
+        public override func layout() {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -245,7 +245,7 @@ public final class EmptyView: DSView {
             iconView.frame = NSRect(x: 9, y: 9, width: 18, height: 18)
         }
 
-        override func updateLayer() {
+        public override func updateLayer() {
             for (i, card) in cards.enumerated() {
                 var box = BoxStyle()
                 box.radius = DesignGeometry.radius(8, in: self)
