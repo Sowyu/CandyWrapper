@@ -404,13 +404,13 @@ final class SubagentsPanelPlaceholder: DSView {
     override func layout() {
         super.layout()
         let total: CGFloat = (icon.isHidden ? 0 : 24 + 8) + 20 + (retry.isHidden ? 0 : 8 + 24)
-        var y = (bounds.height + total) / 2
-        if !icon.isHidden { y -= 24; icon.frame = NSRect(x: (bounds.width - 24) / 2, y: y, width: 24, height: 24); y -= 8 }
-        y -= 20
+        // DSView is flipped: icon, text and Retry run top down.
+        var y = (bounds.height - total) / 2
+        if !icon.isHidden { icon.frame = NSRect(x: (bounds.width - 24) / 2, y: y, width: 24, height: 24); y += 24 + 8 }
         text.frame = NSRect(x: 12, y: y, width: bounds.width - 24, height: 20)
+        y += 20 + 8
         if !retry.isHidden {
             let w = retry.intrinsicContentSize.width
-            y -= 8 + 24
             retry.frame = NSRect(x: (bounds.width - w) / 2, y: y, width: w, height: 24)
         }
     }

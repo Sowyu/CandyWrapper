@@ -40,6 +40,15 @@ import Testing
         #expect(view.rows.isEmpty)
     }
 
+    @Test func failedStateRunsTopDown() {
+        let view = SubagentsPanelPlaceholder(frame: NSRect(x: 0, y: 0, width: 360, height: 400))
+        view.state = .failed
+        view.layoutSubtreeIfNeeded()
+        // Icon, text, Retry, in a flipped view.
+        let tops = view.subviews.map(\.frame.minY)
+        #expect(view.isFlipped && tops == tops.sorted() && Set(tops).count == 3)
+    }
+
     /// Redesign's Stop takes two clicks (the user, 2026-10-23); T3's default panel stops on one.
     @Test func redesignStopsOnTheSecondClick() {
         let previous = ThemeRuntime.input
