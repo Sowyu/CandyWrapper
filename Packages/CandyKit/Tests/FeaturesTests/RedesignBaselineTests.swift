@@ -484,6 +484,29 @@ struct RedesignBaselineTests {
             nav.selected = .appearance
             nav.t3Connect = .signedOut
             try capture("settings-modal", AppRouteModalView(label: "Settings", content: settings, navigation: nav), NSSize(width: 1100, height: 780))
+            // 6316 Settings > Tools, step 2: Needs attention, Found in your agents and the open tool approvals; the Add and
+            // Edit dialogs; the nav's warning row.
+            let tools = Tools6316Tests.fullPage()
+            let toolsCard = Self.settingsCard(.tools, context: tools.context, page: tools)
+            try capture("settings-tools-full", toolsCard, toolsCard.frame.size)
+            for (name, dialog) in [("mcp-dialog-add", Tools6316Tests.addDialog()), ("mcp-dialog-edit", Tools6316Tests.editDialog())] {
+                dialog.frame = NSRect(x: 0, y: 0, width: 576, height: 2000)
+                dialog.layoutSubtreeIfNeeded()
+                try capture(name, dialog, NSSize(width: 576, height: dialog.height(forWidth: 576).rounded(.up)))
+            }
+            let warnNav = SettingsSidebarView()
+            warnNav.isRouteModal = true
+            warnNav.selected = .appearance
+            warnNav.showsTools = true
+            warnNav.mcpIssues = [.init(environmentId: "a", label: "Studio Mac", count: 2), .init(environmentId: "b", label: "Build box", count: 1)]
+            try capture("settings-nav-mcp-warning", warnNav, NSSize(width: 260, height: 520))
+            let mcpCard = McpSignInCard6316Tests.card()
+            try capture("thread-mcp-sign-in-card", mcpCard, mcpCard.frame.size)
+            try capture("thread-mcp-turn-off", McpSignInCard6316Tests.offerLine(), NSSize(width: 520, height: 24))
+            let simlock = Simlock6316Tests.editorDialog()
+            simlock.frame = NSRect(x: 0, y: 0, width: 512, height: 2000)
+            simlock.layoutSubtreeIfNeeded()
+            try capture("simlock-editor", simlock, NSSize(width: 512, height: simlock.height(forWidth: 512).rounded(.up)))
             try capture("usage-modal", AppRouteModalView(label: "Usage", content: Self.usagePage(), navigation: nil), NSSize(width: 1100, height: 780))
             // The new-thread page at a full window's size: Gradient's cells across the top, plain ground well above the
             // composer group (Capy's new-thread page).
@@ -492,7 +515,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 206)
+        #expect(count == 220)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
@@ -508,7 +531,7 @@ struct RedesignBaselineTests {
         case .archive: ArchiveSettingsView(context: context)
         case .scheduledTasks: ScheduledTasksSettingsView(context: context)
         case .tools:
-            { let v = ToolsSettingsView(context: context); v.preview(Tools6316Tests.sample); return v }()
+            { let v = ToolsSettingsView(context: context); v.preview(Tools6316Tests.sample, agents: Tools6316Tests.agentServers); return v }()
         case .redesign: RedesignSettingsView(context: context)
         case .beta: BetaSettingsView(context: context)
         case .integrations: IntegrationsSettingsView(context: context)
@@ -541,7 +564,8 @@ struct RedesignBaselineTests {
 
     /// A Settings page in the route modal's card (`AppRouteModalView.pageCard`): the card's solid ground, its fixed top
     /// row with the title and close, and the whole page below it, sized to its content.
-    static func settingsCard(_ section: SettingsSection, context: SettingsPageContext, width: CGFloat = 800) -> NSView {
+    static func settingsCard(_ section: SettingsSection, context: SettingsPageContext, width: CGFloat = 800,
+                             page built: (NSView & SettingsGroupRow)? = nil) -> NSView {
         let page = SettingsPageView()
         page.header.isRouteModal = true
         page.header.section = section
@@ -549,7 +573,7 @@ struct RedesignBaselineTests {
         page.inCard = true
         // Fixed layer colors are made in Aqua, as the app's first build of a page is (an earlier snapshot can leave a
         // different drawing appearance on this thread).
-        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { page.page = appPage(section, context: context) }
+        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { page.page = built ?? appPage(section, context: context) }
         (page.page as? SettingsPageBase)?.refresh()
         page.frame = NSRect(x: 0, y: 0, width: width, height: 4000)
         page.layoutSubtreeIfNeeded()

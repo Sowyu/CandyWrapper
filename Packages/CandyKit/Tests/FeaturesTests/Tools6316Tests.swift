@@ -86,9 +86,8 @@ struct Tools6316Tests {
         let signOut = try #require((row.control as? McpControls)?.views.first as? ButtonView)
         #expect(signOut.title == "Sign out")
         signOut.action?()
-        for _ in 0..<100 where calls.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(calls[1].0 == McpGatewayRPC.signOut)
-        #expect(calls[1].1["server"]?.stringValue == "linear")
+        for _ in 0..<100 where !calls.contains(where: { $0.0 == McpGatewayRPC.signOut }) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(calls.first { $0.0 == McpGatewayRPC.signOut }?.1["server"]?.stringValue == "linear")
     }
 
     /// A failed check says so with Try again; an empty list says there are none.
