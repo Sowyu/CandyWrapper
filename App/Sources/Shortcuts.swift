@@ -15,6 +15,8 @@ final class Shortcuts {
     }
 
     private var handlers: [String: (Invocation) -> Bool] = [:]
+    /// Set while the Ctrl+Tab list is open: key downs, key ups and modifier changes go there first.
+    var capture: ((NSEvent) -> Bool)?
     /// Component-level keys that are not keybindings (a question's digit options), tried first.
     private var keyHandlers: [(NSEvent) -> Bool] = []
     private weak var window: NSWindow?
@@ -59,6 +61,8 @@ final class Shortcuts {
             let used = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
                 if (self.window?.firstResponder as? ShortcutCaptureResponder)?.isCapturing == true { return false }
+                // An open Ctrl+Tab list takes every key and sees Ctrl's release.
+                if let capture = self.capture, event.window === self.window, capture(event) { return true }
                 if self.handleSnapShot(event) { return true }
                 if self.quitHoldKey(event) { return true }
                 return event.type == .keyDown && self.handle(event)

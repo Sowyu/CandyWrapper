@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var t3Connect: T3ConnectController?
     private var shortcuts: Shortcuts?
     private var palette: PaletteCommands?
+    private var recentThreads: RecentThreadsController?
     private var menuBar: MenuBarController?
     private var routeHistory: RouteHistory?
     private var terminationSignal: DispatchSourceSignal?
@@ -608,6 +609,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.undoClaimsShortcut = { [weak layout, weak commands] in layout?.isOpen == true && commands?.ledger.claimsShortcut == true }
         shortcuts.releaseUndoShortcut = { [weak commands] in commands?.ledger.releaseShortcut() }
         shortcuts.observeTextEdits()
+        // Ctrl+Tab's recent threads (6316 #36480), counting this window's visits from here on.
+        let recentThreads = RecentThreadsController(window: window, shortcuts: shortcuts, threads: threads, sidebar: sidebar)
+        recentThreads.blocked = { [weak palette, weak window] in
+            palette?.isOpen == true || window?.contentView?.subviews.contains { $0 is ModalHost } == true
+        }
+        self.recentThreads = recentThreads
+        let openChanged = threads.onOpenThreadChange
+        threads.onOpenThreadChange = { [weak recentThreads] in openChanged?(); recentThreads?.recordVisit() }
         // The theme editor floats above every page (ThemeEditorHost above the router).
         let editor = ThemeEditorController.shared
         editor.host = layout

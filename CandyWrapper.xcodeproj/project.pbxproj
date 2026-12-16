@@ -15,6 +15,7 @@
 		22BAE8FD1FB7AF45000DBED7 /* UpdateEverything.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34FA0C9EAFA2AAF296BE7988 /* UpdateEverything.swift */; };
 		237342D7C8F16250C670D589 /* BrowserController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B45A4AF73DCE28967A5B7B5E /* BrowserController.swift */; };
 		27D7A20860C5FC0743F11294 /* PaletteCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6B2CDA8C1F9CE6535E0281 /* PaletteCommands.swift */; };
+		2E8FAAE5703A52D8855C7083 /* RecentThreadsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F56CB84EE2B26832CA6F5CFE /* RecentThreadsController.swift */; };
 		357598EFD233BDAF295B0732 /* SidebarCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD09308DB9CC604E83A39AE /* SidebarCommands.swift */; };
 		38E1F11C178FB54F368FA71E /* SnapShotController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FD3D942C50CAEEB238FC95F /* SnapShotController.swift */; };
 		3C1F1FA126739922739F3BF9 /* GuestShareController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614592DC5412B5847C711810 /* GuestShareController.swift */; };
@@ -159,6 +160,7 @@
 		EB27CF39529D632C5DF41F67 /* ThreadAutomationsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadAutomationsController.swift; sourceTree = "<group>"; };
 		F2BF14EF655D3233700A5A1A /* notification-completion.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "notification-completion.mp3"; sourceTree = "<group>"; };
 		F3F9CF3EEFBA5031F1DD6EF6 /* DitherTabsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DitherTabsController.swift; sourceTree = "<group>"; };
+		F56CB84EE2B26832CA6F5CFE /* RecentThreadsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentThreadsController.swift; sourceTree = "<group>"; };
 		F6D7325FDDA600E04CFFD7E0 /* AppIconVariants.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = AppIconVariants.xcassets; sourceTree = "<group>"; };
 		FB4A3C4266BFC2E4F7D1B326 /* PaletteAddProject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteAddProject.swift; sourceTree = "<group>"; };
 		FEABD5D8B44478535B57C576 /* WorkflowsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowsPage.swift; sourceTree = "<group>"; };
@@ -242,6 +244,7 @@
 				C7519E2E8715758466B1D137 /* ProjectScriptsController.swift */,
 				0A70434D88F7894F3A3F93A1 /* PullRequestsController.swift */,
 				2926272AC3C094AAEFF9248C /* PullRequestsPage.swift */,
+				F56CB84EE2B26832CA6F5CFE /* RecentThreadsController.swift */,
 				2C44D4B891B34FB813E9AD6F /* RepositorySectionsController.swift */,
 				67881179B1757F1808884AA9 /* RunningThreadKeepAlive.swift */,
 				5E6841D4497EC3DD03F5BCCA /* RuntimeUpdateController.swift */,
@@ -450,6 +453,7 @@
 				617A34A7823AE2ED80FCA629 /* ProjectScriptsController.swift in Sources */,
 				7D18F1FD97C5760B0FCDD907 /* PullRequestsController.swift in Sources */,
 				7CE40A3B1A200272F887A4E6 /* PullRequestsPage.swift in Sources */,
+				2E8FAAE5703A52D8855C7083 /* RecentThreadsController.swift in Sources */,
 				EB723A0D9B32B7084AAF2531 /* RepositorySectionsController.swift in Sources */,
 				A7EF5B31A6D5CD4E006AA901 /* RunningThreadKeepAlive.swift in Sources */,
 				98518441987B7F297A77A955 /* RuntimeUpdateController.swift in Sources */,
