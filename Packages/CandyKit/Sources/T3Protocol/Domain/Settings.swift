@@ -260,7 +260,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "fallbackModelSelection": SettingSpec(.any, .null),  // 4928 settings.ts, #26164
         // 4928 settings.ts, #28047. The server default is true since 6316 (#55495), but a server that omits the key reads
         // as off (`ServerSettingsFullWire`, 6316 contracts/settings.ts:1770-1777); Threads' reset writes true.
-        "promptSuggestionsEnabled": SettingSpec(.bool, .bool(false)),
+        // On by default since 6316 (contracts settings.ts:1616, #53066). The full wire form still decodes a missing key
+        // as false (:1777), so older servers stay off.
+        "promptSuggestionsEnabled": SettingSpec(.bool, .bool(true)),
         // 5258 settings.ts:1390-1394, :1535-1539: Labs > Workflows and its skipped-runs history (e414cfd4be, c6162da7ec).
         "workflowsEnabled": SettingSpec(.bool, .bool(false)),
         "workflowSkippedRunsKept": SettingSpec(.int(0...10_000), .number(500)),
