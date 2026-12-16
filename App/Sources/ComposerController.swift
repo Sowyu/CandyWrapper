@@ -104,6 +104,10 @@ final class ComposerController {
     private var dismissedProviderBannerKey: String?
     /// Opens a new thread in the open thread's project, leaving the thread (`handleNewThreadInActiveProject`).
     var onNewThread: (() -> Void)?
+    /// The sidebar's send-and-next plan for a thread: open the next card, or a new thread at the end of the list.
+    var planNextThread: ((ThreadId) -> (() -> Void)?)?
+    /// Send-and-next sends waiting to land, by thread.
+    private var advanceAfterSend: [ThreadId: () -> Void] = [:]
     /// The draft picker's "Add project" row.
     /// Add project, with the draft whose project picker asked for it (`OpenAddProject.draftId` at 5258, #42889).
     var onAddProject: ((String?) -> Void)?
@@ -425,7 +429,24 @@ final class ComposerController {
             self.applyClientSettings()
             if keys.contains("effortDisplay") { self.refresh() }
         }
-        composer.onSend = { [weak self] text, mode, background in self?.send(text, mode: mode, background: background) }
+        composer.onSend = { [weak self] text, mode, background in
+            if case .thread(let id) = self?.target { self?.advanceAfterSend[id] = nil }
+            self?.send(text, mode: mode, background: background)
+        }
+        // `composer.sendAndNextThread`: the next card is planned before the send, since starting a turn can move this
+        // thread in the list, and opens once the turn is under way (useComposerSend.ts:1605-1610 at 6316).
+        composer.onSendAndNext = { [weak self] text, mode in
+            guard let self else { return }
+            if case .thread(let id) = target { advanceAfterSend[id] = planNextThread?(id) }
+            send(text, mode: mode)
+        }
+        composer.onSteerNextQueued = { [weak self] in
+            guard let self, case .thread = target else { return false }
+            let queue = panel.queue.state
+            guard let item = queue.items.first, let first = item.runId, queue.canSend(item), !queueBusy else { return false }
+            sendQueued(first)
+            return true
+        }
         // `compactThreadContext` (ChatComposer.tsx:4315-4330) then `onCompactContext` (ChatView.tsx:8651-8654):
         // `/compact` runs as its own turn and the draft stays.
         composer.contextWindowMeter.onCompact = { [weak self] in
@@ -505,6 +526,11 @@ final class ComposerController {
         queue.onOpenThread = { [weak panel] in panel?.model.onOpenThread?($0) }
         queue.onOpenScheduledTask = { [weak panel] in panel?.model.onOpenScheduledTask?($0) }
         queue.onRemove = { [weak self] runId in self?.queueCommand("queued-run.cancel", ["runId": .string(runId.rawValue)]) }
+        queue.onReorder = { [weak self] runId, before in
+            self?.queueCommand("queued-run.reorder", ["runId": .string(runId.rawValue), "beforeRunId": before.map { .string($0.rawValue) } ?? .null]) {
+                .queueReorder(Self.message($0))
+            }
+        }
         queue.onSteer = { [weak self] runId in self?.sendQueued(runId) }
         queue.onEdit = { [weak self] item in self?.beginEdit(item) }
         queue.onCancelEdit = { [weak self] in self?.endEdit() }
@@ -1039,12 +1065,22 @@ final class ComposerController {
             if !call.isRepeat { self.stashShortcut() }
             return true
         }
-        // `thread.stop` (no default key): interrupts a running turn, else leaves the key alone.
+        // `thread.stop` (Escape by default since 6316, sh/keybindings.ts:103-107): interrupts a running turn, else leaves
+        // the key alone. T3 runs the Escape binding only when nothing else took the key (useChatShortcuts.ts:225, 257-270,
+        // #57030), so an open menu, popover, find bar, stash list, queued edit or input method composition keeps it.
         shortcuts.on("thread.stop") { [weak self] call in
             guard let self, self.isActive, self.composer.runState.canInterrupt else { return false }
-            if !call.isRepeat { self.stop() }
+            if NSApp.currentEvent?.keyCode == 53, self.escapeBelongsElsewhere { return false }
+            if !call.isRepeat, !self.composer.requestStop() { self.stop() }
             return true
         }
+    }
+
+    /// Something open would close on Escape, so the key is not a stop (`deferEscapeStop`, `ESCAPE_LAYER_SELECTOR`).
+    private var escapeBelongsElsewhere: Bool {
+        let window = composer.window
+        return panel.menus.isOpen || panel.stashMenuOpen || panel.findOpen || queuedEdit != nil
+            || composer.editorHasMarkedText || PopupHost.hasOpenLayer(in: window) || ModalHost.isPresented(in: window)
     }
 
     /// The composer shows for a thread or draft in this window.
@@ -2688,7 +2724,9 @@ final class ComposerController {
                     // `composer.sendAndNewThread`: the thread keeps running; a fresh composer opens
                     // in its project while the user still looks at it (ChatView.tsx:10020-10027).
                     if background, self?.target == .thread(threadId) { self?.onNewThread?() }
+                    if let advance = self?.advanceAfterSend.removeValue(forKey: threadId), self?.target == .thread(threadId) { advance() }
                 } catch {
+                    self?.advanceAfterSend[threadId] = nil
                     self?.restoreAttachments(attachments, key: picksKey)
                     self?.sendFailed(error, messageId: messageId, text: text, draft: nil, key: picksKey, planFollowUp: planFollowUp)
                 }

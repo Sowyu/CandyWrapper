@@ -128,7 +128,8 @@ struct ComposerLogicTests {
         let enter = L.Key(isReturn: true), mod = L.Key(isReturn: true, mod: true)
         // mode, prompt, key, expected
         let cases: [(L.SendShortcut, String, L.Key, L.SubmitIntent?)] = [
-            (.enter, "hi", enter, .foreground), (.enter, "a\nb", enter, .foreground), (.enter, "hi", mod, .foreground),
+            // 6316: Mod+Enter on an idle thread sends and goes to the next thread (composer-logic.test.ts:59-75).
+            (.enter, "hi", enter, .foreground), (.enter, "a\nb", enter, .foreground), (.enter, "hi", mod, .next),
             (.modEnterMultiline, "hi", enter, .foreground), (.modEnterMultiline, "a\nb", enter, nil), (.modEnterMultiline, "a\nb", mod, .foreground),
             (.modEnter, "hi", enter, nil), (.modEnter, "a\nb", enter, nil), (.modEnter, "hi", mod, .foreground),
         ]

@@ -18,6 +18,8 @@ public enum ComposerLogic {
         case alternate
         /// `composer.sendBackground` (a draft) or `composer.sendAndNewThread` (a thread).
         case background
+        /// `composer.sendAndNextThread`: send, then open the next thread in the sidebar (#45418, 6316).
+        case next
     }
 
     /// One Return keydown, as `composerSubmissionIntentForKey` sees it.
@@ -52,7 +54,10 @@ public enum ComposerLogic {
         if command == "composer.sendAlternate", turnRunning { return .alternate }
         if command == "composer.sendBackground", isDraft { return .background }
         if command == "composer.sendAndNewThread", !isDraft { return .background }
-        guard command == nil, !key.shift, !key.option else { return nil }
+        if command == "composer.sendAndNextThread", !isDraft { return .next }
+        // The window's shortcut handler takes `thread.steerQueuedMessage` whenever something is queued, so here the queue
+        // is empty and Ctrl+Enter sends (composer-logic.ts:115-117 at 6316).
+        guard command == nil || command == "thread.steerQueuedMessage", !key.shift, !key.option else { return nil }
         if needsModifier, !key.mod, !key.control { return nil }
         return .foreground
     }
@@ -526,6 +531,17 @@ public enum ComposerLogic {
         /// `canSendRun` (QueuedRunsControl.tsx:123-127 at 4928): a fresh message may skip compaction, but not steer into a turn.
         public func canSend(_ item: Item) -> Bool {
             canSendNow || canPromoteToSteer && (!item.freshContext || promoteSkipsCompaction)
+        }
+
+        /// `queuedRunMoves` (client-runtime threadWorkflows.ts:247-261 at 6316, #50351): Move up inserts before the run
+        /// above; Move down before the run two below, or appends (`.some(nil)`). `.none` disables the button. Empty when
+        /// fewer than two runs are queued or the row is still saving.
+        public func moves(_ index: Int) -> (up: RunId??, down: RunId??)? {
+            let queued = items.compactMap(\.runId)
+            guard queued.count > 1, items.indices.contains(index), items[index].runId != nil, index < queued.count else { return nil }
+            let up: RunId?? = index > 0 ? .some(queued[index - 1]) : .none
+            let down: RunId?? = index + 1 < queued.count ? .some(index + 2 < queued.count ? queued[index + 2] : nil) : .none
+            return (up, down)
         }
 
         /// CandyWrapper's own themes keep the queue's manual reorder behavior.
