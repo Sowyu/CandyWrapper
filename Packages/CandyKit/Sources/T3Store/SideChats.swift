@@ -101,10 +101,11 @@ public enum SideChats {
     }
 
     /// A side chat or subagent tab's title (`selectSideChatTabTitle`, 6316 RightPanelTabs.tsx:841-846, and "Thread"
-    /// until the thread's own title loads, :689-691).
-    public static func tabTitle(shell: ThreadShell?, projection: ThreadProjection?) -> String {
+    /// until the thread's own title loads, :689-691). `listed` is its title in the parent's Subagents list, for a tab
+    /// behind another one: its pane holds nothing, and the shell list can leave its thread out.
+    public static func tabTitle(shell: ThreadShell?, projection: ThreadProjection?, listed: String? = nil) -> String {
         let p = pane(shell: shell, projection: projection, deleted: false)
-        guard let title = p.title else { return "Thread" }
+        guard let title = p.title else { return listed ?? "Thread" }
         return p.isSubagent ? ThreadRelationships.subagentDisplayTitle(title) : title
     }
 

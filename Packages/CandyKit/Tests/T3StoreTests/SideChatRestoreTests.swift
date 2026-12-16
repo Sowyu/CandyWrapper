@@ -26,6 +26,8 @@ struct SideChatRestoreTests {
         pane = SideChats.pane(shell: nil, projection: loaded, deleted: false)
         #expect(pane.isSubagent && pane.title == "Subagent: Audit the upload queue" && !pane.missing)
         #expect(SideChats.tabTitle(shell: nil, projection: loaded) == "Audit the upload queue")
+        // Behind another tab nothing of its own is loaded, so the parent's Subagents list names it.
+        #expect(SideChats.tabTitle(shell: nil, projection: nil, listed: "Audit the upload queue") == "Audit the upload queue")
         // 3. The shell arrives later and wins.
         let shell = thread("child") { $0.title = "Subagent: Audit the queue" }
         #expect(SideChats.tabTitle(shell: shell, projection: loaded) == "Audit the queue")

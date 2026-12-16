@@ -104,15 +104,17 @@ final class SideChatController {
         let facts = parentFacts()
         var titles: [String: String] = [:], states: [String: SideChats.TabState] = [:], subagentTabs: Set<String> = []
         if let env = parentId()?.environmentId {
+            let overview = subagents()
             for surface in panel.panelState.surfaces {
                 guard let local = surface.sideChatThreadId else { continue }
                 // A restored tab whose thread the shell list left out titles itself from the shown pane's projection,
                 // and "Thread" until that loads.
                 let shell = shell(local.scoped(to: env))
                 let projection = shown?.id.localId == local ? shown?.projection : nil
-                titles[surface.id] = SideChats.tabTitle(shell: shell, projection: projection)
+                let row = overview?.row(child: local)
+                titles[surface.id] = SideChats.tabTitle(shell: shell, projection: projection, listed: row?.title)
                 states[surface.id] = SideChats.tabState(shell)
-                if shell != nil || projection != nil, SideChats.pane(shell: shell, projection: projection, deleted: false).isSubagent {
+                if shell != nil || projection != nil || row != nil, SideChats.pane(shell: shell, projection: projection, deleted: false).isSubagent {
                     subagentTabs.insert(surface.id)
                 }
             }
@@ -332,8 +334,10 @@ final class SideChatController {
         }
     }
 
-    /// The parent's subagents changed: the shown subagent's header follows.
-    func subagentsChanged() { syncPane() }
+    /// The parent's subagents changed: their tabs' titles and the shown subagent's header follow.
+    func subagentsChanged() {
+        if panel.panelState.surfaces.contains(where: { $0.sideChatThreadId != nil }) { sync() }
+    }
 
     /// `addToChat` (SideThreadPane.tsx:99-108 at 5258, #38323): the side chat as a thread reference in the main thread's
     /// draft. It replaced Bring back's `thread.merge_back`.
