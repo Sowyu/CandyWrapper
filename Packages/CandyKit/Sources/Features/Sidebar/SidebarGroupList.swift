@@ -2,6 +2,86 @@ import Foundation
 import T3Protocol
 import T3Store
 
+/// Dragging a thread group's heading (6316 SidebarThreadGroup.tsx:297-345, Sidebar.logic.ts:299-560): the heading
+/// takes its members along, within its section, never into another group, and in Active never below the ungrouped
+/// threads. A section reads as units: a loose thread, or a heading with the rows of its group.
+public enum SidebarGroupSort {
+    struct Unit: Equatable {
+        /// List indices of the unit's rows, the heading first.
+        var rows: [Int]
+        /// The threads that hold the unit's place in the order: the group's listed members, hidden ones included.
+        var threads: [ThreadId]
+        var groupId: String?
+    }
+
+    /// Where the dropped group goes: the section's thread order after the drop and the threads whose order keys
+    /// bound the group's new keys (`bounds`), each the first member of its unit.
+    public struct Drop: Equatable, Sendable {
+        public var section: SidebarSection
+        public var order: [ThreadId]
+        public var before: ThreadId?
+        public var after: ThreadId?
+    }
+
+    /// The units of `section`, in list order.
+    static func units(_ list: [SidebarItem], section: SidebarSection) -> [Unit] {
+        var units: [Unit] = []
+        for (i, item) in list.enumerated() {
+            switch item {
+            case .groupHeader(let h) where h.section == section:
+                units.append(Unit(rows: [i], threads: h.memberIds, groupId: h.groupId))
+            case .row(let r) where r.section == section:
+                if let g = r.groupOutline?.groupId, let last = units.indices.last, units[last].groupId == g {
+                    units[last].rows.append(i)
+                } else {
+                    units.append(Unit(rows: [i], threads: [r.id], groupId: nil))
+                }
+            default: break
+            }
+        }
+        return units
+    }
+
+    /// The slots a group unit at `from` may land in, as unit indices once it is lifted out: any in Pinned, and in
+    /// Active only above the first ungrouped thread (`crosses`, Sidebar.logic.ts:380-385).
+    static func slots(_ units: [Unit], from: Int, section: SidebarSection) -> ClosedRange<Int> {
+        let rest = units.enumerated().filter { $0.offset != from }.map(\.element)
+        guard section == .active else { return 0...rest.count }
+        return 0...(rest.firstIndex { $0.groupId == nil } ?? rest.count)
+    }
+
+    /// The drop of the unit at `from` into slot `to`; nil when it stays where it was or the slot is out of range.
+    static func drop(_ units: [Unit], from: Int, to: Int, section: SidebarSection) -> Drop? {
+        guard units.indices.contains(from), slots(units, from: from, section: section).contains(to), to != from else { return nil }
+        var moved = units
+        let block = moved.remove(at: from)
+        moved.insert(block, at: to)
+        // In Active a unit is bounded only by units of its own kind; a group's lead is its first member.
+        func lead(_ unit: Unit) -> ThreadId? { section == .active && unit.groupId == nil ? nil : unit.threads.first }
+        let before = moved[..<to].reversed().lazy.compactMap(lead).first
+        let after = moved[(to + 1)...].lazy.compactMap(lead).first
+        return Drop(section: section, order: moved.flatMap(\.threads), before: before, after: after)
+    }
+
+    /// Redesign's drop line for the group with `groupId`: the boundary between the section's other units nearest
+    /// `y`, held to the allowed slots, and the drop there. Nil when the group would stay where it is.
+    static func lineDrop(_ list: [SidebarItem], tops: [CGFloat], groupId: String, section: SidebarSection,
+                         y: CGFloat) -> (lineY: CGFloat, drop: Drop)? {
+        let units = units(list, section: section)
+        guard let from = units.firstIndex(where: { $0.groupId == groupId }) else { return nil }
+        let rest = units.enumerated().filter { $0.offset != from }.map(\.element)
+        let gap = SidebarListView.gap
+        let lines: [(y: CGFloat, at: Int)] = slots(units, from: from, section: section).map { at in
+            if at < rest.count { return (tops[rest[at].rows[0]] - gap / 2, at) }
+            let last = rest[at - 1].rows.last ?? 0
+            return (tops[last] + list[last].height + gap / 2, at)
+        }
+        guard let line = lines.min(by: { abs($0.y - y) < abs($1.y - y) }),
+              let drop = drop(units, from: from, to: line.at, section: section) else { return nil }
+        return (line.y, drop)
+    }
+}
+
 extension SidebarListBuilder {
     /// `layoutThreadGroupSection` (6316 cr/state/threadListLayout.ts:646-708): a heading before each group's first
     /// member, then its rows unless collapsed. A collapsed group still lists the open thread (#52187). `loaded` is the

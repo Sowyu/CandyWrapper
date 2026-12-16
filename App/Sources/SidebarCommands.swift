@@ -183,6 +183,8 @@ final class SidebarCommands {
         }
         sidebar.list.canSortDrop = { [weak self] id, from, target in self?.planSortDrop(id, from: from, target) != nil }
         sidebar.list.onSortDrop = { [weak self] id, from, target in self?.sortDrop(id, from: from, target) }
+        sidebar.list.canSortGroup = { [weak self] h in self?.canSortGroup(h) == true }
+        sidebar.list.onGroupSortDrop = { [weak self] h, drop in self?.groupSortDrop(h, drop) }
         // A thread dropped on another project's folder opens Move to project with it picked (6316 #53170).
         sidebar.list.canDropOnFolder = { [weak self] id, key in self?.folderDropTarget(id, key) != nil }
         sidebar.list.onFolderThreadDrop = { [weak self] id, key in
@@ -292,6 +294,50 @@ final class SidebarCommands {
                 for assignment in writes {
                     try await environments.dispatch(assignment.id, ThreadCommands.reorder(assignment.id.localId, pinned: pinned, orderKey: assignment.key),
                                                     optimistic: .reorder(pinned: pinned, orderKey: assignment.key))
+                }
+            } catch {
+                fail(pinned ? "Failed to reorder pinned threads" : "Failed to reorder active threads", error)
+            }
+        }
+    }
+
+    /// The members a heading drag moves: in Pinned, only the pinned ones, since unpinned members follow them and hold
+    /// no place of their own (Sidebar.tsx:2580-2583 at 6316).
+    private func groupMovers(_ h: SidebarGroupHeaderModel) -> [ThreadId] {
+        h.section == .pinned ? h.memberIds.filter { shell($0)?.pinnedAt != nil } : h.memberIds
+    }
+
+    /// `planSidebarGroupMove` (Sidebar.logic.ts:562-575): every member can store an order where it is listed.
+    private func canSortGroup(_ h: SidebarGroupHeaderModel) -> Bool {
+        let movers = groupMovers(h)
+        let capability = h.section == .pinned ? "threadPinReorder" : "threadActiveReorder"
+        return !movers.isEmpty && movers.allSatisfy { capabilities($0)?.contains(capability) == true }
+            && movers.allSatisfy { environments.canOperate($0.environmentId) }
+    }
+
+    /// A heading dropped in its section (Sidebar.tsx:2575-2610): the members take new keys in a row between the drop's
+    /// bounds, so the group stays one block, and the order the drop showed holds until the writes finish.
+    private func groupSortDrop(_ h: SidebarGroupHeaderModel, _ drop: SidebarGroupSort.Drop) {
+        let pinned = drop.section == .pinned
+        let movers = groupMovers(h)
+        guard canSortGroup(h) else { return }
+        var keys: [ThreadId: String] = [:]
+        for t in snapshot?.threads ?? [] {
+            if pinned { if let k = t.pinOrderKey { keys[t.id] = k } } else if t.pinnedAt == nil { keys[t.id] = SidebarModel.activeThreadSortKey(t) }
+        }
+        let topKey = pinned ? nil : SidebarModel.activeOrderKey(atMs: Int64(Date().timeIntervalSince1970 * 1000))
+        // A bound with no key leaves no place to write; the rows glide back (`planSidebarGroupMove` returns null).
+        guard let newKeys = PinOrderKey.keysWithin(before: drop.before, after: drop.after, keys: keys, count: movers.count, topKey: topKey)
+        else { return }
+        let hold = (section: drop.section, order: drop.order)
+        sidebar?.state.heldOrder = hold
+        Task { [weak self] in
+            guard let self else { return }
+            defer { if self.sidebar?.state.heldOrder?.order == hold.order { self.sidebar?.state.heldOrder = nil } }
+            do {
+                for (id, key) in zip(movers, newKeys) {
+                    try await environments.dispatch(id, ThreadCommands.reorder(id.localId, pinned: pinned, orderKey: key),
+                                                    optimistic: .reorder(pinned: pinned, orderKey: key))
                 }
             } catch {
                 fail(pinned ? "Failed to reorder pinned threads" : "Failed to reorder active threads", error)

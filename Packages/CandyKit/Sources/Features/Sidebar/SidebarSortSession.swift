@@ -128,13 +128,16 @@ final class SidebarSortPlaceholderView: DSView {
     var lastTick: CFTimeInterval = 0
     /// Watches for Escape while the drag runs (`SidebarPointerSensor.keydown`).
     var escape: Timer?
+    /// A group heading's drag (SidebarGroupDrag.swift): the heading is the lifted row and its members ride with it.
+    var group: SidebarGroupDrag?
     /// `dragTargetSection`: none while the drag is thread context.
     var targetSection: SidebarSection? { outside ? nil : target?.section }
     var previewing: Bool { !outside && !projected.isEmpty }
 
-    init(id: ThreadId, section: SidebarSection, grabOffset: CGFloat, sortable: Bool, session: NSDraggingSession, ghost: NSImage) {
+    init(id: ThreadId, key: String? = nil, section: SidebarSection, grabOffset: CGFloat, sortable: Bool, session: NSDraggingSession,
+         ghost: NSImage) {
         self.id = id
-        key = "thread:\(id.rawValue)"
+        self.key = key ?? "thread:\(id.rawValue)"
         self.section = section
         self.grabOffset = grabOffset
         self.sortable = sortable
@@ -274,6 +277,7 @@ extension SidebarListView: NSDraggingSource {
     /// pickup and whenever the list changes under the drag.
     func rebuildSortPlan(animated: Bool) {
         guard let s = sort, s.sortable else { return }
+        if s.group != nil { return rebuildGroupPlan(animated: animated) }
         if let sortContextProvider { sortContext = sortContextProvider() }
         (s.items, s.rows) = SidebarSortPlanner.items(items)
         s.sortIndexByRow = [:]
@@ -375,6 +379,7 @@ extension SidebarListView: NSDraggingSource {
         }
         updateAutoscroll()
         guard !outside, let lifted = visible[s.key] else { return }
+        if s.group != nil { return moveGroup(lifted, pointer: p) }
         // `restrictBelowPins`, then `restrictToFirstScrollableAncestor`.
         let rect = visibleRect
         var top = max(p.y - s.grabOffset, s.minTop)
@@ -406,6 +411,7 @@ extension SidebarListView: NSDraggingSource {
     /// Puts every row where the preview wants it, and the markers, and styles the lifted row.
     func placeSorted(animated: Bool) {
         guard let s = sort, s.sortable else { return }
+        if s.group != nil { return placeGroup(animated: animated) }
         let animate = animated && !Motion.reduced
         for (key, view) in visible {
             guard let i = indexByKey[key] else { continue }
@@ -568,6 +574,22 @@ extension SidebarListView: NSDraggingSource {
         }
         visible[s.key]?.layer?.zPosition = 0
         guard s.sortable else { return }
+        if let group = s.group {
+            for key in group.memberKeys { visible[key]?.layer?.zPosition = 0 }
+            if commit, !s.outside, let drop = group.drop {
+                releasedTops = released
+                onGroupSortDrop?(group.header, drop)
+                Haptics.tap(.generic)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self, let tops = self.releasedTops else { return }
+                    self.releasedTops = nil
+                    self.tile(oldTops: tops)
+                }
+            } else {
+                tile(oldTops: released)
+            }
+            return
+        }
         if commit, !s.outside, let target = s.target, let over = s.over, over != s.active,
            canSortDrop?(s.id, s.section, target) == true {
             releasedTops = released

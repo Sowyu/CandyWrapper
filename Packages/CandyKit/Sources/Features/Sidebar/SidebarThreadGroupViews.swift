@@ -51,6 +51,9 @@ final class SidebarGroupHeaderRowView: SidebarRowBase {
     private let status = StatusIconSlot()
     private let more = RowActionButton(icon: .ellipsis, size: 16, accessibility: "Group actions")
     var onMenu: ((SidebarGroupHeaderModel, NSEvent?, NSView) -> Void)?
+    /// A press on the heading moved `dragDistance`: the list lifts the group (SidebarThreadGroup.tsx:337-341).
+    var onBeginHeadingDrag: ((SidebarRowBase, SidebarGroupHeaderModel, NSEvent, NSPoint) -> Void)?
+    private var headingPress: NSPoint?
 
     var header: SidebarGroupHeaderModel? { if case .groupHeader(let h)? = item { h } else { nil } }
 
@@ -82,6 +85,30 @@ final class SidebarGroupHeaderRowView: SidebarRowBase {
     override func rightMouseDown(with event: NSEvent) {
         guard let h = header else { return super.rightMouseDown(with: event) }
         onMenu?(h, event, self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        headingPress = event.locationInWindow
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let p = headingPress, let h = header, let onBeginHeadingDrag,
+           hypot(event.locationInWindow.x - p.x, event.locationInWindow.y - p.y) >= SidebarListView.dragDistance {
+            headingPress = nil
+            // The release must not fold the group.
+            var released = state
+            released.active = false
+            previewState(released)
+            onBeginHeadingDrag(self, h, event, p)
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        headingPress = nil
+        super.mouseUp(with: event)
     }
 
     override func refresh() {
