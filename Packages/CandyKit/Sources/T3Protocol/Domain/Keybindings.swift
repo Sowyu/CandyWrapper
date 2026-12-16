@@ -365,6 +365,7 @@ public struct Keymap: Sendable, Equatable {
         ("mod++", "preview.zoomIn", "previewFocus"),
         ("mod+-", "preview.zoomOut", "previewFocus"),
         ("mod+0", "preview.resetZoom", "previewFocus"),
+        ("mod+f", "preview.find", "previewFocus"),
         ("mod+k", "commandPalette.toggle", "!terminalFocus"),
         ("mod+p", "filePicker.toggle", "!terminalFocus"),
         ("mod+shift+f", "projectSearch.toggle", "!terminalFocus"),

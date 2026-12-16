@@ -89,6 +89,7 @@
 		EDCEDD28D34C606C2F67CDED /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 0DD18B055E5BF454B9B77F4B /* AppIcon.icon */; };
 		FA2E94FBA315BAA0B031452C /* LinkedThreadController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF69D0BBF18BF3BC839822B /* LinkedThreadController.swift */; };
 		FA9395D49D4C669E1AC1D6AE /* IssuesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5221FE8A89F8B7C0DD3E9D74 /* IssuesPage.swift */; };
+		FC65D10C5DF0839AD1AAC1BE /* WorkspaceFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7934A17F7A7127FBCCE768B7 /* WorkspaceFocus.swift */; };
 		FD527A8A503C35A242372CD0 /* Shortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527913F33E671EBA3009A953 /* Shortcuts.swift */; };
 /* End PBXBuildFile section */
 
@@ -132,6 +133,7 @@
 		71BA027EC2BDC6A0154A676E /* OpenInController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenInController.swift; sourceTree = "<group>"; };
 		723E79B2CB5A86C35793AE37 /* ProjectCloneController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCloneController.swift; sourceTree = "<group>"; };
 		7464DFC6714D57582751B667 /* ThreadNotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadNotificationCoordinator.swift; sourceTree = "<group>"; };
+		7934A17F7A7127FBCCE768B7 /* WorkspaceFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFocus.swift; sourceTree = "<group>"; };
 		7D6B2CDA8C1F9CE6535E0281 /* PaletteCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteCommands.swift; sourceTree = "<group>"; };
 		7FBAA6B0719E3E582513EAF9 /* TerminalController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalController.swift; sourceTree = "<group>"; };
 		86402F4497E4E0452986BF98 /* EmbeddedThreadChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedThreadChat.swift; sourceTree = "<group>"; };
@@ -291,6 +293,7 @@
 				B99968B6FD148C941FC19A74 /* WindowTitleController.swift */,
 				041E21E8EEA493519DCC9298 /* WorkflowRunsAboutReader.swift */,
 				FEABD5D8B44478535B57C576 /* WorkflowsPage.swift */,
+				7934A17F7A7127FBCCE768B7 /* WorkspaceFocus.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -504,6 +507,7 @@
 				52378F915EC8DA1BADA94480 /* WindowTitleController.swift in Sources */,
 				49CDA6F466B621AC1FB7360B /* WorkflowRunsAboutReader.swift in Sources */,
 				C95B420432F3C6158673CA6B /* WorkflowsPage.swift in Sources */,
+				FC65D10C5DF0839AD1AAC1BE /* WorkspaceFocus.swift in Sources */,
 				71718717C7EBF952C5C3D99D /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

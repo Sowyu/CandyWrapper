@@ -262,6 +262,16 @@ final class BrowserController {
         return url
     }
 
+    /// The browser is the right panel's open tab (`activeThreadPreviewOpen`, CommandPalette.tsx:932 at 6316).
+    var isPanelOpen: Bool { panel.panelState.isOpen && panelTab != nil }
+
+    /// `preview.find`. T3 finds only in its desktop app's own tabs (`canFindInPage` needs `!isServerTab`,
+    /// PreviewView.tsx:410-423 at 6316); every tab here is a server tab, so this is T3's answer for one.
+    // ponytail: no find bar, since server tabs have no find; add one (Chromium's find over the stream) once T3's server offers it
+    func findOnPage() {
+        panel.toasts.show(ToastView(title: "Find on page isn't available for this page", kind: .info))
+    }
+
     /// The tab the panel's browser surface shows: its own, or the thread's active one for the placeholder.
     private var panelTab: (surface: RightPanelSurface, tabId: String?)? {
         guard let active = panel.panelState.active, active.kind == .browser else { return nil }
@@ -960,9 +970,10 @@ final class BrowserController {
             }
             return true
         }
-        shortcuts.on(["preview.refresh", "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom"]) { [weak self] call in
+        shortcuts.on(["preview.refresh", "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "preview.find"]) { [weak self] call in
             guard let self, self.panelTab != nil else { return false }
             switch call.command {
+            case "preview.find": if !call.isRepeat { self.findOnPage() }
             case "preview.refresh": self.panelStream?.client.send(.reload(ignoreCache: false))
             case "preview.focusUrl": self.view.chrome.focusAddress()
             default:
