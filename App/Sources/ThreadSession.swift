@@ -1456,6 +1456,7 @@ final class ThreadController {
             self.session?.revealCitation(citation.messageId)
         }
         composer.openThread = { [weak self] id in self?.open(id) }
+        composer.openPullRequest = { [weak self] link in self?.pullRequests.open(link) }
         composer.onNewThread = { [weak self] in self?.newThread() }
         sidebar.actions.newThread = { [weak self] in self?.newThread() }
         sidebar.actions.newThreadInProject = { [weak self] in self?.newThread(in: $0) }

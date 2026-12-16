@@ -45,3 +45,25 @@ struct BackgroundWorkDetailsTests {
         #expect(again == task)
     }
 }
+
+/// 6316 WatchedPullRequests.tsx: watches show their pull request, what needs the author first on top.
+struct WatchedPullRequestTests {
+    static func link(_ number: Int, review: String? = nil, mergeability: String? = nil, state: String = "open") throws -> ThreadPullRequestLink {
+        let snapshot = #"{"state":"\#(state)","title":"PR \#(number)","headBranch":"b\#(number)","baseBranch":"main","isDraft":false,"syncedAt":"2026-09-01T00:00:00Z","reviewDecision":\#(review.map { "\"\($0)\"" } ?? "null"),"mergeability":\#(mergeability.map { "\"\($0)\"" } ?? "null"),"author":{"login":"octo"},"additions":3,"deletions":1}"#
+        let json = #"{"host":"github.com","repository":"o/r","number":\#(number),"url":"https://github.com/o/r/pull/\#(number)","source":"manual","linkedAt":"2026-09-01T00:00:00Z","snapshot":\#(snapshot)}"#
+        return try JSONDecoder().decode(ThreadPullRequestLink.self, from: Data(json.utf8))
+    }
+
+    @Test func watchesRankByWhatNeedsTheAuthor() throws {
+        let links = [try Self.link(1), try Self.link(2, review: "changes-requested"), try Self.link(3, mergeability: "conflicting"), try Self.link(4, state: "merged")]
+        let tasks = links.map { PendingBackgroundTask(taskId: BackgroundWorkDetails.watchTaskId($0), kind: .monitor) }
+            + [PendingBackgroundTask(taskId: "pull-request-watch:github.com/o/r#9", description: "Watching pull request #9", kind: .monitor)]
+        let watches = BackgroundWorkDetails.watches(tasks, links: links)
+        #expect(watches.map(\.link?.number) == [3, 2, 1, 4, nil])
+        #expect(watches[0].status == "Conflicts with main" && watches[0].conflicts)
+        #expect(watches[1].status == "Changes requested")
+        #expect(watches[3].status == nil)
+        #expect(watches[4].title == "Watching pull request #9")
+        #expect(watches[0].author == "octo")
+    }
+}

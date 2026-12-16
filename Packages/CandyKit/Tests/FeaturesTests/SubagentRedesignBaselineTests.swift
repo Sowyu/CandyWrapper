@@ -56,10 +56,20 @@ import T3Store
         sections.agents = [row("a", .subagent, title: "Trace the retry path", child: "child-a"),
                            row("b", .subagent, title: "Audit the upload queue", child: "child-b")]
         sections.other = [row("c", .command, title: "Command", command: "npm run dev -- --port 5173")]
+        // Four watched pull requests (WatchedPullRequests.tsx): conflicts, changes requested, approved, and one in
+        // another repository, which shows repository names and Show less.
+        let watched: [(Int, String, String?, String?)] = [(12, "o/app", "approved", nil), (14, "o/app", "changes-requested", nil),
+                                                          (15, "o/app", nil, "conflicting"), (3, "o/docs", nil, nil)]
+        let watchLinks = watched.map { number, repo, review, merge in
+            let snapshot = #"{"state":"open","title":"Fix upload retry \#(number)","headBranch":"fix-\#(number)","baseBranch":"main","isDraft":false,"syncedAt":"2026-09-01T00:00:00Z","reviewDecision":\#(review.map { "\"\($0)\"" } ?? "null"),"mergeability":\#(merge.map { "\"\($0)\"" } ?? "null"),"additions":\#(number * 3),"deletions":\#(number)}"#
+            let json = #"{"host":"github.com","repository":"\#(repo)","number":\#(number),"url":"https://github.com/\#(repo)/pull/\#(number)","source":"manual","linkedAt":"2026-09-01T00:00:00Z","snapshot":\#(snapshot)}"#
+            return try! JSONDecoder().decode(ThreadPullRequestLink.self, from: Data(json.utf8))
+        }
+        sections.watches = watchLinks.map { PendingBackgroundTask(taskId: BackgroundWorkDetails.watchTaskId($0), kind: .monitor) }
         let body = BackgroundWorkDetailsBody(sections: sections, childState: { id in
             id == "child-b" ? .init(status: "running", request: .approval) : .init(status: "running")
-        }, watchTitle: { _ in nil }, subscribeOutput: nil)
-        body.frame = NSRect(x: 0, y: 0, width: 624, height: 260)
+        }, watchLinks: watchLinks, subscribeOutput: nil)
+        body.frame = NSRect(x: 0, y: 0, width: 624, height: 420)
         return body
     }
 
@@ -114,7 +124,7 @@ import T3Store
                         try capture("subagent-pane-header-armed", pane, NSSize(width: 420, height: 48))
                     }
                 }
-                try capture("background-work-details", Self.backgroundWork(), NSSize(width: 624, height: 260))
+                try capture("background-work-details", Self.backgroundWork(), NSSize(width: 624, height: 420))
                 try capture("thread-popped-out", PoppedOutThreadStateView(frame: NSRect(x: 0, y: 0, width: 720, height: 420)),
                             NSSize(width: 720, height: 420))
                 for count in Self.counts {

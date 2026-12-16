@@ -295,7 +295,7 @@ public enum ThreadPullRequests {
     }
 
     /// `pullRequestAuthorPriority` (threadPullRequests.ts:42-50): what needs its author first.
-    static func authorPriority(_ s: PullRequestSnapshot?) -> Int {
+    public static func authorPriority(_ s: PullRequestSnapshot?) -> Int {
         guard let s else { return 4 }
         if s.state != .open { return 6 }
         if s.mergeability == "conflicting" { return 0 }
