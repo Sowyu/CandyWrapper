@@ -134,6 +134,10 @@ public struct ClientSettings: Equatable, Sendable {
         // the default, and the retired Labs flag that still defaults Usage and Context.
         "threadDetailsItems": SettingSpec(.any, .object([:])),
         "threadDetailsUsageEnabled": SettingSpec(.bool, .bool(false)),
+        // 6316 contracts/settings.ts:599-605 (#42576): sidebar thread row items per line, {} for the default, and when
+        // it last changed here or by an agent (T3Store SidebarRowLayouts).
+        "sidebarRowLayout": SettingSpec(.any, .object([:])),
+        "sidebarRowLayoutSetAt": SettingSpec(.string(maxLength: 256), .string("")),
         "sidebarProjectSortOrder": SettingSpec(.literals(["updated_at", "created_at", "manual"]), .string("manual")),  // T3 defaults to updated_at (settings.ts:59); CandyWrapper keeps sections where the user put them
         "sidebarThreadSortOrder": SettingSpec(.literals(["updated_at", "created_at"]), .string("updated_at")),
         "sidebarThreadPreviewCount": SettingSpec(.int(1...15), .number(6)),
@@ -246,6 +250,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "continueThreadsAfterServerUpdate": SettingSpec(.bool, .bool(true)),
         // 6316 contracts/settings.ts:1502 (#55152): Providers > Advanced, the server updates idle provider CLIs.
         "autoUpdateProviders": SettingSpec(.bool, .bool(false)),
+        // 6316 contracts/settings.ts:1661-1667: a row layout an agent set, which each client adopts once. 5258 has neither.
+        "defaultSidebarRowLayout": SettingSpec(.any, .object([:])),
+        "defaultSidebarRowLayoutSetAt": SettingSpec(.string(maxLength: 64), .string("")),
         "sidebarAutoSettleAfterDays": SettingSpec(.nullableNumber(1...90), .number(7)), // 7 since T3 4928 #32325 (contracts/settings.ts)
         "snoozePresets": SettingSpec(.any, .array(SnoozePresetSetting.defaults.map(\.json))),
         "snoozeLimitedThreads": SettingSpec(.bool, .bool(false)),
