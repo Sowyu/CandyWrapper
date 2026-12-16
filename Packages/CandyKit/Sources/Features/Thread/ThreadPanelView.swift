@@ -912,6 +912,18 @@ public final class ThreadPanelView: DSView {
     /// `canMaximizeRightPanel = rightPanelOpen` (ChatView.tsx, 70eccd48e4 #25389 at 3814).
     var canMaximizeRightPanel: Bool { rightPanelOpen }
     private var summaries: [TurnDiffSummary] = []
+    /// "Open diff" on a chat file chip (6316 ChatMarkdown.tsx:1043-1079, #53194): only for a link in this thread's
+    /// folder that a turn changed. Nil hides the item.
+    public func openInDiffAction(_ meta: FileLinkMeta, cwd: String?) -> (() -> Void)? {
+        guard let linkPath = meta.workspaceRelativePath, let cwd, cwd == model.workspaceRoot,
+              let target = TurnDiffs.diffTarget(forLink: linkPath, in: summaries) else { return nil }
+        return { [weak self] in
+            guard let self else { return }
+            var next = self.panelState; next.open(.diff)
+            self.setPanelState(next, animated: true); self.onPanelChange?(next, [])
+            self.diffPanel.open(runId: target.runId, filePath: target.path)
+        }
+    }
     /// Development (`--open-diff`): open the panel on the newest run that changed files once the
     /// thread's checkpoints arrive.
     public var opensChangedTurnOnLoad = false

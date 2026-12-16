@@ -72,6 +72,22 @@ public enum TurnDiffs {
         return "\(item?.id.rawValue ?? "")\u{0}\(checkpoint?.raw ?? "")"
     }
 
+    /// The turn whose diff shows a chat file link, newest first (`resolveOpenInDiff`, 6316 ChatMarkdown.tsx:1043-1079,
+    /// #53194). A path must match a changed file exactly; a bare name counts when exactly one changed file ends with
+    /// it and the turn listed all its files. An ambiguous or incomplete turn stops the search.
+    public static func diffTarget(forLink linkPath: String, in summaries: [TurnDiffSummary]) -> (runId: RunId, path: String)? {
+        let trimmed = linkPath.trimmingCharacters(in: .whitespaces)
+        let bareName = !trimmed.isEmpty && trimmed != "." && trimmed != ".." && !trimmed.contains("/") && !trimmed.contains("\\")
+        for summary in summaries.reversed() {
+            let paths = Set(summary.files.map(\.path))
+            let found = paths.contains(linkPath) ? [linkPath] : bareName ? paths.filter { $0.hasSuffix("/" + linkPath) } : []
+            let truncated = summary.filesTotal != nil
+            if found.count == 1, let path = found.first, path == linkPath || !truncated { return (summary.runId, path) }
+            if !found.isEmpty || truncated { return nil }
+        }
+        return nil
+    }
+
     /// The diff panel's order (DiffPanel.tsx:263-277): newest run first.
     public static func sortedForPanel(_ summaries: [TurnDiffSummary]) -> [TurnDiffSummary] {
         summaries.sorted {

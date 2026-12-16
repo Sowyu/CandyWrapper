@@ -1355,6 +1355,7 @@ final class ThreadController {
             else { return }
             self.shellOpen(env, OpenInEditors.launchInput(cwd: meta.targetPath, editor: editor), failure: "Unable to open file")
         }
+        MarkdownView.resolveOpenInDiff = { [weak self] meta, cwd in self?.panel.openInDiffAction(meta, cwd: cwd) }
         // Reveal resolves the cited file first, as opening does (#33943).
         MarkdownView.onRevealFile = { [weak self] meta in
             guard let self, let env = self.openThreadId?.environmentId else { return }
