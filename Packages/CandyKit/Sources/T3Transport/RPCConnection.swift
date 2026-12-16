@@ -112,6 +112,20 @@ public actor RPCConnection {
     /// True while the liveness watchdog runs. For tests.
     var watchdogRunning: Bool { watchdog != nil }
 
+    /// Stream chunks one `Ack` releases (`effectiveAckWindow`, packages/client-runtime/src/rpc/session.ts:405-430,
+    /// 511-531 at 6316, f1f5c2b4ee #48440). One until the server advertises `wsAckWindow`; the socket URL asks for
+    /// `ackWindow=4`, which servers without the capability ignore.
+    public private(set) var ackWindow = 1
+    /// `DEFAULT_SOCKET_ACK_WINDOW` and `MAX_SOCKET_ACK_WINDOW` (packages/shared/src/socketFrameParts.ts:9-10).
+    public static let maxAckWindow = 4
+    /// `SOCKET_BYTE_WINDOWED_STREAMS` (socketFrameParts.ts:12-15): terminal output stays one Ack per chunk.
+    static let byteWindowedStreams: Set<String> = ["terminal.attach", "terminal.observe"]
+
+    /// `resolveAckWindow` (session.ts:75-78): the advertised window, at most 4; nil or less than one is one.
+    public func setAckWindow(_ advertised: Int?) {
+        ackWindow = max(1, min(advertised ?? 1, Self.maxAckWindow))
+    }
+
     /// Sees every frame that doesn't decode, with the decoder's error, before the connection closes over it. The helper
     /// logs its length and first bytes, redacted; the app leaves it unset.
     nonisolated(unsafe) public static var onUndecodableFrame: (@Sendable (Data, String) -> Void)?
@@ -210,6 +224,7 @@ public actor RPCConnection {
         let id = allocateID()
         let state = StreamState()
         state.snapshotFirst = snapshotFirst
+        state.byteWindowed = Self.byteWindowedStreams.contains(tag)
         if let closedWith {
             state.end = .failure(closedWith)
             streams[id] = state
@@ -318,14 +333,24 @@ public actor RPCConnection {
 
     /// Hands out the next buffered value and acks its chunk when it was the chunk's last.
     /// Each buffered chunk gets its own Ack, since T3's terminal window frees one chunk per Ack
-    /// (OutputProtocol.ts:34-40).
+    /// (OutputProtocol.ts:34-40). Other streams send one Ack per `ackWindow` chunks.
     private func takeValue(_ id: RPCRequestID, _ state: StreamState) -> JSONValue? {
         guard state.head < state.buffer.count else { return nil }
         let value = state.buffer[state.head]
         state.head += 1
         while state.chunkEnds.first == state.head {
             state.chunkEnds.removeFirst()
-            if state.end == nil { write(.ack(id)) }
+            guard state.end == nil else { continue }
+            if ackWindow <= 1 || state.byteWindowed {
+                state.ackedChunks = 0
+                write(.ack(id))
+            } else {
+                state.ackedChunks += 1
+                if state.ackedChunks >= ackWindow {
+                    state.ackedChunks = 0
+                    write(.ack(id))
+                }
+            }
         }
         if state.head == state.buffer.count {
             state.buffer.removeAll(keepingCapacity: true)
@@ -488,6 +513,10 @@ private final class StreamState {
     var answered = false
     /// Only a chunk answers it; a Pong doesn't.
     var snapshotFirst = false
+    /// A terminal stream: one Ack per chunk whatever the window.
+    var byteWindowed = false
+    /// Chunks handed out since the last Ack, for the window.
+    var ackedChunks = 0
 }
 
 /// Interrupts the stream when the last reference goes away before the stream ended.

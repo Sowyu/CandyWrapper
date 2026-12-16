@@ -57,6 +57,10 @@ public actor ServerConfigFeed {
                 "environmentThemes": .bool(true),
                 "usageLimitSources": .bool(true),
                 "usageLimitsCommand": .bool(true),
+                // Provider changes leave out unchanged model, command and skill lists, and a poll that moves only
+                // `checkedAt` sends nothing (rpc.ts:2558-2559, ws.ts:700-745 at 6316; T3 web's
+                // WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS asks for it without checkStampDeltas). Older servers ignore it.
+                "providerStatusDeltas": .bool(true),
             ]
             // Opt out only when the descriptor promises on-demand refresh replies (environment.ts:106).
             if await supervisor.serverCapabilities.contains("providerWorkspaceSnapshotsOnDemand") {
@@ -151,6 +155,14 @@ public actor ServerConfigFeed {
 
     private func receive(_ event: SubscriptionEvent, run token: UUID) {
         guard run == token else { return }
+        var event = event
+        // Listeners see a delta as the whole `providerStatuses` it stands for.
+        if case .value(let value) = event, value["type"]?.stringValue == "providerStatusDeltas" {
+            let held = snapshot?["config"]?["providers"]?.arrayValue ?? []
+            let deltas = value["payload"]?["providers"]?.arrayValue ?? []
+            event = .value(.object(["version": value["version"] ?? .number(1), "type": .string("providerStatuses"),
+                                    "payload": .object(["providers": .array(Self.applyProviderDeltas(held, deltas))])]))
+        }
         switch event {
         case .subscribed(let next):
             if generation != next {
@@ -178,6 +190,22 @@ public actor ServerConfigFeed {
         for listener in listeners.values { listener.yield(event) }
     }
 
+    /// Port of `applyServerProviderDeltas` (packages/contracts/src/server.ts:399-414 at 6316): a delta entry without
+    /// `models`, `slashCommands` or `skills` takes the held provider's list; one whose list was never held is dropped.
+    static func applyProviderDeltas(_ held: [JSONValue], _ deltas: [JSONValue]) -> [JSONValue] {
+        var byId: [String: JSONValue] = [:]
+        for provider in held { if let id = provider["instanceId"]?.stringValue { byId[id] = provider } }
+        return deltas.compactMap { delta in
+            guard case .object(var fields) = delta else { return nil }
+            let base = fields["instanceId"]?.stringValue.flatMap { byId[$0] }
+            for key in ["models", "slashCommands", "skills"] where fields[key] == nil {
+                guard let list = base?[key] else { return nil }
+                fields[key] = list
+            }
+            return .object(fields)
+        }
+    }
+
     private static func nowMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
 
     private func cache(_ value: JSONValue) {
@@ -185,6 +213,12 @@ public actor ServerConfigFeed {
         if type == "snapshot" {
             // A snapshot carries config at the top level (server.ts:693-697), never under payload.
             guard case .object? = value["config"] else { return }
+            // The relay route learns the ack window here; the direct route already had it from the descriptor.
+            if let generation {
+                let window = value["config"]?["environment"]?["capabilities"]?["wsAckWindow"]?.doubleValue.map { Int($0) }
+                let supervisor = self.supervisor
+                Task { await supervisor.setAckWindow(window, generation: generation) }
+            }
             // Only a subscription's first snapshot is fresh; later ones may repeat its serverTime
             // (client-runtime rpc/session.ts at 4928, #36420).
             if let requested = clockRequestedAtMs, let environmentId {

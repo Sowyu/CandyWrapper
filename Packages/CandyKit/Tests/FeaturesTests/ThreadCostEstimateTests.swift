@@ -61,6 +61,20 @@ import T3Protocol
         return p
     }
 
+    /// A 6316 server answers the cost read with only the asked slices: transcript arrays empty, `visibleTurnItems: []`
+    /// (ws.ts:3005-3041). The child costs the same as from its whole projection.
+    @Test func aSliceReadCostsTheSameAsTheWholeProjection() throws {
+        let full = try thread("claude-haiku-5-5", input: 1_000_000, output: 100_000)
+        var slice = full
+        slice.messages = []; slice.turnItems = []; slice.visibleTurnItems = []; slice.plans = []
+        slice.checkpoints = []; slice.subagents = []; slice.runtimeRequests = []
+        #expect(!full.visibleTurnItems.isEmpty)
+        #expect(ThreadCostEstimate.own(slice) == ThreadCostEstimate.own(full))
+        let input = ThreadCostEstimate.sliceRequest("child")
+        #expect(input["threadId"]?.stringValue == "child" && input["omitCheckpointFiles"] == .bool(true))
+        #expect(input["fields"] == .array(["runs", "attempts", "nodes", "providerTurns"].map(JSONValue.string)))
+    }
+
     @Test func subagentThreadsAddTheirOwnCostNestedOnesIncluded() throws {
         let root = ThreadId("env:root"), a = ThreadId("env:a"), b = ThreadId("env:b"), c = ThreadId("env:c"), d = ThreadId("env:d")
         let haiku = ThreadCostEstimate.own(try thread("claude-haiku-5-5", input: 1_000_000, output: 100_000))

@@ -210,6 +210,19 @@ public struct ThreadWireRestorer: Sendable {
             }
             root["event"] = .object(event)
             restored = .object(root)
+        } else if raw["kind"] == .string("text-delta") {
+            // A deduped turn item later restores from this body, so it follows the deltas. One that doesn't line up
+            // is forgotten: the reducer asks for a snapshot on the same mismatch, and a later deduped item fails
+            // instead of restoring stale text.
+            if raw["target"] == .string("message"), let id = raw["id"]?.stringValue {
+                if let text = sources.messages[id]?.stringValue, let chunk = raw["chunk"]?.stringValue,
+                   raw["offset"]?.doubleValue == Double(text.utf16.count) {
+                    next.sources.messages[id] = .string(text + chunk)
+                } else {
+                    next.sources.messages[id] = nil
+                }
+            }
+            restored = raw
         } else {
             restored = raw
         }

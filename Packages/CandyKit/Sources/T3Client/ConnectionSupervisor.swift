@@ -359,6 +359,7 @@ public actor ConnectionSupervisor {
             let socket = try await URLSessionRPCSocket.open(url: http.webSocketURL(ticket: ticket.ticket, identity: identity))
             let connection = RPCConnection(socket: socket, serverVersion: descriptor.serverVersion,
                                            serverCapabilities: Set(descriptor.capabilities.compactMap { $0.value.boolValue == true ? $0.key : nil }))
+            await connection.setAckWindow(descriptor.capabilities["wsAckWindow"]?.doubleValue.map { Int($0) })
             await connection.start()
             return connection
         }
@@ -591,6 +592,13 @@ public actor ConnectionSupervisor {
     /// Fresh descriptor metadata from this socket's connector. Unknown routes negotiate anew.
     public var serverVersion: String? { connection?.serverVersion }
     public var serverCapabilities: Set<String> { connection?.serverCapabilities ?? [] }
+
+    /// The `wsAckWindow` a session's first config snapshot advertised (session.ts:690-697 at 6316). A snapshot from an
+    /// older session changes nothing, so a socket to a server that ignores `ackWindow` stays one Ack per chunk.
+    public func setAckWindow(_ advertised: Int?, generation: Int) async {
+        guard generation == state.generation, let connection else { return }
+        await connection.setAckWindow(advertised)
+    }
 
     // MARK: State machine
 

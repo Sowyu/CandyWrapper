@@ -60,6 +60,7 @@ private let projectionJSON = """
             case .snapshot: kinds["snapshot", default: 0] += 1
             case .synchronized: kinds["synchronized", default: 0] += 1
             case .event: kinds["event", default: 0] += 1
+            case .textDelta: kinds["text-delta", default: 0] += 1
             case .unknownEvent, .unknown: Issue.record("recorded item decoded as unknown: \(decoded)")
             }
         }

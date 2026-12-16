@@ -645,6 +645,8 @@ final class ThreadController {
     private(set) var gallery: ThreadImageGalleryController!
     // ponytail: kept for the session beside `subagentCosts`, a few paths per child; drop on archive if it grows
     private var subagentImages: [ThreadId: ThreadImageGallery.Collected] = [:]
+    /// The child `updatedAt` each entry of `subagentImages` was read at.
+    private var subagentImagesAt: [ThreadId: T3Timestamp] = [:]
     /// Environments whose kept images were checked against their threads this session.
     private var prunedImageEnvironments: Set<String> = []
     /// Whether the window shows a thread route; Settings and the utility pages hide the figure.
@@ -1424,6 +1426,11 @@ final class ThreadController {
         sidebar.actions.demandOlderSettled = { [weak environments] count, scope in environments?.demandOlderSettled(minimum: count, projectIds: scope) }
         environments.onSessionChange = { [weak self] env in self?.sessionChanged(env) }
         environments.onShell = { [weak self] snapshot in self?.shellChanged(snapshot) }
+        // An activity tick (`ShellTick`) can only move the open thread's visit watermark: nothing else here reads
+        // `updatedAt`, `latestVisibleMessage` or the item counts.
+        environments.onShellActivity = { [weak self] _, threads in
+            if let self, let open = self.openThreadId, threads.contains(open) { self.syncVisit() }
+        }
         environments.onRemove = { [weak self] env in self?.environmentRemoved(env) }
         environments.observe { [weak self] in self?.updateEnvironmentBanner(); self?.syncUnavailable() }
         serverUpdates.observe { [weak self] in self?.updateEnvironmentBanner() }
@@ -1746,32 +1753,38 @@ final class ThreadController {
     /// Reads each subagent thread under the open one that changed since its last read, nested ones included.
     /// Neither the shell nor the subagent record carries usage (orchestrationV2.ts:700-731, 1836-1928), so this
     /// takes the child's projection (`orchestration.getThreadProjection`, rpc.ts:1675-1682) when the parent opens and
-    /// when the card opens, only for children whose `updatedAt` moved. No polling.
+    /// when the card opens, only for children whose `updatedAt` moved. No polling. The cost needs only four record
+    /// slices, which a 6316 server reads without the transcript (63e3dfc951 #48483, ws.ts:2999-3093); the whole
+    /// projection is read only while the gallery shows, for the images.
     private func readSubagentCosts() {
         guard let root = costThreadId, let env = root.environmentId else { return }
         let byParent = subagentShellsByParent()
+        let images = gallery.isOpen
         var stale: [ThreadShell] = [], queue = [root], seen: Set<ThreadId> = [root]
         while let parent = queue.popLast() {
             for child in byParent[parent] ?? [] where seen.insert(child.id).inserted {
                 queue.append(child.id)
-                if subagentCosts[child.id]?.updatedAt != child.updatedAt, !readingSubagentCosts.contains(child.id) { stale.append(child) }
+                let moved = subagentCosts[child.id]?.updatedAt != child.updatedAt || (images && subagentImagesAt[child.id] != child.updatedAt)
+                if moved, !readingSubagentCosts.contains(child.id) { stale.append(child) }
             }
         }
         guard !stale.isEmpty else { return }
         readingSubagentCosts.formUnion(stale.map(\.id))
         let environments = environments
         Task { [weak self] in
-            // Two at a time: each read holds the child's whole projection while it decodes, about 80 MB at the peak for
-            // a 20 MB thread, and a parent with many long children read them all at once.
+            // Two at a time: a whole-projection read holds the child while it decodes, about 80 MB at the peak for a
+            // 20 MB thread, and a parent with many long children read them all at once. Old servers ignore `fields`
+            // and answer whole projections to the slice read too.
             await forEachBounded(stale, limit: 2, work: { child -> (ThreadId, T3Timestamp?, ThreadCostEstimate.Breakdown?, ThreadImageGallery.Collected?) in
-                let payload: JSONValue = .object(["threadId": .string(child.id.localId.rawValue)])
+                let local = child.id.localId
+                let payload: JSONValue = images ? .object(["threadId": .string(local.rawValue)]) : ThreadCostEstimate.sliceRequest(local)
                 guard let json = try? await environments.request(env, "orchestration.getThreadProjection", payload),
                       let projection = try? json.decode(as: ThreadProjection.self) else { return (child.id, nil, nil, nil) }
-                return (child.id, child.updatedAt, ThreadCostEstimate.own(projection), ThreadImageGallery.collect(projection, agent: ""))
+                return (child.id, child.updatedAt, ThreadCostEstimate.own(projection), images ? ThreadImageGallery.collect(projection, agent: "") : nil)
             }, each: { (id, at, own, images) in
                 // A failed read keeps the last good figure and retries on the next open.
                 if at == nil, let kept = self?.subagentCosts[id]?.own { self?.subagentCosts[id] = (nil, kept) } else { self?.subagentCosts[id] = (at, own) }
-                if let images { self?.subagentImages[id] = images }
+                if let images, let at { self?.subagentImages[id] = images; self?.subagentImagesAt[id] = at }
             })
             guard let self else { return }
             self.readingSubagentCosts.subtract(stale.map(\.id))
@@ -1887,20 +1900,25 @@ final class ThreadController {
         // A subagent's request wakes a snoozed thread too (T3 f4df794777); only a snoozed thread needs the scan.
         let request = shell.snoozedUntil == nil ? nil : PendingSubagentRequests.byThread(sidebar.snapshot?.threads ?? [])[id]
         let thread = SidebarThread(shell, pendingSubagentRequest: request)
-        if let wake = SidebarModel.threadWokeAt(thread, nowMs: now), acknowledgedWake != id.rawValue + wake.raw,
+        let wokeAt = SidebarModel.threadWokeAt(thread, nowMs: now)
+        if let wake = wokeAt, acknowledgedWake != id.rawValue + wake.raw,
            SidebarModel.isWoke(thread, lastVisitedAt: SidebarModel.resolveThreadLastVisitedAt(server: shell.lastVisitedAt,
                                                                                              local: sidebar.state.localVisits[id]), nowMs: now) {
             acknowledgedWake = id.rawValue + wake.raw
             acknowledgeWake(id, at: wake)
         }
-        switch visits.decide(shell, routeKey: id.rawValue, local: sidebar.state.localVisits[id], nowMs: now) {
+        switch visits.decide(shell, routeKey: id.rawValue, local: sidebar.state.localVisits[id], nowMs: now, wokeAt: wokeAt) {
         case .none: break
         case .local(let time): sidebar.state.localVisits[id] = time
         case .dispatch(let time, let delay):
             let send: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
-                self.visits.didDispatch(shell, routeKey: id.rawValue, nowMs: TimestampFormat.nowMs())
-                Task { _ = try? await self.environments.dispatch(id, ThreadCommands.visit(id.localId, visitedAt: time)) }
+                self.visits.didDispatch(shell, routeKey: id.rawValue, nowMs: TimestampFormat.nowMs(), watermark: time)
+                Task { [weak self] in
+                    do { _ = try await self?.environments.dispatch(id, ThreadCommands.visit(id.localId, visitedAt: time)) } catch {
+                        self?.visits.didFail(routeKey: id.rawValue)
+                    }
+                }
             }
             guard delay > 0 else { return send() }
             let work = DispatchWorkItem { MainActor.assumeIsolated { send() } }

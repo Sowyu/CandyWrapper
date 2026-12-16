@@ -621,6 +621,48 @@ struct PerfBenchmarks {
         #expect(reducer.projection?.visibleTurnItems.count == p.visibleTurnItems.count)
     }
 
+    /// A 6 KB streaming answer growing by a word, from wire frame to reducer: the full `turn-item.updated` that
+    /// carries the whole text so far, against the `text-delta` that carries the word (d7cdf038b0 #48441).
+    @Test func hugeThreadReduceStreamDelta() throws {
+        var (p, answer, _) = try streamingProjection(copies: 300, window: 300)
+        let reply = longReply(sections: 12)
+        let item = try replacing(p.visibleTurnItems[answer].item, ["text": .string(reply)])
+        p.visibleTurnItems[answer].item = item
+        if let i = p.turnItems.lastIndex(where: { $0.id == item.id }) { p.turnItems[i] = item } else { p.turnItems.append(item) }
+        var fullFrames: [Data] = [], deltaFrames: [Data] = []
+        var text = reply
+        for i in 0..<60 {
+            let sequence = JSONValue.number(Double(i + 2)), at = JSONValue.string("2026-01-02T00:00:00.000Z")
+            let full = try replacing(item, ["text": .string(text + " word"), "updatedAt": at])
+            let event = JSONValue.object(["kind": .string("event"), "sequence": sequence, "event": .object([
+                "id": .string("e\(i)"), "type": .string("turn-item.updated"), "threadId": .string(p.thread.id.rawValue),
+                "runId": item.runId.map { .string($0.rawValue) } ?? .null, "occurredAt": at, "payload": full.raw])])
+            let delta = JSONValue.object(["kind": .string("text-delta"), "sequence": sequence, "target": .string("turn-item"),
+                                          "id": .string(item.id.rawValue), "offset": .number(Double(text.utf16.count)),
+                                          "chunk": .string(" word"), "occurredAt": at, "updatedAt": at])
+            fullFrames.append(try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [event])))
+            deltaFrames.append(try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [delta])))
+            text += " word"
+        }
+        var ends: [ThreadProjection?] = []
+        for (name, frames) in [("huge_reduce_stream_wire_full", fullFrames), ("huge_reduce_stream_wire_delta", deltaFrames)] {
+            var reducer = ThreadReducer(threadId: p.thread.id)
+            reducer.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 1, projection: p))
+            var restorer = ThreadWireRestorer()
+            restorer.seed(p)
+            var k = 0
+            try measure(name, runs: 9, inner: 5, extra: ["bytes": frames[0].count, "rows": p.visibleTurnItems.count]) {
+                guard case .chunk(_, let values)? = try RPCFrame.decodeServer(frames[k]).first else { return }
+                k += 1
+                reducer.apply([try restorer.decode(values[0])])
+            }
+            ends.append(reducer.projection)
+        }
+        // One warm-up pass and 9 runs of 5.
+        #expect(ends[1]?.turnItems.last { $0.id == item.id }?.text == reply + String(repeating: " word", count: 46))
+        #expect(ends[0] != nil && ends[0] == ends[1])
+    }
+
     @Test func markdownLayout() {
         let text = longReply()
         var height: CGFloat = 0
@@ -698,6 +740,55 @@ struct PerfBenchmarks {
             merged.set(snapshot, environmentId: "env")
         }
         #expect(merged.merged(order: ["env"])?.threads[1_450].title == "renamed \(k)")
+    }
+
+    /// A long subagent child's cost read in Redesign: the frame decoded to a projection and costed, as the whole
+    /// projection a plain `getThreadProjection` returns and as the `fields` slice 6316 serves without transcripts
+    /// (apps/server/src/orchestration-v2/../ws.ts:2999-3093). The same JSON with the transcript arrays emptied.
+    @Test func subagentCostDecode() throws {
+        let (frame, _) = try syntheticThreadFrame(copies: 300, window: 300, reply: longReply(sections: 12))
+        guard case .chunk(_, let values)? = try RPCFrame.decodeServer(frame).first,
+              case .object(var projection)? = values[0]["projection"] else { throw CancellationError() }
+        let full = try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [.object(projection)]))
+        for key in ["visibleTurnItems", "messages", "turnItems", "plans", "checkpoints", "checkpointScopes", "subagents",
+                    "runtimeRequests", "providerSessions", "providerThreads", "contextHandoffs", "contextTransfers"] where projection[key] != nil {
+            projection[key] = .array([])
+        }
+        let slice = try RPCFrame.encode(RPCServerMessage.chunk(requestId: .string("1"), values: [.object(projection)]))
+        var costs: [ThreadCostEstimate.Breakdown] = []
+        for (name, data) in [("subagent_cost_decode_full", full), ("subagent_cost_decode_slice", slice)] {
+            measure(name, runs: 5, extra: ["bytes": data.count]) {
+                guard case .chunk(_, let values)? = try? RPCFrame.decodeServer(data).first,
+                      let p = try? values[0].decode(as: ThreadProjection.self) else { return }
+                costs.append(ThreadCostEstimate.own(p))
+            }
+        }
+        #expect(costs.first == costs.last && costs.count == 12)
+    }
+
+    /// A working thread's shell ticks: 50 `thread.updated` items that move only `updatedAt` and `latestVisibleMessage`
+    /// on one of 500 threads, each through the reducer, `MergedShell.set` and `merged(order:)`, as one frame each.
+    /// The T3Store half of every streaming batch (T3 bumps `updatedAt` per event, ProjectionStore.ts:1347-1361).
+    @Test func shellTick() {
+        let snapshot = bigSnapshot(threads: 500)
+        var reducer = ShellReducer(snapshot: snapshot)
+        var merged = MergedShell()
+        merged.set(reducer.displaySnapshot ?? snapshot, environmentId: "env")
+        var sequence = snapshot.snapshotSequence
+        var row = snapshot.threads[250]
+        var shown: ShellSnapshot?
+        measure("shell_tick_500", runs: 9, extra: ["threads": 500, "ticks": 50]) {
+            for _ in 0..<50 {
+                sequence += 1
+                row.updatedAt = T3Timestamp(Date(timeIntervalSince1970: 1_800_000_000 + Double(sequence)))
+                row.latestVisibleMessage = .object(["text": .string("streamed reply \(sequence)")])
+                reducer.apply([.threadUpdated(sequence: sequence, location: .active, thread: row)])
+                if let display = reducer.displaySnapshot { merged.set(display, environmentId: "env") }
+                shown = merged.merged(order: ["env"])
+            }
+        }
+        #expect(shown?.threads.first { $0.id == row.id.scoped(to: "env") }?.updatedAt == row.updatedAt)
+        #expect(merged.lastActivityOnly)
     }
 
     /// The sidebar at the M10 load's 1,580 threads with the settled shelf open: a hinted one-thread rename, a

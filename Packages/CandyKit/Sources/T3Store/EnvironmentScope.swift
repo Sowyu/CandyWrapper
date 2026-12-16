@@ -96,6 +96,10 @@ public struct MergedShell: Sendable {
     /// The scoped ids of the threads the last `set` scoped anew: the only threads of the merge that can differ
     /// from the merge before it. Nil after a first `set` or a `remove`, when that isn't known.
     public private(set) var lastChangedThreadIds: Set<ThreadId>?
+    /// The last `set` moved only activity fields of threads that were already there (`ShellTick`), or nothing at
+    /// all: the projects, the thread and archive lists, their order and the counts stayed. Consumers that read
+    /// structure can skip such a tick; `lastChangedThreadIds` names the rows that moved.
+    public private(set) var lastActivityOnly = false
 
     public init() {}
 
@@ -105,30 +109,46 @@ public struct MergedShell: Sendable {
             scoped[env] = EnvironmentScope.scope(snapshot, environmentId: env)
             lastRescoped = snapshot.projects.count + snapshot.threads.count + snapshot.archivedThreads.count
             lastChangedThreadIds = nil
+            lastActivityOnly = false
             return
         }
         var count = 0
         var out = snapshot
-        out.projects = Self.rescope(snapshot.projects, oldRaw.projects, oldScoped.projects, &count) { EnvironmentScope.scope($0, env) }
+        out.projects = Self.rescope(snapshot.projects, oldRaw.projects, oldScoped.projects, &count) { item, _ in EnvironmentScope.scope(item, env) }
+        let projectsRescoped = count
         var changed = Set<ThreadId>()
-        out.threads = Self.rescope(snapshot.threads, oldRaw.threads, oldScoped.threads, &count) {
-            let scoped = EnvironmentScope.scope($0, env)
+        var structural = projectsRescoped > 0 || !Self.sameIds(snapshot.projects, oldRaw.projects)
+            || !Self.sameIds(snapshot.threads, oldRaw.threads)
+            || snapshot.olderSettled != oldRaw.olderSettled || snapshot.olderSettledByEnvironment != oldRaw.olderSettledByEnvironment
+            || snapshot.partialEnvironmentIds != oldRaw.partialEnvironmentIds || snapshot.omissions != oldRaw.omissions
+        out.threads = Self.rescope(snapshot.threads, oldRaw.threads, oldScoped.threads, &count) { item, old in
+            let scoped = EnvironmentScope.scope(item, env)
             changed.insert(scoped.id)
+            if !structural, old.map({ ShellTick.classify(before: $0, after: item) }) != .activity { structural = true }
             return scoped
         }
-        out.archivedThreads = Self.rescope(snapshot.archivedThreads, oldRaw.archivedThreads, oldScoped.archivedThreads, &count) {
-            EnvironmentScope.scope($0, env)
+        let threadsRescoped = count
+        out.archivedThreads = Self.rescope(snapshot.archivedThreads, oldRaw.archivedThreads, oldScoped.archivedThreads, &count) { item, _ in
+            EnvironmentScope.scope(item, env)
         }
+        if count > threadsRescoped || !Self.sameIds(snapshot.archivedThreads, oldRaw.archivedThreads) { structural = true }
         raw[env] = snapshot
         scoped[env] = out
         lastRescoped = count
         lastChangedThreadIds = changed
+        lastActivityOnly = !structural
+    }
+
+    /// Same ids in the same order.
+    private static func sameIds<T: Identifiable>(_ a: [T], _ b: [T]) -> Bool where T.ID: Equatable {
+        a.count == b.count && zip(a, b).allSatisfy { $0.id == $1.id }
     }
 
     /// `new` scoped, reusing the scoped copy of every item equal to its previous value. Items usually
     /// keep their place, so that is checked first; the id index is built only when one moved.
+    /// `scope` gets the item and its previous raw value when the item kept its place.
     private static func rescope<T: Identifiable & Equatable>(_ new: [T], _ oldRaw: [T], _ oldScoped: [T], _ count: inout Int,
-                                                             scope: (T) -> T) -> [T] where T.ID: Hashable {
+                                                             scope: (T, T?) -> T) -> [T] where T.ID: Hashable {
         // Unchanged keeps the same array, so later equality checks (the composer's projects) stay cheap.
         if new == oldRaw { return oldScoped }
         var index: [T.ID: Int]?
@@ -137,7 +157,7 @@ public struct MergedShell: Sendable {
             if index == nil { index = Dictionary(oldRaw.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) }
             if let j = index?[item.id], oldRaw[j] == item { return oldScoped[j] }
             count += 1
-            return scope(item)
+            return scope(item, i < oldRaw.count && oldRaw[i].id == item.id ? oldRaw[i] : nil)
         }
     }
 
@@ -145,6 +165,7 @@ public struct MergedShell: Sendable {
         raw[environmentId] = nil
         scoped[environmentId] = nil
         lastChangedThreadIds = nil
+        lastActivityOnly = false
     }
 
     /// The environments in `order` that have a shell, concatenated. Nil when none has one.

@@ -88,6 +88,58 @@ struct ServerConfigFeedTests {
         #expect(await feed.initialConfig(generation: 1) == nil)
     }
 
+    private func provider(_ id: String, status: String, lists: Bool = true) -> JSONValue {
+        var fields: [String: JSONValue] = ["instanceId": .string(id), "driver": .string("codex"), "status": .string(status),
+                                           "checkedAt": .string("2026-12-01T00:00:00.000Z")]
+        if lists {
+            fields["models"] = .array([.object(["slug": .string("m-\(id)")])])
+            fields["slashCommands"] = .array([.object(["name": .string("c-\(id)")])])
+            fields["skills"] = .array([])
+        }
+        return .object(fields)
+    }
+
+    /// `applyServerProviderDeltas` (server.ts:399-414 at 6316).
+    @Test func providerDeltasKeepHeldListsAndDropProvidersNeverHeld() {
+        let held = [provider("a", status: "ready"), provider("b", status: "ready")]
+        var changedModels = provider("b", status: "ready", lists: false)
+        if case .object(var fields) = changedModels {
+            fields["models"] = .array([])
+            changedModels = .object(fields)
+        }
+        let rebuilt = ServerConfigFeed.applyProviderDeltas(held, [provider("a", status: "error", lists: false), changedModels,
+                                                                  provider("new", status: "ready", lists: false)])
+        #expect(rebuilt.count == 2)
+        #expect(rebuilt[0] == provider("a", status: "error"))
+        #expect(rebuilt[1]["models"] == .array([]) && rebuilt[1]["slashCommands"] == held[1]["slashCommands"])
+    }
+
+    /// A `providerStatusDeltas` event reaches listeners and the cached config as the whole `providerStatuses` it stands
+    /// for, so the next delta rebuilds from it too.
+    @Test func providerDeltasArriveAsWholeProviderStatuses() async throws {
+        let harness = Harness([.succeed])
+        let supervisor = ConnectionSupervisor(dependencies: harness.dependencies)
+        let feed = ServerConfigFeed(supervisor: supervisor)
+        let log = EventLog()
+        let task = await observe(feed, into: log)
+        await feed.start()
+        await supervisor.connect()
+        #expect(await eventually { harness.lastSocket?.sent.count == 1 })
+        let socket = try #require(harness.lastSocket)
+        let request = try #require(requests(socket).first)
+        socket.deliver(.chunk(requestId: request.id, values: [snapshot("first", providers: .array([provider("a", status: "ready")]))]))
+        socket.deliver(.chunk(requestId: request.id, values: [update("providerStatusDeltas", ["providers": .array([provider("a", status: "error", lists: false)])])]))
+        socket.deliver(.chunk(requestId: request.id, values: [update("providerStatusDeltas", ["providers": .array([provider("a", status: "ready", lists: false)])])]))
+        #expect(await eventually { await values(log.events).count == 3 })
+        let seen = await values(log.events)
+        #expect(seen[1] == update("providerStatuses", ["providers": .array([provider("a", status: "error")])]))
+        #expect(seen[2] == update("providerStatuses", ["providers": .array([provider("a", status: "ready")])]))
+        #expect(await feed.initialConfig(generation: 1)?["providers"] == .array([provider("a", status: "ready")]))
+        await feed.stop()
+        await task.value
+        await supervisor.disconnect()
+    }
+
     @Test func sharesOneStreamWithEarlyAndLateObserversAndReturnsRawSnapshotConfig() async throws {
         let harness = Harness([.succeed])
         let supervisor = ConnectionSupervisor(dependencies: harness.dependencies)
@@ -105,6 +157,7 @@ struct ServerConfigFeedTests {
         #expect(request.tag == "subscribeServerConfig")
         #expect(request.payload == .object([
             "environmentThemes": .bool(true), "usageLimitSources": .bool(true), "usageLimitsCommand": .bool(true),
+            "providerStatusDeltas": .bool(true),
         ]))
         let event = snapshot("first")
         socket.deliver(.chunk(requestId: request.id, values: [event]))

@@ -1227,7 +1227,7 @@ final class SidebarCommands {
             return .deleted
         }
         do {
-            _ = try await environments.request(env, "vcs.refreshStatus", .object(["cwd": .string(project.workspaceRoot)]))
+            _ = try await environments.request(env, VcsRPC.refreshStatus, VcsRPC.refreshStatusWithoutResult(cwd: project.workspaceRoot))
         } catch {
             fail("Worktree deleted, but Git status refresh failed", error)
         }

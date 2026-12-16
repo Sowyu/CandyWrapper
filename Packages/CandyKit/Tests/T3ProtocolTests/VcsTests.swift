@@ -51,6 +51,16 @@ struct VcsTests {
                                              filePaths: ["a"], threadId: "t", projectId: nil)
                 == .object(["actionId": .string("id"), "cwd": .string("/r"), "action": .string("commit_push_pr"), "commitMessage": .string("m"),
                             "featureBranch": .bool(true), "filePaths": .array([.string("a")]), "threadId": .string("t")]))
+        #expect(VcsRPC.summaryStatusInput(cwd: "/r")
+                == .object(["cwd": .string("/r"), "includeRemote": .bool(false), "omitWorkingTreeFiles": .bool(true)]))
+        #expect(VcsRPC.refreshStatusWithoutResult(cwd: "/r") == .object(["cwd": .string("/r"), "omitResult": .bool(true)]))
+        // A summary-only snapshot (files empty, `filesOmitted`) still decodes for the branch.
+        let summary = VcsStatus.apply(.object(["_tag": .string("snapshot"), "remote": .null, "local": .object([
+            "isRepo": .bool(true), "refName": .string("main"), "hasWorkingTreeChanges": .bool(true),
+            "workingTree": .object(["files": .array([]), "filesOmitted": .bool(true), "fileCount": .number(3),
+                                    "filesDigest": .string("abc"), "insertions": .number(4), "deletions": .number(1)]),
+        ])]), to: nil)
+        #expect(summary?.refName == "main" && summary?.workingTree.insertions == 4)
         #expect(VcsRPC.listRefsInput(cwd: "/r") == .object(["cwd": .string("/r"), "limit": .number(100)]))
         #expect(VcsRPC.listRefsInput(cwd: "/r", query: "fe", cursor: 100)
                 == .object(["cwd": .string("/r"), "limit": .number(100), "query": .string("fe"), "cursor": .number(100)]))
