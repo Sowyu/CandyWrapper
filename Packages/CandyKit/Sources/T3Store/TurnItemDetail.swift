@@ -188,6 +188,10 @@ public enum TurnItemDetail {
         case .object(let o):
             let type = o["type"]?.stringValue
             if type == "text", let t = o["text"]?.stringValue { return t }
+            // ACP tool calls wrap each content block in a `content` entry (6316 itemDetail.ts:90-93).
+            if type == "content", case .object? = o["content"], let c = o["content"] {
+                return textFromBlocks(c, depth: depth + 1, level: .nested, previews: &previews)
+            }
             if type == "image" {
                 guard level != .nested, previews > 0, readableImageMimeType(value) != nil else { return "[image]" }
                 previews -= 1
