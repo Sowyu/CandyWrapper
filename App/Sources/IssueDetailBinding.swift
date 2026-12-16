@@ -76,6 +76,7 @@ final class IssueDetailBinding {
         v.onComment = { [weak self] text in self?.comment(text) }
         v.onToggleLink = { [weak self] in self?.toggleLink() }
         v.onShowLinkedThreads = { [weak self] in if let url = self?.detail?.url { self?.onSearchThreads?(url) } }
+        v.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
         v.onOpenPullRequest = { [weak self] pr in
             guard let self, let t = self.target else { return }
             if let open = self.onOpenPullRequest {
@@ -96,6 +97,7 @@ final class IssueDetailBinding {
         refreshError = nil
         linkedCount = nil
         linkedFailed = false
+        view.workflowRuns = []
         view.showLoading(seed: seed)
         reload()
     }
@@ -119,6 +121,7 @@ final class IssueDetailBinding {
                 self.onStatus?(target.surfaceId, d.state)
                 self.render()
                 self.readLinkedThreads()
+                self.readWorkflowRuns(d, gen: gen)
             } catch {
                 guard let self, self.generation == gen else { return }
                 self.refreshing = false
@@ -285,6 +288,21 @@ final class IssueDetailBinding {
             } catch {
                 p?.state = .failed(Self.message(error))
             }
+        }
+    }
+
+    /// IssueDetailPanel.tsx:826-831: the item is the detail's URL and the reference, its host from the detail when
+    /// the reference has none.
+    private func readWorkflowRuns(_ d: IssueDetail, gen: Int) {
+        guard let target else { return }
+        var ref = target.ref
+        ref.host = ref.host ?? d.host
+        let input = WorkflowsRPC.aboutInput(subject: d.url, issue: .object(ref.json))
+        let environments = environments
+        Task { [weak self] in
+            let rows = await WorkflowRunsAboutReader.read(environments, input: input)
+            guard let self, self.generation == gen else { return }
+            self.view.workflowRuns = rows
         }
     }
 

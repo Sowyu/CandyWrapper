@@ -120,6 +120,14 @@ public final class PullRequestDetailView: DSView {
     /// The Summary's reviewer and label triggers (the caller opens the picker under the anchor).
     public var onPickReviewers: ((NSView) -> Void)? { get { summary.onPickReviewers } set { summary.onPickReviewers = newValue } }
     public var onPickLabels: ((NSView) -> Void)? { get { summary.onPickLabels } set { summary.onPickLabels = newValue } }
+    /// The runs about this pull request on every server with workflows on; empty hides the block.
+    public var workflowRuns: [WorkflowRunsAboutView.Row] {
+        get { summary.workflowRuns.rows }
+        set { guard newValue != summary.workflowRuns.rows else { return }; summary.workflowRuns.rows = newValue; summary.stack.reload() }
+    }
+    public var onOpenWorkflowRun: ((_ environmentId: String, _ runId: String) -> Void)? {
+        get { summary.workflowRuns.view.onOpen } set { summary.workflowRuns.view.onOpen = newValue }
+    }
     /// The description's Save, then `finishBodyEdit` once the host took it.
     public var onSaveBody: ((String) -> Void)? { get { summary.onSaveBody } set { summary.onSaveBody = newValue } }
     public var bodySaving: Bool { get { summary.bodySaving } set { summary.bodySaving = newValue } }

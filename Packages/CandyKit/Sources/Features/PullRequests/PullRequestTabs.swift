@@ -226,9 +226,12 @@ public final class PullRequestSummaryView: DSView {
         for s in [descriptionSection, checks, comments] { s.onToggle = { [weak self] in self?.stack.reload() } }
         checkRows.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         commentList.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
-        stack.document.items = [meta, descriptionSection, checks, comments]
+        stack.document.items = [meta, workflowRuns, descriptionSection, checks, comments]
         stack.document.insets = NSEdgeInsets(top: 0, left: 0, bottom: 56, right: 0)
     }
+
+    /// PullRequestSummaryTab.tsx:1101-1114: the workflow runs about the pull request, under its meta rows.
+    let workflowRuns = WorkflowRunsItem()
 
     private func applyOrder(newestFirst: Bool) {
         self.newestFirst = newestFirst
@@ -383,6 +386,23 @@ final class MetaRowsItem: DSView, StackItem {
         reviewersIcon.strokeColor = Themed.color(\.mutedForeground)
         labelsIcon.strokeColor = Themed.color(\.mutedForeground)
     }
+}
+
+/// The `WorkflowRunsAbout` block in the summary's `px-4`; hidden, so the stack skips it, while no run is about it.
+final class WorkflowRunsItem: DSView, StackItem {
+    let view = WorkflowRunsAboutView()
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addSubview(view)
+        isHidden = true
+    }
+    var rows: [WorkflowRunsAboutView.Row] {
+        get { view.rows }
+        set { view.rows = newValue; isHidden = newValue.isEmpty }
+    }
+    func height(forWidth width: CGFloat) -> CGFloat { view.height(forWidth: width - 32) }
+    override func layout() { super.layout(); view.frame = bounds.insetBy(dx: 16, dy: 0) }
+    override var isFlipped: Bool { true }
 }
 
 /// `Section`: a heading (`px-4 py-3 text-xs font-medium text-muted-foreground`, chevron turning on

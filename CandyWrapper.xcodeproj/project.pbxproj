@@ -24,6 +24,7 @@
 		465C7E33430B6D30F8D83E09 /* AddProjectToMachineController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94B3C485C72229F33DBF2C8C /* AddProjectToMachineController.swift */; };
 		46A3DE50DC00EBEB78F8D6DB /* GitController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55FB4EFB4DBDAF423D7789DC /* GitController.swift */; };
 		472C78A43764067DA610C34E /* ServerUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA6712E26CB88D0FDFD92EC /* ServerUpdates.swift */; };
+		49CDA6F466B621AC1FB7360B /* WorkflowRunsAboutReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041E21E8EEA493519DCC9298 /* WorkflowRunsAboutReader.swift */; };
 		4F0A678A7750FE0672129144 /* notification-completion.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = F2BF14EF655D3233700A5A1A /* notification-completion.mp3 */; };
 		508D0A41187B7D0CDBDEDCCE /* ConnectDeviceNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1181471959963B6895EDCA39 /* ConnectDeviceNotice.swift */; };
 		50C1EF04F213CB5F99AB6891 /* SettingsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21423E229A8AD862537E9ECA /* SettingsController.swift */; };
@@ -89,6 +90,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		041E21E8EEA493519DCC9298 /* WorkflowRunsAboutReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowRunsAboutReader.swift; sourceTree = "<group>"; };
 		045DDA2A8C6CDD4119BB7447 /* FilesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesController.swift; sourceTree = "<group>"; };
 		08F7F6C5F7484632BD71DBDD /* CodexAuthCallbackReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAuthCallbackReceiver.swift; sourceTree = "<group>"; };
 		0A70434D88F7894F3A3F93A1 /* PullRequestsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestsController.swift; sourceTree = "<group>"; };
@@ -278,6 +280,7 @@
 				35F79E1B4BAC92B09DE28732 /* UsageController.swift */,
 				EA598ADFC895B496C79E89EE /* WelcomeOnboardingController.swift */,
 				B99968B6FD148C941FC19A74 /* WindowTitleController.swift */,
+				041E21E8EEA493519DCC9298 /* WorkflowRunsAboutReader.swift */,
 				FEABD5D8B44478535B57C576 /* WorkflowsPage.swift */,
 			);
 			path = Sources;
@@ -487,6 +490,7 @@
 				87959F581610CF381EEC6C11 /* UsageController.swift in Sources */,
 				A35346E84F4C99825C662E3B /* WelcomeOnboardingController.swift in Sources */,
 				52378F915EC8DA1BADA94480 /* WindowTitleController.swift in Sources */,
+				49CDA6F466B621AC1FB7360B /* WorkflowRunsAboutReader.swift in Sources */,
 				C95B420432F3C6158673CA6B /* WorkflowsPage.swift in Sources */,
 				71718717C7EBF952C5C3D99D /* main.swift in Sources */,
 			);

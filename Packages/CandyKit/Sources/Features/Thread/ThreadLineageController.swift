@@ -33,6 +33,8 @@ public final class ThreadLineageController {
     public var request: ((String, String, JSONValue) async throws -> JSONValue)?
     /// Opens a scoped thread id in the panel.
     public var openThread: ((ThreadId) -> Void)?
+    /// Opens the Workflows page on a run, for a workflow step's thread.
+    public var openWorkflowRun: ((WorkflowOrigin) -> Void)?
     /// Opens a scoped child thread where "Open subagents and side chats in" says, as a right panel tab or in place of
     /// the thread (`openSideThread`, 6316 lib/sideChatPane.ts:82-100). Nil opens it like `openThread`.
     public var openSideThread: ((ThreadId) -> Void)?
@@ -172,6 +174,7 @@ public final class ThreadLineageController {
         // "Subagent of" over the timeline and the parent crumb in the header: any thread whose lineage names a
         // subagent parent.
         let thread = projection.thread
+        parentLink.relation = nil
         if let link = ThreadRelationships.parentLink(thread.lineage, threads: local) {
             parentLink.sideChat = false
             parentLink.parentTitle = link.title
@@ -188,6 +191,16 @@ public final class ThreadLineageController {
             parentLink.sideChat = true
             parentLink.parentTitle = local.first { $0.id == parent }?.title ?? "Parent thread"
             parentLink.onOpen = { [weak self] in self?.open(parent) }
+            panel.timeline.setHeader(parentLink, height: parentLink.preferredHeight)
+            panel.parentPillTitle = nil
+            panel.header.parentThreadTitle = nil
+        } else if let run = thread.workflowRun, let openWorkflowRun {
+            // An agent step of a workflow run leads back to the run, where its work is read (6316 ChatView.tsx:1179-1192).
+            parentLink.sideChat = false
+            parentLink.delegated = false
+            parentLink.relation = ("Step of the workflow run", "Open run")
+            parentLink.parentTitle = "\(run.workflow) · \(run.step)"
+            parentLink.onOpen = { openWorkflowRun(run) }
             panel.timeline.setHeader(parentLink, height: parentLink.preferredHeight)
             panel.parentPillTitle = nil
             panel.header.parentThreadTitle = nil

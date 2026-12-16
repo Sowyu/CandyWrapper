@@ -16,6 +16,8 @@ final class WorkflowDecisionView: DSView {
     var onOpenRun: (() -> Void)?
     var onBack: (() -> Void)?
     var onOpenLink: ((WorkflowRunSubject) -> Void)?
+    /// The run's references' states by `kind:key`, for the chips' marks; a subject alone has none.
+    var linkStates: [String: String] = [:]
     var onOpenURL: ((String) -> Void)?
 
     private let back = ButtonView(nil, icon: .arrowLeft, variant: .ghost, size: .iconSm)
@@ -92,8 +94,9 @@ final class WorkflowDecisionView: DSView {
             linkViews.forEach { $0.removeFromSuperview() }
             linkViews = []
             for (i, r) in links.inApp.enumerated() {
-                let b = ButtonView(WorkflowInboxLogic.label(r), icon: WorkflowInboxLogic.threadId(r) != nil ? .messageSquare : nil, variant: .outline, size: .micro)
-                b.action = { [weak self] in self?.onOpenLink?(r) }
+                // WorkflowInbox.tsx:1684-1698: the reference keeps the state the run's detail knows.
+                let b = WorkflowReferenceChipView(r, state: linkStates["\(r.kind):\(r.key)"])
+                b.onOpen = { [weak self] in self?.onOpenLink?(r) }
                 linkViews.append(b)
                 if i == 0 { linkViews.append(KbdView("L")) }
             }
@@ -227,15 +230,18 @@ final class WorkflowDecisionView: DSView {
         y += 16
         if !linkViews.isEmpty {
             y += 6
-            var lx = hx, lineH: CGFloat = 20
+            // `mt-1.5 flex flex-wrap items-center gap-1.5`: 22pt lines with a chip, 20 with only web links.
+            let lineH: CGFloat = linkViews.contains { $0 is WorkflowReferenceChipView } ? 22 : 20
+            var lx = hx
             for v in linkViews {
-                let s = (v as? KbdView)?.intrinsicContentSize ?? NSSize(width: v.fittingSize.width, height: 20)
+                let s = (v as? KbdView)?.intrinsicContentSize
+                    ?? (v as? WorkflowReferenceChipView).map { NSSize(width: min($0.preferredWidth, tw), height: $0.height) }
+                    ?? NSSize(width: v.fittingSize.width, height: 20)
                 if lx > hx, lx + s.width > hx + tw { lx = hx; y += lineH + 6 }
-                v.frame = NSRect(x: lx, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
+                v.frame = NSRect(x: lx, y: y + (lineH - s.height) / 2, width: s.width, height: s.height)
                 lx += s.width + 6
-                lineH = 20
             }
-            y += 20
+            y += lineH
         }
         let headerH = max(y + 10, 48)
         headerBottom = headerH

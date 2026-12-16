@@ -26,6 +26,37 @@ final class WorkflowsPageController {
     var updateServer: (String) -> Void = { _ in }
     /// Opens a thread by its environment and its own id.
     var openThread: (_ environmentId: String, _ threadId: String) -> Void = { _, _ in }
+    /// The servers' pull request and issue features, for the item opened beside a run.
+    var capabilities: PullRequestCapabilities?
+    /// The binding behind the issue or pull request open over the run, released when it closes.
+    private var linked: AnyObject?
+
+    /// `WorkflowReferencePanel` (WorkflowReferences.tsx:150-176): the Issues or Pull requests page's own view of
+    /// the item, read from the run's environment. Nil for a kind with no view here, which opens its address instead.
+    // ponytail: T3's unknown-kind card (:177-203) is left out, as only issues, pull requests and threads open in the app.
+    private func linkedView(_ r: WorkflowRunSubject) -> NSView? {
+        guard let env = subscribedEnvironment, let capabilities else { return nil }
+        let a = r.address
+        if r.kind == "issue", let projectId = a["projectId"]?.stringValue, let tracker = a["tracker"]?.stringValue,
+           let scope = a["scope"]?.stringValue, let key = a["key"]?.stringValue {
+            let surface = LazyView { IssueDetailView() }
+            let binding = IssueDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
+            binding.show(environmentId: env, target: IssueSurfaceTarget(environmentId: env, projectId: projectId, tracker: tracker,
+                                                                        host: a["host"]?.stringValue, scope: scope, key: key, url: r.url))
+            linked = binding
+            return surface.view
+        }
+        if r.kind == "pullRequest", let projectId = a["projectId"]?.stringValue, let repository = a["repository"]?.stringValue,
+           case .number(let n)? = a["number"] {
+            let surface = LazyView { PullRequestDetailView() }
+            let binding = PullRequestDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
+            binding.show(environmentId: env, target: PullRequestSurfaceTarget(environmentId: env, projectId: projectId, host: a["host"]?.stringValue,
+                                                                              repository: repository, number: Int(n), url: r.url))
+            linked = binding
+            return surface.view
+        }
+        return nil
+    }
 
     init(environments: Environments, config: @escaping (String) -> ServerProviderConfig?) {
         self.environments = environments
@@ -49,21 +80,153 @@ final class WorkflowsPageController {
             guard let self, let env = t.environmentId ?? self.subscribedEnvironment else { return }
             self.openThread(env, t.threadId)
         }
+        page.linkedView = { [weak self] r in self?.linkedView(r) }
+        page.onCloseLinked = { [weak self] in
+            (self?.linked as? PullRequestDetailBinding)?.stopLinkedRefreshes()
+            self?.linked = nil
+        }
+        page.onOpenDefinitions = { [weak self] in self?.page.go(.definitions(file: nil)) }
+        page.agentModel = { [weak self] t in self?.agentModel(t) }
+        page.onModeChange = { [weak self] mode in
+            guard let self else { return }
+            if case .definitions = mode {
+                // Opening the files pins the environment they are on, so a later pick never means another.
+                self.definitionsEnvironment = self.subscribedEnvironment ?? self.definitionsEnvironment
+                self.readDefinitions()
+            } else {
+                self.definitionsTask?.cancel()
+                self.definitionsEnvironment = nil
+                self.page.definitionsView.files = nil
+                self.page.definitionsView.readError = nil
+                self.page.definitionsView.away = nil
+            }
+            self.sync()
+        }
+        page.onPickEnvironment = { [weak self] id in
+            guard let self else { return }
+            self.asked = id
+            // `select({ env: value })` (WorkflowsPage.tsx:268-270) keeps only the environment: the runs show. The page
+            // asked about any draft before this.
+            self.page.go(.runs, confirmed: true)
+            self.page.selectedRunId = nil
+            self.sync()
+        }
+        page.definitionsView.onSave = { [weak self] name, source, done in self?.change(WorkflowsRPC.saveDefinition, WorkflowsRPC.saveDefinitionInput(name: name, source: source), done) }
+        page.definitionsView.onDelete = { [weak self] name, done in self?.change(WorkflowsRPC.deleteDefinition, WorkflowsRPC.deleteDefinitionInput(name: name), done) }
         _ = environments.observe { [weak self] in self?.sync() }
     }
 
+    /// Shows one run of one environment, as a link with `env` and `run` does.
+    func open(runId: String, environmentId: String) {
+        page.leave { [weak self] in
+            guard let self else { return }
+            self.page.go(.runs, confirmed: true)
+            self.asked = environmentId
+            self.sync()
+            self.page.selectedRunId = runId
+        }
+    }
+
+    /// The shells the sidebar holds, workflow steps' threads included, which lists leave out.
+    var threadShell: (ThreadId) -> ThreadShell? = { _ in nil }
+    /// A server's providers, for an agent's provider mark.
+    var providers: (String) -> [ServerProvider] = { _ in [] }
+
+    /// The agent's provider and model from its thread's shell (WorkflowRunFeed.tsx:1298-1310, 1325).
+    private func agentModel(_ t: WorkflowThreadTarget) -> WorkflowAgentModel? {
+        guard let env = t.environmentId ?? subscribedEnvironment, let shell = threadShell(ThreadId(t.threadId).scoped(to: env)) else { return nil }
+        let selection = shell.modelSelection
+        guard let provider = providers(env).first(where: { $0.instanceId == selection.instanceId }) else { return nil }
+        return WorkflowAgentModel(driver: provider.driver, displayName: provider.displayName ?? selection.instanceId.rawValue,
+                                  model: ThreadRelationships.modelSlugName(selection.model))
+    }
+
+    // MARK: Definitions
+
+    /// The environment the definition files were opened on; kept while it is away so a draft in an open file stays.
+    private var definitionsEnvironment: String?
+    private var definitionsTask: Task<Void, Never>?
+    /// `snapshot.definition.revision` when the files were last read (server.ts:2256-2265 reads again on a change).
+    private var definitionsRevision: Double?
+
+    /// `workflows.getDefinition`. A failed read keeps what was read before on screen.
+    private func readDefinitions() {
+        guard let env = definitionsEnvironment, let supervisor = environments.session(env)?.supervisor else { return }
+        definitionsRevision = store.snapshot?.definition?.revision
+        definitionsTask?.cancel()
+        definitionsTask = Task { [weak self] in
+            do {
+                let json = try await supervisor.request(WorkflowsRPC.getDefinition, payload: .object([:]))
+                let files = try JSONDecoder().decode(WorkflowDefinitionFiles.self, from: JSONEncoder().encode(json))
+                guard !Task.isCancelled, let self else { return }
+                self.page.definitionsView.files = files
+                self.page.definitionsView.readError = nil
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.page.definitionsView.readError = Self.message(error)
+            }
+        }
+    }
+
+    /// `saveDefinition` or `deleteDefinition`, then the files again: the server's answer says whether it wrote.
+    private func change(_ method: String, _ payload: JSONValue, _ done: @escaping @MainActor (Result<WorkflowDefinitionChangeResult, WorkflowDefinitionFailure>) -> Void) {
+        guard let env = definitionsEnvironment, let supervisor = environments.session(env)?.supervisor else {
+            return done(.failure(.init(message: "Not connected.")))
+        }
+        Task { [weak self] in
+            do {
+                let json = try await supervisor.request(method, payload: payload)
+                let result = try JSONDecoder().decode(WorkflowDefinitionChangeResult.self, from: JSONEncoder().encode(json))
+                done(.success(result))
+                if result.changed { self?.readDefinitions() }
+            } catch is CancellationError {
+                done(.failure(.init(message: "Interrupted", interrupted: true)))
+            } catch {
+                done(.failure(.init(message: Self.message(error))))
+            }
+        }
+    }
+
     /// `useWorkflowEnvironmentIds`: connected environments whose server has workflows on in Labs.
-    var workflowEnvironmentIds: [String] {
+    var workflowEnvironmentIds: [String] { Self.workflowEnvironmentIds(environments, config: config) }
+    static func workflowEnvironmentIds(_ environments: Environments, config: (String) -> ServerProviderConfig?) -> [String] {
         environments.environmentIds.filter { environments.session($0) != nil && config($0)?.settings.raw["workflowsEnabled"]?.boolValue == true }
     }
 
-    /// WorkflowsPage.tsx:72-79: the primary environment when it has workflows on, else the first that does.
-    // ponytail: one environment at a time and no Environment select; add T3's select (:229-260) once someone runs
-    // workflows on two machines.
+    /// The environment picked in the select (`search.env`), nil for the page's own choice.
+    private var asked: String?
+
+    /// WorkflowsPage.tsx:72-90: the asked environment while it has workflows on, else none; with none asked, the
+    /// primary environment when it has workflows on, else the first that does.
     private var environmentId: String? {
         let ids = workflowEnvironmentIds
+        if let asked { return ids.contains(asked) ? asked : nil }
         if let primary = environments.primaryId, ids.contains(primary) { return primary }
         return ids.first
+    }
+
+    private var connectedIds: [String] { environments.environmentIds.filter { environments.session($0) != nil } }
+
+    /// `turnedOff` (:74-78): the asked server, or every connected one, has workflows off in Labs.
+    private var turnedOff: Bool {
+        let ids = workflowEnvironmentIds
+        guard let asked else { return ids.isEmpty && !connectedIds.isEmpty }
+        return connectedIds.contains(asked) && !ids.contains(asked)
+    }
+
+    /// `away` (:100-103): the asked environment's name while it is not connected.
+    private var away: String? {
+        guard let asked, environmentId == nil, !turnedOff else { return nil }
+        return environments.label(asked) ?? asked
+    }
+
+    /// The select's state (:265-297).
+    private func syncEnvironmentSelect() {
+        let ids = workflowEnvironmentIds
+        page.environmentChoices = ids.map { ($0, environments.label($0) ?? $0) }
+        let env = environmentId
+        page.environmentLabel = away ?? (turnedOff ? asked.flatMap { environments.label($0) } : nil) ?? env.flatMap { environments.label($0) } ?? env
+        page.showsEnvironment = (ids.count > 1 && env != nil) || ((away != nil || turnedOff) && !ids.isEmpty)
     }
 
     func didShow() {
@@ -73,6 +236,8 @@ final class WorkflowsPageController {
 
     func didHide() {
         visible = false
+        // A hidden page holds nothing: the item over the run closes with it.
+        page.closeLinked()
         sync()
     }
 
@@ -94,11 +259,15 @@ final class WorkflowsPageController {
         }
         guard visible else { return }
         page.canOperate = environments.canOperate(subscribedEnvironment)
+        syncEnvironmentSelect()
+        syncDefinitions()
         if subscribedEnvironment == nil {
-            let connected = environments.environmentIds.filter { environments.session($0) != nil }
+            let connected = connectedIds
             // A server that stores no `workflowsEnabled` has no Labs switch to turn: it predates workflows.
-            let primary = environments.primaryId.flatMap { connected.contains($0) ? $0 : nil } ?? connected.first
-            if let primary, let settings = config(primary)?.settings, settings.raw.objectValue?.isEmpty == false, settings.raw["workflowsEnabled"] == nil {
+            let primary = asked.flatMap { connected.contains($0) ? $0 : nil } ?? environments.primaryId.flatMap { connected.contains($0) ? $0 : nil } ?? connected.first
+            if let away {
+                page.content = .away(away)
+            } else if let primary, let settings = config(primary)?.settings, settings.raw.objectValue?.isEmpty == false, settings.raw["workflowsEnabled"] == nil {
                 page.content = .unsupported(updateRoute(primary))
             } else {
                 page.content = connected.isEmpty ? .noEnvironment : .off
@@ -106,6 +275,19 @@ final class WorkflowsPageController {
         } else {
             render()
         }
+    }
+
+    /// The files' environment: away while it is not connected (the draft stays, nothing is sent), read again when
+    /// it comes back.
+    private func syncDefinitions() {
+        guard case .definitions = page.mode else { return }
+        if definitionsEnvironment == nil, let env = subscribedEnvironment { definitionsEnvironment = env; readDefinitions() }
+        guard let env = definitionsEnvironment else { return }
+        let reachable = workflowEnvironmentIds.contains(env)
+        let wasAway = page.definitionsView.away != nil
+        page.definitionsView.away = reachable ? nil : environments.label(env) ?? env
+        page.definitionsView.canChange = environments.canOperateTerminal(env)
+        if reachable && wasAway { readDefinitions() }
     }
 
     private func subscribe(_ supervisor: ConnectionSupervisor) {
@@ -127,9 +309,14 @@ final class WorkflowsPageController {
     private func storeChanged() {
         render()
         readDetail(force: false)
+        if case .definitions = page.mode, definitionsEnvironment == subscribedEnvironment,
+           let revision = store.snapshot?.definition?.revision, revision != definitionsRevision {
+            readDefinitions()
+        }
     }
 
     private func render() {
+        page.ownSessionId = subscribedEnvironment.flatMap { environments.authSession($0)?.sessionId }
         if let error = store.error, store.snapshot == nil { page.content = .failed(error); return }
         page.content = store.snapshot.map { .runs($0) } ?? .loading
     }

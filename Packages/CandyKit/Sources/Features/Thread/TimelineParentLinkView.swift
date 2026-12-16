@@ -25,6 +25,10 @@ public final class TimelineParentLinkView: DSView {
     public var delegated = false { didSet { if delegated != oldValue { updateKind() } } }
     /// A side chat's divider: "Context from" with the chat-bubbles glyph.
     public var sideChat = false { didSet { if sideChat != oldValue { updateKind() } } }
+    /// What the thread is to the link's target in place of "Subagent of", and what opening it does: a workflow
+    /// step's thread reads "Step of the workflow run" and opens the run (6316 ChatView.tsx:1179-1192,
+    /// MessagesTimeline.tsx:1577-1598).
+    public var relation: (label: String, actionLabel: String)? { didSet { updateKind() } }
     private var tooltip: TooltipController?
 
     private let leftRule = CALayer(), rightRule = CALayer()
@@ -50,9 +54,10 @@ public final class TimelineParentLinkView: DSView {
 
     private func updateKind() {
         let task = delegated && ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-        label.text = sideChat ? "Context from" : task ? "Task from" : "Subagent of"
-        tooltip?.text = onOpen == nil ? "" : task ? "Another agent started this task. You can message it below to steer it. Click to open the parent."
-            : "Open parent thread"
+        label.text = relation?.label ?? (sideChat ? "Context from" : task ? "Task from" : "Subagent of")
+        let action = relation?.actionLabel ?? "Open parent thread"
+        tooltip?.text = onOpen == nil ? "" : task && relation == nil ? "Another agent started this task. You can message it below to steer it. Click to open the parent."
+            : action
         let size: CGFloat = system ? 16 : 12
         if icon.name != (sideChat ? .messagesSquare : .bot) || icon.frame.width != size {
             icon.removeFromSuperview()
@@ -68,7 +73,7 @@ public final class TimelineParentLinkView: DSView {
         pill.flat = system
         pill.onHover = { [weak self] _ in self?.needsDisplay = true }
         pill.isPlain = onOpen == nil
-        pill.setAccessibilityLabel(onOpen == nil ? nil : "Open parent thread")
+        pill.setAccessibilityLabel(onOpen == nil ? nil : action)
         needsLayout = true
         needsDisplay = true
     }

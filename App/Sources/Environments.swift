@@ -216,6 +216,11 @@ final class Environments {
     func canCreateGuestShare(_ environmentId: String) -> Bool {
         authSessions[environmentId]?.grants(AuthScopes.accessWrite) ?? false
     }
+    /// `terminal:operate`, which saving and deleting a workflow file need (6316 clientRpcPermissions.ts:100-101). Not read
+    /// yet denies it, as `permissionAtom` does.
+    func canOperateTerminal(_ environmentId: String) -> Bool {
+        authSessions[environmentId]?.grants(AuthScopes.terminalOperate) ?? false
+    }
     /// The route the session uses.
     func routeInUse(_ environmentId: String) -> URL? { entries[environmentId]?.session?.http.baseURL }
 

@@ -42,8 +42,12 @@ final class SidebarCommands {
         c.container.onClosed = { [weak self] removed in self?.threads.files.rememberPageTabs(removed, page: FilesController.issuesPageKey) }
         return c
     }()
+    /// A workflow file on the Workflows page has edits nobody saved; false before the page was ever opened.
+    var hasWorkflowDraft: Bool { workflowsPageMade && workflowsPage.page.definitionsView.hasDraft }
+    private var workflowsPageMade = false
     /// The Workflows page, made on first open; its subscription lives only while it shows.
     private lazy var workflowsPage: WorkflowsPageController = {
+        workflowsPageMade = true
         let c = WorkflowsPageController(environments: environments, config: { [weak self] in self?.threads.composer.config($0) })
         c.page.onEscape = { [weak self] in self?.goBack() }
         c.openSettingsLabs = { [weak self] in self?.openSettingsItem?(SettingsSearch.items.first { $0.id == "workflows-beta" }!) }
@@ -53,8 +57,16 @@ final class SidebarCommands {
             self?.closeUtilityPage()
             self?.threads.open(ThreadId(threadId).scoped(to: env))
         }
+        c.threadShell = { [weak self] id in self?.shell(id) }
+        c.providers = { [weak self] env in self?.threads.composer.providers(env) ?? [] }
+        c.capabilities = threads.pullRequests.capabilities
         return c
     }()
+    /// `navigate({ to: "/workflows", search: { env, run } })`: the Workflows page on one run.
+    func openWorkflowRun(environmentId: String, runId: String) {
+        openUtilityPage(.workflows)
+        workflowsPage.open(runId: runId, environmentId: environmentId)
+    }
     /// Redesign's route out of a page a server is too old for: update it here when this app may, else Environments.
     func updateRoute(_ env: String) -> ServerUpdateRoute {
         let updates = threads.serverUpdates

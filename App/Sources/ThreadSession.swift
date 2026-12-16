@@ -947,6 +947,7 @@ final class ThreadController {
             return try await environments.request(env, method, payload)
         }
         lineage.openThread = { [weak self] id in self?.open(id) }
+        lineage.openWorkflowRun = { [weak self] run in self?.openWorkflowRun?(run) }
         // `useLinkedThreadOpener` (5258 state/linkedThreadView.ts:29-82): in place once this client is connected to
         // the task's environment, else read only through the open thread's environment.
         lineage.remoteReadsLinked = { [weak self] remote in
@@ -2428,6 +2429,8 @@ final class ThreadController {
     var addEnvironment: ((String?) -> Void)?
     /// Settings > Connections, where T3's Open Environments goes (`/settings/connections`).
     var openEnvironments: (() -> Void)?
+    /// Opens the Workflows page on the run a workflow step's thread belongs to.
+    var openWorkflowRun: ((WorkflowOrigin) -> Void)?
     /// Shows the unavailable page while the open thread's environment has no enabled entry, and takes it down when one
     /// comes back (`environmentUnreachableAtom` is reactive in T3); the session attaches when that environment connects.
     private func syncUnavailable() {

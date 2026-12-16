@@ -63,6 +63,14 @@ public final class IssueDetailView: DSView {
     public var onToggleLink: (() -> Void)?
     public var onShowLinkedThreads: (() -> Void)?
     public var onOpenPullRequest: ((IssueLinkedPullRequest) -> Void)?
+    /// The runs about this issue on every server with workflows on; empty hides the block.
+    public var workflowRuns: [WorkflowRunsAboutView.Row] {
+        get { header.workflowRuns.rows }
+        set { guard newValue != header.workflowRuns.rows else { return }; header.workflowRuns.rows = newValue; stack.reload() }
+    }
+    public var onOpenWorkflowRun: ((_ environmentId: String, _ runId: String) -> Void)? {
+        get { header.workflowRuns.onOpen } set { header.workflowRuns.onOpen = newValue }
+    }
 
     private let stack = StackScrollView()
     private let header = IssueHeaderItem()
@@ -204,6 +212,8 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
     private let meta = LabelView("", font: DSFont.ui(12))
     private let labelsRow = IssueMetaRow(icon: .tag, label: "Labels")
     private let assigneesRow = IssueMetaRow(icon: .users, label: "Assignees")
+    /// IssueDetailPanel.tsx:826-831: the workflow runs about the issue, under the meta line.
+    let workflowRuns = WorkflowRunsAboutView()
     private var model: IssueDetailView.Model?
     var onRefresh: (() -> Void)?
     var onOpenURL: ((String) -> Void)?
@@ -223,7 +233,8 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
         title.font = DSFont.ui(16, weight: .semibold)
         title.lineHeight = 22 // `text-base leading-snug`
         [scope, keyButton, stateButton, stateLabel, stateIcon, threadsButton, linkButton, refreshButton, title, editButton,
-         authorAvatar, meta, labelsRow, assigneesRow].forEach(addSubview)
+         authorAvatar, meta, workflowRuns, labelsRow, assigneesRow].forEach(addSubview)
+        workflowRuns.isHidden = true
         for b in [linkButton, refreshButton] { b.iconSize = 14 }
         threadsButton.iconSize = 14
         stateButton.iconSize = 14
@@ -359,7 +370,7 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
     func height(forWidth width: CGFloat) -> CGFloat {
         let alertH = alert.map { 8 + $0.height(forWidth: width - 32) } ?? 0
         // Row 28, alert, `mt-1` title, `mt-2 min-h-5` meta, `mt-4` rows of 24 with `space-y-2`, `pb-1`.
-        return 28 + alertH + 4 + titleHeight(width) + 8 + 20 + 16 + 24 + 8 + 24 + 4
+        return 28 + alertH + 4 + titleHeight(width) + 8 + 20 + workflowRuns.height(forWidth: width - 32) + 16 + 24 + 8 + 24 + 4
     }
 
     override func layout() {
@@ -406,7 +417,10 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
         y += th + 8
         authorAvatar.frame = NSRect(x: 16, y: y + 2, width: 16, height: 16)
         meta.frame = NSRect(x: 16 + 16 + 6, y: y + 2, width: max(0, w - 32 - 22), height: 16)
-        y += 20 + 16
+        y += 20
+        let wh = workflowRuns.height(forWidth: w - 32)
+        workflowRuns.frame = NSRect(x: 16, y: y, width: w - 32, height: wh)
+        y += wh + 16
         labelsRow.frame = NSRect(x: 16, y: y, width: w - 32, height: 24)
         y += 24 + 8
         assigneesRow.frame = NSRect(x: 16, y: y, width: w - 32, height: 24)

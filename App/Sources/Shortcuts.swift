@@ -168,6 +168,8 @@ final class Shortcuts {
         // A focused agent page or file preview keeps its keys, as a focused iframe does in T3. An HTML render passes
         // app shortcuts back itself (`run(_:)`, BrowserDocumentFrame.tsx in 3105).
         if ThreadWebFrames.holdKeyboard(in: window) { return false }
+        // A focused view with a chord of its own, like a workflow file's Mod+S, runs it here.
+        if KeyClaims.handle(event, in: window) { return true }
         // A held undo key undoes once. Its repeats stop here so they cannot fall through to an editor's own undo,
         // even after the last notice is gone (`ThreadUndoShortcut`, AppSidebarLayout.tsx:264-317 in 3473).
         if event.isARepeat {

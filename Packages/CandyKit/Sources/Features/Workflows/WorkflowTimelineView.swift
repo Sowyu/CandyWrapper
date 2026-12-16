@@ -74,9 +74,23 @@ enum WorkflowStepMark {
 }
 
 /// What one timeline line says (`TimelineRow` props, :737-781).
+/// An agent step's provider and model, from its thread's shell (`selectShellModelInstanceId`, `selectShellModel`,
+/// WorkflowRunFeed.tsx:1245-1250, 1298-1310).
+public struct WorkflowAgentModel: Equatable, Sendable {
+    public var driver: String
+    public var displayName: String
+    /// `formatModelSlugName` of the shell's model.
+    public var model: String?
+    public init(driver: String, displayName: String, model: String?) { self.driver = driver; self.displayName = displayName; self.model = model }
+}
+
 struct WorkflowTimelineLine: Equatable {
     var tone: WorkflowStepTone
     var name: String
+    /// The agent's provider mark before the name (`lead`).
+    var lead: WorkflowAgentModel?
+    /// A quieter word after the name, the agent's model, where nothing else is said (`note`, :1411).
+    var note: String?
     var chip: String?
     var aside: String?
     var asideFailed = false
@@ -98,6 +112,8 @@ final class WorkflowTimelineRowView: ControlView {
     private let duration = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private let chip = WorkflowChipView()
     private let chevron = IconView(name: .chevronRight, size: 12)
+    private var leadGlyph: NSView?
+    private var shownLead: WorkflowAgentModel?
     private(set) var line = WorkflowTimelineLine(tone: .done, name: "")
     /// `@2xl/feed`: the pane sits beside the timeline, so the row points at it.
     var wide = false { didSet { if wide != oldValue { needsLayout = true } } }
@@ -122,8 +138,14 @@ final class WorkflowTimelineRowView: ControlView {
         name.text = l.name
         name.font = DSFont.ui(14, weight: live || l.selected || l.current ? .medium : .regular)
         name.color = live || l.selected || l.current ? Themed.color(\.foreground) : Themed.color(\.foreground, 0.75)
-        aside.text = l.aside ?? ""
-        aside.isHidden = (l.aside ?? "").isEmpty
+        aside.text = l.aside ?? l.note ?? ""
+        aside.isHidden = aside.text.isEmpty
+        if leadGlyph == nil || l.lead?.driver != shownLead?.driver {
+            leadGlyph?.removeFromSuperview()
+            leadGlyph = l.lead.map { ProviderIcon.make(driver: $0.driver, displayName: $0.displayName, size: 14, color: Themed.color(\.mutedForeground)) }
+            if let leadGlyph { addSubview(leadGlyph) }
+        }
+        shownLead = l.lead
         aside.color = l.asideFailed ? Themed.color(\.destructive) : Themed.color(\.mutedForeground)
         verb.text = l.verb ?? ""
         verb.isHidden = (l.verb ?? "").isEmpty
@@ -166,12 +188,19 @@ final class WorkflowTimelineRowView: ControlView {
         }
         var x = lead + 20 + 10
         let words = max(0, right - x)
+        var marked: CGFloat = 0
         if !chip.isHidden {
             chip.frame = NSRect(x: x, y: (h - 16) / 2, width: 16, height: 16)
             x += 16 + 6
+            marked = 22
+        } else if let leadGlyph {
+            // `gap-1.5`, the mark `self-center`.
+            leadGlyph.frame = NSRect(x: x, y: (h - 14) / 2, width: 14, height: 14)
+            x += 14 + 6
+            marked = 20
         }
         // The name keeps its room: up to 60% of the words.
-        let nameW = min(ceil(name.textWidth) + 1, max(0, words * 0.6 - (chip.isHidden ? 0 : 22)))
+        let nameW = min(ceil(name.textWidth) + 1, max(0, words * 0.6 - marked))
         let top = (h - 20) / 2
         name.frame = NSRect(x: x, y: top, width: nameW, height: 20)
         // `items-baseline`: 12/16 under 14/20 sits 3pt lower.
