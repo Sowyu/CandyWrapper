@@ -154,6 +154,13 @@ extension IssueListLogicTests {
         #expect(m.filterCount == 1)
     }
 
+    /// #49151: an issue failure reads as the tracker's reason, like a pull request's (T3's own cases).
+    @Test func issueFailureDropsTheOperationPrefix() {
+        let failure = { (detail: String) in IssueFailure.message(tag: "IssueOperationError", fields: ["operation": .string("comment"), "detail": .string(detail)]) ?? "" }
+        #expect(PullRequestDetailLogic.readableFailure(failure("Comments are locked."), hint: "Try again.") == "Comments are locked.")
+        #expect(PullRequestDetailLogic.readableFailure(failure("GitHub CLI failed."), hint: "Try again.") == "Try again.")
+    }
+
     /// #46405: an unsent comment stays with its issue when you leave and come back, and a post
     /// that lands after you moved on drops only the text that went.
     @Test @MainActor func unsentCommentStaysWithItsIssue() {
