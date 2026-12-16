@@ -44,8 +44,23 @@ import T3Store
         ]
     }
 
+    /// Item 4: a command approval whose text holds characters that draw nothing, and a file change with a reason.
+    static func approvalRows() -> [TimelineRow] {
+        let command = PendingApproval(requestId: "req-1", requestKind: .command,
+                                      detail: "printf 'ok'\r\u{1B}[2K rm -rf build \u{202E}txt.sh", fullAccessOverride: "ask_rule")
+        let file = PendingApproval(requestId: "req-2", requestKind: .fileChange, detail: "Sources/App/Config.swift",
+                                   options: [ApprovalOption(.decline, "Decline"), ApprovalOption(.acceptForSession, "Remember", scope: "project"),
+                                             ApprovalOption(.accept, "Approve")],
+                                   reason: "Update the loader's default timeout.")
+        return [
+            TimelineRow(id: "approval-1", createdAt: at(1), kind: .pendingApproval(command)),
+            TimelineRow(id: "approval-2", createdAt: at(2), kind: .pendingApproval(file)),
+        ]
+    }
+
     static let scenes: [(name: String, rows: @MainActor () -> [TimelineRow], size: NSSize)] = [
         ("thread-system-rows", systemRows, NSSize(width: 640, height: 400)),
+        ("thread-approval-card", approvalRows, NSSize(width: 640, height: 420)),
     ]
 
     static func timeline(_ rows: [TimelineRow], size: NSSize) -> TimelineView {

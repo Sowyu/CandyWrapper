@@ -77,4 +77,30 @@ struct BackgroundWorkBannerTests {
         #expect(!BackgroundWorkPresentation.stopPending(request, threadId: id, tasks: [listed], now: now.addingTimeInterval(10)))
         #expect(!BackgroundWorkPresentation.stopPending(nil, threadId: id, tasks: [listed], now: now))
     }
+
+    /// `compactBackgroundWorkLabels` (threadExecution.ts:842-872 at 6316).
+    @Test func pullRequestWatchesReadAsOneLabel() {
+        func item(_ id: String, _ kind: BackgroundTaskKind = .monitor) -> BackgroundWorkPresentation.Item {
+            .init(taskId: id, kind: kind, label: id)
+        }
+        let one = [item("pull-request-watch:a/b#12"), item("npm run dev", .command)]
+        #expect(BackgroundWorkPresentation.compacted(one).map(\.label) == ["pull-request-watch:a/b#12", "npm run dev"])
+        let three = [item("pull-request-watch:a/b#12"), item("npm run dev", .command), item("pull-request-watch:a/b#13"), item("pull-request-watch:a/b#14")]
+        #expect(BackgroundWorkPresentation.compacted(three).map(\.label) == ["Watching pull requests #12, #13 and #14", "npm run dev"])
+        let repeated = [item("pull-request-watch:a/b#12"), item("pull-request-watch:c/d#12")]
+        #expect(BackgroundWorkPresentation.compacted(repeated).map(\.label) == ["Watching pull requests a/b#12 and c/d#12"])
+    }
+
+    /// `splitPendingBackgroundWork` (threadExecution.ts:951-985 at 6316, #55660).
+    @Test func workWaitingOnTheUserGetsItsOwnLine() throws {
+        let json = #"[{"taskId":"t1","kind":"command","description":"npm run dev"},{"taskId":"t2","kind":"background_task","description":"Unlock your phone","needsUserAction":true,"needsUserActionAt":"2026-12-01T00:00:00Z"}]"#
+        let tasks = try JSONDecoder().decode([PendingBackgroundTask].self, from: Data(json.utf8))
+        #expect(tasks.map(\.needsUserAction) == [false, true])
+        #expect(BackgroundWorkPresentation.present(tasks)?.items.map(\.taskId) == ["t2", "t1"])
+        let split = BackgroundWorkPresentation.split(tasks)
+        #expect(split.userAction?.title == "Waiting on you")
+        #expect(split.userAction?.items.map(\.label) == ["Unlock your phone"])
+        #expect(split.background?.title == "Running · npm run dev")
+        #expect(BackgroundWorkPresentation.split([tasks[0]]).userAction == nil)
+    }
 }

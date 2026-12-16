@@ -24,12 +24,20 @@ public struct ApprovalOption: Hashable, Sendable, Decodable {
     public var label: String
     /// A provider caution (prompt injection and the like): a warning triangle and a tooltip.
     public var warning: String?
+    /// `"project"`: the answer is remembered for the project (providerPolicy.ts:72-77 at 6316).
+    public var scope: String?
 
-    public init(_ decision: ApprovalDecision, _ label: String, warning: String? = nil) {
+    public init(_ decision: ApprovalDecision, _ label: String, warning: String? = nil, scope: String? = nil) {
         self.decision = decision
         self.label = label
         self.warning = warning
+        self.scope = scope
     }
+
+    /// `PROJECT_APPROVAL_LABEL` (threadRequests.ts:292 at 6316).
+    public static let projectLabel = "Always allow in this project"
+    /// A project-scoped option reads the same everywhere, whatever the provider calls it.
+    public var displayLabel: String { scope == "project" ? Self.projectLabel : label }
 
     /// The web client's list when the provider sends none (ComposerPendingApprovalActions.tsx:25-30).
     public static let defaults: [ApprovalOption] = [
@@ -123,6 +131,9 @@ public struct PendingApproval: Hashable, Sendable {
     /// Decline and accept are buttons, the rest go in the ellipsis menu.
     public var buttonOptions: [ApprovalOption] { effectiveOptions.filter { $0.decision == .decline || $0.decision == .accept } }
     public var menuOptions: [ApprovalOption] { effectiveOptions.filter { $0.decision != .decline && $0.decision != .accept } }
+    /// The menu without the options this client may not answer: a project-scoped one needs `settings:write`
+    /// (ComposerPendingApprovalActions.tsx:63-68 at 6316).
+    public func menuOptions(canRemember: Bool) -> [ApprovalOption] { menuOptions.filter { $0.scope != "project" || canRemember } }
 
     /// ComposerPendingApprovalPanel.tsx:16-25.
     public var label: String {

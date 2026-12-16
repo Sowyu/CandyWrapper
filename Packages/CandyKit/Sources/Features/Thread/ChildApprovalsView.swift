@@ -164,7 +164,7 @@ final class ChildApprovalCardView: DSView {
         title.text = "Approval needed from \(entry.title)"
         title.color = Themed.color(\.foreground)
         detail.text = approval.pushHooks != nil ? PendingApproval.pushHooksQuestion
-            : approval.detail.flatMap { $0.isEmpty ? nil : $0 } ?? approval.requestKind.rawValue
+            : approval.detail.flatMap { $0.isEmpty ? nil : ApprovalText.readable($0) } ?? approval.requestKind.rawValue
         detail.font = approval.pushHooks != nil ? DSFont.ui(12) : DSFont.mono(12)
         hooks.rows = approval.pushHooks?.rows ?? []
         hooks.isHidden = hooks.rows.isEmpty
@@ -194,7 +194,9 @@ final class ChildApprovalCardView: DSView {
             addSubview(action)
             return action
         }
-        more.isHidden = approval.menuOptions.isEmpty
+        // ponytail: a child's project-scoped options always hide, as without `settings:write`; pass the child
+        // environment's grant if remembering from the parent matters.
+        more.isHidden = approval.menuOptions(canRemember: false).isEmpty
         for action in actions + [more] { action.isEnabled = enabled }
         errorText.text = error ?? ""
         errorText.isHidden = error == nil
@@ -219,8 +221,8 @@ final class ChildApprovalCardView: DSView {
     }
 
     private func openMenu() {
-        let items = entry.approval.menuOptions.map { option in
-            MenuItem(option.label, icon: option.warning == nil ? nil : .triangleAlert, disabled: !enabled) { [weak self] in self?.respond(option.decision) }
+        let items = entry.approval.menuOptions(canRemember: false).map { option in
+            MenuItem(option.displayLabel, icon: option.warning == nil ? nil : .triangleAlert, disabled: !enabled) { [weak self] in self?.respond(option.decision) }
         }
         MenuPopupView.show(items, from: more, placement: PopupPlacement(side: .top, align: .end), fitsContent: true)
     }

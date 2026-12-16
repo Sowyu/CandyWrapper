@@ -3,51 +3,45 @@ import DesignSystem
 import T3Protocol
 import T3Store
 
-/// Nightly 3824 TimelinePendingApprovalRow.tsx:43-120 and ComposerPendingApprovalActions.tsx:49-141.
-/// The default timeline uses a plain work row; classic themes keep ApprovalPanelView.
+/// A pending approval as one card: what is asked, the request itself, then the answers
+/// (TimelinePendingApprovalRow.tsx:30-121, ApprovalText.tsx and ComposerPendingApprovalActions.tsx:49-180 at 6316,
+/// #53224 and #43049). The default timeline draws it; Redesign keeps ApprovalPanelView.
 final class PendingApprovalInlineView: DSView {
     var onRespond: ((JSONValue) -> Void)?
-    private var icon = IconView(name: .squarePen, size: 16, strokeColor: Themed.color(\.iconMuted))
-    private let detail = DetailTextView()
-    private let scroll = NSScrollView()
-    private let note = TextBlockView()
-    private let hooks = PushHooksApprovalDetailsView()
-    private let shield = IconView(name: .shield, size: 12, strokeColor: Themed.color(\.warning))
-    private let status = LabelView("", font: DSFont.ui(12), color: Themed.color(\.warning))
-    private let separator = LabelView("·", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let more = ThreadStatusLineAction()
+    private let card = ApprovalCardBox(radius: 12, fill: \.card, borderAlpha: 0.6)
+    private let box = ApprovalCardBox(radius: 8, fill: \.background, borderAlpha: 1)
+    private let shield = IconView(name: .shield, size: 16, strokeColor: Themed.color(\.warning))
+    private let title = LabelView("", font: DSFont.ui(14, weight: .medium), color: Themed.color(\.foreground))
+    private let app = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private let why = ThreadStatusLineAction()
-    private var actions: [ThreadStatusLineAction] = []
+    private let head = ApprovalTextBox()
+    private let tail = ApprovalTextBox()
+    private let cutNote = TextBlockView()
+    private let clipNote = LabelView("", font: DSFont.ui(12), color: Themed.color(\.warningForeground))
+    private let question = TextBlockView()
+    private let hooks = PushHooksApprovalDetailsView()
+    private let reason = TextBlockView()
+    private let gone = TextBlockView()
+    private let more = ButtonView(nil, icon: .ellipsis, variant: .outline, size: .iconSm)
+    private var buttons: [ButtonView] = []
     private var approval: PendingApproval?
     private var threadId: ThreadId = ""
     private var enabled = false
-    private let breaks = SpaceBreaks()
+    private var canRemember = false
+
+    private static let pad: CGFloat = 12, gap: CGFloat = 10, boxPadX: CGFloat = 10, boxPadY: CGFloat = 8
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        detail.layoutManager?.delegate = breaks
-        detail.isEditable = false
-        detail.isSelectable = true
-        detail.isRichText = false
-        detail.drawsBackground = false
-        detail.textContainerInset = .zero
-        detail.textContainer?.lineFragmentPadding = 0
-        detail.textContainer?.widthTracksTextView = true
-        detail.isVerticallyResizable = true
-        detail.isHorizontallyResizable = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.drawsBackground = false
-        scroll.documentView = detail
-        status.lineHeight = 16
-        separator.lineHeight = 16
-        note.font = DSFont.ui(12)
-        note.lineHeight = 16
-        note.color = Themed.color(\.mutedForeground)
-        more.label.text = "More"
-        more.setAccessibilityLabel("More approval options")
-        more.action = { [weak self] in self?.openMenu() }
+        title.lineHeight = 20
+        app.lineHeight = 20
+        clipNote.lineHeight = 16
+        for (block, color) in [(cutNote, \Palette.warningForeground), (question, \.foreground), (reason, \.mutedForeground),
+                               (gone, \.warningForeground)] as [(TextBlockView, KeyPath<Palette, TokenColor>)] {
+            block.font = DSFont.ui(12)
+            block.lineHeight = 16
+            block.color = Themed.color(color)
+        }
         why.label.text = PendingApproval.fullAccessOverrideQuestion
         let tip = TooltipController.attach(to: why, text: "", delay: 0.3)
         tip.content = { [weak self] in
@@ -55,48 +49,70 @@ final class PendingApprovalInlineView: DSView {
                                    label: PendingApproval.fullAccessOverrideQuestion)
         }
         why.action = { [weak tip] in tip?.show(instant: true) }
-        [icon, scroll, hooks, note, shield, status, separator, more, why].forEach(addSubview)
+        more.setAccessibilityLabel("More approval options")
+        more.action = { [weak self] in self?.openMenu() }
+        tail.fromEnd = true
+        addSubview(card)
+        [shield, title, app, why, box, reason, gone, more].forEach(card.addSubview)
+        [head, cutNote, tail, clipNote, question, hooks].forEach(box.addSubview)
+        card.setAccessibilityElement(true)
+        card.setAccessibilityRole(.group)
     }
 
-    func configure(_ approval: PendingApproval, threadId: ThreadId, enabled: Bool) {
+    /// The request box's accessibility label (`APPROVAL_PRESENTATION.detailLabel`, TimelinePendingApprovalRow.tsx:18-27).
+    static func detailLabel(_ kind: RuntimeRequestKind) -> String {
+        switch kind {
+        case .command: "Command"
+        case .fileRead: "File to read"
+        case .permission: "Permission request"
+        case .mcpElicitation: "App access request"
+        default: "File change"
+        }
+    }
+
+    func configure(_ approval: PendingApproval, threadId: ThreadId, enabled: Bool, canRemember: Bool = false) {
         self.approval = approval
         self.threadId = threadId
         self.enabled = enabled && approval.canRespond
-        icon.removeFromSuperview()
-        icon = IconView(name: approval.pushHooks != nil || approval.requestKind == .command ? .terminal : approval.requestKind == .fileRead ? .eye : approval.requestKind == .fileChange ? .squarePen : .wrench, size: 16, strokeColor: Themed.color(\.iconMuted))
-        addSubview(icon)
-        // A push hooks approval asks in a plain `text-sm leading-relaxed` sentence, not the mono detail (5258
-        // TimelinePendingApprovalRow.tsx:54-77).
-        let question = approval.pushHooks != nil && approval.canRespond
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = question ? 22 : 20
-        paragraph.maximumLineHeight = question ? 22 : 20
-        // Breaks only after spaces (SpaceBreaks).
-        paragraph.lineBreakMode = .byWordWrapping
-        detail.textStorage?.setAttributedString(NSAttributedString(string: SpaceBreaks.marked(approval.detailText), attributes: [
-            .font: question ? DSFont.ui(14) : DSFont.mono(12), .foregroundColor: Themed.color(\.foreground), .paragraphStyle: paragraph]))
-        hooks.rows = approval.pushHooks?.rows ?? []
-        hooks.isHidden = hooks.rows.isEmpty
-        detail.setAccessibilityLabel(approval.label)
-        note.text = [approval.appName, approval.reason].compactMap { $0 }.joined(separator: "\n")
-        note.isHidden = note.text.isEmpty
-        status.text = approval.canRespond ? "Waiting for approval" : "Provider process is gone. Interrupt or restart the run to respond."
-        shield.isHidden = !approval.canRespond
-        actions.forEach { $0.removeFromSuperview() }
-        actions = approval.canRespond ? approval.buttonOptions.map { option in
-            let action = ThreadStatusLineAction()
-            action.label.text = option.label
-            action.tone = option.decision == .accept ? .foreground : .muted
-            action.isEnabled = self.enabled
-            action.action = { [weak self] in self?.respond(option.decision) }
-            if let warning = option.warning { TooltipController.attach(to: action, text: warning) }
-            addSubview(action)
-            return action
-        } : []
-        more.isHidden = !approval.canRespond || approval.menuOptions.isEmpty
-        more.isEnabled = self.enabled
-        separator.isHidden = actions.isEmpty
+        self.canRemember = canRemember
+        card.setAccessibilityLabel(approval.label)
+        title.text = approval.label
+        app.text = approval.appName ?? ""
+        app.isHidden = app.text.isEmpty
         why.isHidden = approval.fullAccessOverrideExplanation == nil
+
+        let pushHooks = approval.pushHooks != nil
+        question.text = pushHooks ? PendingApproval.pushHooksQuestion : ""
+        question.isHidden = !pushHooks
+        hooks.rows = approval.pushHooks?.rows ?? []
+        hooks.isHidden = !pushHooks
+        let text = approval.detail.flatMap { $0.isEmpty ? nil : $0 } ?? approval.label
+        let scan = pushHooks ? ApprovalText.Scan(parts: [], tail: [], shownLength: 0, hiddenLength: 0, length: 0) : ApprovalText.parts(text)
+        let command = approval.requestKind == .command
+        head.configure(scan.parts, command: command, label: Self.detailLabel(approval.requestKind))
+        head.isHidden = pushHooks
+        tail.configure(scan.tail, command: command, label: nil)
+        tail.isHidden = scan.hiddenLength == 0
+        cutNote.text = ApprovalText.cutNote(scan.hiddenLength)
+        cutNote.isHidden = tail.isHidden
+
+        reason.text = approval.reason ?? ""
+        reason.isHidden = reason.text.isEmpty
+        gone.text = "Provider process is gone. Interrupt or restart the run to respond."
+        gone.isHidden = approval.canRespond
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons = approval.canRespond ? approval.buttonOptions.map { option in
+            let button = ButtonView(option.label, icon: option.warning == nil ? nil : .triangleAlert,
+                                    variant: option.decision == .accept ? .default : .outline, size: .sm)
+            if option.warning != nil { button.iconSize = 12 }
+            if let warning = option.warning { TooltipController.attach(to: button, text: warning) }
+            button.isEnabled = self.enabled
+            button.action = { [weak self] in self?.respond(option.decision) }
+            card.addSubview(button)
+            return button
+        } : []
+        more.isHidden = !approval.canRespond || approval.menuOptions(canRemember: canRemember).isEmpty
+        more.isEnabled = self.enabled
         needsLayout = true
     }
 
@@ -107,17 +123,172 @@ final class PendingApprovalInlineView: DSView {
 
     private func openMenu() {
         guard let approval else { return }
-        let items = approval.menuOptions.map { option in
-            MenuItem(option.label, icon: option.warning == nil ? nil : .triangleAlert, disabled: !enabled) { [weak self] in self?.respond(option.decision) }
+        let items = approval.menuOptions(canRemember: canRemember).map { option in
+            MenuItem(option.displayLabel, icon: option.warning == nil ? nil : .triangleAlert, disabled: !enabled) { [weak self] in self?.respond(option.decision) }
         }
         MenuPopupView.show(items, from: more, placement: PopupPlacement(side: .top, align: .end), fitsContent: true)
     }
 
-    private func detailHeight(_ width: CGFloat) -> CGFloat { min(160, max(22, textHeight(width - 32))) }
+    // MARK: Layout
 
-    /// The detail's height at `width`, broken where `breaks` allows, as the text view lays it out.
+    private func boxContentWidth(_ width: CGFloat) -> CGFloat { max(1, width - 2 * Self.pad - 2 - 2 * Self.boxPadX) }
+    private func innerWidth(_ width: CGFloat) -> CGFloat { max(1, width - 2 * Self.pad) }
+
+    /// The request box's parts top down, as (view, height) with `gap-2` between them.
+    private func boxParts(_ width: CGFloat) -> [(NSView, CGFloat)] {
+        let w = boxContentWidth(width)
+        var parts: [(NSView, CGFloat)] = []
+        if !question.isHidden { parts.append((question, question.height(forWidth: w))) }
+        if !hooks.isHidden { parts.append((hooks, hooks.height(forWidth: w))) }
+        if !head.isHidden { parts.append((head, head.height(forWidth: w))) }
+        if !tail.isHidden {
+            parts.append((cutNote, cutNote.height(forWidth: w)))
+            parts.append((tail, tail.height(forWidth: w)))
+        }
+        if head.isClipped(w) && !head.isHidden || tail.isClipped(w) && !tail.isHidden {
+            clipNote.text = tail.isHidden ? "Scroll to read all of it." : "Scroll each part to read all of it."
+            parts.append((clipNote, 16))
+        }
+        return parts
+    }
+
+    private func boxHeight(_ width: CGFloat) -> CGFloat {
+        let parts = boxParts(width)
+        return parts.reduce(0) { $0 + $1.1 } + CGFloat(max(0, parts.count - 1)) * 8 + 2 * Self.boxPadY + 2
+    }
+
+    private func cardHeight(_ width: CGFloat) -> CGFloat {
+        var h = Self.pad + 20 + Self.gap + boxHeight(width)
+        if !reason.isHidden { h += Self.gap + reason.height(forWidth: innerWidth(width)) }
+        if !gone.isHidden { h += Self.gap + gone.height(forWidth: innerWidth(width)) }
+        else if !buttons.isEmpty || !more.isHidden { h += Self.gap + 28 }
+        return h + Self.pad
+    }
+
+    /// `my-1.5` around the card.
+    func height(forWidth width: CGFloat) -> CGFloat { 6 + cardHeight(width) + 6 }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        card.frame = NSRect(x: 0, y: 6, width: width, height: cardHeight(width))
+        let pad = Self.pad, inner = innerWidth(width)
+        shield.frame = NSRect(x: pad, y: pad + 2, width: 16, height: 16)
+        let whyWidth = why.isHidden ? 0 : why.label.textWidth
+        why.frame = NSRect(x: width - pad - whyWidth, y: pad + 2, width: whyWidth, height: 16)
+        let textX = pad + 16 + 8
+        let textRight = why.isHidden ? width - pad : why.frame.minX - 8
+        // ponytail: title and app name share one line and truncate, where T3 wraps them; wrap if long labels show up.
+        let titleWidth = min(title.textWidth, max(0, textRight - textX))
+        title.frame = NSRect(x: textX, y: pad, width: titleWidth, height: 20)
+        let appX = title.frame.maxX + 8
+        app.frame = NSRect(x: appX, y: pad + 1, width: max(0, min(app.textWidth, textRight - appX)), height: 20)
+
+        var y = pad + 20 + Self.gap
+        let bh = boxHeight(width)
+        box.frame = NSRect(x: pad, y: y, width: inner, height: bh)
+        var by = 1 + Self.boxPadY
+        let bw = boxContentWidth(width)
+        for (view, h) in boxParts(width) {
+            view.frame = NSRect(x: 1 + Self.boxPadX, y: by, width: bw, height: h)
+            by += h + 8
+        }
+        y += bh
+        if !reason.isHidden {
+            let h = reason.height(forWidth: inner)
+            reason.frame = NSRect(x: pad, y: y + Self.gap, width: inner, height: h)
+            y += Self.gap + h
+        }
+        if !gone.isHidden {
+            gone.frame = NSRect(x: pad, y: y + Self.gap, width: inner, height: gone.height(forWidth: inner))
+            return
+        }
+        // `justify-end gap-2`. ponytail: one row, where T3 wraps; wrap if an option label ever runs long.
+        var x = width - pad
+        if !more.isHidden { x -= 28; more.frame = NSRect(x: x, y: y + Self.gap, width: 28, height: 28); x -= 8 }
+        for button in buttons.reversed() {
+            let w = button.intrinsicContentSize.width
+            x -= w
+            button.frame = NSRect(x: x, y: y + Self.gap, width: w, height: 28)
+            x -= 8
+        }
+    }
+}
+
+/// A rounded box with a fill and a 1px `border`.
+final class ApprovalCardBox: DSView {
+    private let radius: CGFloat, fill: KeyPath<Palette, TokenColor>, borderAlpha: CGFloat
+    init(radius: CGFloat, fill: KeyPath<Palette, TokenColor>, borderAlpha: CGFloat) {
+        self.radius = radius; self.fill = fill; self.borderAlpha = borderAlpha
+        super.init(frame: .zero)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func updateLayer() {
+        layer?.cornerRadius = radius
+        layer?.borderWidth = 1
+        layer?.backgroundColor = Themed.color(fill).cgColor
+        // `border/60` scales the token's own alpha.
+        let border = Themed.color(\.border).cgColor
+        layer?.borderColor = border.copy(alpha: border.alpha * borderAlpha)
+    }
+}
+
+/// `ApprovalTextBox` (ApprovalText.tsx:72-121): the text as it will run, at most 160 tall, scrolling past it.
+/// Named characters draw on `warning-surface` in `warning-foreground`.
+final class ApprovalTextBox: DSView {
+    private let scroll = NSScrollView()
+    private let text = DetailTextView()
+    private let breaks = SpaceBreaks()
+    /// Opens scrolled to its last line: the end of the text is what this box is for.
+    var fromEnd = false
+    private static let maxHeight: CGFloat = 160
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        text.layoutManager?.delegate = breaks
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = false
+        text.drawsBackground = false
+        text.textContainerInset = .zero
+        text.textContainer?.lineFragmentPadding = 0
+        text.textContainer?.widthTracksTextView = true
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = false
+        scroll.documentView = text
+        addSubview(scroll)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ parts: [ApprovalText.Part], command: Bool, label: String?) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 20
+        paragraph.maximumLineHeight = 20
+        paragraph.lineBreakMode = .byWordWrapping
+        let base: [NSAttributedString.Key: Any] = [
+            .font: command ? DSFont.mono(12) : DSFont.ui(12), .paragraphStyle: paragraph,
+            .foregroundColor: Themed.color(command ? \.foreground : \.mutedForeground)]
+        let string = NSMutableAttributedString()
+        for part in parts {
+            var attributes = base
+            if part.named {
+                attributes[.foregroundColor] = Themed.color(\.warningForeground)
+                attributes[.backgroundColor] = Themed.color(\.warningSurface)
+            }
+            string.append(NSAttributedString(string: part.named ? part.text : SpaceBreaks.marked(part.text), attributes: attributes))
+        }
+        text.textStorage?.setAttributedString(string)
+        text.setAccessibilityLabel(label)
+        needsLayout = true
+    }
+
+    /// The text's height at `width`, broken where `breaks` allows, as the text view lays it out.
     private func textHeight(_ width: CGFloat) -> CGFloat {
-        let storage = NSTextStorage(attributedString: detail.attributedString())
+        let storage = NSTextStorage(attributedString: text.attributedString())
         let manager = NSLayoutManager()
         manager.delegate = breaks
         let container = NSTextContainer(size: NSSize(width: max(1, width), height: .greatestFiniteMagnitude))
@@ -127,52 +298,25 @@ final class PendingApprovalInlineView: DSView {
         manager.ensureLayout(for: container)
         return ceil(manager.usedRect(for: container).height)
     }
-    private func noteHeight(_ width: CGFloat) -> CGFloat {
-        (note.isHidden ? 0 : note.height(forWidth: max(1, width - 32)) + 4) + hooksHeight(width)
-    }
-    /// The details sit first in the `flex-col gap-1` under the question.
-    private func hooksHeight(_ width: CGFloat) -> CGFloat { hooks.isHidden ? 0 : hooks.height(forWidth: max(1, width - 32)) + 4 }
-    private var actionViews: [NSView] { [shield, status, separator].filter { !$0.isHidden } + actions + [more, why].filter { !$0.isHidden } }
-    private func width(_ view: NSView) -> CGFloat {
-        if view === shield { return 12 }
-        if let label = view as? LabelView { return label.textWidth }
-        return (view as? ThreadStatusLineAction)?.label.textWidth ?? 0
-    }
-    private func actionHeight(_ width: CGFloat) -> CGFloat {
-        var x: CGFloat = 32, y: CGFloat = 16
-        for view in actionViews {
-            let w = self.width(view)
-            if x + w > width && x > 32 { x = 32; y += 20 }
-            x += w + (view === shield ? 4 : 8)
-        }
-        return y
-    }
-    func height(forWidth width: CGFloat) -> CGFloat { detailHeight(width) + noteHeight(width) + actionHeight(width) + 4 }
+
+    func height(forWidth width: CGFloat) -> CGFloat { min(Self.maxHeight, max(20, textHeight(width))) }
+    func isClipped(_ width: CGFloat) -> Bool { textHeight(width) > Self.maxHeight + 1 }
 
     override func layout() {
         super.layout()
-        let dh = detailHeight(bounds.width), nh = noteHeight(bounds.width)
-        icon.frame = NSRect(x: 6, y: 2, width: 16, height: 16)
-        // Measured on 4928 screen 05: the command sits half a point higher and the status row a point lower than at 3824.
-        scroll.frame = NSRect(x: 32, y: -2, width: max(0, bounds.width - 32), height: dh)
-        let fullHeight = textHeight(scroll.bounds.width)
-        detail.setFrameSize(NSSize(width: scroll.bounds.width, height: max(dh, fullHeight)))
-        let hh = hooksHeight(bounds.width)
-        hooks.frame = NSRect(x: 32, y: dh, width: max(0, bounds.width - 32), height: max(0, hh - 4))
-        note.frame = NSRect(x: 32, y: dh + hh, width: max(0, bounds.width - 32), height: max(0, nh - hh - 4))
-        var x: CGFloat = 32, y = dh + nh + 1
-        for view in actionViews {
-            let w = width(view)
-            if x + w > bounds.width && x > 32 { x = 32; y += 20 }
-            view.frame = NSRect(x: x, y: y + (view === shield ? 2 : 0), width: w, height: view === shield ? 12 : 16)
-            x += w + (view === shield ? 4 : 8)
+        scroll.frame = bounds
+        let full = textHeight(bounds.width)
+        text.setFrameSize(NSSize(width: bounds.width, height: max(bounds.height, full)))
+        if fromEnd, full > bounds.height {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: full - bounds.height))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 }
 
-/// `whitespace-pre-wrap wrap-anywhere` (TimelinePendingApprovalRow.tsx:67-69): a line breaks after a space, never after a
-/// `/` or `-` inside a path as AppKit's word wrapping would; a run too long for the line still breaks between characters.
-/// Displayed text comes from `marked`.
+/// `whitespace-pre-wrap wrap-anywhere`: a line breaks after a space, never after a `/` or `-` inside a path as
+/// AppKit's word wrapping would; a run too long for the line still breaks between characters. Displayed text
+/// comes from `marked`.
 private final class SpaceBreaks: NSObject, NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
         guard charIndex > 0, let text = layoutManager.textStorage?.string as NSString?, charIndex <= text.length else { return true }
@@ -185,7 +329,7 @@ private final class SpaceBreaks: NSObject, NSLayoutManagerDelegate {
     static func marked(_ text: String) -> String { text.replacingOccurrences(of: " ", with: " \u{200B}") }
 }
 
-/// Copies the detail without the zero-width spaces `SpaceBreaks.marked` adds, and draws with the font smoothing
+/// Copies the text without the zero-width spaces `SpaceBreaks.marked` adds, and draws with the font smoothing
 /// setting as the app's labels do (Text.swift), which NSTextView would otherwise ignore.
 private final class DetailTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {

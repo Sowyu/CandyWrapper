@@ -1119,10 +1119,12 @@ final class PendingApprovalRowView: TimelineRowView {
         super.configure(item)
         guard case .pendingApproval(let approval) = item.row.kind else { return }
         panel.canOperateThread = item.ui.canRespondToApproval
+        panel.canRememberApproval = item.ui.canRememberApproval
         panel.configure(approval, pendingCount: 1, threadId: context.model?.projection?.thread.id.localId ?? "")
         panel.isResponding = item.ui.approvalResponding
         inline.configure(approval, threadId: context.model?.projection?.thread.id.localId ?? "",
-                         enabled: item.ui.canRespondToApproval && !item.ui.approvalResponding)
+                         enabled: item.ui.canRespondToApproval && !item.ui.approvalResponding,
+                         canRemember: item.ui.canRememberApproval)
         panel.isHidden = modern
         inline.isHidden = !modern
     }

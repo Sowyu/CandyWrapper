@@ -18,6 +18,8 @@ public final class ApprovalPanelView: ComposerBannerView {
     public var isResponding = false { didSet { if isResponding != oldValue { updateEnabled() } } }
 
     public var canOperateThread = true { didSet { if canOperateThread != oldValue { updateEnabled() } } }
+    /// `settings:write`: options remembered for the project show only with it (ComposerPendingApprovalActions.tsx:63-68 at 6316).
+    public var canRememberApproval = false
     /// Timeline approvals expose the whole selectable command instead of the drawer's preview.
     public var usesCompleteDetail = false
     private let detailScroll = NSScrollView()
@@ -102,7 +104,10 @@ public final class ApprovalPanelView: ComposerBannerView {
         }
         reasonBlock.isHidden = reasonBlock.text.isEmpty
 
-        let text = approval.detailText
+        // Characters that draw nothing show by name, and an over-long text shows its two ends (ApprovalText.tsx at 6316, #43049).
+        let scan = ApprovalText.parts(approval.detailText)
+        let cutNote = scan.hiddenLength == 0 ? nil : "\n" + ApprovalText.cutNote(scan.hiddenLength) + "\n"
+        let text = ApprovalText.readable(approval.detailText)
         let prose = approval.requestKind == .mcpElicitation
         let multiline = prose || text.contains("\n")
         detailLine.isHidden = multiline
@@ -117,8 +122,16 @@ public final class ApprovalPanelView: ComposerBannerView {
             let paragraph = NSMutableParagraphStyle()
             paragraph.minimumLineHeight = 16; paragraph.maximumLineHeight = 16
             paragraph.lineBreakMode = .byCharWrapping
-            completeDetail.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-                .font: detailBlock.font, .foregroundColor: Themed.color(\.foreground), .paragraphStyle: paragraph]))
+            let base: [NSAttributedString.Key: Any] = [.font: detailBlock.font, .foregroundColor: Themed.color(\.foreground), .paragraphStyle: paragraph]
+            let named: [NSAttributedString.Key: Any] = base.merging([.foregroundColor: Themed.color(\.warningForeground),
+                                                                    .backgroundColor: Themed.color(\.warningSurface)]) { $1 }
+            let string = NSMutableAttributedString()
+            for part in scan.parts { string.append(NSAttributedString(string: part.text, attributes: part.named ? named : base)) }
+            if let cutNote {
+                string.append(NSAttributedString(string: cutNote, attributes: base.merging([.font: DSFont.ui(12), .foregroundColor: Themed.color(\.warningForeground)]) { $1 }))
+            }
+            for part in scan.tail { string.append(NSAttributedString(string: part.text, attributes: part.named ? named : base)) }
+            completeDetail.textStorage?.setAttributedString(string)
             completeDetail.setAccessibilityLabel(prose ? "App access request" : "Approval request detail")
         }
         // ponytail: the detail truncates (one line) or clamps at 80px where T3 scrolls; add scrolling when long commands show up
@@ -134,7 +147,7 @@ public final class ApprovalPanelView: ComposerBannerView {
             addSubview(button)
             return (option, button)
         }
-        more.isHidden = approval.menuOptions.isEmpty
+        more.isHidden = approval.menuOptions(canRemember: canRememberApproval).isEmpty
         updateEnabled()
         needsLayout = true
     }
@@ -153,8 +166,8 @@ public final class ApprovalPanelView: ComposerBannerView {
 
     private func openMenu() {
         guard let approval else { return }
-        let items = approval.menuOptions.map { option in
-            var item = MenuItem(option.label, icon: option.warning == nil ? nil : .triangleAlert)
+        let items = approval.menuOptions(canRemember: canRememberApproval).map { option in
+            var item = MenuItem(option.displayLabel, icon: option.warning == nil ? nil : .triangleAlert)
             item.isDisabled = isResponding || !approval.canRespond || !canOperateThread
             item.closesOnClick = true
             item.action = { [weak self] in self?.respond(option.decision) }

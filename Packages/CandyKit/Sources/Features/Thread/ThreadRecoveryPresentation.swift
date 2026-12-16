@@ -106,6 +106,7 @@ public enum BackgroundWorkPresentation {
         public var kind: BackgroundTaskKind
         public var label: String
         public var childThreadId: ThreadId?
+        public var needsUserAction = false
     }
     public struct Value: Equatable {
         public var title: String
@@ -132,7 +133,7 @@ public enum BackgroundWorkPresentation {
         let newest = rows.filter { $0.1 != nil }.max { ($0.2?.updatedAt.epochMs ?? 0) < ($1.2?.updatedAt.epochMs ?? 0) }
         // 4928 titles the single row "Waiting · <label>" too, which `present` already wrote (ThreadActivityBanners.tsx:248-263, #28969).
         let title = value.title
-        let detail = only != nil ? only?.1 : newest.map { $0.0.label + ": " + ($0.1 ?? "") } ?? rows.map { $0.0.label }.joined(separator: ", ")
+        let detail = only != nil ? only?.1 : newest.map { $0.0.label + ": " + ($0.1 ?? "") } ?? compacted(value.items).map(\.label).joined(separator: ", ")
         let start = only?.2?.string("startedAt").map { T3Timestamp($0) }
         return Activity(title: title, detail: detail, startedAt: start,
                         commandsOnly: rows.allSatisfy { $0.0.kind != .subagent })
@@ -158,6 +159,42 @@ public enum BackgroundWorkPresentation {
         return "Running " + (count == 1 ? "a \(n.singular)" : "\(count) \(n.plural)")
     }
 
+    /// `compactBackgroundWorkLabels` (threadExecution.ts:842-872 at 6316, #49919): two or more pull request watches
+    /// read as one "Watching pull requests #12, #13 and #14" at the first one's place. The reference is the `#N` that
+    /// ends the task id, or the id after its first colon when numbers repeat.
+    public static func compacted(_ items: [Item]) -> [Item] {
+        guard items.count >= 2 else { return items }
+        let watches: [(taskId: String, reference: String)] = items.compactMap { item in
+            guard item.kind == .monitor, item.taskId.hasPrefix("pull-request-watch:"),
+                  let r = item.taskId.range(of: #"#\d+$"#, options: .regularExpression) else { return nil }
+            return (item.taskId, String(item.taskId[r]))
+        }
+        guard watches.count >= 2, let first = watches.first?.taskId else { return items }
+        let numbers = watches.map(\.reference)
+        let references = Set(numbers).count == numbers.count ? numbers : watches.map { watch in
+            watch.taskId.firstIndex(of: ":").map { String(watch.taskId[watch.taskId.index(after: $0)...]) } ?? watch.taskId
+        }
+        let label = "Watching pull requests " + joinedWithAnd(references)
+        let ids = Set(watches.map(\.taskId))
+        return items.compactMap { item in
+            if item.taskId == first { var merged = item; merged.label = label; return merged }
+            return ids.contains(item.taskId) ? nil : item
+        }
+    }
+
+    static func joinedWithAnd(_ parts: [String]) -> String {
+        parts.count <= 1 ? parts.joined() : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+    }
+
+    /// `splitPendingBackgroundWork` (threadExecution.ts:951-985 at 6316, #55660): work only the user can finish gets its
+    /// own line, titled "Waiting on you", apart from the thread's other background work.
+    public static func split(_ tasks: [PendingBackgroundTask], awaitedMarked: Bool = true) -> (userAction: Value?, background: Value?) {
+        let forUser = present(tasks.filter(\.needsUserAction), awaitedMarked: awaitedMarked).map { value in
+            Value(title: "Waiting on you", items: value.items, waiting: value.waiting)
+        }
+        return (forUser, present(tasks.filter { !$0.needsUserAction }, awaitedMarked: awaitedMarked))
+    }
+
     public static func present(_ tasks: [PendingBackgroundTask], awaitedMarked: Bool = true) -> Value? {
         guard !tasks.isEmpty else { return nil }
         let waiting = SidebarModel.backgroundWorkHoldsCompletion(tasks, awaitedMarked: awaitedMarked)
@@ -169,8 +206,11 @@ public enum BackgroundWorkPresentation {
                     : task.kind == .command || task.kind == .monitor ? commandDisplayText(d) : d
             }
             return Item(taskId: task.taskId, kind: task.kind, label: label.flatMap { $0.isEmpty ? nil : $0 } ?? noun(task.kind).singular,
-                        childThreadId: task.kind == .subagent ? task.childThreadId : nil)
-        }.enumerated().sorted { (noun($0.element.kind).order, $0.offset) < (noun($1.element.kind).order, $1.offset) }.map(\.element)
+                        childThreadId: task.kind == .subagent ? task.childThreadId : nil, needsUserAction: task.needsUserAction)
+        }.enumerated().sorted {
+            // Work waiting on the user first (threadExecution.ts:925-930 at 6316).
+            ($0.element.needsUserAction ? 0 : 1, noun($0.element.kind).order, $0.offset) < ($1.element.needsUserAction ? 0 : 1, noun($1.element.kind).order, $1.offset)
+        }.map(\.element)
         if items.count == 1, let only = items.first {
             let singular = noun(only.kind).singular
             let named = only.label != singular
@@ -185,7 +225,7 @@ public enum BackgroundWorkPresentation {
             else { counts.append((item.kind, 1)) }
         }
         let groups = counts.map { "\($0.count) " + ($0.count == 1 ? noun($0.kind).singular : noun($0.kind).plural) }
-        let joined = groups.count <= 1 ? groups.joined() : groups.dropLast().joined(separator: ", ") + " and " + groups.last!
+        let joined = joinedWithAnd(groups)
         return Value(title: (waiting ? "Waiting on " : "Running ") + joined, items: items, waiting: waiting)
     }
 }
