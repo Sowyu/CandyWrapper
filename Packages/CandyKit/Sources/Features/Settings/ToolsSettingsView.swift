@@ -2,16 +2,27 @@ import AppKit
 import DesignSystem
 import T3Protocol
 
-/// Settings > Tools (6316 web/components/settings/ToolsSettingsPanel.tsx:88-583): the environment's own MCP servers and
-/// the sign-ins T3 holds for them, read from `mcpGateway.servers`, with Sign in, Sign out and Check again.
-// ponytail: step 1 of S1 only; Needs attention, project servers, Found in your agents, tool approvals and Add/Edit/Remove
-// wait for step 2 (docs/research/nightly-diff-6316-settings-panels.md S1).
+/// Settings > Tools (6316 web/components/settings/ToolsSettingsPanel.tsx:88-400): servers that need attention, a project's
+/// own servers, the environment's servers with Add, Edit and Remove, the servers the agents load from their own configs,
+/// and the tool approvals Codex remembers. Secrets stay in the server's own fields and never reach a row.
+// ponytail: no managed-policy locks (`ManagedControl`) and no agent logos in the From column; add them when CandyWrapper
+// reads managed policies or has a driver logo helper the settings pages share.
 public final class ToolsSettingsView: ScopedSettingsPage {
-    private var data: McpGatewayServers?
+    private(set) var data: McpGatewayServers?
     private var error: String?
     private var loading = false
     private var loadedFor: String?
+    /// Each project's own servers, by project id.
+    private var projectLists: [String: McpGatewayServers] = [:]
+    private var agents: [AgentMcpServer]?
+    private var agentsError: String?
+    private var agentFilter = "all"
     private var signingOut: Set<String> = []
+    /// A server just added at an address signs in as soon as its row shows it offers one.
+    private var signInNext: String?
+    private var approvalsOpen = false
+    private weak var openDialog: McpServerDialog?
+    private var loadTask: Task<Void, Never>?
 
     public init(context: SettingsPageContext) {
         super.init(context: context)
@@ -19,19 +30,28 @@ public final class ToolsSettingsView: ScopedSettingsPage {
     }
 
     var environment: SettingsScopeEnvironment? { context.scope.representative }
+    private var settings: [String: JSONValue]? { environment?.settings?.raw }
+    private var projectScoped: Bool { context.scope.isProjectScope }
+    private var projects: [SettingsScopeProject.Member] {
+        guard projectScoped, let env = environment else { return [] }
+        return context.scope.members.filter { $0.environmentId == env.id }
+    }
 
     public override func didShow() { reload() }
 
     public override func refresh() {
         if environment?.id != loadedFor { reload() }
+        openDialog?.namesChanged(Set((settings?["mcpServers"]?.objectValue ?? [:]).keys))
         super.refresh()
     }
 
-    /// A fixed list in place of `mcpGateway.servers`, for references and tests.
-    func preview(_ servers: McpGatewayServers?, error: String? = nil) {
+    /// Fixed lists in place of the RPCs, for references and tests.
+    func preview(_ servers: McpGatewayServers?, error: String? = nil, agents: [AgentMcpServer]? = nil, projects: [String: McpGatewayServers] = [:]) {
         loadedFor = environment?.id
         data = servers
         self.error = error
+        self.agents = agents
+        projectLists = projects
         update()
     }
 
@@ -46,105 +66,482 @@ public final class ToolsSettingsView: ScopedSettingsPage {
         loadedFor = env.id
         loading = true
         update()
-        Task { [weak self] in
+        let projectIds = projects.map(\.projectId)
+        let canManage = env.canWrite
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
             var next: McpGatewayServers?, failure: String?
-            do { next = McpGatewayServers(try await request(env.id, McpGatewayRPC.servers, .object([:]))) }
+            do { next = McpGatewayServers(try await request(env.id, McpGatewayRPC.servers, McpGatewayRPC.serversInput())) }
             catch { failure = "\(error)" }
-            guard let self, self.loadedFor == env.id else { return }
+            var lists: [String: McpGatewayServers] = [:]
+            for id in projectIds {
+                if let list = try? await request(env.id, McpGatewayRPC.servers, McpGatewayRPC.serversInput(projectId: id)) {
+                    lists[id] = McpGatewayServers(list)
+                }
+            }
+            var found: [AgentMcpServer]?, foundError: String?
+            if canManage {
+                do { found = AgentMcpServer.list(try await request(env.id, McpGatewayRPC.agentMcpServers, .object([:]))) }
+                catch { foundError = "\(error)" }
+            }
+            guard let self, !Task.isCancelled, self.loadedFor == env.id else { return }
             self.loading = false
             // A failed recheck keeps the last list (T3 keeps `query.data` while it refreshes).
             if let next { self.data = next; self.error = nil } else { self.error = failure }
+            self.projectLists = lists
+            if canManage { if let found { self.agents = found; self.agentsError = nil } else { self.agentsError = foundError } }
             self.refresh()
         }
     }
+
+    // MARK: Body
 
     private func update() {
         guard let env = environment else {
             body = [SettingsSectionView(title: "MCP servers", rows: [])]
             return
         }
+        let raw = settings
         let canManage = env.canWrite
-        guard let data else {
-            let row: SettingsRowView
+        let canEdit = canManage && raw != nil && !projectScoped
+        let editDisabledReason = canManage && projectScoped
+            ? "These servers apply to the whole environment. Select All projects to change them." : nil
+        let configs = McpServerConfig.all(raw ?? [:])
+        var sections: [NSView & SettingsGroupRow] = []
+
+        let failures = attention(env: env)
+        if canManage, let raw, !failures.isEmpty {
+            sections.append(attentionSection(failures, env: env, settings: raw, canEdit: canEdit))
+        }
+        for project in projects {
+            let own = McpServerConfig.project(raw ?? [:], projectId: project.projectId)
+            // An older server ignores the project and lists the environment's servers, shown below anyway.
+            guard raw != nil, !own.isEmpty, let list = projectLists[project.projectId], list.projectId == project.projectId,
+                  !list.servers.isEmpty else { continue }
+            let s = serverSection(list, error: nil, configs: own, project: project, canManage: canManage, canEdit: canManage && raw != nil,
+                                  editDisabledReason: nil, title: "This project's servers", anchor: "project-mcp-servers-\(project.projectId)")
+            s.sectionDescription = "Only agents working in this project get these."
+                + (projects.count > 1 ? "\n" + project.workspaceRoot : "")
+            sections.append(s)
+        }
+        let main = serverSection(data, error: error, configs: configs, project: nil, canManage: canManage, canEdit: canEdit,
+                                 editDisabledReason: editDisabledReason, title: "MCP servers", anchor: "mcp-servers")
+        if canManage {
+            let add = ButtonView("Add server", icon: .plus, variant: .outline, size: .sm)
+            add.isEnabled = canEdit
+            add.action = { [weak self] in self?.presentServerDialog(.add) }
+            if let editDisabledReason { TooltipController.attach(to: add, text: editDisabledReason) }
+            main.headerAction = add
+        }
+        sections.append(main)
+        if canManage, let raw { sections.append(agentSection(env: env, settings: raw, configs: configs, canSwitch: raw.isEmpty == false && !projectScoped,
+                                                             canAdd: canEdit, editDisabledReason: editDisabledReason)) }
+        if let raw, let fold = approvalsSection(raw, env: env) { sections.append(fold) }
+        body = sections
+    }
+
+    /// The scope's startup failures: in a project, only that project's and the environment's own.
+    private func attention(env: SettingsScopeEnvironment) -> [McpStartupFailure.Entry] {
+        guard env.connected, let raw = settings else { return [] }
+        let ids = Set(projects.map(\.projectId))
+        return McpStartupFailure.entries(providers: context.configs[env.id]?.providers ?? [], settings: raw)
+            .filter { !projectScoped || $0.failure.projectId == nil || ids.contains($0.failure.projectId!) }
+    }
+
+    /// A checkout's label: the project's name, or its folder when the project has several here.
+    private func checkoutLabel(_ projectId: String, env: String) -> String? {
+        for group in context.scope.projects {
+            let local = group.members.filter { $0.environmentId == env }
+            if let m = local.first(where: { $0.projectId == projectId }) { return local.count > 1 ? m.workspaceRoot : group.displayName }
+        }
+        return nil
+    }
+
+    private func checkoutRoot(_ projectId: String, env: String) -> String? {
+        context.scope.projects.lazy.flatMap(\.members).first { $0.environmentId == env && $0.projectId == projectId }?.workspaceRoot
+    }
+
+    // MARK: Needs attention
+
+    private func attentionSection(_ failures: [McpStartupFailure.Entry], env: SettingsScopeEnvironment, settings raw: [String: JSONValue],
+                                  canEdit: Bool) -> SettingsSectionView {
+        let configs = McpServerConfig.all(raw)
+        let rows: [any SettingsGroupRow] = failures.map { entry in
+            let f = entry.failure
+            // `flex gap-x-2`: the link follows the text inside the description.
+            let detail = f.signIn != nil ? "\(entry.provider) needs a sign-in  Open thread" : "Failed to start in \(entry.provider)"
+            let row = SettingsRowView(title: f.name, detail: detail)
+            row.titleIcon = McpDot(\.warning)
+            row.titleIconSize = 8
+            if let projectId = f.projectId { row.status = checkoutLabel(projectId, env: env.id) ?? projectId }
+            if let target = f.signIn {
+                row.detailLink = ("Open thread", { [weak self] in self?.context.openThread?(env.id, target.threadId) })
+            }
+            var controls: [NSView] = []
+            if let target = f.signIn {
+                let b = ButtonView("Sign in", variant: .link, size: .sm)
+                b.setAccessibilityLabel("Sign in to \(f.name)")
+                b.action = { [weak self] in self?.sessionSignIn(f.name, env: env.id, threadId: target.threadId, providerThreadId: target.providerThreadId) }
+                controls.append(b)
+            }
+            let source: McpRemoval.Source? = switch f.definedBy {
+            case .settings: configs[f.name].map { .settings($0.transport) }
+            case .project:
+                f.projectId.flatMap { id in McpServerConfig.project(raw, projectId: id)[f.name].map {
+                    .project(id, label: checkoutRoot(id, env: env.id) ?? id, $0.transport)
+                } }
+            case .agent: f.canDisable && !McpServerNames.isT3Server(raw, f.name) ? .agent : nil
+            }
+            if let source {
+                let remove = ButtonView("Remove", icon: .trash2, variant: .outline, size: .sm)
+                remove.isEnabled = f.definedBy == .project ? env.canWrite : canEdit
+                remove.setAccessibilityLabel("Remove \(f.name) from T3 Code")
+                remove.action = { [weak self] in self?.confirmRemove(f.name, source: source, env: env.id) }
+                controls.append(remove)
+            }
+            if !controls.isEmpty { row.control = McpControls(controls, gap: 12) }
+            return row
+        }
+        let s = SettingsSectionView(title: "Needs attention", rows: rows)
+        anchors["mcp-failures"] = s
+        return s
+    }
+
+    // MARK: Servers
+
+    private func serverSection(_ list: McpGatewayServers?, error: String?, configs: [String: McpServerConfig], project: SettingsScopeProject.Member?,
+                               canManage: Bool, canEdit: Bool, editDisabledReason: String?, title: String, anchor: String) -> SettingsSectionView {
+        var rows: [any SettingsGroupRow] = []
+        let notice = editDisabledReason.map { SettingsGroupNote($0, size: 12) }
+        guard let list else {
+            notice.map { rows.append($0) }
             if error == nil {
-                row = SettingsRowView(title: "Checking your MCP servers…")
+                let row = SettingsRowView(title: "Checking your MCP servers…")
                 let spinner = SpinnerView(size: .sm, tone: .muted)
                 spinner.frame.size = NSSize(width: 14, height: 14)
                 row.titleIcon = spinner
+                rows.append(row)
             } else {
                 let retry = ButtonView("Try again", variant: .outline, size: .sm)
                 retry.action = { [weak self] in self?.reload() }
-                row = SettingsRowView(title: "Couldn't check your MCP servers", detail: error, control: retry)
+                rows.append(SettingsRowView(title: "Couldn't check your MCP servers", detail: error, control: retry))
             }
-            body = [section([row])]
-            return
+            return mcpSection(title, rows, anchor)
         }
-        if data.servers.isEmpty {
-            // T3's "Add one here" text waits for Add server (step 2).
-            body = [section([SettingsRowView(title: "No MCP servers", detail: "No MCP servers configured on this environment.")])]
-            return
+        if list.servers.isEmpty {
+            notice.map { rows.append($0) }
+            rows.append(SettingsRowView(title: "No MCP servers", detail: canManage
+                ? "Add one here, or from the servers your agents use below." : "No MCP servers configured on this environment."))
+            return mcpSection(title, rows, anchor)
         }
-        var rows: [any SettingsGroupRow] = []
-        if let impact = McpServerList.offImpact(enabled: data.enabled, data.servers) {
+        if let impact = McpServerList.offImpact(enabled: list.enabled, list.servers) {
             let open = ButtonView("Open Labs", variant: .outline, size: .sm)
             open.action = { [weak self] in self?.context.openSection?(.beta) }
             rows.append(McpGatewayOffRow(text: McpServerList.offText(impact), button: open))
         }
-        let (groups, headed) = McpServerList.grouped(data.servers)
+        notice.map { rows.append($0) }
+        let (groups, headed) = McpServerList.grouped(list.servers)
         for g in groups {
             if headed { rows.append(McpServerGroupHeading(McpServerList.heading(g.group))) }
-            rows += g.servers.map { makeRow($0, env: env.id, canManage: canManage) }
+            rows += g.servers.map { makeRow($0, config: configs[$0.name], project: project, canManage: canManage, canEdit: canEdit) }
         }
-        body = [section(rows)]
+        return mcpSection(title, rows, anchor)
     }
 
-    private func section(_ rows: [any SettingsGroupRow]) -> SettingsSectionView {
-        let s = SettingsSectionView(title: "MCP servers", rows: rows)
-        anchors["mcp-servers"] = s
+    private func mcpSection(_ title: String, _ rows: [any SettingsGroupRow], _ anchor: String) -> SettingsSectionView {
+        let s = SettingsSectionView(title: title, rows: rows)
+        anchors[anchor] = s
         return s
     }
 
-    private func makeRow(_ s: McpGatewayServer, env: String, canManage: Bool) -> McpServerRowView {
-        let row = McpServerRowView(s)
-        guard canManage else { return row }
+    private func makeRow(_ s: McpGatewayServer, config: McpServerConfig?, project: SettingsScopeProject.Member?,
+                         canManage: Bool, canEdit: Bool) -> McpServerRowView {
+        var headers = false
+        if case let .http(_, h, _)? = config?.transport { headers = !h.isEmpty }
+        let row = McpServerRowView(s, command: config?.transport.isStdio == true, usesHeaders: headers, project: project != nil)
+        guard canManage, let env = environment?.id else { return row }
+        let projectId = project?.projectId
         let group = McpServerList.group(s)
         let offersSignIn = s.signIn == .signedOut && s.unavailable == nil
+        var controls: [NSView] = []
         if s.signIn == .signedIn {
             let busy = signingOut.contains(s.name)
             let b = ButtonView(busy ? "Signing out…" : "Sign out", variant: .outline, size: .sm)
             b.isEnabled = !busy
             b.setAccessibilityLabel("Sign out of \(s.name)")
-            b.action = { [weak self] in self?.signOut(s.name, env: env) }
-            row.control = b
+            b.action = { [weak self] in self?.signOut(s.name, env: env, projectId: projectId) }
+            controls.append(b)
         } else if group == .needsSignIn {
             let b = ButtonView("Sign in", variant: offersSignIn ? .default : .outline, size: .sm)
             b.isEnabled = offersSignIn
             b.setAccessibilityLabel("Sign in to \(s.name)")
-            b.action = { [weak self] in self?.signIn(s.name, env: env) }
-            row.control = b
-        } else if McpServerList.note(s)?.kind == .unreachable {
+            b.action = { [weak self] in self?.signIn(s.name, env: env, projectId: projectId) }
+            controls.append(b)
+        } else if McpServerList.note(s, usesHeaders: headers)?.kind == .unreachable {
             let b = ButtonView(loading ? "Checking…" : "Check again", variant: .outline, size: .sm)
             b.isEnabled = !loading
             b.setAccessibilityLabel("Check \(s.name) again")
             b.action = { [weak self] in self?.reload() }
-            row.control = b
+            controls.append(b)
         }
+        if signInNext == s.name {
+            signInNext = nil
+            if offersSignIn { DispatchQueue.main.async { [weak self] in self?.signIn(s.name, env: env, projectId: projectId) } }
+        }
+        if let config {
+            if project == nil {
+                let edit = ButtonView(icon: .pencil, variant: .ghost, size: .iconSm)
+                edit.isEnabled = canEdit
+                edit.setAccessibilityLabel("Edit \(s.name)")
+                edit.action = { [weak self] in self?.presentServerDialog(.edit(name: s.name, config: config)) }
+                controls.append(edit)
+            }
+            let remove = ButtonView(icon: .trash2, variant: .ghost, size: .iconSm)
+            remove.isEnabled = canEdit
+            remove.setAccessibilityLabel("Remove \(s.name) from T3 Code")
+            let source: McpRemoval.Source = project.map { .project($0.projectId, label: $0.workspaceRoot, config.transport) } ?? .settings(config.transport)
+            remove.action = { [weak self] in self?.confirmRemove(s.name, source: source, env: env) }
+            controls.append(remove)
+        } else {
+            controls.append(McpSpacer(width: 28))
+        }
+        row.control = McpControls(controls, gap: 6)
         return row
     }
 
-    /// `useMcpSignInDialog` with `mcpGateway.signIn.start` and `.complete` (ToolsSettingsPanel.tsx:800-820).
-    private func signIn(_ server: String, env: String) {
+    // MARK: Found in your agents
+
+    private func agentSection(env: SettingsScopeEnvironment, settings raw: [String: JSONValue], configs: [String: McpServerConfig],
+                              canSwitch: Bool, canAdd: Bool, editDisabledReason: String?) -> SettingsSectionView {
+        let title = "Found in your agents"
+        let anchor = "agent-mcp-servers"
+        func make(_ rows: [any SettingsGroupRow], filter: NSView? = nil) -> SettingsSectionView {
+            let s = mcpSection(title, rows, anchor)
+            s.sectionDescription = "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files."
+            s.headerAction = filter
+            return s
+        }
+        guard let agents else {
+            if agentsError == nil {
+                let row = SettingsRowView(title: "Reading your agents' configs…")
+                let spinner = SpinnerView(size: .sm, tone: .muted)
+                spinner.frame.size = NSSize(width: 14, height: 14)
+                row.titleIcon = spinner
+                return make([row])
+            }
+            let retry = ButtonView("Try again", variant: .outline, size: .sm)
+            retry.action = { [weak self] in self?.reload() }
+            return make([SettingsRowView(title: "Couldn't read your agents' configs", detail: agentsError, control: retry)])
+        }
+        let names = Set(configs.keys)
+        // The agents found, once each, in the order they first appear.
+        var found: [AgentMcpServer.Source] = []
+        for s in agents.flatMap(\.sources) where !found.contains(where: { $0.driver == s.driver }) { found.append(s) }
+        let shown = found.contains { $0.driver == agentFilter } ? agentFilter : "all"
+        let servers = AgentMcpServer.sorted(agents.filter { shown == "all" || $0.sources.contains { $0.driver == shown } }, configs)
+        // A disabled server may come from a file T3 doesn't read, such as a plugin's.
+        let listed = Set(agents.map(\.name))
+        let unlisted = shown == "all"
+            ? (raw["disabledAgentMcpServers"]?.arrayValue ?? []).compactMap(\.stringValue).filter { McpServerNames.isAgentServerOff(raw, $0) && !listed.contains($0) }
+            : []
+        if servers.isEmpty && unlisted.isEmpty {
+            return make([SettingsRowView(title: "No MCP servers found",
+                                         detail: "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.")])
+        }
+        var filter: NSView?
+        if found.count >= 2 {
+            let options = ["All agents"] + found.map(\.agent)
+            let select = SelectView(options: options, selected: shown == "all" ? 0 : (found.firstIndex { $0.driver == shown } ?? -1) + 1, size: .sm)
+            select.setAccessibilityLabel("Show servers from")
+            select.onChange = { [weak self] i in
+                self?.agentFilter = i == 0 ? "all" : found[i - 1].driver
+                self?.update()
+            }
+            filter = McpFixedWidth(select, width: 160) // `min-w-40`
+        }
+        let perServer = env.capabilities.contains("agentMcpServerUpdates")
+        func turnOn(_ name: String) -> ButtonView {
+            let b = ButtonView("Turn on", variant: .outline, size: .sm)
+            b.isEnabled = canSwitch
+            b.setAccessibilityLabel("Turn \(name) back on for agents in T3 Code")
+            if let editDisabledReason { TooltipController.attach(to: b, text: editDisabledReason) }
+            b.action = { [weak self] in self?.write(McpServerNames.offPatch(raw, name, off: false, perServer: perServer), env: env.id) }
+            return b
+        }
+        var rows: [any SettingsGroupRow] = servers.map { server in
+            let added = server.isInT3(configs)
+            let unsupported = server.transport == nil
+            let off = McpServerNames.isAgentServerOff(raw, server.name)
+            let quiet = added || unsupported || off
+            let row = McpAgentServerRowView(server, dimmed: quiet)
+            if off { row.control = turnOn(server.name) }
+            else if added { row.control = McpStatusLabel(icon: .check, dot: nil, text: "Added", tip: "Already in T3 Code.") }
+            else if unsupported { row.control = McpStatusLabel(icon: nil, dot: \.warning, text: "Unsupported", tip: "Uses SSE, which T3 Code doesn't support.") }
+            else {
+                let add = ButtonView("Add", variant: .outline, size: .sm)
+                add.isEnabled = canAdd
+                add.setAccessibilityLabel("Add \(server.name) to T3 Code")
+                if let editDisabledReason { TooltipController.attach(to: add, text: editDisabledReason) }
+                add.action = { [weak self] in
+                    self?.presentServerDialog(.importing(name: McpServerNames.suggest(server.name, taken: names), server: server))
+                }
+                row.control = add
+            }
+            return row
+        }
+        rows += unlisted.map { name in
+            let row = McpAgentServerRowView(AgentMcpServer(name: name, transport: nil, sources: []), dimmed: true)
+            row.control = turnOn(name)
+            return row
+        }
+        return make(rows, filter: filter)
+    }
+
+    // MARK: Remembered tool approvals
+
+    private func approvalsSection(_ raw: [String: JSONValue], env: SettingsScopeEnvironment) -> SettingsGroupView? {
+        let ids = Set(projects.map(\.projectId))
+        let approvals = CodexMcpToolApproval.all(raw).filter { !projectScoped || ids.contains($0.projectId) }
+        guard !approvals.isEmpty else { return nil }
+        let header = McpFoldHeader(title: "T3 Code tools", summary: "\(approvals.count) always allowed", open: approvalsOpen)
+        header.action = { [weak self] in
+            guard let self else { return }
+            approvalsOpen.toggle()
+            update()
+        }
+        var rows: [any SettingsGroupRow] = [header]
+        if approvalsOpen {
+            for a in approvals {
+                let checkout = checkoutLabel(a.projectId, env: env.id) ?? a.projectId
+                let provider = raw["providerInstances"]?[a.instanceId]?["displayName"]?.stringValue
+                    ?? (a.instanceId == "codex" ? "Codex" : a.instanceId)
+                let detail = "\(checkout) · \(provider)"
+                let revoke = ButtonView("Revoke", variant: .outline, size: .sm)
+                revoke.isEnabled = env.canWrite
+                revoke.setAccessibilityLabel("Revoke approval for \(a.tool) · \(detail)")
+                revoke.action = { [weak self] in self?.write(["revokeCodexMcpToolApprovals": .array([a.json])], env: env.id) }
+                rows.append(SettingsRowView(title: a.tool, detail: detail, control: revoke))
+            }
+            let reset = ButtonView("Reset all", variant: .ghost, size: .sm)
+            reset.isEnabled = env.canWrite
+            reset.action = { [weak self] in self?.write(["revokeCodexMcpToolApprovals": .array(approvals.map(\.json))], env: env.id) }
+            rows.append(McpTrailingRow(reset))
+        }
+        return headless("remembered-tool-approvals", rows)
+    }
+
+    // MARK: Actions
+
+    private func save(_ patch: [String: JSONValue], env: String) async throws {
         guard let request = context.request else { return }
+        let result = try await request(env, "server.updateSettings", .object(["patch": .object(patch)]))
+        context.applySettings?(env, result)
+    }
+
+    private func write(_ patch: [String: JSONValue], env: String) {
+        Task { [weak self] in
+            do { try await self?.save(patch, env: env) }
+            catch { self?.context.toast?("Couldn't save settings", "\(error)", .error) }
+        }
+    }
+
+    private func presentServerDialog(_ mode: McpServerDialog.Mode) {
+        guard let env = environment?.id else { return }
+        let names = Set((settings?["mcpServers"]?.objectValue ?? [:]).keys)
+        let dialog = McpServerDialog(mode: mode, names: names)
+        let editing: Bool = if case .edit = mode { true } else { false }
+        dialog.save = { [weak self] name, config, previous in
+            guard let self, let request = context.request else { return "Not connected." }
+            // T3's sign-in belongs to the server's address: a new one would strand the old grant, so it signs out first.
+            if let old = previous?.url, config.transport.url != old {
+                do { _ = try await request(env, McpGatewayRPC.signOut, McpGatewayRPC.signOutInput(name)) } catch { return "\(error)" }
+            }
+            do { try await save(["mcpServers": .object([name: config.json])], env: env) } catch { return "\(error)" }
+            return nil
+        }
+        guard let host = context.presentDialog?(dialog) else { return }
+        openDialog = dialog
+        dialog.onCancel = { [weak host] in host?.close() }
+        dialog.onClose = { [weak host] in host?.close() }
+        dialog.onSaved = { [weak self, weak host] name, config in
+            host?.close()
+            guard let self else { return }
+            context.toast?(editing ? "Saved \(name)" : "Added \(name)", nil, .success)
+            if !editing, !config.transport.isStdio { signInNext = name }
+            reload()
+        }
+        dialog.initialFocus = dialog.form.nameInput?.isEnabled == true ? dialog.form.nameInput : nil
+    }
+
+    /// `RemoveMcpServer`: confirm, sign an HTTP server out first (keeping grants other configs share), then drop its config.
+    private func confirmRemove(_ name: String, source: McpRemoval.Source, env: String) {
+        let dialog = DialogView(kind: .alertDialog, title: "Remove \(name)?", message: McpRemoval.message(source))
+        let cancel = ButtonView("Cancel", variant: .outline)
+        let remove = ButtonView("Remove", variant: .destructive)
+        dialog.footerButtons = [cancel, remove]
+        dialog.initialFocus = cancel
+        guard let host = context.presentDialog?(dialog) else { return }
+        var busy = false
+        cancel.action = { [weak host] in if !busy { host?.close() } }
+        dialog.onClose = { [weak host] in if !busy { host?.close() } }
+        remove.action = { [weak self, weak host] in
+            guard let self, !busy, let request = context.request else { return }
+            busy = true
+            remove.isEnabled = false; cancel.isEnabled = false
+            let raw = settings ?? [:]
+            let perServer = environment?.capabilities.contains("agentMcpServerUpdates") == true
+            Task { [weak self] in
+                var failure: String?
+                do {
+                    for step in McpRemoval.steps(name, source: source, settings: raw, perServer: perServer) {
+                        switch step {
+                        case let .signOut(input): _ = try await request(env, McpGatewayRPC.signOut, input)
+                        case let .patch(patch): try await self?.save(patch, env: env)
+                        }
+                    }
+                } catch { failure = "\(error)" }
+                busy = false
+                host?.close()
+                guard let self else { return }
+                if let failure { context.toast?("Couldn't remove \(name)", failure, .error) }
+                else { context.toast?("Removed \(name)", nil, .success) }
+                reload()
+            }
+        }
+    }
+
+    /// `useMcpSignInDialog` with `mcpGateway.signIn.start` and `.complete` (ToolsSettingsPanel.tsx:770-790).
+    private func signIn(_ server: String, env: String, projectId: String?) {
+        guard let request = context.request else { return }
+        presentSignIn(server,
+                      start: { try await request(env, McpGatewayRPC.signInStart, McpGatewayRPC.serverInput(server, projectId: projectId))["authorizationUrl"]?.stringValue },
+                      complete: { url in _ = try await request(env, McpGatewayRPC.signInComplete,
+                                                               McpGatewayRPC.completeInput(server, projectId: projectId, callbackUrl: url)) })
+    }
+
+    /// `McpSessionSignIn`: an agent's own server signs in through the session that reported it.
+    private func sessionSignIn(_ server: String, env: String, threadId: String, providerThreadId: String) {
+        guard let request = context.request else { return }
+        let id = ThreadId(threadId)
+        presentSignIn(server,
+                      start: { try await request(env, McpSignInRPC.start, McpSignInRPC.startInput(threadId: id, providerThreadId: providerThreadId, server: server))["authorizationUrl"]?.stringValue },
+                      complete: { url in _ = try await request(env, McpSignInRPC.complete,
+                                                               McpSignInRPC.completeInput(threadId: id, providerThreadId: providerThreadId, server: server, callbackUrl: url)) })
+    }
+
+    private func presentSignIn(_ server: String, start: @escaping @MainActor () async throws -> String?, complete: @escaping @MainActor (String) async throws -> Void) {
         let dialog = McpSignInDialog(server: server)
         dialog.start = {
-            do { return try await request(env, McpGatewayRPC.signInStart, McpGatewayRPC.serverInput(server))["authorizationUrl"]?.stringValue }
-            catch { throw McpSignInDialog.Failure("\(error)") }
+            do { return try await start() } catch { throw McpSignInDialog.Failure("\(error)") }
         }
         dialog.complete = { url in
-            do { _ = try await request(env, McpGatewayRPC.signInComplete, McpGatewayRPC.completeInput(server, callbackUrl: url)) }
-            catch { throw McpSignInDialog.Failure("\(error)") }
+            do { try await complete(url) } catch { throw McpSignInDialog.Failure("\(error)") }
         }
-        dialog.openURL = { [weak self] url in if let url = URL(string: url) { self?.context.openURL?(url) } }
+        // Only an http or https page opens, and only on a click.
+        dialog.openURL = { [weak self] url in
+            guard McpServerForm.isWebURL(url), let url = URL(string: url) else { return }
+            self?.context.openURL?(url)
+        }
         guard let host = context.presentDialog?(dialog) else { return }
         host.onDismiss = { [weak dialog] in dialog?.cancelPending() }
         dialog.onClose = { [weak host] in host?.close() }
@@ -156,18 +553,55 @@ public final class ToolsSettingsView: ScopedSettingsPage {
         dialog.begin()
     }
 
-    private func signOut(_ server: String, env: String) {
+    private func signOut(_ server: String, env: String, projectId: String?) {
         guard let request = context.request else { return }
         signingOut.insert(server)
         update()
         Task { [weak self] in
             var failure: String?
-            do { _ = try await request(env, McpGatewayRPC.signOut, McpGatewayRPC.serverInput(server)) } catch { failure = "\(error)" }
+            do { _ = try await request(env, McpGatewayRPC.signOut, McpGatewayRPC.serverInput(server, projectId: projectId)) } catch { failure = "\(error)" }
             guard let self else { return }
             self.signingOut.remove(server)
             if let failure { self.context.toast?("Couldn't sign out of \(server)", failure, .error) }
             else { self.context.toast?("Signed out of \(server)", nil, .success) }
             self.reload()
+        }
+    }
+}
+
+/// What removing a server does (`RemoveMcpServer`, ToolsSettingsPanel.tsx:628-668).
+public enum McpRemoval {
+    public enum Source: Sendable {
+        /// The agent's own server: turned off for T3's sessions, its config left alone.
+        case agent
+        case settings(McpServerTransport)
+        case project(String, label: String, McpServerTransport)
+    }
+    public enum Step: Equatable, Sendable {
+        case signOut(JSONValue)
+        case patch([String: JSONValue])
+    }
+
+    public static func steps(_ name: String, source: Source, settings: [String: JSONValue], perServer: Bool) -> [Step] {
+        switch source {
+        case .agent:
+            return [.patch(McpServerNames.offPatch(settings, name, off: true, perServer: perServer))]
+        case let .settings(transport):
+            let remove = Step.patch(["mcpServers": .object([name: .null])])
+            return transport.isStdio ? [remove] : [.signOut(McpGatewayRPC.signOutInput(name, removingFrom: .null)), remove]
+        case let .project(id, _, transport):
+            let remove = Step.patch(["removeProjectMcpServer": .object(["projectId": .string(id), "name": .string(name)])])
+            return transport.isStdio ? [remove] : [.signOut(McpGatewayRPC.signOutInput(name, removingFrom: .string(id))), remove]
+        }
+    }
+
+    public static func message(_ source: Source) -> String {
+        switch source {
+        case .agent:
+            "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents."
+        case let .settings(t): t.isStdio ? "Agents stop getting it from T3 Code." : "T3 Code signs out unless another configuration uses this sign-in."
+        case let .project(_, label, t):
+            label + "\n" + (t.isStdio ? "Agents stop getting it from T3 Code." : "T3 Code signs out unless another configuration uses this sign-in.")
         }
     }
 }
@@ -224,12 +658,45 @@ final class McpServerGroupHeading: DSView, SettingsGroupRow {
     }
 }
 
-/// `McpGatewayServerRow` in T3's narrow layout (under 42rem): the name with its note badge, the address under it in
-/// `font-mono text-xs`, the action on the right.
+/// `McpServerIcon` (web/components/McpServerIcon.tsx): the server's data-URL icon, else a globe, or a terminal for a command.
+final class McpServerIconView: DSView {
+    private let image: NSImage?
+    private let glyph: IconView?
+
+    init(icon: String?, command: Bool, dimmed: Bool, size: CGFloat = 16) {
+        image = icon.flatMap(Self.image)
+        glyph = image == nil ? IconView(name: command ? .terminal : .globe, size: size, strokeColor: Themed.color(\.mutedForeground)) : nil
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        alphaValue = dimmed ? 0.55 : 1
+        if let glyph { addSubview(glyph) } else {
+            layer?.contents = image
+            layer?.contentsGravity = .resizeAspect
+            layer?.cornerRadius = 2 // `rounded-sm`
+            layer?.masksToBounds = true
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { frame.size }
+    override func layout() { super.layout(); glyph?.frame = bounds }
+
+    /// A `data:` URL's image; anything else draws the glyph, so an icon never loads from the network.
+    static func image(_ url: String) -> NSImage? {
+        guard url.hasPrefix("data:"), let comma = url.firstIndex(of: ",") else { return nil }
+        let meta = url[..<comma], payload = String(url[url.index(after: comma)...])
+        let data = meta.hasSuffix(";base64") ? Data(base64Encoded: payload) : payload.removingPercentEncoding?.data(using: .utf8)
+        return data.flatMap(NSImage.init(data:))
+    }
+}
+
+/// `McpGatewayServerRow` in T3's narrow layout (under 42rem): icon and name with its note badge, the address under it in
+/// `font-mono text-xs`, the actions on the right.
 // ponytail: the narrow stacked layout at every width; T3 switches to a four-column table at 42rem. Add the table if
 // several servers make the stacked list hard to scan.
 final class McpServerRowView: DSView, SettingsGroupRow {
     let server: McpGatewayServer
+    let icon: McpServerIconView
     let name: LabelView
     let address: LabelView
     private let dot = CALayer()
@@ -238,25 +705,27 @@ final class McpServerRowView: DSView, SettingsGroupRow {
     private let tone: McpServerList.Tone?
     var control: NSView? { didSet { oldValue?.removeFromSuperview(); control.map(addSubview); needsLayout = true } }
 
-    init(_ server: McpGatewayServer) {
+    init(_ server: McpGatewayServer, command: Bool = false, usesHeaders: Bool = false, project: Bool = false) {
         self.server = server
         let turnedOff = server.unavailable == .turnedOff
+        icon = McpServerIconView(icon: server.icon, command: command, dimmed: turnedOff)
         name = LabelView(server.name, font: DSFont.ui(14, weight: .medium),
                          color: turnedOff ? Themed.color(\.mutedForeground) : Themed.color(\.foreground))
         address = LabelView(server.summary, font: DSFont.mono(12), color: Themed.color(\.mutedForeground))
-        let note = McpServerList.note(server)
+        let note = McpServerList.note(server, usesHeaders: usesHeaders)
         tone = note?.tone
-        noteLabel = note.map { LabelView(McpServerList.copy($0.kind).label, font: DSFont.ui(12), color: Themed.color(\.mutedForeground)) }
+        noteLabel = note.map { LabelView(McpServerList.copy($0.kind, project: project).label, font: DSFont.ui(12), color: Themed.color(\.mutedForeground)) }
         super.init(frame: .zero)
         name.lineHeight = 20
         address.lineHeight = 20
+        addSubview(icon)
         addSubview(name)
         addSubview(address)
         TooltipController.attach(to: address, text: server.summary)
         if let noteLabel, let note {
             noteLabel.lineHeight = 20
             addSubview(noteLabel)
-            noteTip = TooltipController.attach(to: noteLabel, text: McpServerList.copy(note.kind).detail)
+            noteTip = TooltipController.attach(to: noteLabel, text: McpServerList.copy(note.kind, project: project).detail)
             dot.cornerRadius = 4
             dot.actions = ["position": NSNull(), "bounds": NSNull()]
             layer?.addSublayer(dot)
@@ -287,14 +756,230 @@ final class McpServerRowView: DSView, SettingsGroupRow {
             right -= s.width + 12
         }
         let textWidth = max(0, right - 16)
+        icon.frame = NSRect(x: 16, y: 8 + 2, width: 16, height: 16)
+        let nameX: CGFloat = 16 + 16 + 8
         let noteWidth = noteLabel.map { ceil($0.textWidth) + 1 + 8 + 6 } ?? 0
-        let nameWidth = min(ceil(name.textWidth) + 1, max(0, textWidth - noteWidth - 8))
-        name.frame = NSRect(x: 16, y: 8, width: nameWidth, height: 20)
+        let nameWidth = min(ceil(name.textWidth) + 1, max(0, right - nameX - noteWidth - 8))
+        name.frame = NSRect(x: nameX, y: 8, width: nameWidth, height: 20)
         if let noteLabel {
-            let x = 16 + nameWidth + 8
+            let x = nameX + nameWidth + 8
             dot.frame = CGRect(x: x, y: 8 + 6, width: 8, height: 8)
             noteLabel.frame = NSRect(x: x + 14, y: 8, width: max(0, min(ceil(noteLabel.textWidth) + 1, right - x - 14)), height: 20)
         }
         address.frame = NSRect(x: 16, y: 30, width: textWidth, height: 20)
+    }
+}
+
+/// A row of `Found in your agents` in T3's narrow layout: icon and name, the address or `SSE transport`, then the agents
+/// whose configs name it (`text-xs`, the files in a tooltip), with the action on the right.
+final class McpAgentServerRowView: DSView, SettingsGroupRow {
+    let server: AgentMcpServer
+    let icon: McpServerIconView
+    let name: LabelView
+    let address: LabelView?
+    let sources: LabelView?
+    var control: NSView? { didSet { oldValue?.removeFromSuperview(); control.map(addSubview); needsLayout = true } }
+
+    init(_ server: AgentMcpServer, dimmed: Bool) {
+        self.server = server
+        icon = McpServerIconView(icon: server.icon, command: server.transport?.isStdio == true, dimmed: dimmed)
+        name = LabelView(server.name, font: DSFont.ui(14, weight: .medium), color: Themed.color(dimmed ? \.mutedForeground : \.foreground))
+        if let summary = server.transport?.summary {
+            address = LabelView(summary, font: DSFont.mono(12), color: Themed.color(\.mutedForeground))
+        } else if server.unsupported == "sse" {
+            address = LabelView("SSE transport", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        } else { address = nil }
+        sources = server.sources.isEmpty ? nil
+            : LabelView(AgentMcpServer.sourcesCompact(server.sources), font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        name.lineHeight = 20
+        [icon, name].forEach(addSubview)
+        if let address { address.lineHeight = 20; addSubview(address); TooltipController.attach(to: address, text: address.text) }
+        if let sources { sources.lineHeight = 20; addSubview(sources); TooltipController.attach(to: sources, text: AgentMcpServer.sourcesDetail(server.sources)) }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private var lines: Int { 1 + (address == nil ? 0 : 1) + (sources == nil ? 0 : 1) }
+    func height(forWidth width: CGFloat) -> CGFloat { max(42, 16 + CGFloat(lines) * 20 + CGFloat(lines - 1) * 2) }
+
+    override func layout() {
+        super.layout()
+        var right = bounds.width - 16
+        if let control {
+            let s = control.intrinsicContentSize
+            control.frame = NSRect(x: right - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+            right -= s.width + 12
+        }
+        let w = max(0, right - 16)
+        let top = (bounds.height - (CGFloat(lines) * 20 + CGFloat(lines - 1) * 2)) / 2
+        icon.frame = NSRect(x: 16, y: top + 2, width: 16, height: 16)
+        name.frame = NSRect(x: 40, y: top, width: max(0, right - 40), height: 20)
+        var y = top + 22
+        if let address { address.frame = NSRect(x: 16, y: y, width: w, height: 20); y += 22 }
+        if let sources { sources.frame = NSRect(x: 16, y: y, width: w, height: 20) }
+    }
+}
+
+/// `Added` with a check, or `Unsupported` with a warning dot (`text-xs leading-5 text-muted-foreground`), with a tooltip.
+final class McpStatusLabel: DSView {
+    private let glyph: NSView
+    private let label: LabelView
+    init(icon: IconName?, dot: KeyPath<Palette, TokenColor>?, text: String, tip: String) {
+        glyph = icon.map { IconView(name: $0, size: 14, strokeColor: Themed.color(\.mutedForeground)) } ?? McpDot(dot ?? \.warning)
+        label = LabelView(text, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        label.lineHeight = 20
+        addSubview(glyph); addSubview(label)
+        TooltipController.attach(to: self, text: tip)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    private var glyphSize: CGFloat { glyph is McpDot ? 8 : 14 }
+    private var gap: CGFloat { glyph is McpDot ? 6 : 4 }
+    override var intrinsicContentSize: NSSize { NSSize(width: glyphSize + gap + ceil(label.textWidth) + 1, height: 20) }
+    override func layout() {
+        super.layout()
+        glyph.frame = NSRect(x: 0, y: (20 - glyphSize) / 2, width: glyphSize, height: glyphSize)
+        label.frame = NSRect(x: glyphSize + gap, y: 0, width: bounds.width - glyphSize - gap, height: 20)
+    }
+}
+
+/// A `size-2 rounded-full` dot in a theme color.
+final class McpDot: DSView {
+    let color: KeyPath<Palette, TokenColor>
+    init(_ color: KeyPath<Palette, TokenColor>) { self.color = color; super.init(frame: NSRect(x: 0, y: 0, width: 8, height: 8)) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: 8, height: 8) }
+    override func updateLayer() {
+        layer?.cornerRadius = bounds.height / 2
+        layer?.backgroundColor = Themed.color(color).cgColor(in: self)
+    }
+}
+
+/// Controls side by side, vertically centered, as a row's action column.
+final class McpControls: DSView {
+    let views: [NSView]
+    let gap: CGFloat
+    init(_ views: [NSView], gap: CGFloat) {
+        self.views = views; self.gap = gap
+        super.init(frame: .zero)
+        views.forEach(addSubview)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize {
+        let sizes = views.map(\.intrinsicContentSize)
+        return NSSize(width: sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, views.count - 1)) * gap, height: sizes.map(\.height).max() ?? 0)
+    }
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 0
+        for v in views {
+            let s = v.intrinsicContentSize
+            v.frame = NSRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+            x += s.width + gap
+        }
+    }
+}
+
+/// A control at a set width, such as the agent filter's `min-w-40` select.
+final class McpFixedWidth: DSView {
+    let view: NSView
+    let width: CGFloat
+    init(_ view: NSView, width: CGFloat) { self.view = view; self.width = width; super.init(frame: .zero); addSubview(view) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: width, height: view.intrinsicContentSize.height) }
+    override func layout() { super.layout(); view.frame = bounds }
+}
+
+/// The empty `size-7` slot that keeps a server without a config's actions aligned.
+final class McpSpacer: DSView {
+    let width: CGFloat
+    init(width: CGFloat) { self.width = width; super.init(frame: .zero) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: width, height: width) }
+}
+
+/// `FoldedSettingsSection` with its header inside the card: a chevron, the title in `font-medium` and the summary in
+/// `text-xs text-muted-foreground`, `min-h-11`.
+final class McpFoldHeader: ControlView, SettingsGroupRow {
+    let title: LabelView
+    let summary: LabelView
+    let chevron: IconView
+    init(title t: String, summary s: String, open: Bool) {
+        title = LabelView(t, font: DSFont.ui(14, weight: .medium), color: Themed.color(\.foreground))
+        summary = LabelView(s, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        chevron = IconView(name: .chevronRight, size: 16, strokeColor: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        scalesWhenPressed = false
+        title.lineHeight = 20; summary.lineHeight = 16
+        [chevron, title, summary].forEach(addSubview)
+        chevron.setRotation(open ? 90 : 0, motion: .none)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(t)
+        setAccessibilityExpanded(open)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    func height(forWidth width: CGFloat) -> CGFloat { 44 }
+    override func layout() {
+        super.layout()
+        chevron.frame = NSRect(x: 16, y: 14, width: 16, height: 16)
+        let tw = ceil(title.textWidth) + 1
+        title.frame = NSRect(x: 40, y: 12, width: tw, height: 20)
+        summary.frame = NSRect(x: 40 + tw + 8, y: 14, width: max(0, bounds.width - 40 - tw - 8 - 16), height: 16)
+    }
+}
+
+/// `flex justify-end px-3 py-2 sm:px-4`: one button at the card's right.
+final class McpTrailingRow: DSView, SettingsGroupRow {
+    let button: ButtonView
+    init(_ button: ButtonView) { self.button = button; super.init(frame: .zero); addSubview(button) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    func height(forWidth width: CGFloat) -> CGFloat { 16 + button.intrinsicContentSize.height }
+    override func layout() {
+        super.layout()
+        let s = button.intrinsicContentSize
+        button.frame = NSRect(x: bounds.width - 16 - s.width, y: 8, width: s.width, height: s.height)
+    }
+}
+
+/// The settings nav's warning (SettingsSidebarNav.tsx:476-505): `SidebarMenuButton size="lg"` with a warning
+/// `CircleAlertIcon`, the count in `text-xs leading-tight`, and the environment's name under it when several have one.
+public final class McpAttentionNavRow: DSView {
+    public struct Issue: Equatable, Sendable {
+        public var environmentId: String, label: String, count: Int
+        public init(environmentId: String, label: String, count: Int) { self.environmentId = environmentId; self.label = label; self.count = count }
+    }
+    static let height: CGFloat = 48
+    let issue: Issue
+    private let hover = HoverFillControl(fill: Themed.color(\.sidebarRowHover, sidebar: true))
+    private let icon = IconView(name: .circleAlert, size: 16, strokeColor: Themed.color(\.warning))
+    let message: TextBlockView
+    private let label: LabelView?
+    var action: (@MainActor () -> Void)? { get { hover.action } set { hover.action = newValue } }
+
+    init(_ issue: Issue, showsLabel: Bool) {
+        self.issue = issue
+        let text = McpStartupFailure.attentionText(issue.count)
+        message = TextBlockView(text, font: DSFont.ui(12), lineHeight: 15, color: Themed.color(\.sidebarForeground, sidebar: true))
+        label = showsLabel ? LabelView(issue.label, font: DSFont.ui(12), color: Themed.color(\.sidebarMutedForeground, sidebar: true)) : nil
+        super.init(frame: .zero)
+        hover.layer?.cornerRadius = 6
+        hover.setAccessibilityRole(.button)
+        hover.setAccessibilityLabel(showsLabel ? "\(text) (\(issue.label))" : text)
+        label?.lineHeight = 15
+        [hover, icon, message].forEach(addSubview)
+        label.map(addSubview)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    public override func layout() {
+        super.layout()
+        hover.frame = bounds
+        icon.frame = NSRect(x: 8, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        let w = max(0, bounds.width - 32 - 8)
+        let mh = min(30, message.height(forWidth: w)), total = mh + (label == nil ? 0 : 15)
+        message.frame = NSRect(x: 32, y: (bounds.height - total) / 2, width: w, height: mh)
+        label?.frame = NSRect(x: 32, y: message.frame.maxY, width: w, height: 15)
     }
 }

@@ -287,6 +287,8 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
     public var configurableProviders: Bool?
     /// `runtimePaths` (`{homePath, shadowHomePath}`, contracts server.ts:278-283): a managed Codex instance's homes.
     public var runtimePaths: JSONValue?
+    /// `mcpStartupFailures` (6316 contracts server.ts:272-285): MCP servers that failed to start in this provider.
+    public var mcpStartupFailures: [McpStartupFailure] = []
 
     /// `ServerProviderSubProvider`: a backend such as one of fx's; `unavailableReason` says why none of its models run.
     public struct SubProvider: Decodable, Hashable, Sendable {
@@ -322,6 +324,7 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         case supportsConversationRollback, reportsContextWindow, supportedRuntimeModes, requiresNewThreadForModelChange, enabled, installed
         case status, message, availability, unavailableReason, models, subProviders, updateRequiredModels, modelsRetained, slashCommands, skills, workspaceSnapshots, version, auth, checkedAt, usageLimits
         case updateState, versionAdvisory, compatibilityAdvisory, setup, nativeSessions, configurableProviders, runtimePaths
+        case mcpStartupFailures
     }
     private enum ContinuationKeys: String, CodingKey { case groupKey }
 
@@ -370,6 +373,8 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         configurableProviders = try? c.decodeIfPresent(Bool.self, forKey: .configurableProviders)
         setup = (try? c.decodeIfPresent(JSONValue.self, forKey: .setup)) ?? nil
         runtimePaths = (try? c.decodeIfPresent(JSONValue.self, forKey: .runtimePaths)) ?? nil
+        mcpStartupFailures = ((try? c.decodeIfPresent(JSONValue.self, forKey: .mcpStartupFailures)) ?? nil)?.arrayValue?
+            .compactMap(McpStartupFailure.init) ?? []
     }
 
     /// `resolveProviderSkillsForCwd`: the workspace snapshot's skills, else the provider's.

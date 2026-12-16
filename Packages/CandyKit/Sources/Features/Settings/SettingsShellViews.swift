@@ -201,6 +201,23 @@ public final class SettingsSidebarView: DSView {
     public var showsTools = false {
         didSet { guard showsTools != oldValue else { return }; needsLayout = true }
     }
+    /// `{n} MCP server(s) need(s) attention`, one row per environment above the groups (6316 SettingsSidebarNav.tsx:455-505).
+    public var mcpIssues: [McpAttentionNavRow.Issue] = [] {
+        didSet {
+            guard mcpIssues != oldValue else { return }
+            mcpRows.forEach { $0.removeFromSuperview() }
+            mcpRows = mcpIssues.map { issue in
+                let row = McpAttentionNavRow(issue, showsLabel: mcpIssues.count > 1)
+                row.action = { [weak self] in self?.onMcpIssue?(issue.environmentId) }
+                navDocument.addSubview(row)
+                return row
+            }
+            needsLayout = true
+        }
+    }
+    /// Opens Tools for that environment.
+    public var onMcpIssue: ((String) -> Void)?
+    private var mcpRows: [McpAttentionNavRow] = []
     public var onSelect: ((SettingsSection) -> Void)?
     public var onBack: (() -> Void)?
     /// The brand's link to "/" (SidebarChrome.tsx:110-123).
@@ -534,6 +551,13 @@ public final class SettingsSidebarView: DSView {
         navScroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
         var y: CGFloat = 0
         groupLabels.values.forEach { $0.isHidden = true }
+        // `flex flex-col gap-4`: the warnings come first, a gap above the groups.
+        for row in mcpRows {
+            row.isHidden = isSearching
+            guard !isSearching else { continue }
+            row.frame = NSRect(x: 8, y: y, width: max(0, bounds.width - 16), height: McpAttentionNavRow.height)
+            y += McpAttentionNavRow.height + (row === mcpRows.last ? (dither ? 12 : 16) : 16)
+        }
         for (index, group) in SettingsSection.navGroups(dither: dither).enumerated() {
             if index > 0 { y += dither ? 12 : 16 }
             if let title = group.label, let label = groupLabels[title] {

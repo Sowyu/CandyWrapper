@@ -307,7 +307,11 @@ extension SettingsController {
             }
         }
         nav.showsProject = pageContext.scope.selection.project != nil
-        nav.showsTools = pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
+        // 6316 useAvailableSettingsSearchItems.ts:30-45 and SettingsSidebarNav.tsx:455-505: Tools also shows while a provider
+        // reports a server that failed to start, and each such environment gets a warning row.
+        let issues = mcpIssues()
+        nav.mcpIssues = issues
+        nav.showsTools = !issues.isEmpty || pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
         updateScheduledTaskWatch()
         pageContext.didChange()
         page.header.restore.isEnabled = !changedSettingLabels().isEmpty
@@ -394,6 +398,15 @@ extension SettingsController {
         refreshPages()
     }
 
+    /// Connected environments whose providers report MCP servers that failed to start (6316 state/presentation.ts:33-56).
+    func mcpIssues() -> [McpAttentionNavRow.Issue] {
+        pageContext.scope.connected.compactMap { env in
+            guard let raw = env.settings?.raw else { return nil }
+            let count = McpStartupFailure.attentionCount(McpStartupFailure.entries(providers: pageContext.configs[env.id]?.providers ?? [], settings: raw))
+            return count > 0 ? McpAttentionNavRow.Issue(environmentId: env.id, label: env.label, count: count) : nil
+        }
+    }
+
     /// `useAvailableSettingsSearchItems` for this client.
     func searchAvailability() -> SettingsSearchAvailability {
         var a = SettingsSearchAvailability()
@@ -405,7 +418,7 @@ extension SettingsController {
         a.hasAgentFeedbackEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("agentFeedback")
         }
-        a.hasMcpGatewayEnvironment = pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
+        a.hasMcpGatewayEnvironment = !mcpIssues().isEmpty || pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
         // 6316 useAvailableSettingsSearchItems.ts:60-65: a connected environment honors Fast worktree checkout.
         a.hasFastWorktreeCheckoutEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("fastWorktreeCheckout")

@@ -130,6 +130,13 @@ final class SettingsController {
         page.onEscape = { [weak self] in self?.escape() }
         nav.onSelect = { [weak self] section in self?.show(section) }
         nav.onSearchResult = { [weak self] item in self?.jump(to: item) }
+        // 6316 SettingsSidebarNav.tsx:480-487: the warning opens Tools for that machine.
+        nav.onMcpIssue = { [weak self] environmentId in
+            guard let self else { return }
+            scopeSelection = SettingsScopeSelection(machine: environmentId)
+            show(.tools)
+            refreshPages()
+        }
         page.header.restore.action = { [weak self] in self?.confirmRestoreDefaults() }
         setUpPageContext()
         nav.onBack = { [weak self] in self?.close() }

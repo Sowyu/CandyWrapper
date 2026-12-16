@@ -408,6 +408,21 @@ public final class SettingsSectionView: DSView {
     public var titleAction: NSView? { didSet { if titleAction !== oldValue { oldValue?.removeFromSuperview(); titleAction.map(addSubview); needsLayout = true } } }
     /// The `icon` before the title (`gap-2`), such as the machine glyph of "This machine".
     public var icon: NSView? { didSet { oldValue?.removeFromSuperview(); icon.map(addSubview); needsLayout = true } }
+    /// `description`: a full-width `text-xs text-muted-foreground` line 4pt under the header row (settingsLayout.tsx:270-272).
+    public var sectionDescription: String? {
+        didSet {
+            guard sectionDescription != oldValue else { return }
+            if let text = sectionDescription {
+                let view = descriptionView ?? TextBlockView(text, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+                view.text = text
+                view.lineHeight = 16
+                if view.superview == nil { addSubview(view) }
+                descriptionView = view
+            } else { descriptionView?.removeFromSuperview(); descriptionView = nil }
+            invalidateIntrinsicContentSize(); needsLayout = true
+        }
+    }
+    private var descriptionView: TextBlockView?
     private let titleLabel = LabelView()
 
     public init(title: String, rows: [any SettingsGroupRow], variant: SettingsGroupView.Variant = .grouped) {
@@ -439,7 +454,13 @@ public final class SettingsSectionView: DSView {
     /// Redesign drops the header row of a section with no title, such as a page's own toolbar under the page title.
     private var headerless: Bool { title.isEmpty && headerAction == nil && ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
 
-    public func height(forWidth width: CGFloat) -> CGFloat { (headerless ? 0 : 28 + 10) + group.height(forWidth: width) }
+    private func descriptionHeight(_ width: CGFloat) -> CGFloat {
+        descriptionView.map { 4 + $0.height(forWidth: max(0, width - 32)) } ?? 0
+    }
+
+    public func height(forWidth width: CGFloat) -> CGFloat {
+        (headerless ? 0 : 28 + descriptionHeight(width) + 10) + group.height(forWidth: width)
+    }
 
     public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: bounds.width > 0 ? height(forWidth: bounds.width) : NSView.noIntrinsicMetric)
@@ -461,7 +482,11 @@ public final class SettingsSectionView: DSView {
             let s = action.intrinsicContentSize
             action.frame = NSRect(x: bounds.width - 16 - s.width, y: (28 - s.height) / 2, width: s.width, height: s.height)
         }
-        group.frame = NSRect(x: 0, y: headerless ? 0 : 38, width: bounds.width, height: group.height(forWidth: bounds.width))
+        let described = descriptionHeight(bounds.width)
+        if let descriptionView {
+            descriptionView.frame = NSRect(x: 16, y: 32, width: max(0, bounds.width - 32), height: described - 4)
+        }
+        group.frame = NSRect(x: 0, y: headerless ? 0 : 38 + described, width: bounds.width, height: group.height(forWidth: bounds.width))
     }
 }
 

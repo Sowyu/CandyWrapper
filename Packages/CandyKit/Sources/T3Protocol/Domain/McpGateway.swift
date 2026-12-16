@@ -7,11 +7,33 @@ public enum McpGatewayRPC {
     public static let signInStart = "mcpGateway.signIn.start"
     public static let signInComplete = "mcpGateway.signIn.complete"
     public static let signOut = "mcpGateway.signOut"
+    /// `{icons: {name: dataURL}}`, for a server's tools in a transcript.
+    public static let serverIcons = "mcpGateway.serverIcons"
+    /// Servers the agents load from their own configs (rpc.ts:644).
+    public static let agentMcpServers = "tools.agentMcpServers"
 
-    public static func serverInput(_ server: String) -> JSONValue { .object(["server": .string(server)]) }
+    /// `McpGatewayServerInput`: with `projectId`, one of that project's own servers.
+    public static func serverInput(_ server: String, projectId: String? = nil) -> JSONValue {
+        var o: [String: JSONValue] = ["server": .string(server)]
+        if let projectId { o["projectId"] = .string(projectId) }
+        return .object(o)
+    }
 
-    public static func completeInput(_ server: String, callbackUrl: String) -> JSONValue {
-        .object(["server": .string(server), "callbackUrl": .string(callbackUrl)])
+    public static func serversInput(projectId: String? = nil) -> JSONValue {
+        .object(projectId.map { ["projectId": .string($0)] } ?? [:])
+    }
+
+    /// `McpGatewaySignOutInput`: removing a config keeps grants other configs share; `.null` means the environment's.
+    public static func signOutInput(_ server: String, projectId: String? = nil, removingFrom: JSONValue? = nil) -> JSONValue {
+        var o = serverInput(server, projectId: projectId).objectValue ?? [:]
+        if let removingFrom { o["removingFrom"] = removingFrom }
+        return .object(o)
+    }
+
+    public static func completeInput(_ server: String, projectId: String? = nil, callbackUrl: String) -> JSONValue {
+        var o = serverInput(server, projectId: projectId).objectValue ?? [:]
+        o["callbackUrl"] = .string(callbackUrl)
+        return .object(o)
     }
 }
 
@@ -27,9 +49,11 @@ public struct McpGatewayServer: Equatable, Sendable {
     public var summary: String
     public var unavailable: Unavailable?
     public var signIn: SignIn
+    /// A small data URL: the icon it advertises, else its site's favicon.
+    public var icon: String?
 
-    public init(name: String, summary: String, unavailable: Unavailable? = nil, signIn: SignIn) {
-        self.name = name; self.summary = summary; self.unavailable = unavailable; self.signIn = signIn
+    public init(name: String, summary: String, unavailable: Unavailable? = nil, signIn: SignIn, icon: String? = nil) {
+        self.name = name; self.summary = summary; self.unavailable = unavailable; self.signIn = signIn; self.icon = icon
     }
 
     /// A reason or sign-in state this client doesn't know reads as no reason and `unreachable`.
@@ -39,6 +63,7 @@ public struct McpGatewayServer: Equatable, Sendable {
         summary = json["summary"]?.stringValue ?? ""
         unavailable = json["unavailable"]?.stringValue.flatMap(Unavailable.init(rawValue:))
         signIn = json["signIn"]?.stringValue.flatMap(SignIn.init(rawValue:)) ?? .unreachable
+        icon = json["icon"]?.stringValue
     }
 }
 
@@ -46,12 +71,18 @@ public struct McpGatewayServer: Equatable, Sendable {
 public struct McpGatewayServers: Equatable, Sendable {
     public var enabled: Bool
     public var servers: [McpGatewayServer]
+    /// The project whose own servers these are. An older server ignores the request's project and lists the
+    /// environment's, so a client shows a project's rows only when this names it.
+    public var projectId: String?
 
-    public init(enabled: Bool, servers: [McpGatewayServer]) { self.enabled = enabled; self.servers = servers }
+    public init(enabled: Bool, servers: [McpGatewayServer], projectId: String? = nil) {
+        self.enabled = enabled; self.servers = servers; self.projectId = projectId
+    }
 
     public init(_ json: JSONValue) {
         enabled = json["enabled"]?.boolValue ?? false
         servers = (json["servers"]?.arrayValue ?? []).compactMap(McpGatewayServer.init)
+        projectId = json["projectId"]?.stringValue
     }
 }
 
@@ -94,14 +125,15 @@ public enum McpServerList {
     }
 
     /// `mcpServerNoteCopy` (ToolsSettingsPanel.tsx:1004-1063): the badge and its tooltip.
-    public static func copy(_ kind: NoteKind) -> (label: String, detail: String) {
+    /// `project`: one of a project's own servers, which only that project's agents get.
+    public static func copy(_ kind: NoteKind, project: Bool = false) -> (label: String, detail: String) {
         switch kind {
         case .signedInTurnedOff: ("Turned off", "Turned off in settings. T3 Code still holds its sign-in.")
         case .signedInLocal: ("Local", "Runs on this machine. T3 Code still holds its sign-in.")
         case .signedInInsecure: ("Plain HTTP", "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.")
         case .unreachable: ("Unreachable", "Couldn't reach it to check for a sign-in.")
-        case .headers: ("Uses headers", "Uses the headers set here. Every agent gets it.")
-        case .noSignIn: ("No sign-in", "Needs no sign-in. Every agent gets it.")
+        case .headers: ("Uses headers", project ? "Uses the headers set here. Every agent in this project gets it." : "Uses the headers set here. Every agent gets it.")
+        case .noSignIn: ("No sign-in", project ? "Needs no sign-in. Every agent in this project gets it." : "Needs no sign-in. Every agent gets it.")
         case .local: ("Local", "Runs on this machine; agents start it themselves.")
         case .insecure: ("Plain HTTP", "Plain HTTP to another machine; T3 Code won't send it a sign-in.")
         case .turnedOff: ("Turned off", "Turned off in settings.")
