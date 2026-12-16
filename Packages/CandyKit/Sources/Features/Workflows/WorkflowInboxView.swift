@@ -428,6 +428,7 @@ final class WorkflowInboxView: DSView {
         if let context { runContext.set(context, kindLabel: model.kindLabel(context.kind), runTitle: node?.run.title ?? "", nowMs: clock()) }
         backToList.isHidden = context != nil || wide
         feed.canOperate = canAnswer
+        feed.hidesQuestions = context != nil
         feed.ownSessionId = ownSessionId
         feed.set(node: node, parent: node?.run.parentRunId.flatMap { model.nodeById[$0]?.run }, detail: matchingDetail(row.runId),
                  error: detailError, notHere: false, nowMs: clock())

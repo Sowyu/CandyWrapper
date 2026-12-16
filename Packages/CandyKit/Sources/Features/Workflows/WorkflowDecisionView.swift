@@ -182,14 +182,14 @@ final class WorkflowDecisionView: DSView {
             // `grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]`.
             let cols = max(1, min(choices.count, Int((fw + 8) / (176 + 8))))
             let cw = (fw - CGFloat(cols - 1) * 8) / CGFloat(cols)
-            var rowTop = fy, rowH: CGFloat = 0
-            for (i, t) in choices.enumerated() {
-                if i > 0 && i % cols == 0 { rowTop += rowH + 8; rowH = 0 }
-                let th = t.height(forWidth: cw)
-                t.frame = NSRect(x: fx + CGFloat(i % cols) * (cw + 8), y: rowTop, width: cw, height: th)
-                rowH = max(rowH, th)
+            // Choices in one row share its height, as grid items stretch.
+            for first in stride(from: 0, to: choices.count, by: cols) {
+                let row = choices[first..<min(first + cols, choices.count)]
+                let rowH = row.map { $0.height(forWidth: cw) }.max() ?? 0
+                if first > 0 { fy += 8 }
+                for (i, t) in row.enumerated() { t.frame = NSRect(x: fx + CGFloat(i) * (cw + 8), y: fy, width: cw, height: rowH) }
+                fy += rowH
             }
-            fy = choices.isEmpty ? fy : rowTop + rowH
             fy += 8
             reason.frame = NSRect(x: fx, y: fy, width: fw, height: 56)
             fy += 56 + 8

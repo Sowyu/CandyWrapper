@@ -91,6 +91,9 @@ final class WorkflowRunFeedView: DSView {
 
     // MARK: Model
 
+    /// A decision is open below the run, so the run shows no question cards of its own (6316 WorkflowRunFeed.tsx:621).
+    var hidesQuestions = false
+
     /// The time of the last `set`, so question cards built during it read the same clock as the rest of the feed.
     private var clockMs: Int64?
 
@@ -137,7 +140,7 @@ final class WorkflowRunFeedView: DSView {
             loosePause.isHidden = run.status != "paused"
             if run.status == "paused" { fillPause(loosePause, run: run, name: nil, attempts: Int(run.pauses), reason: run.detail, nowMs: nowMs, kept: kept) }
             looseCards.forEach { $0.removeFromSuperview() }
-            looseCards = node.questions.map { q in let c = questionCard(q, inline: false); addSubview(c); return c }
+            looseCards = (hidesQuestions ? [] : node.questions).map { q in let c = questionCard(q, inline: false); addSubview(c); return c }
             needsLayout = true
             return
         }
@@ -225,17 +228,18 @@ final class WorkflowRunFeedView: DSView {
                 let head = WorkflowTimelineLine(tone: tone, name: "\(bs.count) in parallel",
                                                 duration: WorkflowTimeline.stepTime(running > 0 ? WorkflowTimeline.wholeSeconds(end - start) : end - start))
                 items.append(.init(parts: [.together(head: head, running: working ? running : nil,
-                                                     rows: bs.map { (line($0, sub: true), "step:\($0.name)", questionOf($0)) })], branch: true))
+                                                     rows: bs.map { (line($0, sub: true), "step:\($0.name)", hidesQuestions ? nil : questionOf($0)) })], branch: true))
             case .beat(let b):
                 var parts: [WorkflowTimelineView.Part] = [.row(line(b, sub: false), key: "step:\(b.name)")]
-                if let q = questionOf(b) { parts.append(.question(q)) }
+                if !hidesQuestions, let q = questionOf(b) { parts.append(.question(q)) }
                 items.append(.init(parts: parts))
             }
         }
         for q in loose {
             let key = "question:\(q.name)"
-            items.append(.init(parts: [.row(.init(tone: .input, name: q.name, verb: "Asks you", verbTone: .input,
-                                                  selected: marked == key, current: shown == key), key: key), .question(q)]))
+            let row = WorkflowTimelineView.Part.row(.init(tone: .input, name: q.name, verb: "Asks you", verbTone: .input,
+                                                          selected: marked == key, current: shown == key), key: key)
+            items.append(.init(parts: hidesQuestions ? [row] : [row, .question(q)]))
         }
         if pausedApart {
             items.append(.init(parts: [.row(.init(tone: .failed, name: "Paused", selected: marked == "pause", current: shown == "pause"), key: "pause")]))
