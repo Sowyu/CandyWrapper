@@ -243,13 +243,24 @@ public final class CommandPaletteController {
 
     /// The row the view draws for an entry.
     static func item(_ entry: PaletteEntry) -> CommandPaletteItem {
-        var item = CommandPaletteItem(entry.title, icon: entry.icon, description: entry.description,
+        // A match hint takes the description's line, and shows only on a row that has one
+        // (`CommandPaletteResultContent`, CommandPaletteResults.tsx:227-241).
+        let hinted = entry.match == nil && entry.matchHint != nil
+        let line = hinted && entry.description == nil ? nil : entry.matchLine
+        var item = CommandPaletteItem(entry.title, icon: entry.icon, description: hinted ? nil : entry.description,
                                       shortcut: entry.shortcutCommand.flatMap { ActiveKeymap.keymap.label(for: $0) },
                                       timestamp: entry.timestamp, isSubmenu: entry.isSubmenu, isDisabled: entry.isDisabled,
-                                      titleEmphasis: entry.titleEmphasis, match: entry.matchLine?.text, note: entry.note)
+                                      titleEmphasis: entry.titleEmphasis, match: line?.text, note: entry.note)
+        item.descriptionBelow = entry.descriptionBelow
+        item.noteAfterTitle = entry.noteAfterTitle
+        if line != nil, hinted, let subject = entry.threadSearch {
+            // `ThreadRowContext`: project and machine beside the title, leaving out the one the hint already names.
+            let parts = [subject.projectTitle, subject.environmentLabel].compactMap { $0 }.filter { !$0.isEmpty && $0 != entry.matchHint?.text }
+            if !parts.isEmpty { item.note = parts.joined(separator: " \u{00B7} "); item.noteAfterTitle = true }
+        }
         item.matchIsUser = entry.matchIsUser
-        item.matchHighlights = entry.matchLine.map(\.highlights)
-        item.matchHintLabelLength = entry.matchLine?.hintLabelLength
+        item.matchHighlights = line?.highlights
+        item.matchHintLabelLength = line?.hintLabelLength
         item.glyph = entry.glyph
         if let source = entry.projectIcon { item.makeIcon = { ProjectMonogramView(source) } }
         item.titleHighlights = entry.titleHighlights
@@ -259,8 +270,7 @@ public final class CommandPaletteController {
         item.trailingIcon = entry.trailingIcon
         item.trailingCheckbox = entry.trailingCheckbox
         item.noteIsWarning = entry.noteIsWarning
-        item.noteAfterTitle = entry.noteAfterTitle
-        if let project = entry.subtitleProject, let text = entry.description {
+        if let project = entry.subtitleProject, let text = item.description {
             let driver = entry.subtitleDriver
             item.makeDescription = { PaletteThreadSubtitleView(project: project, text: text, driver: driver) }
         }

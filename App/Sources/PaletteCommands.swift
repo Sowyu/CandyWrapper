@@ -602,6 +602,7 @@ final class PaletteCommands {
                              self?.newThread(in: member)
                          }, keepOpen: false))
             entry.projectIcon = ProjectIconSource(group.representative)
+            entry.descriptionBelow = true
             return entry
         }
         items = PaletteSearch.enumerate(items)
@@ -744,6 +745,7 @@ final class PaletteCommands {
                                      description: projectDescription(group), icon: .folder,
                                      action: .run({ [weak self] in self?.openProject(group) }, keepOpen: false))
             entry.projectIcon = ProjectIconSource(group.representative)
+            entry.descriptionBelow = true
             return entry
         }
     }
@@ -781,6 +783,7 @@ final class PaletteCommands {
                                      action: .run({ [weak self] in self?.pickThread(id, query: query) }, keepOpen: false))
             entry.threadSearch = subject
             entry.dragThread = thread.id
+            entry.descriptionBelow = true
             entry.subtitleProject = projects[thread.projectId].map(ProjectIconSource.init)
             entry.subtitleDriver = thread.id.environmentId.flatMap { ProviderCatalog(threads.composer.providers($0)).entry(thread.providerInstanceId)?.driver }
             entry.leadingStatus = SidebarModel.resolveThreadStatusPill(SidebarThread(thread), lastVisitedAt: thread.lastVisitedAt.value)
@@ -834,7 +837,7 @@ final class PaletteCommands {
         hiddenItems(query) + SettingsSearch.search(query, in: SettingsSearch.available(settings.searchAvailability())).map { found in
             let item = ConcernSettingsView.located(found, dither: settings.isDither)
             var entry = PaletteEntry(value: "setting:\(item.id)", searchTerms: [item.title, item.to.label] + item.searchTerms,
-                                     title: item.title, description: "Settings \u{00B7} \(item.to.label)", icon: .settings,
+                                     title: item.title, description: item.to.label, icon: .settings, // the section only (#53311, CommandPaletteSettingsItems.tsx:40)
                                      action: .run({ [weak self] in
                                          self?.settings.open()
                                          self?.settings.jump(to: item)

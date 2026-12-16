@@ -42,7 +42,8 @@ SURFACE = ("[--chat-composer-attached-surface:var(--chat-composer-glass-surface,
 SCROLL_ROOT = "relative size-full min-h-0 overflow-hidden rounded-[inherit]"
 VIEWPORT = "h-full max-h-[inherit] overflow-auto overscroll-contain rounded-[inherit] outline-none"  # no scrollbar-gutter-stable: headless Chromium reserves a classic gutter that the app (overlay scrollbars, reference 14) does not
 LIST = "not-empty:scroll-py-2 not-empty:p-2 max-h-72 min-h-0 scroll-pb-6"
-ITEM = ("flex min-h-8 select-none items-center gap-2 rounded-sm px-2 text-base outline-none sm:min-h-7 sm:text-sm "
+# AutocompleteItem merged with CommandItem's `rounded-lg py-1.5`; `active` adds `ring-1 ring-inset ring-ring` (command.tsx:272-294).
+ITEM = ("flex min-h-8 select-none items-center gap-2 rounded-lg px-2 text-base outline-none sm:min-h-7 sm:text-sm "
         "[&_svg:not([class*='text-'])]:text-muted-foreground py-1.5 cursor-pointer")
 BADGE = ("relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent font-medium outline-none "
          "[&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3 [&_svg]:shrink-0 "
@@ -51,7 +52,7 @@ BADGE = ("relative inline-flex shrink-0 items-center justify-center gap-1 whites
 def row(label, desc, icon="", active=False, prefix=None, badge=None):
     lab = (f'<span class="text-secondary-label">{prefix}</span>' if prefix else "") + html.escape(label)
     b = f'<span class="{BADGE}" data-slot="badge">{lucide(badge[0], "text-current")}{badge[1]}</span>' if badge else ""
-    cls = ITEM + (" bg-accent! text-accent-foreground!" if active else "")
+    cls = ITEM + (" bg-accent! text-accent-foreground! ring-1 ring-inset ring-ring" if active else "")
     return (f'<div role="option" class="{cls}"{" data-active" if active else ""}>{icon}'
             f'<span class="flex min-w-0 flex-1 items-center gap-2"><span class="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">{lab}</span>'
             f'<span class="min-w-0 flex-1 truncate text-left text-secondary-label text-xs">{html.escape(desc)}</span>{b}</span></div>')

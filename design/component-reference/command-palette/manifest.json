@@ -7,8 +7,12 @@
     "height" : 191,
     "width" : 576
   },
+  "inline" : {
+    "height" : 265,
+    "width" : 576
+  },
   "match" : {
-    "height" : 263,
+    "height" : 231,
     "width" : 576
   },
   "root" : {

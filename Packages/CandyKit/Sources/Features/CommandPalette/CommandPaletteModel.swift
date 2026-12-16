@@ -17,6 +17,8 @@ public struct PaletteEntry {
     public var title: String
     public var titleEmphasis: String?
     public var description: String?
+    /// Projects and threads keep the description on its own line (`descriptionBelow`, CommandPalette.logic.ts:438, 538).
+    public var descriptionBelow = false
     public var match: String?
     public var timestamp: String?
     /// What a thread row ranks by (`threadSearch`, CommandPalette.logic.ts:431-439).
