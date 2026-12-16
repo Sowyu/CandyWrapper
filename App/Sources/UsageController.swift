@@ -58,6 +58,8 @@ final class UsageController {
     private weak var composer: ComposerController?
     private weak var window: NSWindow?
     var onBack: (() -> Void)?
+    /// Where a failed usage access save says so.
+    var toasts: (() -> ToastViewport?)?
 
     private static let preferencesKey = "usagePage.preferences.v1"
     private var preferences: UsagePageOptions.Preferences
@@ -99,6 +101,7 @@ final class UsageController {
         page.onBreakdown = { [weak self] b in self?.breakdown = b; self?.render() }
         page.onSelectModel = { [weak self] key in self?.openModel(key) }
         page.onEnableCursor = { [weak self] env in self?.enableCursor(env) }
+        page.onAnswerAccess = { [weak self] prompts, allowed in self?.answerAccess(prompts, allowed: allowed) }
         page.limits.onUseReset = { [weak self] account, choice in self?.useReset(account, choice: choice) }
         page.limits.onOpenURL = { url in if let u = SafeExternalURL.parse(url) { NSWorkspace.shared.open(u) } }
         composer?.configObservers.append { [weak self] _ in
@@ -360,7 +363,55 @@ final class UsageController {
         m.cursorShowsEnvironment = chosen.count > 1
         m.breakdown = breakdown
         m.refreshEnabled = true
+        // UsagePage.tsx:545-546 (6316, #43948): until every listed agent has an answer, the question is the page.
+        if !(all.isEmpty || chosen.isEmpty) {
+            let live = chosen.filter(\.connected)
+            let prompts = limits
+                ? UsageAccessPrompts.fromLimits(live.compactMap { e -> (id: String, label: String, providers: [ServerProvider])? in
+                    guard let config = composer?.allConfigs[e.id] else { return nil }
+                    return (e.id, e.label, config.providers)
+                })
+                : UsageAccessPrompts.fromSummaries(live.compactMap { e -> (id: String, label: String, requests: [UsageAccessRequest], providers: [ServerProvider])? in
+                    guard let requests = e.status?.summary?.accessRequests, !requests.isEmpty else { return nil }
+                    return (e.id, e.label, requests, composer?.allConfigs[e.id]?.providers ?? [])
+                })
+            if !prompts.isEmpty { m.body = .access(prompts) }
+        }
         page.model = m
+    }
+
+    /// `useUsageAccessChoices.answer` (UsageAccessDialog.tsx:63-120): one `upsert` per agent, rewritten from its saved
+    /// instance, allowed where its switch stayed on. Any failure says so and keeps the question; else the page reads again.
+    private func answerAccess(_ prompts: [UsageAccessPrompt], allowed: Set<String>) {
+        guard let composer, prompts.allSatisfy({ composer.config($0.environmentId) != nil }) else {
+            _ = toasts?()?.show(ToastView(title: UsageAccess.saveFailed, kind: .error))
+            return
+        }
+        page.accessQuestion?.isSaving = true
+        Task { [weak self] in
+            guard let self else { return }
+            var failure: Error?
+            for p in prompts {
+                let saved = self.composer?.config(p.environmentId)?.settings.raw["providerInstances"]
+                let payload = UsageAccess.payload(providerInstances: saved, instanceId: p.instanceId, driver: p.driver, allowed: allowed.contains(p.key))
+                do {
+                    let r = try await self.environments.request(p.environmentId, "server.updateSettings", payload)
+                    self.composer?.applySettings(p.environmentId, r)
+                } catch { failure = error }
+            }
+            self.page.accessQuestion?.isSaving = false
+            if let failure {
+                _ = self.toasts?()?.show(ToastView(title: UsageAccess.saveFailed, message: (failure as? LocalizedError)?.errorDescription ?? "\(failure)", kind: .error))
+                return
+            }
+            for id in Set(prompts.map(\.environmentId)) {
+                self.statuses[id] = nil
+                self.limitsRefreshAfter[id] = nil
+            }
+            self.load(force: true)
+            if self.preferences.metric == "limits" { self.refreshLimits(automatic: false) }
+            self.render()
+        }
     }
 
     /// `cursorKeychainAccessEnvironments`: offer Keychain access where a ready Cursor provider could use it,

@@ -348,7 +348,7 @@ public final class AppearanceSettingsView: SettingsPageBase {
         trigger.trailingIcon = .chevronDown
         trigger.justifiesBetween = true
         trigger.frame.size.width = 160  // `sm:w-40`
-        let detail = redesign ? Self.redesignThreadDetailsDetail : "Choose what the thread details card shows. You can also right-click the card."
+        let detail = redesign ? Self.redesignThreadDetailsDetail : "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it."  // 6316 ThreadDetailsItemsRow.tsx:28
         let r = row(nil, title: "Thread details", detail: detail, control: trigger)
         anchors["thread-details-items"] = r
         let slot = ResetSlot(label: "thread details")

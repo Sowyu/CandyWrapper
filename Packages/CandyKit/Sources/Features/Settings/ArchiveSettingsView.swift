@@ -62,6 +62,40 @@ public enum ArchiveLogic {
         }
         return out
     }
+
+    /// `filteredGroups` (6316 ArchivedThreadsPanel.tsx:216-260, #55246): a group whose title holds the query keeps every
+    /// thread; else a thread stays when its project's title or folder, or with several environments its environment's
+    /// name, holds it, or its title scores (`scoreThreadSearch`, typos only without a strong match). Archive order holds.
+    @MainActor public static func filter(_ groups: [Group], query raw: String, environmentLabels: [String: String]) -> [Group] {
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return groups }
+        let folded = PaletteScoring.foldSearchQuery(raw)
+        let multiple = Set(groups.map(\.environmentId)).count > 1
+        func matches(_ text: String) -> Bool { text.lowercased().contains(query) }
+        return groups.compactMap { group in
+            if matches(group.project.title) { return group }
+            let label = multiple ? environmentLabels[group.environmentId] : nil
+            let contextHit = matches(group.project.workspaceRoot) || label.map(matches) == true
+            var kept: [ArchivedSnapshot.Thread] = []
+            for typos in [false, true] {
+                var strong = false
+                kept = []
+                for thread in group.threads {
+                    if contextHit { strong = true; kept.append(thread); continue }
+                    guard !folded.isEmpty else { continue }
+                    let subject = PaletteScoring.ThreadSearchSubject(title: thread.title, projectTitle: group.project.title, environmentLabel: label, activityAt: nil)
+                    guard let match = PaletteScoring.scoreThreadSearch(folded, subject, now: 0, typos: typos, picks: false) else { continue }
+                    if match.strong { strong = true }
+                    kept.append(thread)
+                }
+                if strong || folded.isEmpty { break }
+            }
+            guard !kept.isEmpty else { return nil }
+            var out = group
+            out.threads = kept
+            return out
+        }
+    }
 }
 
 /// Settings > Archive (SettingsPanels.tsx `ArchivedThreadsPanel`): archived threads by project with Unarchive,
@@ -113,11 +147,24 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
     private func update() {
         let scope = context.scope
         let selected: Set<String>? = scope.isProjectScope ? Set(scope.members.map { "\($0.environmentId):\($0.projectId)" }) : nil
-        let groups = ArchiveLogic.groups(loadedFor.compactMap { snapshots[$0] }, selected: selected)
+        let all = ArchiveLogic.groups(loadedFor.compactMap { snapshots[$0] }, selected: selected)
         let nowMs = TimestampFormat.nowMs()
-        if groups.isEmpty {
-            let title = loading ? "Loading archived threads" : error != nil ? "Could not load archived threads" : "No archived threads"
-            let r = SettingsRowView(title: title, detail: loading ? "Checking connected environments." : error ?? "Archived threads will appear here.")
+        // 6316 ArchivedThreadsPanel.tsx:387-416 (#55246): nothing archived is a page empty state with two hint tiles.
+        if all.isEmpty, !loading, error == nil {
+            let empty = PageEmptyStateView(icon: .archive, title: "No archived threads",
+                                           detail: "Threads you archive stay here and can be restored at any time.",
+                                           tiles: [.init(icon: .archive, title: "Archive a thread", detail: "From its menu in the sidebar."),
+                                                   // ponytail: lucide check-check is not in the icon set, so a single check; add the glyph with the next icon import.
+                                                   .init(icon: .check, title: "Settled threads", detail: "Cleared from Settled.")])
+            empty.topPadding = 80
+            empty.viewportWidth = window?.frame.width ?? 1024
+            anchors["archive"] = empty
+            body = [empty]
+            return
+        }
+        if all.isEmpty {
+            let title = loading ? "Loading archived threads" : "Could not load archived threads"
+            let r = SettingsRowView(title: title, detail: loading ? "Checking connected environments." : error ?? "")
             let icon: NSView = loading ? SpinnerView(size: .sm, tone: .muted) : IconView(name: .archive, size: 14, strokeColor: Themed.color(\.mutedForeground))
             icon.frame.size = NSSize(width: 14, height: 14)
             r.titleIcon = icon
@@ -126,7 +173,18 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
             body = [s]
             return
         }
-        body = groups.enumerated().map { index, g -> NSView & SettingsGroupRow in
+        // The search field above the groups (:440-485); a query that leaves nothing says so (:486-494).
+        let labels = Dictionary(scope.connected.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let groups = ArchiveLogic.filter(all, query: search.query, environmentLabels: labels)
+        anchors["archive"] = search
+        guard !groups.isEmpty else {
+            let none = PageEmptyStateView(icon: .search, title: "No matching archived threads", detail: "Try another title, project, or environment.")
+            none.topPadding = 48
+            none.bottomPadding = 48
+            body = [search, none]
+            return
+        }
+        body = [search] + groups.enumerated().map { index, g -> NSView & SettingsGroupRow in
             // ArchivedThreadsPanel.tsx:50-80 (5258 #41539): rows come in chunks of 50 that build only near the view.
             let rows: [any SettingsGroupRow] = stride(from: 0, to: g.threads.count, by: ArchivedThreadChunk.size).map { start in
                 let threads = Array(g.threads[start..<min(start + ArchivedThreadChunk.size, g.threads.count)])
@@ -139,10 +197,16 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
             source.environmentId = g.environmentId
             icon.source = source
             s.icon = icon
-            if index == 0 { anchors["archive"] = s }
             return s
         }
     }
+
+    /// `Search archived threads`, kept across updates so typing keeps focus.
+    private lazy var search: ArchiveSearchRow = {
+        let row = ArchiveSearchRow()
+        row.onChange = { [weak self] in self?.update(); self?.needsLayout = true; self?.onHeightChange?() }
+        return row
+    }()
 
     private func makeRow(_ env: String, _ t: ArchivedSnapshot.Thread, nowMs: Int64) -> ArchivedThreadRow {
         let unarchive = ButtonView("Unarchive", icon: .archiveX, variant: .outline, size: .xs)
@@ -301,4 +365,28 @@ final class ArchivedThreadChunk: DSView, SettingsGroupRow {
         dividers.forEach { layer?.addSublayer($0) }
         needsLayout = true
     }
+}
+
+/// `Search archived threads` (6316 ArchivedThreadsPanel.tsx:440-485): an input group with the search icon. Escape
+/// clears a query first (`escapeClears`).
+// ponytail: T3's clear (x) button inside the field is left out; Escape clears. Add it with an InputGroup trailing button.
+final class ArchiveSearchRow: DSView, SettingsGroupRow {
+    let field = InputGroupView(placeholder: "Search archived threads", leading: .icon(.search))
+    private(set) var query = ""
+    var onChange: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        field.input.setAccessibilityLabel("Search archived threads")
+        field.input.escapeClears = true
+        field.input.onChange = { [weak self] text in
+            guard let self, text != self.query else { return }
+            self.query = text
+            self.onChange?()
+        }
+        addSubview(field)
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat { field.intrinsicContentSize.height }
+    override func layout() { super.layout(); field.frame = bounds }
 }

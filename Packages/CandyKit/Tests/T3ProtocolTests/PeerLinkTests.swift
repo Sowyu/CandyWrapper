@@ -16,7 +16,7 @@ struct PeerLinkTests {
             .init(environmentId: id, label: "Link name", urls: [], access: "read-only", linkedAt: "", expiresAt: "", status: status)
         }
         #expect(PeerLinks.names([link("a", .reachable), link("b", .unreachable), link("c", .expired)], labels: ["a": "Renamed"]) == ["a": "Renamed", "b": "Link name"])
-        #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:])))
+        #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:])))
         #expect(!PeerLinks.offered(capabilities: [], settings: .object(["linkedEnvironmentsEnabled": .bool(true)])))
     }
 
@@ -44,13 +44,19 @@ struct PeerLinkTests {
         #expect(PeerLinkHealth.unreachable(nil).text == "Not answering right now.")
     }
 
-    /// `offersLinkedEnvironments`: the capability and the Beta switch, so 3754 and older never offer links.
-    @Test func offeredNeedsCapabilityAndSetting() {
+    /// `offersLinkedEnvironments` (6316 linkRequest.ts:28-33): the capability, unless a managed policy denies links.
+    /// 3754 and older never offer links; a 3814 to 5258 server still keeps them off with its Labs switch.
+    @Test func offeredNeedsCapabilityAndNoDenial() {
         let on: JSONValue = .object(["linkedEnvironmentsEnabled": .bool(true)])
         #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: on))
         #expect(!PeerLinks.offered(capabilities: [], settings: on))
         #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object(["linkedEnvironmentsEnabled": .bool(false)])))
-        #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:])))
+        // 6316 dropped the key: links are always on.
+        #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:])))
+        let denied: JSONValue = .object(["organization": .string("Acme"), "limits": .object(["linkedEnvironments": .bool(false)])])
+        #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), managedPolicy: denied))
+        let allowed: JSONValue = .object(["limits": .object(["linkedEnvironments": .bool(true)])])
+        #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), managedPolicy: allowed))
     }
 
     @Test func pairingScopesMatchMcpClientScopes() {

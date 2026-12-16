@@ -89,6 +89,7 @@ final class SidebarCommands {
         if let usageStorage { return usageStorage }
         let c = UsageController(environments: environments, composer: threads.composer, window: window)
         c.page.onEscape = { [weak self] in self?.goBack() }
+        c.toasts = { [weak self] in self?.threads.panel.toasts }
         usageStorage = c
         return c
     }

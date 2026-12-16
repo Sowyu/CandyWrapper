@@ -13,7 +13,7 @@ enum PeerLinkLoad {
 }
 
 /// Settings > Connections > Linked environments (LinkedEnvironmentsSettings.tsx, state/peerLinks.ts at 3814). Each
-/// connected environment that offers links (`peerLinks` capability and its Beta switch on) gets a section listing its
+/// connected environment that offers links (`peerLinks` capability, not turned off by a 5258 server's Labs switch or a managed policy) gets a section listing its
 /// links (`peerLinks.list`), with Link (`peerLinks.link`) and Forget (`peerLinks.unlink`). Listing asks every linked
 /// machine whether it answers, so the page reads a host's list once per visit and again after a change.
 extension SettingsController {
@@ -21,7 +21,7 @@ extension SettingsController {
     func peerLinkHosts() -> [String] {
         environments.environmentIds.filter { id in
             guard environments.state(id)?.status == .connected, let config = composer?.config(id) else { return false }
-            return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw)
+            return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw, managedPolicy: config.managedPolicy)
                 && hosts[id]?.session?.grants(AuthScopes.accessRead) == true
         }
     }
@@ -172,7 +172,7 @@ extension SettingsController {
         func input(_ id: String, label: String, enabled: Bool, routes: [FleetRouteInput], active: String?) -> FleetEnvironmentInput {
             let state = environments.state(id)
             let phase = FleetPhase(rawValue: (state?.status ?? .available).rawValue) ?? .available
-            let offers = composer?.config(id).map { PeerLinks.offered(capabilities: $0.capabilities, settings: $0.settings.raw) } ?? false
+            let offers = composer?.config(id).map { PeerLinks.offered(capabilities: $0.capabilities, settings: $0.settings.raw, managedPolicy: $0.managedPolicy) } ?? false
             let outgoing: FleetOutgoingLinks = switch peerLinks[id] {
             case nil: phase == .connected && !offers ? .off : .unknown
             case .loading?: hostsOffering.contains(id) ? .loading : .unknown

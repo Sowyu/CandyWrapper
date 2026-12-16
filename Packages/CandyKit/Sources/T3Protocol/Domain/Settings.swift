@@ -109,6 +109,14 @@ public struct ClientSettings: Equatable, Sendable {
         "boringSidebarEnabled": SettingSpec(.bool, .bool(false)),
         // #26463 (contracts settings.ts at 4928): folder threads on two lines in the boring sidebar.
         "boringSidebarMultilineRows": SettingSpec(.bool, .bool(false)),
+        // 6316 Labs (contracts/settings.ts:542, :574, :607): the one-time warning (#54902), thread pop-out windows and
+        // the group color background. Per device, all off.
+        "labsWarningAccepted": SettingSpec(.bool, .bool(false)),
+        "threadPopoutWindowsEnabled": SettingSpec(.bool, .bool(false)),
+        "sidebarThreadGroupTint": SettingSpec(.bool, .bool(false)),
+        // Settings > Chat > Resize image attachments (6316 hooks/useResizeImageAttachments.ts, #52130): T3 keeps it in
+        // local storage, `t3code.resizeImageAttachments`, default on. Per device here too.
+        "resizeImageAttachments": SettingSpec(.bool, .bool(true)),
         // T3 3814 packages/contracts/src/settings.ts:476: absent preferences use the new default.
         "sidebarWorkingShelfEnabled": SettingSpec(.bool, .bool(true)),
         "sidebarProjectGroupingMode": SettingSpec(.literals(["repository", "repository_path", "separate"]), .string("repository")),
@@ -235,7 +243,8 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "compactIdleThreads": SettingSpec(.any, .bool(false)),
         // Settings > Beta's Guest links (settings.ts:1166 at 3669); servers before 3669 don't send it.
         "guestSharingEnabled": SettingSpec(.bool, .bool(false)),
-        // Settings > Beta's Linked environments (settings.ts:1209 at 3814); servers before 3814 don't send it.
+        // Settings > Beta's Linked environments (settings.ts:1209 at 3814); servers before 3814 don't send it, and 6316
+        // dropped it: links are always on there (#52140, PeerLinks.offered).
         "linkedEnvironmentsEnabled": SettingSpec(.bool, .bool(false)),
         "backgroundActivity": SettingSpec(.any, BackgroundActivity.defaultSettings),
         "backgroundActivityProfile": SettingSpec(.literals(["balanced", "performance", "battery-saver"]), .string("balanced")),
@@ -249,10 +258,19 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "worktreeSubmodules": SettingSpec(.any, .null),
         "defaultModelSelection": SettingSpec(.any, .null),
         "fallbackModelSelection": SettingSpec(.any, .null),  // 4928 settings.ts, #26164
-        "promptSuggestionsEnabled": SettingSpec(.bool, .bool(false)),  // 4928 settings.ts, #28047
+        // 4928 settings.ts, #28047. The server default is true since 6316 (#55495), but a server that omits the key reads
+        // as off (`ServerSettingsFullWire`, 6316 contracts/settings.ts:1770-1777); Threads' reset writes true.
+        "promptSuggestionsEnabled": SettingSpec(.bool, .bool(false)),
         // 5258 settings.ts:1390-1394, :1535-1539: Labs > Workflows and its skipped-runs history (e414cfd4be, c6162da7ec).
         "workflowsEnabled": SettingSpec(.bool, .bool(false)),
         "workflowSkippedRunsKept": SettingSpec(.int(0...10_000), .number(500)),
+        // 6316 Labs (contracts/settings.ts:1490, :1577, :1608, :1618-1622), all off. Servers before 6316 don't store them,
+        // so each row waits for one that does.
+        "threadGroupsEnabled": SettingSpec(.bool, .bool(false)),
+        "backgroundCompactionEnabled": SettingSpec(.bool, .bool(false)),
+        "mcpGatewayEnabled": SettingSpec(.bool, .bool(false)),
+        "simlockDeviceHostsEnabled": SettingSpec(.bool, .bool(false)),
+        "fastWorktreeCheckout": SettingSpec(.bool, .bool(false)),
         // 5258 contracts settings.ts:1172, :1431-1433: `{mode: "off" | "on-request" | "auto"}`, default off.
         "agentFeedback": SettingSpec(.any, .object(["mode": .string("off")])),
         "textGenerationModelSelection": SettingSpec(.any, .object([

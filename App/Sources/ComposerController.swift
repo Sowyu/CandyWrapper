@@ -4038,7 +4038,7 @@ extension ComposerController {
     /// Read the list on demand; no idle timer probes linked machines.
     private var composerOffersLinks: Bool {
         guard let env = targetEnvironmentId, let config = serverConfigs[env] else { return false }
-        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw)
+        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw, managedPolicy: config.managedPolicy)
     }
 
     private var composerLinkedNames: [String: String] {
@@ -4934,7 +4934,8 @@ extension ComposerController {
         var keepsSource = false
         defer { if !keepsSource { try? FileManager.default.removeItem(at: url) } }
         let prepared = try await ComposerImageIO.prepare(url, name: "Snapshot.png", mimeType: "image/png",
-                                                        maxBytes: ComposerAttachmentRules.maxImageBytes, workDir: work)
+                                                        maxBytes: ComposerAttachmentRules.maxImageBytes, workDir: work,
+                                                        resize: ClientSettingsStore.shared.current.bool("resizeImageAttachments"))
         keepsSource = prepared.url == url
         let snapShotSource = source.flatMap { source in
             ComposerImageIO.pixelSize(prepared.url).map { SnapShotSource.resized(source, width: Int($0.width), height: Int($0.height)) }
@@ -5282,6 +5283,8 @@ extension ComposerController {
         let mark = imagesGetChips ? composer.markInsertionPoint() : nil
         let work = Self.attachmentWorkDirectory
         let generation = preparingGenerations[key, default: 0]
+        // Settings > Chat > Resize image attachments (6316 ChatComposer.tsx:1720-1722, #52130).
+        let resize = ClientSettingsStore.shared.current.bool("resizeImageAttachments")
         Task { [weak self] in
             try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             var prepared: [ComposerAttachment] = []
@@ -5296,7 +5299,7 @@ extension ComposerController {
             for (index, image) in images.enumerated() where kept.contains(index) {
                 do {
                     let p = try await ComposerImageIO.prepare(image.url, name: image.name, mimeType: image.mimeType,
-                                                              maxBytes: ComposerAttachmentRules.maxImageBytes, workDir: work)
+                                                              maxBytes: ComposerAttachmentRules.maxImageBytes, workDir: work, resize: resize)
                     var attachment = ComposerAttachment(kind: .image, name: p.name, mimeType: p.mimeType, sizeBytes: p.sizeBytes,
                                                         fileURL: p.url, environmentId: env)
                     attachment.dedupKey = keys[index]

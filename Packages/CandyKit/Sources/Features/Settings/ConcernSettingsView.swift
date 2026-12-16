@@ -105,7 +105,7 @@ public final class ConcernSettingsView: SettingsPageBase {
             .init(.general, [G("behavior", "Display", rows: ["language", "time-format"])])
         ]
         case .chat: return [
-            .init(.general, [G("behavior", "Composer", rows: ["composer-rich-text", "send-shortcut", "skills-in-slash-menu"])]),
+            .init(.general, [G("behavior", "Composer", rows: ["composer-rich-text", "send-shortcut", "resize-image-attachments", "skills-in-slash-menu"])]),
             .init(.general, [G("behavior", "Follow-ups", rows: ["follow-up-behavior"])]),
             // 5258 SettingsPanels.tsx:1416 (#39515).
             .init(.general, [G("behavior", "Subagents and side chats", rows: ["side-thread-open-target"])]),

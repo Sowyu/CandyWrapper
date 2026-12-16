@@ -415,7 +415,9 @@ public enum ComposerImageIO {
     /// is scaled to it in its own format, so a PNG keeps its transparency (`fitImageToMaxEdge`). An image
     /// still over `maxBytes` is re-encoded down the quality ladder, then at smaller scales. Other files
     /// within the limit pass through byte for byte. Returns the file to upload, its name and type.
-    public static func prepare(_ url: URL, name: String, mimeType: String, maxBytes: Int, workDir: URL) async throws
+    /// `resize` false is Settings > Chat's Resize image attachments turned off (6316 imageCompression.ts:403-436, :545-560,
+    /// #52130): nothing is fitted to the edge, and only an image over `maxBytes` shrinks, first from its own size.
+    public static func prepare(_ url: URL, name: String, mimeType: String, maxBytes: Int, workDir: URL, resize: Bool = true) async throws
         -> (url: URL, name: String, mimeType: String, sizeBytes: Int)
     {
         try await Task.detached(priority: .userInitiated) {
@@ -424,7 +426,7 @@ public enum ComposerImageIO {
             let fitType: UTType? = heic ? .jpeg : downscalableType(mimeType)
             let pixels = pixelSize(url)
             let longSide = pixels.map { max($0.width, $0.height) }
-            let oversized = fitType != nil && (longSide ?? 0) > maxDimension
+            let oversized = resize && fitType != nil && (longSide ?? 0) > maxDimension
             if !heic, !oversized, size <= maxBytes { return (url, name, mimeType, size) }
             if size > ComposerAttachmentRules.maxCompressibleSourceBytes { throw PrepareFailure.tooLarge }
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let longSide else { throw PrepareFailure.unreadable }
@@ -440,7 +442,7 @@ public enum ComposerImageIO {
             // A HEIC converts at the first quality (`heicTo`), then fits the edge like any JPEG; a PNG or JPEG
             // over the edge is scaled in its own format.
             if let fitType, heic || oversized {
-                let fitted = try image(side: min(longSide, maxDimension))
+                let fitted = try image(side: resize ? min(longSide, maxDimension) : longSide)
                 guard let data = encode(fitted, type: fitType, quality: qualitySteps[0]) else { throw PrepareFailure.unreadable }
                 if data.count <= maxBytes {
                     let ext = fitType == .png ? "png" : "jpg"
@@ -452,8 +454,8 @@ public enum ComposerImageIO {
             // ponytail: re-encodes to JPEG (T3 prefers WebP, which ImageIO cannot write); transparency is lost on oversized PNGs
             let outName = base + ".jpg"
             let out = workDir.appendingPathComponent(UUID().uuidString + ".jpg")
-            for scale in [1] + fallbackScales {
-                let scaled = try image(side: min(longSide, maxDimension) * scale)
+            for side in fallbackSides(longSide: longSide, resize: resize) {
+                let scaled = try image(side: side)
                 for quality in qualitySteps {
                     guard let data = encodeJPEG(scaled, quality: quality) else { throw PrepareFailure.unreadable }
                     if data.count <= maxBytes {
@@ -464,6 +466,20 @@ public enum ComposerImageIO {
             }
             throw PrepareFailure.tooLarge
         }.value
+    }
+
+    /// The long sides the re-encode tries (`reencodeWithinBudget`, 6316 imageCompression.ts:423-436): the fitted edge at
+    /// each fallback scale; unresized, the image's own edge at each scale, then the 2000pt edge's smaller steps.
+    static func fallbackSides(longSide: CGFloat, resize: Bool) -> [CGFloat] {
+        let base = resize ? min(longSide, maxDimension) : longSide
+        var sides = ([1] + fallbackScales).map { max(1, (base * $0).rounded()) }
+        if !resize && longSide > maxDimension {
+            for scale in [1] + fallbackScales {
+                let side = max(1, (maxDimension * scale).rounded())
+                if side < (sides.last ?? .infinity) { sides.append(side) }
+            }
+        }
+        return sides
     }
 
     static func encode(_ image: CGImage, type: UTType, quality: CGFloat) -> Data? {

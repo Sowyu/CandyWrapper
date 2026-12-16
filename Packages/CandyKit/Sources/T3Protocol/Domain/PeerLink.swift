@@ -71,10 +71,14 @@ public enum PeerLinkHealth: Equatable, Sendable {
 }
 
 public enum PeerLinks {
-    /// `offersLinkedEnvironments` (client-runtime/src/linkRequest.ts:20-23): the server supports links and its
-    /// Linked environments beta is on. Servers before 3814 have neither.
-    public static func offered(capabilities: Set<String>, settings: JSONValue) -> Bool {
-        capabilities.contains("peerLinks") && settings["linkedEnvironmentsEnabled"] == .bool(true)
+    /// `offersLinkedEnvironments` (6316 client-runtime/src/linkRequest.ts:28-33, #52140): the server supports links
+    /// and no managed policy turns them off. Servers before 3814 lack the capability. A 3814 to 5258 server still
+    /// stores its Labs switch `linkedEnvironmentsEnabled` (default false); 6316 dropped the key, so only an explicit
+    /// false from an older server keeps links off.
+    public static func offered(capabilities: Set<String>, settings: JSONValue, managedPolicy: JSONValue? = nil) -> Bool {
+        capabilities.contains("peerLinks")
+            && settings["linkedEnvironmentsEnabled"] != .bool(false)
+            && managedPolicy?["limits"]?["linkedEnvironments"] != .bool(false)
     }
 
     /// T3 3814, client-runtime/src/linkRequest.ts:29-46. An unreachable link still names a
