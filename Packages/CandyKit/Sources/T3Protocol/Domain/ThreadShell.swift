@@ -349,9 +349,17 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
     public var needsUserAction: Bool
     /// When `needsUserAction` was last turned on, ISO text stamped by the projection.
     public var needsUserActionAt: String?
+    /// The shell command, the turn item that started the work, the thread it runs in and the native item id when it
+    /// is not `taskId` (6316 orchestrationV2.ts:1317-1326), for the Background work dialog. Optional on the wire.
+    public var command: String?
+    public var itemId: String?
+    public var sourceThreadId: ThreadId?
+    public var nativeItemId: String?
 
     public init(taskId: String, description: String? = nil, kind: BackgroundTaskKind, childThreadId: ThreadId? = nil, awaited: Bool = false,
-                needsUserAction: Bool = false, needsUserActionAt: String? = nil) {
+                needsUserAction: Bool = false, needsUserActionAt: String? = nil, command: String? = nil, itemId: String? = nil,
+                sourceThreadId: ThreadId? = nil, nativeItemId: String? = nil) {
+        self.command = command; self.itemId = itemId; self.sourceThreadId = sourceThreadId; self.nativeItemId = nativeItemId
         self.taskId = taskId
         self.description = description
         self.kind = kind
@@ -361,7 +369,9 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         self.needsUserActionAt = needsUserActionAt
     }
 
-    private enum CodingKeys: String, CodingKey { case taskId, description, kind, childThreadId, awaited, needsUserAction, needsUserActionAt }
+    private enum CodingKeys: String, CodingKey {
+        case taskId, description, kind, childThreadId, awaited, needsUserAction, needsUserActionAt, command, itemId, sourceThreadId, nativeItemId
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -372,6 +382,10 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         awaited = try c.decodeIfPresent(Bool.self, forKey: .awaited) ?? false
         needsUserAction = try c.decodeIfPresent(Bool.self, forKey: .needsUserAction) ?? false
         needsUserActionAt = try c.decodeIfPresent(String.self, forKey: .needsUserActionAt)
+        command = try? c.decodeIfPresent(String.self, forKey: .command)
+        itemId = try? c.decodeIfPresent(String.self, forKey: .itemId)
+        sourceThreadId = try? c.decodeIfPresent(ThreadId.self, forKey: .sourceThreadId)
+        nativeItemId = try? c.decodeIfPresent(String.self, forKey: .nativeItemId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -383,6 +397,10 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         if awaited { try c.encode(true, forKey: .awaited) }
         if needsUserAction { try c.encode(true, forKey: .needsUserAction) }
         try c.encodeIfPresent(needsUserActionAt, forKey: .needsUserActionAt)
+        try c.encodeIfPresent(command, forKey: .command)
+        try c.encodeIfPresent(itemId, forKey: .itemId)
+        try c.encodeIfPresent(sourceThreadId, forKey: .sourceThreadId)
+        try c.encodeIfPresent(nativeItemId, forKey: .nativeItemId)
     }
 }
 

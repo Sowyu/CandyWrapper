@@ -44,6 +44,25 @@ import T3Store
                        startedAt: SubagentRowsRenderTests.at(2), completedAt: SubagentRowsRenderTests.at(40), canOpenInMain: true)),
     ]
 
+    /// The Background work dialog's content (6316 BackgroundWorkDetails.tsx): a subagent waiting on an approval, one
+    /// running, and a command with its `$` line.
+    static func backgroundWork() -> NSView {
+        var sections = BackgroundWorkDetails.Sections()
+        func row(_ id: String, _ kind: BackgroundTaskKind, title: String, command: String? = nil, child: ThreadId? = nil) -> BackgroundWorkDetails.Row {
+            .init(task: PendingBackgroundTask(taskId: id, kind: kind, childThreadId: child), title: title, command: command,
+                  commandAsTitle: command != nil, outputItemId: nil, outputThreadId: "parent", childThreadId: child, agentTitle: nil,
+                  waiting: false, startedAt: SubagentRowsRenderTests.at(2), itemStatus: "running", addsToLine: true)
+        }
+        sections.agents = [row("a", .subagent, title: "Trace the retry path", child: "child-a"),
+                           row("b", .subagent, title: "Audit the upload queue", child: "child-b")]
+        sections.other = [row("c", .command, title: "Command", command: "npm run dev -- --port 5173")]
+        let body = BackgroundWorkDetailsBody(sections: sections, childState: { id in
+            id == "child-b" ? .init(status: "running", request: .approval) : .init(status: "running")
+        }, watchTitle: { _ in nil }, subscribeOutput: nil)
+        body.frame = NSRect(x: 0, y: 0, width: 624, height: 260)
+        return body
+    }
+
     private static func theme(redesign: Bool) {
         FontRuntime.apply(.init())
         guard redesign else { ThemeRuntime.apply(ThemeRuntimeInput()); return }
@@ -95,6 +114,7 @@ import T3Store
                         try capture("subagent-pane-header-armed", pane, NSSize(width: 420, height: 48))
                     }
                 }
+                try capture("background-work-details", Self.backgroundWork(), NSSize(width: 624, height: 260))
                 for count in Self.counts {
                     for live in [true, false] {
                         let state = live ? "live" : "settled"

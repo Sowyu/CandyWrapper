@@ -6904,28 +6904,61 @@ extension ComposerController {
             self?.openThread?(children[position])
         }
         banner.onAction = { index in if index == 0 { stopWork() } }
+        // "Details" opens the Background work dialog, unless it would only repeat a lone task's line
+        // (6316 ThreadActivityBanners.tsx:360-367, BackgroundWorkDetails.tsx:145-205).
+        let backgroundTasks = thread.backgroundTasks.filter { !$0.needsUserAction || split == nil }
+        let details = BackgroundWorkDetails.make(tasks: backgroundTasks, turnItems: projection?.turnItems ?? [], threadId: thread.id.localId,
+                                                 lineLabel: items.count == 1 ? items[0].label : nil,
+                                                 streamsOutput: panel.model.commandOutputEnabled)
+        let openDetails: @MainActor () -> Void = { [weak self] in self?.presentBackgroundWorkDetails(thread, details) }
         if !ThemeRuntime.isDither(dark: panel.effectiveAppearance.isDark) {
             let activity = BackgroundWorkPresentation.activity(presentation, turnItems: projection?.turnItems ?? [])
             // No Open: the row's subagent link is enough (ThreadActivityBanners.tsx at 4928, #37079).
-            let actions = [stopping ? "Stopping..." : "Stop"]
+            let actions = (details.repeatsLine ? [] : ["Details"]) + [stopping ? "Stopping..." : "Stop"]
             banner.apply(.init(variant: .neutral, icon: activity.commandsOnly ? .terminal : .circleDashed,
                                title: activity.title, description: activity.detail, actions: actions,
                                elapsedStartedAt: activity.startedAt?.date?.timeIntervalSince1970))
             banner.disabledActions = stopping || !environments.canOperate(thread.id.environmentId) ? [actions.count - 1] : []
-            banner.onAction = { index in if index != nil { stopWork() } }
+            banner.onAction = { index in
+                guard let index else { return }
+                if index == actions.count - 1 { stopWork() } else { openDetails() }
+            }
         }
         // Redesign's indicator: the short label, and the banner's links and Stop in its menu.
         let canStop = !stopping && environments.canOperate(thread.id.environmentId)
-        let menuLinks = items.compactMap { item in
+        var menuLinks = items.compactMap { item in
             item.childThreadId.map { child in
                 DitherWaitingView.Action(items.count == 1 ? "Show subagent" : item.label) { [weak self] in self?.openThread?(child) }
             }
         }
+        if !details.repeatsLine { menuLinks.append(DitherWaitingView.Action("Details", run: openDetails)) }
         // ponytail: Redesign reads "Waiting on you" in its usual color; tint it with the info color if it gets lost.
         let waitsOnUser = thread.backgroundTasks.contains(where: \.needsUserAction)
         panel.waitingIndicator.configure(title: waitsOnUser ? "Waiting on you" : BackgroundWorkPresentation.shortTitle(presentation), waiting: presentation.waiting,
                                          header: presentation.title, links: menuLinks,
                                          stop: DitherWaitingView.Action(stopping ? "Stopping..." : "Stop", enabled: canStop, run: stopWork))
+    }
+
+    /// The "Background work" dialog (6316 BackgroundWorkDetails.tsx:207-356). Its command output streams only while
+    /// a block shows, through the open thread's subscription, and stops when the dialog closes.
+    private func presentBackgroundWorkDetails(_ thread: ThreadShell, _ sections: BackgroundWorkDetails.Sections) {
+        guard let window = panel.window else { return }
+        let threads = sidebar?.snapshot?.threads ?? []
+        let sheet = BackgroundWorkDetailsDialog(sections: sections, childState: { child in
+            let shell = threads.first { $0.id == child || $0.id.localId == child }
+            let request: PendingSubagentRequest? = switch shell?.pendingRuntimeRequest?.kind {
+            case .userInput?: .userInput
+            case nil, .authRefresh?: nil
+            default: .approval
+            }
+            return .init(status: (shell?.activityRunStatus ?? shell?.status)?.rawValue, request: request)
+        }, watchTitle: { _ in nil }, subscribeOutput: panel.model.commandOutput)
+        sheet.body.maxHeight = max(160, window.frame.height - 64 - 52 - 40)
+        let host = ModalHost.present(sheet.dialog, in: window)
+        sheet.body.onOpenThread = { [weak self, weak host] child in
+            host?.close()
+            self?.openThread?(child)
+        }
     }
 
     private func updateThreadBanners() {
