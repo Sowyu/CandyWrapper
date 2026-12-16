@@ -242,28 +242,27 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     /// says so (MessagesTimeline.tsx:1541-1562). Drafts and loading threads leave it off.
     public var allowsEmptyPlaceholder = false { didSet { if allowsEmptyPlaceholder != oldValue { layoutEmptyPlaceholder() } } }
     /// Built the first time it shows.
-    private var emptyLabel: LabelView?
+    private var emptyLabel: EmptyView?
     /// No rows, no "Subagent of" link, no setup card and no status line under the list.
     private var showsEmptyPlaceholder: Bool {
         allowsEmptyPlaceholder && items.isEmpty && header == nil && footerView == nil && statusFooterView == nil && queueFooterView == nil && worktreeSetup.isHidden
     }
-    /// `flex h-full items-center justify-center`, `text-sm text-muted-foreground/30`.
+    /// `<Empty size="compact">` with a `message-square` icon, "No messages yet" and the hint (MessagesTimeline.tsx:1858-1871
+    /// at 6316, #53226): centred, `min-h-64`. Redesign draws the same view in its own look.
     private func layoutEmptyPlaceholder() {
         guard showsEmptyPlaceholder else { emptyLabel?.isHidden = true; return }
-        let label = emptyLabel ?? {
-            let l = LabelView("Send a message to start the conversation.", font: DSFont.ui(14), color: NSColor(name: nil) { Themed.color(\.mutedForeground, ThreadDesign.uses3814(dark: $0.isDark) ? 1 : 0.3) })
-            l.lineHeight = 20
-            addSubview(l)
-            emptyLabel = l
-            return l
+        let empty = emptyLabel ?? {
+            let e = EmptyView(title: "No messages yet", message: "Send a message to start the conversation.", icon: .messageSquare, size: .compact)
+            addSubview(e)
+            emptyLabel = e
+            return e
         }()
-        label.isHidden = false
+        empty.isHidden = false
         // Centered in the chat lane above the composer (`paddingBottom: contentInsetEndAdjustment` and the lane insets,
         // MessagesTimeline.tsx:1615-1618, T3 3105 aaf83eedd).
         let lane = laneFrame
-        let w = min(ceil(label.textWidth) + 1, lane.width)
-        let h = max(20, bounds.height - bottomInset - topClearance)
-        label.frame = NSRect(x: ((lane.x + (lane.width - w) / 2) * 2).rounded() / 2, y: topClearance + ((h - 20) / 2 * 2).rounded() / 2, width: w, height: 20)
+        let h = max(256, bounds.height - bottomInset - topClearance)
+        empty.frame = NSRect(x: lane.x, y: topClearance, width: lane.width, height: h)
     }
     /// True while the viewport is at the end; new content then keeps it there.
     public private(set) var followsEnd = true

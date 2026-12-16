@@ -129,12 +129,14 @@ struct NicheGapsTests {
         let timeline = TimelineView()
         timeline.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         timeline.layoutSubtreeIfNeeded()
-        let line = { timeline.subviews.compactMap { $0 as? LabelView }.first { $0.text == "Send a message to start the conversation." } }
+        // 6316 (#53226): an empty state with an icon, "No messages yet" and the hint.
+        let line = { timeline.subviews.compactMap { $0 as? EmptyView }.first { $0.message == "Send a message to start the conversation." } }
         // Drafts and loading threads hold no label at all.
         #expect(line() == nil)
         timeline.allowsEmptyPlaceholder = true
         let label = try? #require(line())
         #expect(label?.isHidden == false)
+        #expect(label?.title == "No messages yet")
         #expect(abs((label?.frame.midY ?? 0) - 300) < 1)
         timeline.allowsEmptyPlaceholder = false
         #expect(label?.isHidden == true)
