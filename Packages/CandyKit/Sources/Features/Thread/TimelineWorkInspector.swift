@@ -97,6 +97,8 @@ struct WorkDetail: Hashable {
         case image(WorkImage)
         /// A file search's matched lines by file (`FileSearchResults`, 5258 #42429).
         case searchResults(FileSearchResults)
+        /// The lines a file read returned (`FileReadResult`, 6316 #49341).
+        case fileRead(FileReadExcerpt)
     }
 
     struct Block: Hashable {
@@ -147,6 +149,16 @@ struct WorkDetail: Hashable {
             // A read expands to its plain text, then the output fetched for it (MessagesTimeline.tsx:5512-5517, :5764-5770).
             var d = WorkDetail()
             d.fetches = e.projectedItem.map { TurnItemDetail.needsFetch($0.item) } ?? false
+            // 6316 V2ItemInspector.tsx:268-272: the lines a read returned show in a code viewer instead (#49341).
+            // The block's text is the path as the header shows it, relative to the workspace.
+            if !d.fetches, let item = e.projectedItem?.item, TurnItemDetail.outputImageCount(item) == 0, let excerpt = FileReadExcerpt.of(item) {
+                d.blocks.append(Block(text: formatWorkspaceRelativePath(excerpt.path, workspaceRoot: workspaceRoot), kind: .fileRead(excerpt)))
+                return d
+            }
+            if case .fetched(.fileRead(let excerpt, _))? = output, d.fetches {
+                d.blocks.append(Block(text: formatWorkspaceRelativePath(excerpt.path, workspaceRoot: workspaceRoot), kind: .fileRead(excerpt)))
+                return d
+            }
             if !read.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { d.mono(read, .output) }
             if d.fetches, let row = e.projectedItem { d.addFetched(output, row: row) }
             return d
@@ -183,6 +195,9 @@ struct WorkDetail: Hashable {
         case .fetched(.gone): mono("Couldn't load output: Output is no longer available.", .error)
         case .fetched(.output(let text?, _)) where !text.isEmpty: mono(text, .output)
         case .fetched(.output(_, let count)): if count == 0 { mono("No output.", .note) }
+        // A read shows its excerpt before reaching here; another row shows the text.
+        case .fetched(.fileRead(_, let text)):
+            if let text, !text.isEmpty { mono(text, .output) } else { mono("No output.", .note) }
         case .fetched(.mismatch), nil: break
         }
     }
@@ -387,6 +402,7 @@ final class WorkDetailView: DSView {
     private var imageViews: [String: AsyncImageView] = [:]
     private var blockScrollers: [Int: NSScrollView] = [:]
     private var searchViews: [Int: FileSearchResultsView] = [:]
+    private var readViews: [Int: FileReadResultView] = [:]
     private var buttons: [Int: ButtonView] = [:]
     private var icons: [Int: IconView] = [:]
     private var hoveredLink: Int?
@@ -450,7 +466,7 @@ final class WorkDetailView: DSView {
             var attributes: [NSAttributedString.Key: Any] = [.font: DSFont.ui(12, weight: .medium), .foregroundColor: TL.c(\.foreground)]
             if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             return (NSAttributedString(string: block.text, attributes: attributes), captionLineHeight)
-        case .image, .searchResults:
+        case .image, .searchResults, .fileRead:
             return (NSAttributedString(), captionLineHeight)
         }
     }
@@ -609,6 +625,8 @@ final class WorkDetailView: DSView {
                 l.height = min(text.height, Self.maxBlock)
             case .searchResults(let results):
                 l.height = FileSearchResultsView.height(results, width: width)
+            case .fileRead(let excerpt):
+                l.height = FileReadResultView.height(excerpt, width: width)
             case .image(let image):
                 let box = Self.imageBox(image, width: width)
                 l.image = box.rect
@@ -704,7 +722,7 @@ final class WorkDetailView: DSView {
             y += l.height
         }
         for (i, scroll) in blockScrollers where i >= laid.count { scroll.isHidden = true }
-        var y2: CGFloat = 0, shownSearch: Set<Int> = []
+        var y2: CGFloat = 0, shownSearch: Set<Int> = [], shownRead: Set<Int> = []
         for (i, (block, l)) in zip(detail.blocks, laid).enumerated() {
             y2 += block.gap
             if case .searchResults(let results) = block.kind {
@@ -713,9 +731,17 @@ final class WorkDetailView: DSView {
                 view.frame = NSRect(x: 0, y: y2, width: bounds.width, height: l.height)
                 shownSearch.insert(i)
             }
+            if case .fileRead(let excerpt) = block.kind {
+                let view = readViews[i] ?? { let v = FileReadResultView(); addSubview(v); readViews[i] = v; return v }()
+                view.shownPath = block.text
+                view.excerpt = excerpt
+                view.frame = NSRect(x: 0, y: y2, width: bounds.width, height: l.height)
+                shownRead.insert(i)
+            }
             y2 += l.height
         }
         for (i, view) in searchViews where !shownSearch.contains(i) { view.removeFromSuperview(); searchViews[i] = nil }
+        for (i, view) in readViews where !shownRead.contains(i) { view.removeFromSuperview(); readViews[i] = nil }
         placeImages(laid)
     }
 

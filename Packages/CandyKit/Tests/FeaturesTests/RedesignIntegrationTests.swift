@@ -61,15 +61,17 @@ import T3Protocol
 
     @Test func threadDetailsOffersOnlyWhatRedesignShows() {
         let redesign = ThreadDetailsItems.items(redesign: true).map(\.id)
-        #expect(!redesign.contains("environment") && !redesign.contains("context"))
-        #expect(redesign.count == ThreadDetailsItems.all.count - 2)
+        #expect(!redesign.contains("environment") && !redesign.contains("workspace") && !redesign.contains("context"))
+        #expect(redesign.count == ThreadDetailsItems.all.count - 3)
         let menu = ThreadDetailsItems.menuItems(redesign: true, settings: { .defaults }, write: { _ in }).map(\.title)
-        #expect(!menu.contains("Environment and worktree") && !menu.contains("Context window"))
+        #expect(!menu.contains("Environment") && !menu.contains("Local checkout or worktree") && !menu.contains("Context window"))
+        #expect(menu.contains("Repositories"))
         // Reset under Redesign keeps the items it doesn't offer, so the other themes get them back.
         var settings = ClientSettings.defaults
         settings.apply(["threadDetailsItems": .object(["environment": .bool(false), "openIn": .bool(false), "context": .bool(true)])])
         let patch = ThreadDetailsItems.reset(settings, redesign: true)
-        #expect(patch["threadDetailsItems"] == .object(["environment": .bool(false), "context": .bool(true)]))
+        // "Local checkout or worktree" follows Environment off, so the reset keeps it too.
+        #expect(patch["threadDetailsItems"] == .object(["environment": .bool(false), "workspace": .bool(false), "context": .bool(true)]))
         settings.apply(patch)
         #expect(ThreadDetailsItems.isDefault(ThreadDetailsItems.visibility(settings), redesign: true))
         #expect(!ThreadDetailsItems.isDefault(ThreadDetailsItems.visibility(settings)))

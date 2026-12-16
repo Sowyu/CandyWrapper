@@ -11,13 +11,15 @@ public enum ThreadDetailsItems {
         public let defaultVisible: Bool
     }
 
-    /// `THREAD_DETAILS_ITEMS`, in T3's order.
+    /// `THREAD_DETAILS_ITEMS`, in T3's order (6316 components/chat/threadDetailsItems.ts:7-39, #29705 #44714 #50033 #55118).
     public static let all: [Item] = [
-        Item(id: "environment", label: "Environment and worktree", defaultVisible: true),
+        Item(id: "environment", label: "Environment", defaultVisible: true),
+        Item(id: "workspace", label: "Local checkout or worktree", defaultVisible: true),
         Item(id: "openIn", label: "Open in editor", defaultVisible: true),
         Item(id: "scripts", label: "Project scripts", defaultVisible: true),
         Item(id: "branch", label: "Branch and pull request", defaultVisible: true),
         Item(id: "gitActions", label: "Git actions", defaultVisible: true),
+        Item(id: "repositories", label: "Repositories", defaultVisible: true),
         Item(id: "changes", label: "Changes", defaultVisible: true),
         Item(id: "servers", label: "Servers", defaultVisible: true),
         Item(id: "automations", label: "Automations", defaultVisible: true),
@@ -26,10 +28,15 @@ public enum ThreadDetailsItems {
         Item(id: "usage", label: "Usage limits", defaultVisible: false),
         Item(id: "context", label: "Context window", defaultVisible: false),
     ]
+    // ponytail: "Agent tasks" (`tasks`, after Side chats) and "Machine load" (`machineLoad`, last) are left out until
+    // their sections exist; add them with ThreadDetailsTasks.tsx and `server.getHostResources`.
+
+    /// Items split out of an older one start as that one was set, until changed (`SPLIT_FROM`, threadDetailsItems.ts:50).
+    static let splitFrom = ["repositories": "gitActions", "workspace": "environment"]
 
     /// Items that change nothing under Redesign: its environment and worktree sit in the machine row under the composer,
     /// which always shows, and it has no context window section. Their stored choices stay for the other themes.
-    public static let redesignInert: Set<String> = ["environment", "context"]
+    public static let redesignInert: Set<String> = ["environment", "workspace", "context"]
 
     /// The items a theme offers: all of them, or under Redesign those it shows in the header pill, its actions menu
     /// and the Thread details dropdown.
@@ -37,7 +44,9 @@ public enum ThreadDetailsItems {
 
     /// People who turned on the retired Labs toggle keep Usage and Context until they change them (threadDetailsItems.ts:41-46).
     static func defaultVisible(_ item: Item, _ settings: ClientSettings) -> Bool {
-        item.id == "usage" || item.id == "context" ? settings.bool("threadDetailsUsageEnabled") : item.defaultVisible
+        if item.id == "usage" || item.id == "context" { return settings.bool("threadDetailsUsageEnabled") }
+        if let from = splitFrom[item.id] { return settings["threadDetailsItems"].objectValue?[from]?.boolValue ?? true }
+        return item.defaultVisible
     }
 
     /// `resolveThreadDetailsVisibility`.
@@ -48,9 +57,14 @@ public enum ThreadDetailsItems {
 
     /// `setThreadDetailsItem`: stores only choices that differ from the default, so a later default change reaches everyone else.
     public static func setting(_ settings: ClientSettings, _ item: Item, visible: Bool) -> JSONValue {
-        var stored = settings["threadDetailsItems"].objectValue ?? [:]
+        let previous = settings["threadDetailsItems"].objectValue ?? [:]
+        var stored = previous
         stored[item.id] = nil
         if visible != defaultVisible(item, settings) { stored[item.id] = .bool(visible) }
+        // Changing the older item would otherwise change the split one's default with it (threadDetailsItems.ts:72-84).
+        if let split = splitFrom.first(where: { $0.value == item.id })?.key, previous[split] == nil {
+            stored[split] = .bool(previous[item.id]?.boolValue ?? true)
+        }
         return .object(stored)
     }
 

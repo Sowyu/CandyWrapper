@@ -55,6 +55,22 @@ struct RedesignBaselineTests {
                 + "| test_c_to_f | 4 (0, 100, -40, 37) | ok | 0.001s | converts and checks the round trip |\n"
                 + "| test_kmh_to_mph | 3 (0, 10, 100) | ok | 0.002s | rounds to two places |")
             try capture("table-narrow", narrowTable, NSSize(width: 360, height: 240))
+            // A settled reply's Markdown fence with its preview toggle, as source and rendered (6316 #43101).
+            for rendered in [false, true] {
+                let fence = MarkdownView(frame: NSRect(x: 0, y: 0, width: 480, height: 260))
+                fence.messageID = "baseline-markdown-fence"
+                fence.previewsMarkdownFences = true
+                fence.setMarkdown("The README:\n\n```markdown\n# Upload queue\n\nRetries keep their **place**.\n\n- one\n- two\n```")
+                if rendered { fence.toggleRenderedMarkdown(0) }
+                try capture(rendered ? "markdown-fence-rendered" : "markdown-fence-source", fence, NSSize(width: 480, height: 260))
+            }
+            // A file read's lines in the work row inspector (6316 #49341).
+            let read = FileReadResultView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))
+            read.shownPath = "src/upload/queue.ts"
+            read.excerpt = FileReadExcerpt(path: "/repo/src/upload/queue.ts", startLine: 10,
+                                           lines: ["export function retry(job: Job) {", "  // keeps its place", "  return queue.push(job)", "}"],
+                                           note: "Showing lines 10-13 of 80.")
+            try capture("file-read-result", read, NSSize(width: 480, height: FileReadResultView.height(read.excerpt!, width: 480)))
             let panelSize = NSSize(width: 844, height: 780)
             for mode in ["empty", "typing", "queued", "queued-attachments", "approval", "question", "attachments", "compact", "compact-legacy"] {
                 let panel = ComposerFidelityTests.panel(width: 844, dark: dark)
@@ -455,7 +471,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 194)
+        #expect(count == 200)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

@@ -33,6 +33,9 @@ public enum TurnItemDetail {
         /// The fetched item's output text, nil when it has none ("No output." unless it has images),
         /// and how many images its output holds (`turnItemOutputImages`).
         case output(String?, images: Int = 0)
+        /// A file read's returned lines (`fileReadExcerpt`, 6316 V2ItemInspector.tsx:268-272), with the output text
+        /// for a row that isn't a read.
+        case fileRead(FileReadExcerpt, text: String?)
         /// `item: null`: "Output is no longer available." (V2ItemInspector.tsx:131-132).
         case gone
         /// The fetched item has another type; T3 keeps the wire item and shows nothing more (:120).
@@ -49,6 +52,9 @@ public enum TurnItemDetail {
     public static func resolve(_ result: GetTurnItemResult, wireType: TurnItemType) -> Fetched {
         guard let item = result.item else { return .gone }
         guard item.type == wireType else { return .mismatch }
+        if outputImageCount(item) == 0, let excerpt = FileReadExcerpt.of(item) {
+            return .fileRead(excerpt, text: outputText(item).map(prefix))
+        }
         return .output(outputText(item).map(prefix), images: outputImageCount(item))
     }
 

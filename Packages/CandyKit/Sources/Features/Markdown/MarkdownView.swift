@@ -31,7 +31,7 @@ public final class MarkdownView: DSView {
     public var messageID: String? {
         didSet {
             guard messageID != oldValue else { return }
-            unwrappedCode = []; diagramCode = []; codeOffsets = [:]
+            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
             for reset in copiedResets.values { reset.cancel() }
             copiedResets = [:]
             scrollLatch = nil; thumbDrag = nil
@@ -50,17 +50,18 @@ public final class MarkdownView: DSView {
     public struct LayoutChoices: Equatable, Sendable {
         public var unwrappedCode: Set<Int> = []
         public var diagramCode: Set<Int> = []
+        public var renderedMarkdown: Set<Int> = []
         public init() {}
     }
     public var layoutChoices: LayoutChoices {
         get {
             var choices = LayoutChoices()
-            choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode
+            choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode; choices.renderedMarkdown = renderedMarkdown
             return choices
         }
         set {
             guard newValue != layoutChoices else { return }
-            unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode
+            unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode; renderedMarkdown = newValue.renderedMarkdown
             invalidate()
         }
     }
@@ -78,7 +79,7 @@ public final class MarkdownView: DSView {
             }
             clearAssistantSelection()
             if messageID == nil && !fadesNewBlocks {
-                unwrappedCode = []; diagramCode = []; codeOffsets = [:]
+                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
             }
             let previous = wraps == wrapsCode ? cache[bounds.width] : nil
             wrapsCode = wraps
@@ -166,6 +167,20 @@ public final class MarkdownView: DSView {
         didSet { if streamsInOpenFence != oldValue, hasDiagrams { invalidate() } }
     }
     private var diagramCode: Set<Int> = []
+    /// A settled agent reply or proposed plan: ```` ```markdown ```` fences offer "Show rendered markdown"
+    /// (`previewMarkdownFences`, 6316 TimelineAssistantRows.tsx:78,175, #43101).
+    public var previewsMarkdownFences = false {
+        didSet { if previewsMarkdownFences != oldValue, hasMarkdownFence { invalidate() } }
+    }
+    private var renderedMarkdown: Set<Int> = []
+    private var hasMarkdownFence: Bool { MarkdownLayout.hasMarkdownFence(document.blocks) }
+    // A reply without a Markdown fence keeps its layout key, so it is never laid out again for this.
+    private var layoutsFences: Bool { hasDiagrams || (previewsMarkdownFences && hasMarkdownFence) }
+    private func fenceChoices() -> MarkdownLayout.Diagrams? {
+        layoutsFences ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
+                                                openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil,
+                                                markdownFences: previewsMarkdownFences, renderedMarkdown: renderedMarkdown) : nil
+    }
     /// The message streams: a code block it ends with shows without syntax colors until text follows it (`MarkdownLayout`).
     public var streaming = false {
         didSet { if streaming != oldValue { invalidate() } }
@@ -251,6 +266,9 @@ public final class MarkdownView: DSView {
     public static var onOpenFileInEditor: ((FileLinkMeta) -> Void)?
     /// "Reveal in Finder": the chip's file in the server's file manager (`revealMarkdownFileInFileManager`).
     public static var onRevealFile: ((FileLinkMeta) -> Void)?
+    /// "Open diff": the action that opens the chip's file in the thread's diff, nil when no turn changed it. Gets
+    /// the Markdown view's cwd, so a link from another folder offers no diff.
+    public static var resolveOpenInDiff: ((FileLinkMeta, String?) -> (() -> Void)?)?
     /// Whether the open thread can show a browser tab (`canOperatePreview && isPreviewAvailableFor`).
     public static var canOpenFileInBrowser: (() -> Bool)?
     /// "Open in integrated browser": an HTML or PDF file as a signed asset URL in a new tab (`openFileInPreview`).
@@ -440,8 +458,7 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let reuse = streaming ? reuse : nil
             if reuse != nil { reusable = nil }
             // Everything the layout reads on the main thread is captured here; the rest is plain values.
-            let diagrams = hasDiagrams ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
-                                                                 openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil) : nil
+            let diagrams = fenceChoices()
             nonisolated(unsafe) let contexts = contextChips
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
@@ -455,8 +472,7 @@ public final class MarkdownView: DSView {
             }
             return standIn(width)
         }
-        let diagrams = hasDiagrams ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
-                                                             openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil) : nil
+        let diagrams = fenceChoices()
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
@@ -622,6 +638,11 @@ public final class MarkdownView: DSView {
                 button.setAccessibilityLabel(label)
                 button.setTooltip(label)
                 button.action = { [weak self] in self?.toggleDiagram(index) }
+            case .toggleMarkdown(let index):
+                let label = renderedMarkdown.contains(index) ? "Show markdown source" : "Show rendered markdown"
+                button.setAccessibilityLabel(label)
+                button.setTooltip(label)
+                button.action = { [weak self] in self?.toggleRenderedMarkdown(index) }
             case .retryDiagram(let code):
                 button.setAccessibilityLabel("Retry")
                 button.action = { [weak self] in
@@ -1031,6 +1052,9 @@ public final class MarkdownView: DSView {
         let actions = chipActions(chip.meta)
         var items: [ThreadMenuItem] = []
         if actions.media { items.append(ThreadMenuItem("preview-media", "Preview media")) }
+        // MarkdownFileLink.tsx at 6316 (ca5eaf2f34): "Open diff" sits after "Preview media".
+        let openInDiff = Self.resolveOpenInDiff?(chip.meta, cwd)
+        if openInDiff != nil { items.append(ThreadMenuItem("open-in-diff", "Open diff")) }
         if let open = shell?.openLabel { items.append(ThreadMenuItem("open", open)) }
         if actions.browser { items.append(ThreadMenuItem("open-in-browser", "Open in integrated browser")) }
         if let reveal = shell?.revealLabel { items.append(ThreadMenuItem("reveal", reveal)) }
@@ -1038,6 +1062,7 @@ public final class MarkdownView: DSView {
         items.append(ThreadMenuItem("full", "Copy full path"))
         let menu = NativeItemContextMenu.make(items) { [weak self, weak view] action in
             if action == "preview-media" { self?.previewMedia(chip.meta); return }
+            if action == "open-in-diff" { openInDiff?(); return }
             if action == "open" { Self.onOpenFileInEditor?(chip.meta); return }
             if action == "open-in-browser" { Self.onOpenFileInBrowser?(chip.meta); return }
             if action == "reveal" { Self.onRevealFile?(chip.meta); return }
@@ -1056,16 +1081,59 @@ public final class MarkdownView: DSView {
             MenuItem("Copy as HTML") { [weak self] in
                 let html = MarkdownLayout.tableHTML(table)
                 self?.copy(html, html: "<meta charset=\"utf-8\">" + html, button: index)
-            }
+            },
+            // 6316 MarkdownTable.tsx:106-115 (#44055, #43435).
+            MenuItem("Copy for chat apps") { [weak self] in
+                let chat = MarkdownLayout.tableForChat(table)
+                self?.copy(chat.text, html: chat.html, button: index)
+            },
+            MenuItem("Copy as PNG") { [weak self] in self?.copyTablePNG(table, button: index) }
         ], from: button(forControl: index) ?? self, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
     }
 
-    private func copy(_ text: String, html: String? = nil, button index: Int) {
+    /// "Copy as PNG" (6316 tablePng.ts, #43435): the table drawn alone at this view's width, in its theme, at 2x.
+    // ponytail: a table wider than the view copies its visible columns, lay out at the natural width if users ask
+    private func copyTablePNG(_ table: MarkdownTable, button index: Int) {
+        guard let image = Self.tablePNG(table, width: bounds.width, appearance: effectiveAppearance) else { return }
         NSPasteboard.general.clearContents()
-        if let html { NSPasteboard.general.setString(html, forType: .html) }
-        guard NSPasteboard.general.setString(text, forType: .string) else { return }
+        guard NSPasteboard.general.setData(image, forType: .png) else { return }
+        flashCopied(button: index)
+    }
+
+    static func tablePNG(_ table: MarkdownTable, width: CGFloat, appearance: NSAppearance) -> Data? {
+        let view = MarkdownView()
+        view.appearance = appearance
+        view.document = MarkdownDocument(blocks: [.table(table)])
+        let tableSize = CGSize(width: max(1, width.rounded(.up)), height: max(1, view.height(forWidth: width).rounded(.up)))
+        view.frame = CGRect(origin: .zero, size: tableSize)
+        // A 12pt margin, so the first and last columns don't touch the image's edge.
+        let margin: CGFloat = 12
+        let size = CGSize(width: tableSize.width + 2 * margin, height: tableSize.height + 2 * margin)
+        view.layoutSubtreeIfNeeded()
+        for button in view.buttons { button.isHidden = true }
+        func bitmap(_ size: CGSize) -> NSBitmapImageRep? {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            rep?.size = size
+            return rep
+        }
+        guard let content = bitmap(tableSize), let flat = bitmap(size), let context = NSGraphicsContext(bitmapImageRep: flat) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: content)
+        // The view draws on a clear ground; the copy gets the theme's background so it reads anywhere it is pasted.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        appearance.performAsCurrentDrawingAppearance {
+            Themed.color(\.background).setFill()
+            CGRect(origin: .zero, size: size).fill()
+        }
+        content.draw(in: CGRect(origin: CGPoint(x: margin, y: margin), size: tableSize))
+        NSGraphicsContext.restoreGraphicsState()
+        return flat.representation(using: .png, properties: [:])
+    }
+
+    private func flashCopied(button index: Int) {
         needsLayout = true
-        // T3 swaps the icon to a check for 1.2s.
         button(forControl: index)?.icon = .check
         copiedResets[index]?.cancel()
         let reset = DispatchWorkItem { [weak self] in
@@ -1077,11 +1145,25 @@ public final class MarkdownView: DSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: reset)
     }
 
+    private func copy(_ text: String, html: String? = nil, button index: Int) {
+        NSPasteboard.general.clearContents()
+        if let html { NSPasteboard.general.setString(html, forType: .html) }
+        guard NSPasteboard.general.setString(text, forType: .string) else { return }
+        // T3 swaps the icon to a check for 1.2s.
+        flashCopied(button: index)
+    }
+
     private func toggleDiagram(_ index: Int) {
         if diagramCode.contains(index) { diagramCode.remove(index) } else { diagramCode.insert(index) }
         invalidate()
         onLayoutChoicesChange?(layoutChoices)
         NotificationCenter.default.post(name: MermaidDiagrams.didRender, object: nil)
+    }
+
+    func toggleRenderedMarkdown(_ index: Int) {
+        if renderedMarkdown.contains(index) { renderedMarkdown.remove(index) } else { renderedMarkdown.insert(index) }
+        invalidate()
+        onLayoutChoicesChange?(layoutChoices)
     }
 
     func toggleWrap(_ index: Int) {

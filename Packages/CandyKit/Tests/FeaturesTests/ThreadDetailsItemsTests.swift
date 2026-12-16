@@ -61,4 +61,24 @@ struct ThreadDetailsItemsTests {
         #expect(row.value == "15%" && row.tone == .warning && row.tick == 20 && row.opensUsage)
         #expect(row.tooltip.first == "5h: 15% left" && row.tooltip[1] == "On pace · 20% of the window left")
     }
+
+    /// 6316 threadDetailsItems.ts:50-84: "Local checkout or worktree" and "Repositories" start as the item they split from.
+    @Test func splitItemsStartAsTheirOlderItem() {
+        var settings = ClientSettings.defaults
+        #expect(ThreadDetailsItems.all.map(\.id) == ["environment", "workspace", "openIn", "scripts", "branch", "gitActions", "repositories",
+                                                      "changes", "servers", "automations", "lineage", "sideChats", "usage", "context"])
+        settings.apply(["threadDetailsItems": .object(["gitActions": .bool(false)])])
+        #expect(ThreadDetailsItems.visibility(settings)["repositories"] == false)
+        // Turning Git actions back on keeps Repositories where it was.
+        let git = ThreadDetailsItems.all.first { $0.id == "gitActions" }!
+        settings.apply(["threadDetailsItems": ThreadDetailsItems.setting(settings, git, visible: true)])
+        #expect(settings["threadDetailsItems"] == .object(["repositories": .bool(false)]))
+        #expect(ThreadDetailsItems.visibility(settings)["repositories"] == false)
+        #expect(ThreadDetailsItems.visibility(settings)["gitActions"] == true)
+        // A fresh setting splits on as before.
+        let env = ThreadDetailsItems.all.first { $0.id == "environment" }!
+        var fresh = ClientSettings.defaults
+        fresh.apply(["threadDetailsItems": ThreadDetailsItems.setting(fresh, env, visible: false)])
+        #expect(fresh["threadDetailsItems"] == .object(["environment": .bool(false), "workspace": .bool(true)]))
+    }
 }

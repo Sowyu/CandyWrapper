@@ -374,9 +374,11 @@ public final class MarkdownLayout: @unchecked Sendable {
     static func tableMarkdown(_ table: MarkdownTable) -> String { Builder.markdown(table) }
     static func tableCSV(_ table: MarkdownTable) -> String { Builder.csv(table) }
     static func tableHTML(_ table: MarkdownTable) -> String { Builder.html(table) }
+    static func tableForChat(_ table: MarkdownTable) -> (text: String, html: String) { Builder.chat(table) }
+    static func monospaceWidth(_ text: String) -> Int { Builder.monospaceWidth(text) }
 
     struct Control {
-        enum Action { case copy(String), copyTable(MarkdownTable), toggleWrap(Int), toggleDiagram(Int), retryDiagram(String), runShell(String) }
+        enum Action { case copy(String), copyTable(MarkdownTable), toggleWrap(Int), toggleDiagram(Int), toggleMarkdown(Int), retryDiagram(String), runShell(String) }
         var frame: CGRect
         var icon: IconName?
         var variant: ButtonView.Variant
@@ -394,8 +396,14 @@ public final class MarkdownLayout: @unchecked Sendable {
         public var showingCode: Set<Int>
         /// The code block a streaming reply is still writing: it shows as code, without the view toggle.
         public var openIndex: Int?
-        public init(enabled: Bool, palette: MermaidDiagrams.Palette, showingCode: Set<Int> = [], openIndex: Int? = nil) {
+        /// A settled reply's ```` ```markdown ```` fences get the "Show rendered markdown" toggle (6316 ChatMarkdown.tsx:2135-2225,
+        /// #43101); `renderedMarkdown` holds the ones showing rendered.
+        public var markdownFences = false
+        public var renderedMarkdown: Set<Int> = []
+        public init(enabled: Bool, palette: MermaidDiagrams.Palette, showingCode: Set<Int> = [], openIndex: Int? = nil,
+                    markdownFences: Bool = false, renderedMarkdown: Set<Int> = []) {
             self.enabled = enabled; self.palette = palette; self.showingCode = showingCode; self.openIndex = openIndex
+            self.markdownFences = markdownFences; self.renderedMarkdown = renderedMarkdown
         }
     }
 
@@ -407,6 +415,18 @@ public final class MarkdownLayout: @unchecked Sendable {
             case .blockquote(let c), .alert(_, let c): n + codeBlockCount(c)
             case .list(let l): n + l.items.reduce(0) { $0 + codeBlockCount($1.blocks) }
             default: n
+            }
+        }
+    }
+
+    /// Whether a ```` ```markdown ```` or ```` ```md ```` fence sits anywhere in `blocks`.
+    static func hasMarkdownFence(_ blocks: [MarkdownBlock]) -> Bool {
+        blocks.contains { b in
+            switch b {
+            case .code(let language, _, _): ["markdown", "md"].contains(language.lowercased())
+            case .blockquote(let c), .alert(_, let c): hasMarkdownFence(c)
+            case .list(let l): l.items.contains { hasMarkdownFence($0.blocks) }
+            default: false
             }
         }
     }
@@ -858,8 +878,13 @@ private struct Builder {
             if mermaid, let diagrams, !diagrams.showingCode.contains(index), !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return diagramBlock(code: code, index: index, palette: diagrams.palette, width: width)
             }
+            let markdownFence = diagrams?.markdownFences == true && ["markdown", "md"].contains(language.lowercased())
+            if markdownFence, diagrams?.renderedMarkdown.contains(index) == true {
+                return renderedMarkdownFence(language: language, title: title, code: code, index: index, width: width, context: context)
+            }
             return codeBlock(language: language, title: title, code: code, width: width, wraps: wrapsCode != unwrapped.contains(index),
-                             viewToggle: mermaid, plain: drawsPlain, textColor: Self.plainTextColor(language: language, context: context))
+                             viewToggle: mermaid, markdownToggle: markdownFence, plain: drawsPlain,
+                             textColor: Self.plainTextColor(language: language, context: context))
         case .table(let table):
             return self.table(table, width: width, context: context)
         case .rule:
@@ -1420,20 +1445,35 @@ private struct Builder {
         return context.color
     }
 
+    /// `PreviewableMarkdownFence` shown rendered (6316 ChatMarkdown.tsx:2165-2225): the code block's card and header with
+    /// the `code-2` toggle and copy, no wrap, then the code as Markdown below a 1px `border/70` rule, 12pt padding, on
+    /// `background`, front matter masked. Redesign keeps its card and draws the rule in its card border.
+    mutating func renderedMarkdownFence(language: String, title: String?, code: String, index: Int, width: CGFloat, context: Context) -> Box {
+        // Nested code blocks and tables key their toggles and scroll offsets apart from the message's own.
+        let saved = (codeIndex, tableIndex)
+        codeIndex = 1_000_000 * (index + 1); tableIndex = 1_000_000 * (index + 1)
+        let nested = flow(MarkdownDocument(parsing: MarkdownFrontmatter.mask(code)).blocks, width: max(1, width - 2 - 24), context: context)
+        (codeIndex, tableIndex) = saved
+        return codeBlock(language: language, title: title, code: code, width: width, wraps: true, markdownToggle: true, rendered: nested)
+    }
+
     mutating func codeBlock(language: String, title: String?, code: String, width: CGFloat, wraps: Bool, viewToggle: Bool = false,
-                            plain: Bool = false, textColor: NSColor? = nil) -> Box {
+                            markdownToggle: Bool = false, rendered: Box? = nil, plain: Bool = false, textColor: NSColor? = nil) -> Box {
         // Redesign puts the code on the header's 12pt edge and 4pt under it, so a one-line command isn't a tall card.
         let redesign = ThreadDesign.redesign
         let p = redesign ? (x: RedesignTokens.Space.m, y: RedesignTokens.Space.m) : MarkdownStyle.codePadding
         let padTop = redesign ? RedesignTokens.Space.xs : p.y
         let font = DSFont.mono(MarkdownStyle.codeFontSize)
-        let string = Self.coloredCode(code, language: language, font: font, plain: plain || textColor != nil, color: textColor)
+        let string = Self.coloredCode(rendered == nil ? code : "", language: language, font: font, plain: plain || textColor != nil, color: textColor)
         let inner = width - 2 - 2 * p.x
         let textBox = boxes.make(string, width: inner, lineHeight: MarkdownStyle.codeLineHeight, strut: font, wraps: wraps)
         // Chromium's scroll width counts both inline paddings; the classic scrollbar takes its 7px below them.
         let contentWidth = textBox.usedWidth + 2 * p.x
         let overflows = !wraps && contentWidth > width - 2 + 1.0 / 64
-        let height = 1 + MarkdownStyle.codeHeader + padTop + textBox.height + p.y + (overflows ? MarkdownStyle.codeScrollbar : 0) + 1
+        // Rendered Markdown: `mt-1 border-t px-3 py-3` under the header.
+        let renderedTop = 1 + MarkdownStyle.codeHeader + 4
+        let height = rendered.map { renderedTop + 1 + 12 + $0.height + 12 + 1 }
+            ?? 1 + MarkdownStyle.codeHeader + padTop + textBox.height + p.y + (overflows ? MarkdownStyle.codeScrollbar : 0) + 1
         var box = Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: height)
         let frame = CGRect(x: 0, y: 0, width: width, height: height)
         // Light: 1px border at 70% on --secondary. Dark: a transparent border on --input at 32%.
@@ -1460,7 +1500,7 @@ private struct Builder {
             .markdownFindText: ""])
         let labelLine = redesign ? 16 : 11 * 1.375
         let command = runsShell ? Self.runnableCommand(language: language, code: code) : nil
-        let actions: CGFloat = 50 + (command == nil ? 0 : 26) + (viewToggle ? 26 : 0)
+        let actions: CGFloat = 50 + (command == nil ? 0 : 26) + (viewToggle || markdownToggle ? 26 : 0) - (rendered == nil ? 0 : 26)
         if label.length > 0 {
             let titleBox = boxes.make(label, width: width - labelX - 6 - actions - 8, lineHeight: labelLine, strut: titleFont, wraps: false)
             box.items.append(.text(titleBox, CGPoint(x: labelX, y: 1 + 6 + (24 - labelLine) / 2)))
@@ -1474,15 +1514,37 @@ private struct Builder {
             box.controls.append(.init(frame: CGRect(x: x, y: 1 + 6, width: 24, height: 24), icon: .workflow, variant: .ghostMuted,
                                       action: .toggleDiagram(codeIndex - 1)))
         }
+        if markdownToggle {
+            x -= 26
+            box.controls.append(.init(frame: CGRect(x: x, y: 1 + 6, width: 24, height: 24), icon: rendered == nil ? .eye : .code2,
+                                      variant: .ghostMuted, action: .toggleMarkdown(codeIndex - 1)))
+        }
         if let command {
             x -= 26
             box.controls.append(.init(frame: CGRect(x: x, y: 1 + 6, width: 24, height: 24), icon: .play, variant: .ghostMuted,
                                       action: .runShell(command)))
         }
-        box.controls.append(.init(frame: CGRect(x: x - 26, y: 1 + 6, width: 24, height: 24), icon: .textWrap,
-                                  // Redesign shows wrap's on state as a full-strength icon, without the chip copy lacks.
-                                  variant: wraps ? (redesign ? .ghost : .secondary) : .ghostMuted, action: .toggleWrap(codeIndex - 1)))
+        if rendered == nil {
+            box.controls.append(.init(frame: CGRect(x: x - 26, y: 1 + 6, width: 24, height: 24), icon: .textWrap,
+                                      // Redesign shows wrap's on state as a full-strength icon, without the chip copy lacks.
+                                      variant: wraps ? (redesign ? .ghost : .secondary) : .ghostMuted, action: .toggleWrap(codeIndex - 1)))
+        }
         box.controls.append(.init(frame: CGRect(x: copyX, y: 1 + 6, width: 24, height: 24), icon: .copy, variant: .ghostMuted, action: .copy(MarkdownCodeCopy.text(code))))
+        if let rendered {
+            box.items.append(.box(CGRect(x: 1, y: renderedTop, width: width - 2, height: 1),
+                                  fill: redesign ? RedesignTokens.Card.border : Themed.color(\.border, 0.7), border: nil, radius: 0))
+            // Redesign keeps its card fill under the rendered text; the default themes switch to `bg-background`.
+            // Rounded at the card's inner radius so the fill stays inside its bottom corners; the square strip keeps the top
+            // edge straight under the rule.
+            if !redesign {
+                let fill = Themed.color(\.background), inner: CGFloat = (ThreadDesign.uses3814 ? 8 : 10) - 1
+                box.items.append(.box(CGRect(x: 1, y: renderedTop + 1, width: width - 2, height: height - renderedTop - 2),
+                                      fill: fill, border: nil, radius: inner))
+                box.items.append(.box(CGRect(x: 1, y: renderedTop + 1, width: width - 2, height: inner), fill: fill, border: nil, radius: 0))
+            }
+            box.add(rendered, at: CGPoint(x: 1 + 12, y: renderedTop + 1 + 12))
+            return box
+        }
         let body = CGRect(x: 1, y: 1 + MarkdownStyle.codeHeader, width: width - 2, height: height - 2 - MarkdownStyle.codeHeader)
         if !wraps { box.items.append(.scroll(codeIndex: codeIndex - 1, viewport: body, contentWidth: overflows ? contentWidth : body.width)) }
         box.items.append(.text(textBox, CGPoint(x: 1 + p.x, y: 1 + MarkdownStyle.codeHeader + padTop)))
@@ -1672,6 +1734,56 @@ private struct Builder {
                 return text.contains(",") || text.contains("\"") ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
             }.joined(separator: ",")
         }.joined(separator: "\n")
+    }
+
+    /// "Copy for chat apps" (6316 markdown-clipboard.ts:828-862, #44055): columns padded to monospace width, two spaces
+    /// apart, a dash line under the header, header alignment kept, trailing spaces trimmed. The plain text is a code
+    /// fence longer than any backtick run inside; the HTML flavor is a `<pre>`.
+    static func chat(_ table: MarkdownTable) -> (text: String, html: String) {
+        let columns = max(table.alignments.count, ([table.header] + table.rows).map(\.count).max() ?? 0)
+        let texts = ([table.header] + table.rows).map { row in
+            (0..<columns).map { c in
+                c < row.count ? row[c].map { $0.math?.copySource ?? $0.text }.joined().split(whereSeparator: \.isWhitespace).joined(separator: " ") : ""
+            }
+        }
+        let widths = (0..<columns).map { c in texts.map { monospaceWidth($0[c]) }.max().map { max($0, 1) } ?? 1 }
+        func line(_ cells: [String]) -> String {
+            var parts: [String] = []
+            for c in 0..<columns {
+                let text = cells[c], gap = widths[c] - monospaceWidth(text)
+                switch c < table.alignments.count ? table.alignments[c] : .none {
+                case .right: parts.append(String(repeating: " ", count: gap) + text)
+                case .center: parts.append(String(repeating: " ", count: gap / 2) + text + String(repeating: " ", count: gap - gap / 2))
+                default: parts.append(text + String(repeating: " ", count: gap))
+                }
+            }
+            var joined = parts.joined(separator: "  ")
+            while joined.hasSuffix(" ") { joined.removeLast() }
+            return joined
+        }
+        let aligned = ([line(texts[0]), widths.map { String(repeating: "-", count: $0) }.joined(separator: "  ")]
+                       + texts.dropFirst().map(line)).joined(separator: "\n")
+        var longestRun = 0, run = 0
+        for ch in aligned { run = ch == "`" ? run + 1 : 0; if run >= 3 { longestRun = max(longestRun, run) } }
+        let fence = String(repeating: "`", count: max(3, longestRun + 1))
+        let escaped = aligned.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return ("\(fence)\n\(aligned)\n\(fence)", "<meta charset=\"utf-8\"><pre>\(escaped)</pre>")
+    }
+
+    /// `monospaceWidth` (markdown-clipboard.ts:747-757): a wide grapheme (CJK, Hangul, fullwidth, emoji) counts 2.
+    static func monospaceWidth(_ text: String) -> Int {
+        if text.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) { return text.count }
+        return text.reduce(0) { $0 + ($1.unicodeScalars.contains(where: isWide) ? 2 : 1) }
+    }
+
+    private static func isWide(_ s: Unicode.Scalar) -> Bool {
+        let v = s.value
+        if s.properties.isEmojiPresentation || v == 0xFE0F || (0x1F1E6...0x1F1FF).contains(v) || v == 0x20E3 { return true }
+        let ranges: [ClosedRange<UInt32>] = [0x1100...0x115F, 0x2E80...0x3029, 0x302E...0x3098, 0x309B...0xA4CF, 0xAC00...0xD7A3,
+                                             0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x16FE0...0x16FE3,
+                                             0x16FF0...0x191D2, 0x1AFF0...0x1B2FB, 0x20000...0x2FFFD, 0x30000...0x3FFFD]
+        return ranges.contains { $0.contains(v) }
     }
 
     /// "Copy as HTML" (markdown-clipboard.ts:494-677, #33286): inline-styled, theme-independent `<table>` markup,
