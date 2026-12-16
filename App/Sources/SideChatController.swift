@@ -119,8 +119,9 @@ final class SideChatController {
                 }
             }
         }
-        panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered,
-                              disabledReason: SideChats.disabledReason(facts))
+        let disabledReason = SideChats.disabledReason(facts)
+        panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered, disabledReason: disabledReason)
+        panel.model.sideChatAvailable = disabledReason == nil
         if let requested, shown?.id.localId != requested { show(requested) }
         syncPane()
     }

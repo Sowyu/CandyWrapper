@@ -39,7 +39,8 @@ public enum PromptHistory {
 
     /// `recallableComposerPrompt`: the text the user typed, without send-time appends.
     public static func recallable(_ messageText: String) -> String {
-        var prompt = messageText.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        // Recall keeps the first line's indentation (6316 composerPromptHistory.ts:108, 145, #47757).
+        var prompt = ComposerLogic.trimMessageText(messageText) as NSString
         if prompt.hasPrefix(ultrathinkPrefix) { prompt = prompt.substring(from: (ultrathinkPrefix as NSString).length) as NSString }
 
         while prompt.length > 0 {
@@ -67,7 +68,7 @@ public enum PromptHistory {
             prompt = (prompt.substring(to: start) + prompt.substring(from: end)) as NSString
         }
 
-        let trimmed = (prompt as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = ComposerLogic.trimMessageText(prompt as String)
         if trimmed == attachmentOnlyPrompt || trimmed.hasPrefix(planPrefix) { return "" }
         return trimmed
     }

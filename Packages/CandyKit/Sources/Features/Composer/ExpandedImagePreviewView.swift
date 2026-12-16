@@ -20,6 +20,8 @@ public final class ExpandedImagePreviewView: DSView {
         public var reference: MediaReference?
         /// A SnapShot capture's `source`: the caption gets its accessibility data button.
         public var source: JSONValue?
+        /// A draft image the preview can draw on (`item.edit`, ExpandedImageDialog.tsx:389-405); nil hides the pencil.
+        public var edit: ImageEdit?
         public init(key: String, name: String, source: JSONValue? = nil, cacheable: Bool = false, load: @escaping AsyncImageView.Loader, reference: MediaReference? = nil) {
             self.key = key; self.name = name; self.cacheable = cacheable; self.load = load; self.reference = reference; self.source = source
         }
@@ -35,7 +37,21 @@ public final class ExpandedImagePreviewView: DSView {
         }
     }
 
-    public let items: [Item]
+    /// What drawing needs: the original's file and type, where the flattened copy goes, and the save, which replaces
+    /// the attachment and returns the item that shows it, or nil when it failed (`ImageAnnotationTarget.save`).
+    public struct ImageEdit: Sendable {
+        public var fileURL: URL
+        public var name: String
+        public var mimeType: String
+        public var directory: URL
+        public var save: @MainActor @Sendable (ImageAnnotation.Saved) async -> Item?
+        public init(fileURL: URL, name: String, mimeType: String, directory: URL,
+                    save: @escaping @MainActor @Sendable (ImageAnnotation.Saved) async -> Item?) {
+            self.fileURL = fileURL; self.name = name; self.mimeType = mimeType; self.directory = directory; self.save = save
+        }
+    }
+
+    public private(set) var items: [Item]
     public private(set) var index: Int
     public var onClose: (() -> Void)?
 
@@ -58,6 +74,14 @@ public final class ExpandedImagePreviewView: DSView {
     private var contents: ButtonView?
     private var details: SnapShotDetailsPane?
     private var showingDetails = false
+    /// Drawing (ImageAnnotationOverlay.tsx): the pencil beside ×, then the canvas over the image at its fitted size,
+    /// the toolbar above it and "Cancel drawing" in place of ×. Only Done replaces the attachment.
+    let editButton = ButtonView(nil, icon: .pencil, variant: .mediaClose, size: .icon)
+    let cancelDrawing = ButtonView(nil, icon: .x, variant: .mediaClose, size: .icon)
+    private(set) var canvas: ImageAnnotationCanvas?
+    private(set) var toolbar: ImageAnnotationToolbar?
+    private var saving = false
+    var editing: Bool { canvas != nil }
 
     public init(items: [Item], index: Int) {
         self.items = items
@@ -81,6 +105,14 @@ public final class ExpandedImagePreviewView: DSView {
         TooltipController.redesign(next, "Next image") { "→" }
         TooltipController.redesign(close, "Close image preview") { "Esc" }
         addSubview(close)
+        editButton.setAccessibilityLabel("Draw on image")
+        editButton.setTooltip("Draw on image")
+        editButton.action = { [weak self] in self?.startDrawing() }
+        cancelDrawing.setAccessibilityLabel("Cancel drawing")
+        cancelDrawing.isHidden = true
+        cancelDrawing.action = { [weak self] in self?.cancelEdit() }
+        addSubview(editButton)
+        addSubview(cancelDrawing)
         close.action = { [weak self] in self?.dismiss() }
         previous.action = { [weak self] in self?.move(-1) }
         next.action = { [weak self] in self?.move(1) }
@@ -120,6 +152,11 @@ public final class ExpandedImagePreviewView: DSView {
 
     public func move(_ step: Int) {
         guard items.count > 1 else { return }
+        // A drawing with marks holds the gallery; an empty one ends (`navigateImage`).
+        if editing {
+            guard canvas?.hasMarks == false else { return }
+            exitEdit()
+        }
         index = ((index + step) % items.count + items.count) % items.count
         show()
     }
@@ -153,7 +190,90 @@ public final class ExpandedImagePreviewView: DSView {
         let preview = item.preview?() ?? (item.cacheable ? ImageDecodeCache.preview(for: item.key) : nil)
         image.set(key: item.key, fallbackText: "Image unavailable. The file may have been moved or deleted.",
                   loader: item.load, preview: preview, loadingText: "Loading image…")
+        syncEditButton()
         needsLayout = true
+    }
+
+    private func syncEditButton() {
+        editButton.isHidden = items[index].edit == nil || editing
+        editButton.isEnabled = !showingDetails
+    }
+
+    func startDrawing() {
+        guard !editing, !showingDetails, items[index].edit != nil, image.image != nil else { return }
+        zoom = 1; scroll = .zero
+        let canvas = ImageAnnotationCanvas(frame: .zero)
+        let bar = ImageAnnotationToolbar(frame: .zero)
+        bar.onTool = { [weak canvas] in canvas?.tool = $0 }
+        bar.onColor = { [weak canvas] in canvas?.swatch = $0 }
+        bar.undo.action = { [weak canvas] in canvas?.undo() }
+        bar.done.action = { [weak self] in self?.finishDrawing() }
+        canvas.onChange = { [weak self] in self?.syncDrawingControls() }
+        frameView.addSubview(canvas)
+        addSubview(bar)
+        self.canvas = canvas
+        toolbar = bar
+        syncDrawingControls()
+        needsLayout = true
+        window?.makeFirstResponder(canvas)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Escape, ✕ or an empty Done: the drawing goes and the attachment keeps its bytes.
+    func cancelEdit() {
+        guard !saving else { return }
+        exitEdit()
+    }
+
+    private func exitEdit() {
+        canvas?.removeFromSuperview(); canvas = nil
+        toolbar?.removeFromSuperview(); toolbar = nil
+        saving = false
+        syncDrawingControls()
+        needsLayout = true
+        window?.makeFirstResponder(self)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func syncDrawingControls() {
+        close.isHidden = editing
+        cancelDrawing.isHidden = !editing
+        caption.isHidden = editing
+        contents?.isHidden = editing
+        let held = canvas?.hasMarks == true
+        previous.isEnabled = !held; next.isEnabled = !held
+        toolbar?.undo.isEnabled = held && !saving
+        toolbar?.done.isEnabled = !saving
+        syncEditButton()
+    }
+
+    /// `done` (ImageAnnotationOverlay.tsx:346-365): no marks just ends; otherwise the original's pixels with the marks
+    /// go to the save, and a failure keeps the drawing with its error.
+    func finishDrawing() {
+        guard let canvas, let edit = items[index].edit, !saving else { return }
+        canvas.finishLabel()
+        guard !canvas.marks.isEmpty else { exitEdit(); return }
+        saving = true
+        toolbar?.failed = false
+        syncDrawingControls()
+        let marks = canvas.marks, shown = canvas.bounds.size, at = index
+        Task { [weak self] in
+            let saved = await Task.detached(priority: .userInitiated) {
+                ImageAnnotation.flatten(edit.fileURL, name: edit.name, mimeType: edit.mimeType, marks: marks, shown: shown, into: edit.directory)
+            }.value
+            let replaced: Item? = if let saved { await edit.save(saved) } else { nil }
+            guard let self, self.canvas === canvas else { return }
+            guard let replaced else {
+                saving = false
+                toolbar?.failed = true
+                syncDrawingControls()
+                needsLayout = true
+                return
+            }
+            items[at] = replaced
+            exitEdit()
+            show()
+        }
     }
 
 
@@ -189,6 +309,7 @@ public final class ExpandedImagePreviewView: DSView {
         }
         frameView.isHidden = showingDetails
         syncToggle()
+        syncEditButton()
         needsLayout = true
         window?.invalidateCursorRects(for: self)
     }
@@ -198,6 +319,7 @@ public final class ExpandedImagePreviewView: DSView {
     /// Enter or Space toggles 2x, + and - zoom by 1.5, 0 fits; arrows pan a zoomed image 40pt and otherwise move
     /// through the gallery (a vertical scroll alone does not take Left and Right).
     public override func keyDown(with event: NSEvent) {
+        if editing { drawingKey(event); return }
         let flags = event.modifierFlags.intersection([.command, .control, .option])
         let key = event.charactersIgnoringModifiers ?? ""
         if flags.isEmpty, showingDetails, ["\r", " ", "+", "=", "-", "0"].contains(key) { return }
@@ -223,6 +345,25 @@ public final class ExpandedImagePreviewView: DSView {
         case 123: move(-1)         // ArrowLeft
         case 124: move(1)          // ArrowRight
         default: super.keyDown(with: event)
+        }
+    }
+
+    /// While drawing (`handleKey`, ImageAnnotationOverlay.tsx:367-396): ⌘Z undoes, Return saves, Escape cancels, and
+    /// D, A, T and E pick a tool. Nothing else zooms, pans or moves.
+    func drawingKey(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let key = (event.charactersIgnoringModifiers ?? "").lowercased()
+        if flags == .command, key == "z" { if !saving { canvas?.undo() }; return }
+        guard flags.isEmpty else { return }
+        switch event.keyCode {
+        case 53: cancelEdit(); return
+        case 36, 76: if !event.isARepeat { finishDrawing() }; return
+        default: break
+        }
+        let tools: [String: ImageAnnotation.Tool] = ["d": .draw, "a": .arrow, "t": .text, "e": .erase]
+        if let tool = tools[key], !saving {
+            canvas?.tool = tool
+            toolbar?.select(tool)
         }
     }
 
@@ -322,6 +463,18 @@ public final class ExpandedImagePreviewView: DSView {
         // The × sits at the popup's `end-0 top-0` (ExpandedImageDialog.tsx:198), the chevrons at its middle.
         let rows = popupRows, middle = (rows.top + rows.height / 2 - 16).rounded()
         close.frame = NSRect(x: popupX + popupWidth - 32, y: rows.top, width: 32, height: 32)
+        // The pencil sits before × with the header row's `gap-2`; "Cancel drawing" takes ×'s place.
+        editButton.frame = close.frame.offsetBy(dx: -40, dy: 0)
+        cancelDrawing.frame = close.frame
+        // ponytail: marks keep their points when the window resizes mid-drawing; scale them with the canvas if
+        // anyone draws while resizing.
+        canvas?.frame = image.frame
+        // `bottom-full left-1/2 mb-2 -translate-x-1/2`: centered 8pt above the image, kept inside the window.
+        if let toolbar {
+            let size = toolbar.intrinsicContentSize
+            let x = min(max(8, inner.midX - size.width / 2), max(8, w - size.width - 8))
+            toolbar.frame = NSRect(x: x.rounded(), y: max(8, frameView.frame.minY - 8 - size.height), width: size.width, height: size.height)
+        }
         previous.frame = NSRect(x: popupX, y: middle, width: 32, height: 32)
         next.frame = NSRect(x: popupX + popupWidth - 32, y: middle, width: 32, height: 32)
     }
@@ -345,12 +498,14 @@ public final class ExpandedImagePreviewView: DSView {
         let cursor: NSCursor
         if zoom > 1 { cursor = drag != nil ? .closedHand : .openHand }
         else if #available(macOS 15, *) { cursor = .zoomIn } else { cursor = .pointingHand }
-        if !showingDetails { addCursorRect(frameView.frame.insetBy(dx: 1, dy: 1), cursor: cursor) }
+        if !showingDetails, !editing { addCursorRect(frameView.frame.insetBy(dx: 1, dy: 1), cursor: cursor) }
     }
 
     /// A click outside the image and its controls closes the preview. On the image a click toggles 2x at the
     /// pointer; a drag (more than 4pt) pans a zoomed image and leaves it zoomed.
     public override func mouseDown(with event: NSEvent) {
+        // While drawing nothing outside the canvas closes the preview (ExpandedImageDialog.tsx:273-277).
+        guard !editing else { return }
         let p = convert(event.locationInWindow, from: nil)
         guard frameView.frame.contains(p) || details?.frame.contains(p) == true else { dismiss(); return }
         guard !showingDetails else { return }
@@ -369,17 +524,17 @@ public final class ExpandedImagePreviewView: DSView {
         let wasDragging = drag != nil
         drag = nil
         let p = convert(event.locationInWindow, from: nil)
-        if !dragged, !showingDetails, event.clickCount == 1, frameView.frame.contains(p) { changeZoom(zoom > 1 ? 1 : 2, at: p) }
+        if !dragged, !showingDetails, !editing, event.clickCount == 1, frameView.frame.contains(p) { changeZoom(zoom > 1 ? 1 : 2, at: p) }
         if wasDragging { window?.invalidateCursorRects(for: self) }
     }
     /// Scrolling zooms around the pointer, pinching ten times faster (`exp(-deltaY * 0.002)`, 0.01 with Control).
     public override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16)
-        guard delta != 0, !showingDetails else { return }
+        guard delta != 0, !showingDetails, !editing else { return }
         changeZoom(zoom * exp(delta * (event.modifierFlags.contains(.control) ? 0.01 : 0.002)), at: convert(event.locationInWindow, from: nil))
     }
     public override func magnify(with event: NSEvent) {
-        guard !showingDetails else { return }
+        guard !showingDetails, !editing else { return }
         changeZoom(zoom * (1 + event.magnification), at: convert(event.locationInWindow, from: nil))
     }
 }

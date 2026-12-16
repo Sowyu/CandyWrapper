@@ -343,6 +343,9 @@ public final class ThreadViewModel {
     public var onCiteSelection: ((String, AssistantSelectionText, AssistantSelectionAnchor) -> Void)?
     /// "Ask in side chat" from a selection: the message id and the selection. Nil where side chats can't start.
     public var onAskSelectionInSideChat: ((String, AssistantSelectionText) -> Void)?
+    /// A side chat can start from this thread now (`sideChatDisabledReason === null`), read when the selection
+    /// toolbar opens, so "Ask in side chat" shows only then (6316 ChatView.tsx:3422-3440, 4169-4171).
+    public var sideChatAvailable = false
     /// The inspector's Roll back on a ready checkpoint (V2ItemInspector.tsx:367-386).
     public var onRollbackCheckpoint: (@MainActor (_ checkpointId: String, _ scopeId: String) -> Void)?
 

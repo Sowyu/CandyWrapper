@@ -1274,6 +1274,10 @@ public final class MarkdownView: DSView {
     }
     /// "Ask in side chat" on the selection (#50871); nil leaves Cite alone.
     public var onAskInSideChat: ((AssistantSelectionText) -> Void)?
+    /// Whether a side chat can start when the toolbar opens; the button is left out otherwise.
+    public var canAskInSideChat: () -> Bool = { true }
+    /// "Read from here": the selection and the shown text after its start; nil leaves the button out.
+    public var onReadFromHere: ((AssistantSelectionText, String) -> Void)?
     private var selectionAnchor: Int?
     private var assistantRange: NSRange?
     private var citeButton: AssistantSelectionToolbar?
@@ -1354,11 +1358,17 @@ public final class MarkdownView: DSView {
         assistantRange = NSRange(location: min(anchor, end), length: abs(end - anchor))
         needsDisplay = true
     }
+    /// The toolbar for a selection; "Ask in side chat" only where a side chat can start now (6316 ChatView.tsx:4169-4171).
+    func selectionToolbar(tooLong: Bool) -> AssistantSelectionToolbar {
+        AssistantSelectionToolbar(tooLong: tooLong, sideChat: onAskInSideChat != nil && canAskInSideChat(),
+                                  readFromHere: onReadFromHere != nil && ReadAloudController.shared.settings.speaks)
+    }
+
     public override func mouseUp(with event: NSEvent) {
         if thumbDrag != nil { thumbDrag = nil; return }
         guard let range = assistantRange, let captured = AssistantSelectionText.capture(selectionText, range: range) else { return }
         let tooLong = captured.text.utf16.count > 8000
-        let button = AssistantSelectionToolbar(tooLong: tooLong, sideChat: onAskInSideChat != nil)
+        let button = selectionToolbar(tooLong: tooLong)
         let point = convert(event.locationInWindow, from: nil), size = button.intrinsicContentSize
         let last = lastLineRect(range)
         // The pointer anchors the button only when it let go on the selected text; past it (a drag that ended in the
@@ -1374,6 +1384,9 @@ public final class MarkdownView: DSView {
         let anchor = AssistantSelectionAnchor(view: self, rect: last ?? NSRect(origin: point, size: .zero))
         button.cite.action = { [weak self] in self?.clearAssistantSelection(); self?.onCiteSelection?(captured, anchor) }
         button.askInSideChat?.action = { [weak self] in self?.clearAssistantSelection(); self?.onAskInSideChat?(captured) }
+        // The shown text from the selection on, for when the selection can't be found in the reply's words.
+        let tail = (selectionText as NSString).substring(from: range.location)
+        button.readFromHere?.action = { [weak self] in self?.clearAssistantSelection(); self?.onReadFromHere?(captured, tail) }
         citeButton?.removeFromSuperview(); citeButton = button; addSubview(button)
     }
     /// The selection as copied: `selectionText` with each formula's TeX in place of its placeholder.

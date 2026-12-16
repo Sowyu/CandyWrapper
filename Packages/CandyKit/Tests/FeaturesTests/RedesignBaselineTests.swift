@@ -473,6 +473,44 @@ struct RedesignBaselineTests {
                 let card = Self.settingsCard(section, context: context)
                 try capture("settings-" + section.rawValue, card, card.frame.size)
             }
+            // Read aloud on (P16, S8 of the 6316 docs): the Voice page's section, a reply's footer while it is read, and
+            // the selection toolbar with Read from here. A fake speaker stands in, so nothing plays.
+            let readAloudOn = ReadAloudSettings(decoding: .object(["provider": .string("system")])).encoded
+            let voiceContext = SettingsPagesFidelityTests.context()
+            voiceContext.client = ClientSettings(decoding: .object(["readAloud": readAloudOn]))
+            let voiceCard = Self.settingsCard(.voice, context: voiceContext)
+            try capture("settings-voice-read-aloud", voiceCard, voiceCard.frame.size)
+            let readStore = ClientSettingsStore(ephemeral: true)
+            readStore.update(["readAloud": readAloudOn])
+            let reader = ReadAloudController(store: readStore)
+            reader.makeSpeaker = { ReadAloudTests.FakeSpeaker() }
+            let replyMeta = AssistantMetaContent(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+            replyMeta.readAloud = reader
+            let reply = ChatMessage(id: "baseline-read", role: .assistant, text: "Done.", createdAt: "2026-10-28T11:00:00Z")
+            replyMeta.configure(reply, projected: nil, showCopy: true, streaming: false, now: Self.now)
+            reader.toggle(id: "baseline-read", markdown: reply.text)
+            try capture("reply-footer-reading", replyMeta, NSSize(width: 360, height: 24))
+            let selectionBar = AssistantSelectionToolbar(tooLong: false, sideChat: true, readFromHere: true)
+            let barHolder = DSView(frame: NSRect(x: 0, y: 0, width: selectionBar.frame.width + 48, height: selectionBar.frame.height + 48))
+            selectionBar.frame.origin = NSPoint(x: 24, y: 16)
+            barHolder.addSubview(selectionBar)
+            try capture("selection-toolbar-read", barHolder, barHolder.frame.size)
+            // Drawing on a draft image: the toolbar with Arrow and red chosen, and a stroke, an arrow and a label.
+            let drawBar = ImageAnnotationToolbar(frame: .zero)
+            drawBar.select(.arrow)
+            drawBar.selectColor(1)
+            let drawHolder = DSView(frame: NSRect(x: 0, y: 0, width: drawBar.frame.width + 48, height: drawBar.frame.height + 48))
+            drawBar.frame.origin = NSPoint(x: 24, y: 16)
+            drawHolder.addSubview(drawBar)
+            try capture("image-annotation-toolbar", drawHolder, drawHolder.frame.size)
+            let canvas = ImageAnnotationCanvas(frame: NSRect(x: 0, y: 0, width: 240, height: 140))
+            let red = ImageAnnotation.swatches[1].color
+            canvas.append(.init(kind: .draw([CGPoint(x: 20, y: 100), CGPoint(x: 50, y: 70), CGPoint(x: 80, y: 110), CGPoint(x: 110, y: 80)]),
+                                color: ImageAnnotation.swatches[0].color, width: ImageAnnotation.strokeWidth))
+            canvas.append(.init(kind: .arrow(CGPoint(x: 130, y: 120), CGPoint(x: 220, y: 40)), color: red, width: ImageAnnotation.strokeWidth))
+            canvas.append(.init(kind: .text("Here", CGPoint(x: 20, y: 16)), color: red, width: ImageAnnotation.labelSize,
+                                outline: ImageAnnotation.labelOutline(swatch: 1)))
+            try capture("image-annotation-canvas", canvas, canvas.frame.size)
             // Settings and Usage float over the route on Redesign's solid pill surface, Settings with its nav and the
             // sign-in row pinned at its foot, Usage with a week of figures.
             let settings = SettingsPageView()
@@ -492,7 +530,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 206)
+        #expect(count == 216)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

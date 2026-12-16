@@ -20,15 +20,15 @@ struct CitationEditor6316Tests {
 
     @Test func escapeAndCancelAskBeforeDroppingAChangedComment() {
         let editor = AssistantCitationCommentEditorView(comment: "old")
-        var cancelled = 0, escaped = 0
+        var cancelled = 0
         editor.onCancel = { cancelled += 1 }
-        editor.onEscape = { escaped += 1 }
-        // Unchanged: Escape closes as before.
+        // Unchanged: Escape is Cancel, so a fresh chip goes (6316 AssistantCitationCommentEditor.tsx:164-173).
         #expect(editor.handle(.escape))
-        #expect(escaped == 1 && !editor.confirmingDiscard)
+        #expect(cancelled == 1 && !editor.confirmingDiscard)
+        cancelled = 0
         editor.input.text = "new 新しい"
         #expect(editor.handle(.escape))
-        #expect(editor.confirmingDiscard && escaped == 1)
+        #expect(editor.confirmingDiscard && cancelled == 0)
         // Escape again keeps editing; the text stays.
         #expect(editor.handle(.escape))
         #expect(!editor.confirmingDiscard && editor.input.text == "new 新しい")
@@ -48,6 +48,19 @@ struct CitationEditor6316Tests {
         #expect(alone.intrinsicContentSize.width < both.intrinsicContentSize.width)
         let long = AssistantSelectionToolbar(tooLong: true, sideChat: true)
         #expect(long.cite.title == "Shorten selection" && !long.cite.isEnabled && long.askInSideChat?.isEnabled == false)
+    }
+
+    /// "Ask in side chat" shows only while a side chat can start (6316 ChatView.tsx:3422-3440, 4169-4171).
+    @Test func sideChatButtonFollowsAvailability() {
+        let markdown = MarkdownView(frame: .zero)
+        var available = false
+        markdown.onAskInSideChat = { _ in }
+        markdown.canAskInSideChat = { available }
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat == nil)
+        available = true
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat != nil)
+        markdown.onAskInSideChat = nil
+        #expect(markdown.selectionToolbar(tooLong: false).askInSideChat == nil)
     }
 
     @Test func tooLongHidesSend() {

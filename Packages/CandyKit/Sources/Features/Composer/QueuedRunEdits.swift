@@ -36,6 +36,16 @@ public struct QueuedRunEdits {
             let kept = Set(existingAttachments.compactMap { $0["id"]?.stringValue })
             return originalAttachments.filter { !kept.contains($0["id"]?.stringValue ?? "") }
         }
+        /// Mod+S may move the edited message to the stash only when the stash can hold all a save would keep: no kept
+        /// attachments, and only thread, machine, attachment and the original reply records
+        /// (`canMoveEditToStash`, 6316 useQueuedRunEdit.ts:120-121, 277-287, #44881).
+        public var canMoveToStash: Bool {
+            existingAttachments.isEmpty && messageRecords.allSatisfy { record in
+                let kind = record["kind"]?.stringValue
+                return kind == "thread" || kind == "environment" || record["attachmentId"] != nil
+                    || (kind == "response" && record["contextId"] != nil && record["contextId"] == originalReply?["contextId"])
+            }
+        }
         /// The edit has bound chips to reconcile against the text, so the text-change path parses only then.
         public var hasBoundChips: Bool { !attachmentContextIds.isEmpty }
     }

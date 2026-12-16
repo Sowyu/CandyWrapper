@@ -101,7 +101,8 @@ public enum ThreadAssistantCitationEditor {
 /// `AssistantCitationCommentEditor` (AssistantCitationCommentEditor.tsx:6-102) in the citation chip's popover
 /// (AssistantCitationChip.tsx:167-240): `PopoverPopup width="md" padding="compact"`, anchored under the
 /// selection's last line, `side="bottom" align="end"`. Enter saves, Command-Enter saves and sends,
-/// Shift-Enter starts a new line, Escape closes. Cancel removes a fresh citation (`removeOnCancel`).
+/// Shift-Enter starts a new line. Escape is Cancel: a fresh citation goes (`removeOnCancel`), and a changed comment asks
+/// first (the editor's `onKeyDown`, 6316 AssistantCitationCommentEditor.tsx:112-123, 164-173).
 @MainActor
 public final class AssistantCitationCommentEditorView: DSView {
     static let maxComment = 8000
@@ -125,7 +126,6 @@ public final class AssistantCitationCommentEditorView: DSView {
     var onSave: ((String) -> Void)?
     var onSaveAndSend: ((String) -> Void)?
     var onCancel: (() -> Void)?
-    var onEscape: (() -> Void)?
     var onHeightChange: (() -> Void)?
 
     public init(comment: String?) {
@@ -205,7 +205,7 @@ public final class AssistantCitationCommentEditorView: DSView {
     func handle(_ key: PopupKey) -> Bool {
         switch key {
         case .escape:
-            if confirmingDiscard { resumeEditing() } else if !confirmDiscard() { onEscape?() }
+            if confirmingDiscard { resumeEditing() } else { cancelPressed() }
             return true
         case .enter:
             let flags = NSApp.currentEvent?.modifierFlags ?? []
@@ -252,8 +252,8 @@ public struct AssistantSelectionAnchor {
 @MainActor
 public enum AssistantCitationCommentPopup {
     /// Opens the editor under `anchor`. `save` gets the edited citation and whether to send; `remove` drops the
-    /// fresh chip (Cancel). Escape closes and keeps the chip as inserted; a click outside commits a changed
-    /// comment (`resolveAssistantCitationCommentDismissal`).
+    /// fresh chip (Cancel or Escape). A click outside commits a changed comment without asking, as 6316's
+    /// `settleDraftOnClose` does (assistantCitationCommentDismissal.ts:19-31, AssistantCitationChip.tsx:228-248).
     @discardableResult
     public static func present(_ citation: ThreadAssistantCitation, anchor: AssistantSelectionAnchor,
                                save: @escaping @MainActor (ThreadAssistantCitation, _ send: Bool) -> Void,
@@ -280,7 +280,6 @@ public enum AssistantCitationCommentPopup {
         editor.onSave = { comment in finish { save(citation.withComment(comment), false) } }
         editor.onSaveAndSend = { comment in finish { save(citation.withComment(comment), true) } }
         editor.onCancel = { finish(remove) }
-        editor.onEscape = { finish {} }
         editor.onHeightChange = { [weak host, weak popup] in if let popup { host?.reposition(popup) } }
         popup.onClose = { [weak editor] in
             guard !settled, let editor else { return }

@@ -266,7 +266,9 @@ public final class ComposerPickers {
         if let id = current.instanceId { docked.picker.active = id }
         docked.picker.activeModel = current.model?.slug ?? current.modelSlug ?? ""
         docked.column.update(descriptors: current.descriptors, ultrathink: ultrathinkControlled,
-                             locked: ultrathinkControlled && ModelTraits.ultrathinkInBody(prompt), model: current.modelTriggerLabel(spoken: true))
+                             locked: ultrathinkControlled && ModelTraits.ultrathinkInBody(prompt),
+                             // A model the catalog lacks shows no name in the header (6316 ComposerModelEffort.tsx:570, #57290).
+                             model: current.model == nil && current.modelSlug != nil ? "" : current.modelTriggerLabel(spoken: true))
         docked.footer.update(descriptors: current.descriptors, runtimeMode: current.runtimeMode, unrestricted: isUnrestricted)
     }
 
