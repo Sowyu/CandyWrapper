@@ -31,7 +31,7 @@ public final class MarkdownView: DSView {
     public var messageID: String? {
         didSet {
             guard messageID != oldValue else { return }
-            unwrappedCode = []; diagramCode = []; codeOffsets = [:]
+            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
             for reset in copiedResets.values { reset.cancel() }
             copiedResets = [:]
             scrollLatch = nil; thumbDrag = nil
@@ -50,17 +50,18 @@ public final class MarkdownView: DSView {
     public struct LayoutChoices: Equatable, Sendable {
         public var unwrappedCode: Set<Int> = []
         public var diagramCode: Set<Int> = []
+        public var renderedMarkdown: Set<Int> = []
         public init() {}
     }
     public var layoutChoices: LayoutChoices {
         get {
             var choices = LayoutChoices()
-            choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode
+            choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode; choices.renderedMarkdown = renderedMarkdown
             return choices
         }
         set {
             guard newValue != layoutChoices else { return }
-            unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode
+            unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode; renderedMarkdown = newValue.renderedMarkdown
             invalidate()
         }
     }
@@ -78,7 +79,7 @@ public final class MarkdownView: DSView {
             }
             clearAssistantSelection()
             if messageID == nil && !fadesNewBlocks {
-                unwrappedCode = []; diagramCode = []; codeOffsets = [:]
+                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
             }
             let previous = wraps == wrapsCode ? cache[bounds.width] : nil
             wrapsCode = wraps
@@ -166,6 +167,20 @@ public final class MarkdownView: DSView {
         didSet { if streamsInOpenFence != oldValue, hasDiagrams { invalidate() } }
     }
     private var diagramCode: Set<Int> = []
+    /// A settled agent reply or proposed plan: ```` ```markdown ```` fences offer "Show rendered markdown"
+    /// (`previewMarkdownFences`, 6316 TimelineAssistantRows.tsx:78,175, #43101).
+    public var previewsMarkdownFences = false {
+        didSet { if previewsMarkdownFences != oldValue, hasMarkdownFence { invalidate() } }
+    }
+    private var renderedMarkdown: Set<Int> = []
+    private var hasMarkdownFence: Bool { MarkdownLayout.hasMarkdownFence(document.blocks) }
+    // A reply without a Markdown fence keeps its layout key, so it is never laid out again for this.
+    private var layoutsFences: Bool { hasDiagrams || (previewsMarkdownFences && hasMarkdownFence) }
+    private func fenceChoices() -> MarkdownLayout.Diagrams? {
+        layoutsFences ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
+                                                openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil,
+                                                markdownFences: previewsMarkdownFences, renderedMarkdown: renderedMarkdown) : nil
+    }
     /// The message streams: a code block it ends with shows without syntax colors until text follows it (`MarkdownLayout`).
     public var streaming = false {
         didSet { if streaming != oldValue { invalidate() } }
@@ -443,8 +458,7 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let reuse = streaming ? reuse : nil
             if reuse != nil { reusable = nil }
             // Everything the layout reads on the main thread is captured here; the rest is plain values.
-            let diagrams = hasDiagrams ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
-                                                                 openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil) : nil
+            let diagrams = fenceChoices()
             nonisolated(unsafe) let contexts = contextChips
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
@@ -458,8 +472,7 @@ public final class MarkdownView: DSView {
             }
             return standIn(width)
         }
-        let diagrams = hasDiagrams ? MarkdownLayout.Diagrams(enabled: diagramsEnabled, palette: .current(dark: effectiveAppearance.isDark), showingCode: diagramCode,
-                                                             openIndex: streamsInOpenFence ? MarkdownLayout.codeBlockCount(document.blocks) - 1 : nil) : nil
+        let diagrams = fenceChoices()
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
@@ -625,6 +638,11 @@ public final class MarkdownView: DSView {
                 button.setAccessibilityLabel(label)
                 button.setTooltip(label)
                 button.action = { [weak self] in self?.toggleDiagram(index) }
+            case .toggleMarkdown(let index):
+                let label = renderedMarkdown.contains(index) ? "Show markdown source" : "Show rendered markdown"
+                button.setAccessibilityLabel(label)
+                button.setTooltip(label)
+                button.action = { [weak self] in self?.toggleRenderedMarkdown(index) }
             case .retryDiagram(let code):
                 button.setAccessibilityLabel("Retry")
                 button.action = { [weak self] in
@@ -1140,6 +1158,12 @@ public final class MarkdownView: DSView {
         invalidate()
         onLayoutChoicesChange?(layoutChoices)
         NotificationCenter.default.post(name: MermaidDiagrams.didRender, object: nil)
+    }
+
+    func toggleRenderedMarkdown(_ index: Int) {
+        if renderedMarkdown.contains(index) { renderedMarkdown.remove(index) } else { renderedMarkdown.insert(index) }
+        invalidate()
+        onLayoutChoicesChange?(layoutChoices)
     }
 
     func toggleWrap(_ index: Int) {

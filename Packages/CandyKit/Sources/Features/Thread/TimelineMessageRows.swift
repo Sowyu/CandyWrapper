@@ -878,6 +878,8 @@ final class AssistantMessageRowView: TimelineRowView {
         // give it a fade band if the switch from code reads as a jump.
         markdown.streamsInOpenFence = m.streaming && MarkdownLayout.endsInOpenFence(m.text)
         markdown.streaming = m.streaming
+        // No preview toggle while the reply streams (6316 ChatMarkdown.tsx:2195).
+        markdown.previewsMarkdownFences = !m.streaming
         // A streaming answer has no Run buttons (ChatMarkdown.tsx:3368-3372).
         markdown.onRunShellCommand = m.streaming ? nil : context.model?.runShellCommand
         markdown.citationSourceID = m.id.rawValue
