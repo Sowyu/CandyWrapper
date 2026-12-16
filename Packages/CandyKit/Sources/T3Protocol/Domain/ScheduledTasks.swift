@@ -125,6 +125,17 @@ public struct ScheduledTask: Equatable, Sendable {
     /// `new_thread`, `continue` or `fresh_session` (4928 scheduledTask.ts:231). Servers before 4928 omit it.
     /// `scheduledTasks.upsert` keeps the stored mode when the input omits it (:291), so the editor never sends it.
     public var threadMode: String?
+    /// Shell command run before each scheduled run; the agent starts only if it exits 0 (6316 scheduledTask.ts:296).
+    public var gateScript: String?
+    /// The last run was sent and its turn hasn't ended (6316 scheduledTask.ts:291-293, #56811).
+    public var lastRunQueued = false
+    public var lastRunInProgress = false
+
+    /// `reportedScheduledRunStatus` (6316 scheduledTask.ts:303-312): a succeeded send reads `queued` or `running`
+    /// until its turn ends.
+    public var reportedRunStatus: String {
+        lastRunStatus != "succeeded" ? lastRunStatus : lastRunQueued ? "queued" : lastRunInProgress ? "running" : "succeeded"
+    }
 
     /// `scheduledTaskThreadMode` (4928 scheduledTask.ts:235-239).
     public var effectiveThreadMode: String { threadMode ?? (threadId == nil ? "new_thread" : "continue") }
@@ -154,6 +165,9 @@ public struct ScheduledTask: Equatable, Sendable {
                       ScheduledTaskWebhookEndpoint(path: $0, url: json["webhook"]?["url"]?.stringValue, hasSecret: json["webhook"]?["hasSecret"]?.boolValue == true)
                   }, updatedAt: json["updatedAt"]?.stringValue)
         threadMode = json["threadMode"]?.stringValue
+        gateScript = json["gateScript"]?.stringValue
+        lastRunQueued = json["lastRunQueued"]?.boolValue == true
+        lastRunInProgress = json["lastRunInProgress"]?.boolValue == true
     }
 
     /// `ScheduledTaskListResult.tasks`: entries this build cannot decode are skipped (`ForwardCompatibleArray`).
@@ -215,6 +229,8 @@ public struct ScheduledTaskDraft: Equatable, Sendable {
     public var title = ""
     public var prompt = ""
     public var enabled = true
+    /// `Gate script` (6316 ScheduledTasksSettings.tsx:2557-2575, #50365); sent only to a server with `scheduledTaskGateScripts`.
+    public var gateScript = ""
     public var scheduleMode = ScheduleMode.fixed
     public var keptSchedule: JSONValue?
     public var intervalMinutes = "15"
@@ -449,6 +465,7 @@ public enum ScheduledTaskLogic {
         d.title = t.title
         d.prompt = t.prompt
         d.enabled = t.enabled
+        d.gateScript = t.gateScript ?? ""
         switch t.schedule {
         case .interval(let ms):
             d.scheduleMode = .interval
@@ -642,7 +659,7 @@ public enum ScheduledTaskLogic {
     /// `threadModes`: the server has `scheduledTaskThreadModes`, so `threadMode` is sent (ScheduledTasksSettings.tsx, #30326).
     public static func upsertInput(_ d: ScheduledTaskDraft, projectId: String, projectExists: Bool, selection: (instanceId: String, model: String)?,
                                    storedSecret: Bool, creationSource: String = "web", threadModes: Bool = false,
-                                   refs: [VcsRef] = []) -> Result<JSONValue, ValidationError> {
+                                   refs: [VcsRef] = [], gateScripts: Bool = false) -> Result<JSONValue, ValidationError> {
         let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines), prompt = d.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !prompt.isEmpty, projectExists, let selection else { return .failure(.incomplete) }
         if d.scheduleMode == .webhook, case .failure(let e) = parseFilterDrafts(d.filters) { return .failure(.invalidFilter(e.message)) }
@@ -684,6 +701,12 @@ public enum ScheduledTaskLogic {
         // ScheduledTaskService.ts:1497). A 4928 server ignores the key and clears on null.
         if d.threadId.isEmpty, !d.savedThreadId.isEmpty { input["unbindThread"] = .bool(true) }
         if threadModes { input["threadMode"] = .string(d.threadMode) }
+        // 6316 ScheduledTasksSettings.tsx:1871: empty clears with null. Omitted keeps the stored script
+        // (ScheduledTaskService.ts:2165), so a server without the capability never loses one.
+        if gateScripts {
+            let gate = d.gateScript.trimmingCharacters(in: .whitespacesAndNewlines)
+            input["gateScript"] = gate.isEmpty ? .null : .string(gate)
+        }
         if let id = d.editingId { input["id"] = .string(id); input["requireExisting"] = .bool(true) }
         return .success(.object(input))
     }
