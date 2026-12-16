@@ -5,7 +5,7 @@ import T3Protocol
 import T3Store
 @testable import Features
 
-/// Actual 4928 browser screens at 1100 × 780, cropped to the 1020 × 700 route panel.
+/// Actual 4928 browser screens at 1100 × 780, cropped to the 1020 × 700 route panel, or 6316's where it changed them.
 /// Keep the component suites: they check states that the full-screen capture does not contain.
 @MainActor @Suite(.fidelity)
 struct SettingsScreensFidelityTests {
@@ -169,8 +169,11 @@ struct SettingsScreensFidelityTests {
     static func compare(_ name: String, view: NSView, dark: Bool) throws -> (String, Double) {
         let theme = dark ? "dark" : "light"
         let base = "\(name).\(theme)"
-        let reference = try #require(NSBitmapImageRep(data: Data(contentsOf: SidebarFidelityTests.repo
-            .appendingPathComponent("design/reference-4928/\(base).png"))))
+        // design/reference-6316 holds only the screens 6316 changed; the rest are still 4928's.
+        let repo = SidebarFidelityTests.repo
+        let recaptured = repo.appendingPathComponent("design/reference-6316/\(base).png")
+        let file = FileManager.default.fileExists(atPath: recaptured.path) ? recaptured : repo.appendingPathComponent("design/reference-4928/\(base).png")
+        let reference = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
         let ref = panel(reference)
         let ours = panel(Snapshot.image(of: view, size: NSSize(width: 1100, height: 780), scale: 2, dark: dark))
         let (score, _, diff) = SidebarFidelityTests.compare(ref, ours, bands: [])
