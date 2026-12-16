@@ -70,10 +70,14 @@ public final class RedesignSettingsView: SettingsPageBase {
         // Capy's layout (the user, 2026-11-21: "also make it a toggle").
         let inset = clientSwitch("redesign-inset-panel", "Show the thread as a rounded card inset from the window instead of running it to the window's edges.",
                                  key: "redesignInsetPanel", reset: "inset panel", title: "Inset panel")
+        // Redesign's own rule for the Subagents panel, in place of T3's proactive panels: it opens when a subagent
+        // starts while its thread shows, and never just because the thread opened.
+        let subagents = clientSwitch("redesign-subagents-panel", "Open the Subagents panel beside the thread when a subagent starts. Closing it keeps it closed for those subagents.",
+                                     key: "redesignSubagentsPanel", reset: "subagents panel", title: "Open subagents on the side")
         // The user, 2026-11-26: the quiet Compact toggle by default, the old split button kept under Legacy.
         let legacyCompact = clientSwitch("redesign-legacy-compact-send", "Brings back the wide Compact and send button, with a menu to send with full history, in place of the Compact toggle.",
                                          key: "redesignLegacyCompactSend", reset: "compact and send button", title: "Compact and send button")
-        gated = look + [inset, rows, stacked, account, legacyCompact]
+        gated = look + [inset, subagents, rows, stacked, account, legacyCompact]
         binder.add { [weak self] in
             guard let self else { return }
             let off = library.isRedesignOn ? nil : Self.offReason
@@ -87,7 +91,7 @@ public final class RedesignSettingsView: SettingsPageBase {
         items = [
             section(nil, "Theme", [masterRow]),
             section("redesign-look", "Look", look),
-            section("redesign-layout", "Layout", [inset]),
+            section("redesign-layout", "Layout", [inset, subagents]),
             section("redesign-sidebar", "Sidebar", [rows]),
             section("redesign-model-picker", "Model picker", [stacked, account]),
             section("redesign-legacy", "Legacy", [legacyCompact]),

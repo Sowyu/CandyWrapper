@@ -169,6 +169,7 @@ extension SettingsSearch {
         .item(SettingsSearchItem(id: "redesign-project-avatars", title: "Project avatars", to: .redesign, searchTerms: ["redesign project account avatar icon sprite pixel art monogram letters initials"])),
         .item(SettingsSearchItem(id: "redesign-reading-width", title: "Reading width", to: .redesign, searchTerms: ["redesign reading width column line length characters wide narrow measure text composer chat"])),
         .item(SettingsSearchItem(id: "redesign-inset-panel", title: "Inset panel", to: .redesign, searchTerms: ["redesign inset panel card rounded margin edges layout"])),
+        .item(SettingsSearchItem(id: "redesign-subagents-panel", title: "Open subagents on the side", to: .redesign, searchTerms: ["redesign subagents agents delegate panel side right open automatically proactive"])),
         .item(SettingsSearchItem(id: "redesign-sidebar-rows", title: "Sidebar rows", to: .redesign, searchTerms: ["redesign sidebar thread rows one line two lines compact dense meta environment provider"])),
         .item(SettingsSearchItem(id: "redesign-stacked-picker", title: "Stacked model picker", to: .redesign, searchTerms: ["redesign model picker column docked reasoning layout one column details pane cost description scroll"])),
         .item(SettingsSearchItem(id: "redesign-picker-account", title: "Account and limits in the model picker", to: .redesign, searchTerms: ["redesign model picker account usage limits manage provider card email plan details pane"])),
