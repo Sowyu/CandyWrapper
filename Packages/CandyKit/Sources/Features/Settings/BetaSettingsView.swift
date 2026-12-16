@@ -99,8 +99,7 @@ public final class BetaSettingsView: SettingsPageBase {
         // Suggest next prompt moved to Threads > Text generation at 6316 (#53066, GeneralSettingsView.promptSuggestionsRow).
         let (workflows, skippedRuns) = workflowRows()
         // `BackgroundCompactionRow`, `McpGatewayRow`, `SimlockHostsRow` (6316 LabsSettingsPanel.tsx:401-490): server
-        // switches that wait for a server storing their key. The MCP servers page and the Simlock editor are not
-        // ported yet; the switches only set the flags the server reads.
+        // switches that wait for a server storing their key. The gateway's servers live on Tools, Simlock pools on Devices.
         let compaction = serverSwitch("background-compaction-beta", Self.compactionDetail, key: "backgroundCompactionEnabled", reset: nil, label: "Background compaction")
         let gateway = serverSwitch("mcp-gateway-beta", Self.gatewayDetail, key: "mcpGatewayEnabled", reset: nil, label: "MCP gateway")
         let simlock = serverSwitch("simlock-hosts", Self.simlockDetail, key: "simlockDeviceHostsEnabled", reset: nil, label: "Simlock device hosts")
