@@ -939,6 +939,18 @@ final class ComposerController {
         }
     }
 
+    /// Sends one settings patch and applies the reply; a failure shows `failure` as a toast.
+    func patchSettings(_ env: String, _ patch: [String: JSONValue], failure: String) {
+        Task { [weak self] in
+            do {
+                let result = try await self?.environments.request(env, "server.updateSettings", .object(["patch": .object(patch)]))
+                if let result { self?.applySettings(env, result) }
+            } catch {
+                self?.toast(.error, failure, "\(error)")
+            }
+        }
+    }
+
     /// Applies the rules a keybinding upsert or removal returned.
     func applyKeybindings(_ environmentId: String, _ rules: [ResolvedKeybindingRule]) {
         guard serverConfigs[environmentId] != nil else { return }
@@ -2022,6 +2034,10 @@ final class ComposerController {
         panel.model.canOperateThread = environments.canOperate(threadId.environmentId)
         panel.model.canRememberApproval = threadId.environmentId.flatMap { environments.authSession($0) }?.grants(AuthScopes.settingsWrite) ?? false
         panel.model.canSignInMcp = threadId.environmentId.flatMap { environments.authSession($0) }.map { $0.grants(AuthScopes.providersManage) } ?? true
+        // 6316 McpSignInAction.tsx:44-52 and McpSignInCard.tsx:44-52: Turn off and Don't ask again read the settings.
+        panel.model.mcpEnvironment = threadId.environmentId
+        panel.model.mcpSettings = threadId.environmentId.flatMap { config($0)?.settings.raw.objectValue }
+        panel.model.canWriteMcpSettings = panel.model.canRememberApproval
         if let input = requests.activeUserInput {
             let question = panel.questionPanel
             question.markdownCwd = menuCwd

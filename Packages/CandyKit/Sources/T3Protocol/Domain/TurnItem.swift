@@ -192,6 +192,8 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
     /// `system_notice.mcpSignIn.server`: the MCP server this notice offers a sign-in for (5258 :1774, :2051). Start it
     /// with `McpSignInRPC.start`.
     public var mcpSignInServer: String? { type == .systemNotice ? self["mcpSignIn"]?["server"]?.stringValue : nil }
+    /// `mcpSignIn.requested` (6316, #47948): an agent added the server for the user, so the notice draws as a card.
+    public var mcpSignInRequested: Bool { type == .systemNotice && self["mcpSignIn"]?["requested"]?.boolValue == true }
     /// `error.failure.verificationUrl`: the Google account check a failed Antigravity turn links to (5258 :1750).
     public var failureVerificationURL: String? { type == .error ? self["failure"]?["verificationUrl"]?.stringValue : nil }
     /// `approval_request.pushHooks`: the repository hooks a push would run, on agents below Full access (5258 :2021).

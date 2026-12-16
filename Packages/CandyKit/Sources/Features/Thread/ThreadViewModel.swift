@@ -38,6 +38,8 @@ struct TimelineRowUI: Hashable {
     var retryRunIds: Set<RunId> = []
     /// MCP sign-in notices this row offers to answer, by entry id: whether the server signed in since the notice.
     var mcpSignIn: [String: Bool] = [:]
+    /// The rest of each such notice (6316 McpSignInCard.tsx, McpSignInAction.tsx), by entry id.
+    var mcpNotice: [String: McpNoticeState] = [:]
     /// Approval entries CandyWrapper approved for Unrestricted (`UnrestrictedAutoApprove`), by entry id.
     var unrestrictedApproved: Set<String> = []
     /// An open fold waits for its deferred work, or the last load failed (MessagesTimeline.tsx:1802-1840 at 4928).
@@ -171,6 +173,23 @@ public final class ThreadViewModel {
     public func unrestrictedApprovalsChanged() { refreshItems() }
     /// "Sign in" on a notice: the thread, the provider thread and the server.
     public var onMcpSignIn: (@MainActor (ThreadId, String, String) -> Void)?
+    /// The environment's `mcpGateway.servers`, for a sign-in card's icon and address (6316 McpSignInCard.tsx:44-52).
+    public var mcpGateway: McpGatewayServers? { didSet { if mcpGateway != oldValue { refreshItems() } } }
+    /// The environment's settings (`mcpServers`, `disabledAgentMcpServers`, `dismissedMcpSignIns`), for Turn off and
+    /// Don't ask again; nil hides both.
+    public var mcpSettings: [String: JSONValue]? { didSet { if mcpSettings != oldValue { refreshItems() } } }
+    /// `settings:write` on the environment (`AuthSettingsWriteScope`), which Turn off and Don't ask again need.
+    public var canWriteMcpSettings = false { didSet { if canWriteMcpSettings != oldValue { refreshItems() } } }
+    /// A sign-in card shows and `mcpGateway` hasn't loaded: the app asks once.
+    public var onNeedMcpGateway: (@MainActor () -> Void)?
+    private var askedMcpGateway = false
+    /// The open thread's environment: another one drops the gateway list, so it loads again for the new one.
+    public var mcpEnvironment: String? {
+        didSet { if mcpEnvironment != oldValue { askedMcpGateway = false; mcpGateway = nil } }
+    }
+    /// "Turn off" (the agent's own server) or "Don't ask again" (one T3 gives agents), by server.
+    public var onMcpTurnOff: (@MainActor (String) -> Void)?
+    public var onMcpDontAsk: (@MainActor (String) -> Void)?
     public var onOpenScheduledTask: (@MainActor (String) -> Void)?
     /// The open thread's environment's scheduled task titles by id (`scheduledTasksLive`): folded automation rows show them.
     public var scheduledTaskTitles: [String: String] = [:] { didSet { if scheduledTaskTitles != oldValue { refreshItems() } } }
@@ -721,7 +740,19 @@ public final class ThreadViewModel {
             if canSignInMcp {
                 for e in entries {
                     guard let notice = e.projectedItem?.item, let server = notice.mcpSignInServer, notice.string("providerThreadId") != nil else { continue }
-                    ui.mcpSignIn[e.id] = McpSignIn.signedIn(noticeAt: notice.updatedAt.date, signedInAt: mcpSignedInAt[McpSignIn.key(notice.threadId, server)])
+                    var signedIn = McpSignIn.signedIn(noticeAt: notice.updatedAt.date, signedInAt: mcpSignedInAt[McpSignIn.key(notice.threadId, server)])
+                    let listed = mcpGateway?.servers.first { $0.name == server }
+                    // Another client may have signed T3 in; that grant serves the thread only through the gateway.
+                    if mcpGateway?.enabled == true, listed?.signIn == .signedIn { signedIn = true }
+                    ui.mcpSignIn[e.id] = signedIn
+                    let state = McpNoticeState.make(server: server, requested: notice.mcpSignInRequested, listed: listed,
+                                                    settings: mcpSettings, canWrite: canWriteMcpSettings)
+                    ui.mcpNotice[e.id] = state
+                    if state.card, !signedIn, mcpGateway == nil, !askedMcpGateway {
+                        askedMcpGateway = true
+                        let ask = onNeedMcpGateway
+                        DispatchQueue.main.async { ask?() }
+                    }
                 }
             }
             if let answered = answeredForUnrestricted {

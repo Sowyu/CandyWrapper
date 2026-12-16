@@ -1109,6 +1109,31 @@ final class ThreadController {
                 return FeedbackRequests.genericFailure
             }
         }
+        // 6316 McpSignInCard.tsx:44-60: the gateway list gives a notice its icon and address and tells a signed-in server
+        // apart. A 5258 server has no gateway, so the request fails and the list stays nil.
+        panel.model.onNeedMcpGateway = { [weak self] in
+            guard let env = self?.openThreadId?.environmentId, let environments = self?.environments else { return }
+            Task { [weak self] in
+                guard let reply = try? await environments.request(env, McpGatewayRPC.servers, McpGatewayRPC.serversInput()),
+                      self?.panel.model.mcpEnvironment == env else { return }
+                self?.panel.model.mcpGateway = McpGatewayServers(reply)
+            }
+        }
+        // McpSignInAction.tsx:44-112: "Turn off" writes the agent's server off for T3's sessions, "Don't ask again"
+        // adds it to `dismissedMcpSignIns`.
+        panel.model.onMcpTurnOff = { [weak self] server in
+            guard let self, let env = self.openThreadId?.environmentId, let config = self.composer.config(env) else { return }
+            let perServer = config.capabilities.contains("agentMcpServerUpdates")
+            self.composer.patchSettings(env, McpServerNames.offPatch(config.settings.raw.objectValue ?? [:], server, off: true, perServer: perServer),
+                                        failure: "Couldn't turn off \(server)")
+        }
+        panel.model.onMcpDontAsk = { [weak self] server in
+            guard let self, let env = self.openThreadId?.environmentId, let config = self.composer.config(env) else { return }
+            let dismissed = config.settings.raw["dismissedMcpSignIns"]?.arrayValue ?? []
+            guard !dismissed.contains(.string(server)) else { return }
+            self.composer.patchSettings(env, ["dismissedMcpSignIns": .array(dismissed + [.string(server)])],
+                                        failure: "Couldn't save the sign-in choice")
+        }
         // "Sign in" on an MCP notice (5258 McpSignInAction.tsx): `provider.mcpSignIn.start`, then `.complete` with the
         // address the browser landed on. Both need `providers:manage`.
         panel.model.onMcpSignIn = { [weak self] threadId, providerThreadId, server in
