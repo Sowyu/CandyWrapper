@@ -75,6 +75,13 @@ public struct SidebarRowModel: Equatable, Sendable {
     public var oneLine = false
     /// A member row under a thread group's heading (6316 SidebarThreadRow.tsx:1845-2115, variant `outline`).
     public var groupOutline: SidebarGroupOutline? = nil
+    /// The thread's checkout branch and whether it runs in a worktree, for the layout's `branch` item.
+    public var branch: String? = nil
+    public var isWorktree = false
+    /// `runningSubagentCount`, for the layout's `subagents` item.
+    public var runningSubagents = 0
+    /// A default-theme card's lines from Appearance's row layout; nil under Redesign, which keeps its own rows.
+    public var cardLines: SidebarCardLines? = nil
 
     /// The one-line row's title takes 500 and the full text color: the thread waits on the user or has output
     /// they haven't read.
@@ -116,6 +123,22 @@ public struct SidebarRowModel: Equatable, Sendable {
     /// providers then move to the title line.
     var hasMetaLine: Bool {
         environmentLabel != nil || pullRequestBadge != nil || issueBadge != nil || terminalProcessCount > 0 || timeInMeta
+    }
+
+    /// Whether the thread has something to show for a layout item (the `nodeFor(token) !== null` of
+    /// SidebarThreadRow.tsx:1640-1733 at 6316). The time always shows, as the status or the activity time.
+    func hasContent(_ token: SidebarRowToken) -> Bool {
+        switch token.id {
+        case .title, .time, .spacer, .agents: true
+        case .projectIcon: projectTitle != nil || projectLabel != nil
+        case .projectName: !(projectLabel ?? "").isEmpty
+        case .environment: environmentLabel != nil
+        case .branch: branch != nil || token.form == .compact && isWorktree
+        case .terminals: terminalProcessCount > 0
+        case .pullRequest: pullRequestBadge != nil
+        case .issues: issueBadge != nil
+        case .subagents: runningSubagents > 0
+        }
     }
 
     /// The status slot text as T3 renders it, for tests and accessibility.
@@ -409,7 +432,7 @@ public enum SidebarItem: Equatable, Sendable {
         case .row(let r) where r.dither && r.oneLine: SidebarItem.oneLineHeight
         // An outline row always keeps its meta line: `py-1.5`, the 24pt title line, `mt-0.5` and the 16pt line.
         case .row(let r) where r.groupOutline != nil && !r.dither: 54
-        case .row(let r): r.variant == .card ? (r.dither ? 48 : (!r.hasMetaLine ? 64 : 82))
+        case .row(let r): r.variant == .card ? (r.dither ? 48 : r.cardLines?.height ?? (!r.hasMetaLine ? 64 : 82))
             : r.folderMultiline && r.hasMetaLine ? 54 : 36
         case .draft: 82 // `li py-0.5` around `h-[4.875rem]`
         case .showMore: 36
@@ -517,6 +540,8 @@ public struct SidebarListState: Equatable, Sendable {
     public var toggledGroupKeys: Set<String> = []
     /// Labs' `sidebarThreadGroupTint`: a group and its rows take its icon color's tint.
     public var groupTint = false
+    /// `sidebarRowLayout`, resolved once per change. Redesign's rows don't read it.
+    public var rowLayout = SidebarRowLayouts.default
 
     public init(activeThreadId: ThreadId? = nil) { self.activeThreadId = activeThreadId }
 
@@ -537,6 +562,7 @@ public struct SidebarListState: Equatable, Sendable {
             && a.hiddenThreadTags == b.hiddenThreadTags && a.titleTypings == b.titleTypings
             && a.pendingSync == b.pendingSync
             && a.threadGroupEnvironments == b.threadGroupEnvironments && a.toggledGroupKeys == b.toggledGroupKeys && a.groupTint == b.groupTint
+            && a.rowLayout == b.rowLayout
     }
 }
 
@@ -963,6 +989,13 @@ public enum SidebarListBuilder {
         let issues = shell.issues?.values ?? []
         model.issueBadge = SidebarIssueBadge(issues, state: SidebarIssueBadge.aggregateState(
             issues.map { state.issueStates[SidebarIssueBadge.stateKey(environmentId: shell.id.environmentId, $0)] }))
+        model.branch = shell.branch.flatMap { $0.isEmpty ? nil : $0 }
+        model.isWorktree = !(shell.worktreePath?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        model.runningSubagents = shell.runningSubagentCount ?? 0
+        if !state.dither, model.variant == .card {
+            let m = model
+            model.cardLines = SidebarCardLines.resolve(state.rowLayout) { m.hasContent($0) }
+        }
         return model
     }
 

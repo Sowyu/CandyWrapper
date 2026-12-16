@@ -394,7 +394,7 @@ public final class SidebarContentView: DSView {
     /// The client settings `applyClientSettings` reads; a change to any of them redraws the list.
     static let listSettingKeys: Set<String> = ["sidebarProjectGroupingMode", "sidebarProjectGroupingOverrides", "boringSidebarEnabled",
                                                 "boringSidebarMultilineRows", "sidebarWorkingShelfEnabled", "sidebarProjectSortOrder",
-                                                "redesignSidebarRows", "sidebarThreadGroupTint"]
+                                                "redesignSidebarRows", "sidebarThreadGroupTint", "sidebarRowLayout"]
 
     /// `selectProjectGroupingSettings`.
     static func projectGrouping(_ c: ClientSettings) -> SidebarModel.ProjectGrouping {
@@ -413,6 +413,8 @@ public final class SidebarContentView: DSView {
         state.boringSidebarMultilineRows = c.bool("boringSidebarMultilineRows")
         state.redesignOneLineRows = c.string("redesignSidebarRows") == "one"
         state.groupTint = c.bool("sidebarThreadGroupTint")
+        let rowLayout = SidebarRowLayouts.resolve(SidebarRowLayouts.stored(c["sidebarRowLayout"]))
+        if state.rowLayout != rowLayout { state.rowLayout = rowLayout }
         let working = c.bool("sidebarWorkingShelfEnabled")
         if state.workingShelfEnabled != working {
             // Off resets the tracker; on starts from a fresh baseline (`inboxReturns.observe(null)`).
