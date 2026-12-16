@@ -83,9 +83,13 @@ public final class PullRequestDetailView: DSView {
     /// The ⋯ menu's thread link item, nil where there is no thread to link to.
     public var linkItemTitle: String?
     public var onCheckout: ((_ worktree: Bool) -> Void)?
-    /// Beside a thread's composer: "ask", "explain", "findings" or "conflicts" hand the composer a task
-    /// (4928 PullRequestDetailPanel.tsx:1201-1370). Nil on the page, where they need a new thread.
+    /// "ask", "explain", "findings" or "conflicts": beside a thread's composer the task joins it, on the page it goes
+    /// to a new thread (6316 PullRequestDetailPanel.tsx:1140-1340, `handoffAttaches` false).
     public var onHandoff: ((String) -> Void)? { didSet { if (oldValue == nil) != (onHandoff == nil), window != nil { rebuildActions() } } }
+    /// The tasks join the composer beside the panel (`attachesToComposer`); false on the page.
+    public var handoffAttaches = true
+    /// The handoff running (`handoff`), which disables the others and Check out.
+    public var handoffRunning: String? { didSet { if handoffRunning != oldValue, window != nil { rebuildActions() } } }
     public var onMergeMethod: ((String) -> Void)?
     public var onComment: ((String) -> Void)?
     /// "Close with comment" or "Reopen with comment": post, then run the action.
@@ -642,8 +646,7 @@ public final class PullRequestDetailView: DSView {
         case "resolve":
             let b = ButtonView("Resolve conflicts", icon: .triangleAlert, variant: .destructiveOutline, size: .xs)
             b.iconSize = 14
-            // ponytail: the page's Resolve needs the new-thread checkout handoff (usePullRequestHandoffs); disabled there until it's ported
-            b.isEnabled = onHandoff != nil
+            b.isEnabled = onHandoff != nil && handoffRunning == nil
             b.setTooltip("Resolve conflicts")
             b.setAccessibilityLabel("Resolve conflicts")
             b.action = { [weak self] in self?.onHandoff?("conflicts") }
@@ -839,10 +842,10 @@ public final class PullRequestDetailView: DSView {
 
     /// Check out (page only): in a separate worktree, or in this repository.
     private func showCheckoutMenu() {
-        var worktree = MenuItem("In a separate worktree", icon: .gitBranch)
+        var worktree = MenuItem("In a separate worktree", icon: .gitBranch, disabled: handoffRunning != nil)
         worktree.subtitle = "Its own folder and thread. Nothing you have open moves."
         worktree.action = { [weak self] in self?.onCheckout?(true) }
-        var local = MenuItem("In this repository", icon: .folderGit2)
+        var local = MenuItem("In this repository", icon: .folderGit2, disabled: handoffRunning != nil)
         local.subtitle = "Switches the branch you are working in."
         local.action = { [weak self] in self?.onCheckout?(false) }
         MenuPopupView.show([worktree, local], from: checkout, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4, fallbackAxisSide: .none))
@@ -862,16 +865,20 @@ public final class PullRequestDetailView: DSView {
         var refresh = MenuItem("Refresh", icon: .refreshCw, disabled: refreshing)
         refresh.action = { [weak self] in self?.onRefresh?() }
         items.append(refresh)
-        // Ask, Explain and Fix findings (4928 PullRequestActionsMenu.tsx:266-303), here beside a composer only.
+        // Ask, Explain and Fix findings (6316 PullRequestActionsMenu.tsx:285-333): beside a composer they join it, on the
+        // page they open a new thread; while one runs, all three wait.
         if onHandoff != nil {
             let t = ChangeRequestTerminology.of(kind: d.provider)
-            var ask = MenuItem("Ask a question", icon: .messageCircleQuestion)
-            ask.subtitle = "Adds the \(t.singular) to this thread's composer."
+            let busy = handoffRunning != nil
+            var ask = MenuItem(handoffRunning == "ask" ? "Opening..." : "Ask a question", icon: .messageCircleQuestion, disabled: busy)
+            ask.subtitle = handoffAttaches ? "Adds the \(t.singular) to this thread's composer." : "Opens a thread that knows which \(t.singular) you mean."
             ask.action = { [weak self] in self?.onHandoff?("ask") }
-            var explain = MenuItem("Explain this \(t.singular == "change request" ? t.singular : t.shortLabel)", icon: .bookOpen)
+            var explain = MenuItem(handoffRunning == "explain" ? "Opening..." : "Explain this \(t.singular == "change request" ? t.singular : t.shortLabel)",
+                                   icon: .bookOpen, disabled: busy)
             explain.subtitle = "A walk through the diff and what to read closely."
             explain.action = { [weak self] in self?.onHandoff?("explain") }
-            var fix = MenuItem(PullRequestHandoff.labels(inThisThread: true).fixFindings, icon: .hammer)
+            var fix = MenuItem(handoffRunning == "findings" ? "Preparing..." : PullRequestHandoff.labels(inThisThread: handoffAttaches).fixFindings,
+                               icon: .hammer, disabled: busy)
             fix.action = { [weak self] in self?.onHandoff?("findings") }
             items += [ask, explain, fix]
         }

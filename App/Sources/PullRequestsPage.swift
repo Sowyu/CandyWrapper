@@ -19,6 +19,8 @@ final class PullRequestsPageController {
     private let environments: Environments
     private let capabilities: PullRequestCapabilities
     private let detail: PullRequestDetailBinding
+    /// Check out and the tasks, each in a new thread.
+    weak var checkouts: PullRequestCheckoutHandoffs? { didSet { detail.checkouts = checkouts } }
     /// "Add project" in the empty state.
     var onAddProject: (() -> Void)?
     /// The linked threads count searches the palette for the pull request's link.
@@ -97,6 +99,20 @@ final class PullRequestsPageController {
             view.onShowLinkedThreads = { [weak self] in if let url = self?.detail.detail?.url { self?.onSearchThreads?(url) } }
             // With no thread beside the page, "Link to thread" opens the thread picker (PullRequestThreadLinks.tsx:186-200).
             view.onLinkThread = { [weak self] in self?.openThreadPicker() }
+            // With no composer beside the page, the tasks open a new thread, Fix and Resolve on a checkout
+            // (6316 PullRequestDetailPanel.tsx:1360-1440, 1520-1590).
+            view.handoffAttaches = false
+            view.handoffRunning = self?.checkouts?.running
+            view.onHandoff = { [weak self] kind in
+                guard let self, let checkouts = self.checkouts, let env = self.detail.environmentId, let d = self.detail.detail else { return }
+                let target = PullRequestCheckoutHandoffs.Target(environmentId: env, detail: d)
+                switch kind {
+                case "ask": checkouts.startAsk(kind, target, task: PullRequestHandoff.ask(d))
+                case "explain": checkouts.startAsk(kind, target, task: PullRequestHandoff.explain(d))
+                case "findings": checkouts.startHandoff(kind, target, task: PullRequestHandoff.fixFindings(d, checks: d.checks, inThisThread: false))
+                default: checkouts.startHandoff("conflicts", target, task: PullRequestHandoff.resolveConflicts(d, inThisThread: false))
+                }
+            }
         }
         detail.onStatus = { [weak self] id, tone in self?.container.pullRequestStatus[id] = tone }
         detail.onActed = { [weak self] action in

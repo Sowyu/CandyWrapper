@@ -699,6 +699,10 @@ final class ThreadController {
     private(set) var scripts: ProjectScriptsController!
     private(set) var files: FilesController!
     private(set) var pullRequests: ThreadPullRequestsController!
+    /// Check out and hand off a pull request in a new thread, from the panel or the Pull Requests page.
+    private(set) var checkouts: PullRequestCheckoutHandoffs!
+    /// Leaves Settings or a page so the thread view shows; the app sets it.
+    var showThreadView: (() -> Void)?
     private(set) var browser: BrowserController!
     private var devices: DevicePanelController!
     private(set) var automations: ThreadAutomationsController!
@@ -1310,6 +1314,13 @@ final class ThreadController {
         // ponytail: dedupes the PR chip by id only; T3 also skips it when a `#` chip names the same URL.
         pullRequests.addToChat = { [weak self] records in records.forEach { self?.composer.addReviewComment($0) } }
         pullRequests.handoff = { [weak self] task in self?.composer.appendHandoff(task) ?? false }
+        checkouts = PullRequestCheckoutHandoffs(environments: environments, sidebar: sidebar, composer: { [weak self] in self?.composer },
+                                                toasts: { [unowned panel] in panel.toasts })
+        checkouts.openDraft = { [weak self] project in
+            self?.showThreadView?()
+            self?.newThread(in: project)
+        }
+        pullRequests.checkouts = checkouts
         automations.openThreadId = { [weak self] in self?.openThreadId }
         prCapabilities.onChange = { [weak self] in
             guard let self else { return }
