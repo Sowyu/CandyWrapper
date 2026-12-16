@@ -767,6 +767,31 @@ public final class ThreadPanelView: DSView {
             else if let run = latest?.id { diffPanel.open(runId: run, filePath: nil) }
         }
     }
+    /// The thread the Subagents panel was last offered for, so its first offer on a thread can be told apart.
+    private var subagentsOfferThread: ThreadId?
+
+    /// Opens the Subagents panel by itself when `keys`, the running top-level subagents, has one it was never
+    /// offered. Default themes follow T3's proactive panels (6316 useProactivePanels.ts:136-190,
+    /// rightPanelStore.ts:1070-1097): on with `proactivePanelsEnabled`, and a thread opened with subagents running
+    /// opens it too. Redesign has its own switch, on by default, and opens it only for a subagent that starts while
+    /// the thread shows. Neither opens it in the sheet layout, takes a tab the user has open, or moves the focus.
+    // ponytail: T3's ordering against a linked pull request and its loading deferrals are left out, port them if
+    // the two panels start fighting over a finished turn.
+    public func offerSubagentsPanel(_ keys: Set<String>) {
+        guard !applyingProjection, !switchingThread, window != nil, !isHiddenOrHasHiddenAncestor, !isDraft,
+              let id = model.projection?.thread.id else { return }
+        let first = subagentsOfferThread != id
+        subagentsOfferThread = id
+        let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        let settings = ClientSettingsStore.shared.current
+        let enabled = settings.bool(redesign ? "redesignSubagentsPanel" : "proactivePanelsEnabled") && viewportWidth > 980
+        var next = panelState
+        next.offerSubagents(keys, opening: enabled && !(redesign && first))
+        guard next != panelState else { return }
+        setPanelState(next, animated: true)
+        onPanelChange?(next, [])
+    }
+
     /// The top fade (a user decision, 2026-10-21, instead of T3's header bar and `topbar-scroll-fade`): the rows run
     /// on under the thread header and fade out toward the panel's top, so no band marks the header. Over an opaque
     /// background it is a background-colored overlay, which costs scrolling nothing. Redesign has no fade: an open

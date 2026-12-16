@@ -3,6 +3,12 @@ import DesignSystem
 import T3Protocol
 import T3Store
 
+/// The clock subagent lines and the Subagents panel read their elapsed times from. Tests pin it so pictures hold still.
+@MainActor enum SubagentClock {
+    static var now: () -> Date = { Date() }
+    static var nowMs: Int64 { TimestampFormat.nowMs(now()) }
+}
+
 /// V2LifecycleRow.tsx:243-284, 420-530. Live state wins; terminal details prefer the result.
 /// A notification card (`SubagentNotificationLink`, :335-398) draws the subagent at the event: the
 /// outcome's status and label, and the event's time in place of the elapsed time.
@@ -309,7 +315,7 @@ final class SubagentLineView: ControlView {
     func stop() { LabelClock.shared.cancel(self); tooltip?.hide() }
     /// The elapsed time, then a `LabelClock` tick when that text next changes, only for a live line in view.
     private func tick() {
-        let now = TimestampFormat.nowMs()
+        let now = SubagentClock.nowMs
         let text = presentation?.trailing(now: now) ?? ""
         if elapsed.text != text { elapsed.text = text; needsLayout = true }
         guard let p = presentation, p.ticks, contentVisible,
@@ -350,34 +356,34 @@ final class SubagentLineView: ControlView {
             let word = Self.redesignStatus(p, attention: attention)
             status.text = word ?? ""
             status.color = word == "Failed" ? TL.c(\.destructiveForeground) : word == "Needs input" ? TL.c(\.warningForeground) : TL.c(\.mutedForeground)
-            setMark(nil); setSpinner(false)
+            showMark(nil); showSpinner(false)
         } else if let event = p.event {
             // A notification shows its outcome and the event's time.
             status.text = event.label
             status.color = failed ? TL.c(\.destructiveForeground) : TL.c(\.mutedForeground)
-            setMark(nil); setSpinner(false)
+            showMark(nil); showSpinner(false)
         } else {
             // `attention` takes the detail's place in `text-warning-foreground` (V2LifecycleRow.tsx:656-657).
             status.text = ""
             if let attention { detail.text = attention; detail.color = TL.c(\.warningForeground); pathDetail.value = "" }
             switch p.liveStatus {
-            case "failed": setMark(.x, TL.c(\.destructive)); setSpinner(false)
-            case "completed": setMark(.check, TL.c(\.success)); setSpinner(false)
-            case "pending", "running", "waiting": setMark(nil); setSpinner(true)
-            default: setMark(.circleStop, TL.c(\.mutedForeground)); setSpinner(false)
+            case "failed": showMark(.x, TL.c(\.destructive)); showSpinner(false)
+            case "completed": showMark(.check, TL.c(\.success)); showSpinner(false)
+            case "pending", "running", "waiting": showMark(nil); showSpinner(true)
+            default: showMark(.circleStop, TL.c(\.mutedForeground)); showSpinner(false)
             }
         }
         restyleHover()
         needsLayout = true
     }
 
-    private func setMark(_ name: IconName?, _ color: NSColor = .clear) {
+    private func showMark(_ name: IconName?, _ color: NSColor = .clear) {
         guard let name else { mark?.removeFromSuperview(); mark = nil; return }
         if mark?.name != name { mark?.removeFromSuperview(); let m = IconView(name: name, size: 14); mark = m; addSubview(m) }
         mark?.strokeColor = color
     }
 
-    private func setSpinner(_ on: Bool) {
+    private func showSpinner(_ on: Bool) {
         if on, spinner == nil { let s = SpinnerView(size: .sm, tone: .muted); spinner = s; addSubview(s) }
         if !on { spinner?.removeFromSuperview(); spinner = nil }
     }
@@ -522,7 +528,7 @@ final class SubagentCardLinkView: ControlView {
     /// Writes the trailing time, then asks the shared `LabelClock` for a tick when that text next changes
     /// (each second below an hour, then each minute), only for a live card that is scrolled into view.
     private func tick() {
-        let now = TimestampFormat.nowMs()
+        let now = SubagentClock.nowMs
         let text = presentation?.trailing(now: now) ?? ""
         if elapsed.text != text { elapsed.text = text; needsLayout = true }
         guard let p = presentation, p.ticks, contentVisible,
@@ -617,7 +623,7 @@ final class SubagentCardHoverView: DSView, PopupContent {
         // `resolveSubagentMetadata` without a provider catalog: `formatModelSlugName`.
         model.text = p?.model.map(ThreadRelationships.modelSlugName) ?? "Not reported"; model.lineHeight = 16
         status.text = p?.liveStatus.replacingOccurrences(of: "_", with: " ").capitalized ?? ""; status.lineHeight = 16
-        elapsed.text = p?.elapsed(now: TimestampFormat.nowMs()) ?? ""; elapsed.lineHeight = 16
+        elapsed.text = p?.elapsed(now: SubagentClock.nowMs) ?? ""; elapsed.lineHeight = 16
         preview.value = p?.hoverDetail ?? ""; preview.lineHeight = 16; preview.showsTitle = false
         terminal.isHidden = preview.value.isEmpty
         let live = p?.liveStatus ?? ""

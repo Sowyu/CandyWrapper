@@ -33,6 +33,9 @@ public final class ThreadLineageController {
     public var request: ((String, String, JSONValue) async throws -> JSONValue)?
     /// Opens a scoped thread id in the panel.
     public var openThread: ((ThreadId) -> Void)?
+    /// Opens a scoped child thread where "Open subagents and side chats in" says, as a right panel tab or in place of
+    /// the thread (`openSideThread`, 6316 lib/sideChatPane.ts:82-100). Nil opens it like `openThread`.
+    public var openSideThread: ((ThreadId) -> Void)?
     /// Opens a scoped thread id in a new tab where Redesign has tabs, else like `openThread`.
     public var openThreadInTab: ((ThreadId) -> Void)?
     /// Opens a task's thread on a linked environment, with its title and the open thread (`useLinkedThreadOpener`).
@@ -63,7 +66,6 @@ public final class ThreadLineageController {
 
     private var threadId: ThreadId?
     private var projection: ThreadProjection?
-    private var stripThread: ThreadId?
     /// Subagent ids with a Stop in flight.
     private var stoppingAgents: Set<String> = []
     /// Fires once when the open thread's snooze ends, so the footer leaves Snoozed without a push.
@@ -106,14 +108,18 @@ public final class ThreadLineageController {
             section.onDetach = { [weak self] in self?.detach() }
         }
         panel.onDetailsVisibilityChange = { [weak self] in self?.sync() }
-        panel.lazySubagentPanel.configure { [weak self] strip in
-            strip.onOpen = { [weak self] row in
-                guard let self, let child = row.childThreadId, let env = self.threadId?.environmentId else { return }
-                let scoped = child.scoped(to: env)
-                (self.openThreadInTab ?? self.openThread)?(scoped)
+        panel.rightPanel.lazySubagents.configure { [weak self] view in
+            view.onOpen = { [weak self] row in self?.openSubagent(row) }
+            view.onOpenInMain = { [weak self] child in self?.open(child) }
+            view.onStop = { [weak self] row in
+                if let id = row.recordId { self?.stopAgent(id, child: row.childThreadId) }
             }
-            strip.onStop = { [weak self] row in self?.stopFromStrip(row) }
+            view.driverForInstance = { [weak self] instance in
+                guard let self, let env = threadId?.environmentId else { return nil }
+                return providers?(env).first { $0.instanceId.rawValue == instance }?.driver
+            }
         }
+        panel.rightPanel.onSubagentsShown = { [weak self] _ in self?.sync() }
         panel.model.onForkFromRun = { [weak self] source, run in self?.fork(source: source, run: run) }
     }
 
@@ -139,6 +145,7 @@ public final class ThreadLineageController {
             panel.childInputKey = nil
             watchChildApprovals([])
             panel.showsSubagentStrip = false
+            panel.rightPanel.lazySubagents.loaded?.content = .loading
             panel.parentPillTitle = nil
             armWake()
             return
@@ -195,60 +202,45 @@ public final class ThreadLineageController {
         syncFooter()
         updateChildInputs(all, threadId: threadId)
         syncStrip(projection, local: local, env: env)
+        syncSubagentsPanel(projection, local: local)
         armWake()
     }
 
-    /// Redesign's subagent strip, from the projection's subagent records and their child shells. The panel starts
-    /// closed each time a thread opens and opens only from its pill, like T3's background work list, a dialog behind
-    /// "Details" whose open state is `useState(false)` and lives only while the banner shows
-    /// (BackgroundWorkDetails.tsx:45-49, ThreadActivityBanners.tsx:289 at 4928).
+    /// The Subagents panel's tree (ThreadSubagentsPanel.tsx at 6316) while its tab shows, and the panel opening by
+    /// itself when a subagent starts.
+    private func syncSubagentsPanel(_ projection: ThreadProjection, local: [ThreadShell]) {
+        guard let threadId else { return }
+        let view = panel.rightPanel.lazySubagents.loaded.flatMap { $0.isHidden ? nil : $0 }
+        guard view != nil || !projection.subagents.isEmpty else { panel.offerSubagentsPanel([]); return }
+        let overview = ThreadSubagentsOverview.make(currentThreadId: threadId.localId, subagents: projection.subagents, shells: local)
+        view?.content = .loaded(overview)
+        panel.offerSubagentsPanel(overview.activeKeys)
+    }
+
+    /// A panel row's click: a remote child opens on its environment, a local one where the setting says
+    /// (`SubagentRowItem`'s `openSideThread`, ThreadSubagentsPanel.tsx:523 at 6316).
+    private func openSubagent(_ row: ThreadSubagentsOverview.Row) {
+        guard let threadId, let env = threadId.environmentId else { return }
+        if let remote = row.remote {
+            openRemote?(remote, row.title, threadId)
+        } else if let child = row.childThreadId {
+            (openSideThread ?? openThread)?(child.scoped(to: env))
+        }
+    }
+
+    /// Redesign's subagent pill, from the projection's subagent records and their child shells. It shows and hides
+    /// the Subagents tab; the list itself lives in the right panel.
     private func syncStrip(_ projection: ThreadProjection, local: [ThreadShell], env: String) {
         guard let threadId else { return }
-        if stripThread != threadId {
-            stripThread = threadId
-            panel.subagentStripExpanded = false
-        }
         let me = local.first { $0.id == threadId.localId }
         let strip = SubagentStrip.make(subagents: projection.subagents, shells: local, latestTurn: SubagentStrip.latestTurn(projection.runs), parent: me)
         panel.showsSubagentStrip = strip.isVisible
-        guard strip.isVisible else {
-            panel.subagentStripExpanded = false
-            return
-        }
+        stoppingAgents.formIntersection(strip.rows.filter(\.canStop).map(\.id))
+        guard strip.isVisible else { return }
         panel.subagentStripCoversBackgroundWork = me?.backgroundTasks.allSatisfy { $0.kind == .subagent } ?? true
-        let providers = providers?(env) ?? []
-        let rail = ProviderCatalog(providers).entries.filter(\.isVisibleInPicker)
+        let rail = ProviderCatalog(providers?(env) ?? []).entries.filter(\.isVisibleInPicker)
             .map { SubagentStrip.Provider(instanceId: $0.id.rawValue, driver: $0.driver, name: $0.displayName) }
         panel.lazySubagentPill.view.configure(strip, providers: rail)
-        stoppingAgents.formIntersection(strip.rows.filter(\.canStop).map(\.id))
-        panel.lazySubagentPanel.view.items = strip.rows.map {
-            .init(row: $0, modelName: Self.modelName($0, providers), stopping: stoppingAgents.contains($0.id),
-                  group: Self.modelGroup($0, providers))
-        }
-    }
-
-    /// The row's group in the card: its model as the picker names it, ranked by provider in the picker's order and
-    /// then by the provider's model list. A row with no model groups under its provider's name, or "Other", last.
-    static func modelGroup(_ row: SubagentStrip.Row, _ providers: [ServerProvider]) -> SubagentStripPanelView.Group {
-        let rail = ProviderCatalog(providers).entries.filter(\.isVisibleInPicker)
-        let p = rail.firstIndex { $0.id.rawValue == row.providerInstanceId } ?? rail.count
-        let provider = providers.first { $0.instanceId.rawValue == row.providerInstanceId }
-        guard let slug = row.model, !slug.isEmpty else {
-            return .init(title: provider.flatMap { ProviderCatalog([$0]).entries.first?.displayName } ?? "Other", rank: 1_000_000 + p)
-        }
-        if let provider, let model = ThreadRelationships.resolveModel(provider.models, slug),
-           let m = provider.models.firstIndex(of: model) {
-            return .init(title: ModelNames.trigger(model), rank: p * 1000 + m)
-        }
-        return .init(title: ThreadRelationships.modelSlugName(slug), rank: p * 1000 + 999)
-    }
-
-    /// The row's model as the model picker names it, else the slug made readable, else the provider's name.
-    static func modelName(_ row: SubagentStrip.Row, _ providers: [ServerProvider]) -> String {
-        let provider = providers.first { $0.instanceId.rawValue == row.providerInstanceId }
-        guard let slug = row.model, !slug.isEmpty else { return provider?.displayName ?? provider?.driver ?? row.driver }
-        return provider.flatMap { ThreadRelationships.resolveModel($0.models, slug) }.map(ModelNames.trigger)
-            ?? ThreadRelationships.modelSlugName(slug)
     }
 
     /// Milliseconds until a snoozed shell wakes, plus 50 and capped like `setTimeout`, or nil when it is not
@@ -506,30 +498,31 @@ public final class ThreadLineageController {
         }
     }
 
-    /// Stop on a strip row (`stopSubagent`, ThreadRelationshipsControl.tsx:367-381, through `interruptThreadTurn`'s
-    /// subagent branch, client-runtime operations/commands.ts:769-799): `subagent.stop` on this thread's run, then an
-    /// app-owned child's own live run stops too, since older servers reject the first. "Could not stop subagent" on failure.
-    private func stopFromStrip(_ row: SubagentStrip.Row) {
-        guard let threadId, let env = threadId.environmentId, let dispatch, row.canStop, !stoppingAgents.contains(row.id),
-              let record = projection?.subagents.compactMap(ProjectedSubagent.init).first(where: { $0.id == row.id }) else { return }
-        stoppingAgents.insert(row.id)
+    /// Stop on a strip or panel row, by subagent record id (`stopSubagent`, ThreadRelationshipsControl.tsx:367-381,
+    /// through `interruptThreadTurn`'s subagent branch, client-runtime operations/commands.ts:769-799): `subagent.stop`
+    /// on this thread's run, then an app-owned child's own live run stops too, since older servers reject the first.
+    /// "Could not stop subagent" on failure.
+    private func stopAgent(_ id: String, child: ThreadId?) {
+        guard let threadId, let env = threadId.environmentId, let dispatch, !stoppingAgents.contains(id),
+              let record = projection?.subagents.compactMap(ProjectedSubagent.init).first(where: { $0.id == id }) else { return }
+        stoppingAgents.insert(id)
         sync()
-        let childRun = row.childThreadId.flatMap { c in shells?().first { $0.id == c.scoped(to: env) }?.activeRunId }
+        let childRun = child.flatMap { c in shells?().first { $0.id == c.scoped(to: env) }?.activeRunId }
         Task { [weak self] in
             var failed = false
-            if record.origin == "app_owned", let child = row.childThreadId {
+            if record.origin == "app_owned", let child {
                 if let run = record.runId {
-                    _ = try? await dispatch(threadId, ThreadRelationshipCommands.stopSubagent(threadId.localId, runId: run, subagentId: row.id))
+                    _ = try? await dispatch(threadId, ThreadRelationshipCommands.stopSubagent(threadId.localId, runId: run, subagentId: id))
                 }
                 if let childRun {
                     do { _ = try await dispatch(child.scoped(to: env), ThreadRelationshipCommands.interrupt(child, runId: childRun)) } catch { failed = true }
                 }
             } else if let run = record.runId {
-                do { _ = try await dispatch(threadId, ThreadRelationshipCommands.stopSubagent(threadId.localId, runId: run, subagentId: row.id)) }
+                do { _ = try await dispatch(threadId, ThreadRelationshipCommands.stopSubagent(threadId.localId, runId: run, subagentId: id)) }
                 catch { failed = true }
             }
             if failed { self?.toast("Could not stop subagent") }
-            self?.stoppingAgents.remove(row.id)
+            self?.stoppingAgents.remove(id)
             self?.sync()
         }
     }

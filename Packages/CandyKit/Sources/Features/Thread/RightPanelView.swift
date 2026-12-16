@@ -45,6 +45,12 @@ final class RightPanelView: DSView {
     let lazyLinkedPullRequests = LazyView { ThreadPullRequestsListView() }
     /// An `issue` tab's surface (4928 IssueDetailPanel).
     let lazyIssue = LazyView { IssueDetailView() }
+    /// The Subagents tab's surface (6316 ThreadSubagentsPanel), built when the tab first shows and released when the
+    /// panel closes.
+    public let lazySubagents = LazyView { SubagentsPanelView() }
+    /// The Subagents tab came into view (true) or left it (false): the app feeds the panel only while it shows.
+    public var onSubagentsShown: ((Bool) -> Void)?
+    private var subagentsShown = false
     var diff: DiffPanelView { lazyDiff.view }
     var files: FilesPanelView { lazyFiles.view }
     var file: FileSurfaceView { lazyFile.view }
@@ -182,12 +188,18 @@ final class RightPanelView: DSView {
         show(lazyPullRequest, shown == .pullRequest)
         show(lazyLinkedPullRequests, shown == .pullRequests)
         show(lazyIssue, shown == .issue)
+        show(lazySubagents, shown == .subagents)
         show(lazyLauncher, state.isOpen && active == nil)
         if !state.isOpen {
             // A closed panel gives back what its surfaces hold; their controllers refill a rebuilt
             // one. The diff keeps its selected turn, so it stays.
             // ponytail: the diff panel stays built after its first use; release it once it can restore its turn selection
-            [lazyFile.release, lazyFiles.release, lazyPullRequest.release, lazyLinkedPullRequests.release, lazyIssue.release, lazyLauncher.release].forEach { $0() }
+            [lazyFile.release, lazyFiles.release, lazyPullRequest.release, lazyLinkedPullRequests.release, lazyIssue.release,
+             lazySubagents.release, lazyLauncher.release].forEach { $0() }
+        }
+        if (shown == .subagents) != subagentsShown {
+            subagentsShown = shown == .subagents
+            onSubagentsShown?(subagentsShown)
         }
         if active?.kind == .browser { if browser.superview !== self { addSubview(browser) } } else { browser.removeFromSuperview() }
         if active?.kind == .terminal { if terminal.superview !== self { addSubview(terminal) } } else { terminal.removeFromSuperview() }
@@ -248,6 +260,8 @@ final class RightPanelView: DSView {
         case .sideChat: IconView(name: .messagesSquare, size: 12, strokeColor: Themed.color(\.foreground))
         // RightPanelTabs.tsx:726-727 at 5258.
         case .linkedThread: IconView(name: .messagesSquare, size: 12, strokeColor: Themed.color(\.foreground))
+        // RightPanelTabs.tsx at 6316: the subagents tab wears the bot.
+        case .subagents: IconView(name: .bot, size: 12, strokeColor: Themed.color(\.foreground))
         }
     }
 
@@ -504,6 +518,7 @@ final class RightPanelView: DSView {
         lazyPullRequest.loaded?.frame = content
         lazyLinkedPullRequests.loaded?.frame = content
         lazyIssue.loaded?.frame = content
+        lazySubagents.loaded?.frame = content
         browser.frame = content
         terminal.frame = content
         device.frame = content
