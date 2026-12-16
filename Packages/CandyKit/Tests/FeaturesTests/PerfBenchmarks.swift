@@ -700,6 +700,31 @@ struct PerfBenchmarks {
         #expect(merged.merged(order: ["env"])?.threads[1_450].title == "renamed \(k)")
     }
 
+    /// A working thread's shell ticks: 50 `thread.updated` items that move only `updatedAt` and `latestVisibleMessage`
+    /// on one of 500 threads, each through the reducer, `MergedShell.set` and `merged(order:)`, as one frame each.
+    /// The T3Store half of every streaming batch (T3 bumps `updatedAt` per event, ProjectionStore.ts:1347-1361).
+    @Test func shellTick() {
+        let snapshot = bigSnapshot(threads: 500)
+        var reducer = ShellReducer(snapshot: snapshot)
+        var merged = MergedShell()
+        merged.set(reducer.displaySnapshot ?? snapshot, environmentId: "env")
+        var sequence = snapshot.snapshotSequence
+        var row = snapshot.threads[250]
+        var shown: ShellSnapshot?
+        measure("shell_tick_500", runs: 9, extra: ["threads": 500, "ticks": 50]) {
+            for _ in 0..<50 {
+                sequence += 1
+                row.updatedAt = T3Timestamp(Date(timeIntervalSince1970: 1_800_000_000 + Double(sequence)))
+                row.latestVisibleMessage = .object(["text": .string("streamed reply \(sequence)")])
+                reducer.apply([.threadUpdated(sequence: sequence, location: .active, thread: row)])
+                if let display = reducer.displaySnapshot { merged.set(display, environmentId: "env") }
+                shown = merged.merged(order: ["env"])
+            }
+        }
+        #expect(shown?.threads.first { $0.id == row.id.scoped(to: "env") }?.updatedAt == row.updatedAt)
+        #expect(merged.lastActivityOnly)
+    }
+
     /// The sidebar at the M10 load's 1,580 threads with the settled shelf open: a hinted one-thread rename, a
     /// minute's clock step and the settled shelf opening or closing, each with the layout that follows.
     @MainActor @Test func sidebarUpdates() {

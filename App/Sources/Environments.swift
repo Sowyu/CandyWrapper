@@ -52,8 +52,11 @@ final class Environments {
 
     /// An environment's session started, was replaced or went away.
     var onSessionChange: ((String) -> Void)?
-    /// After each merge.
+    /// After each merge that changed more than activity fields.
     var onShell: ((ShellSnapshot) -> Void)?
+    /// After a merge that moved only activity fields (`ShellTick`) of these scoped threads, in place of `onShell`
+    /// and the shell observers. A working thread does this on every streamed batch.
+    var onShellActivity: ((ShellSnapshot, Set<ThreadId>) -> Void)?
     /// An environment was removed: drop everything kept for it.
     var onRemove: ((String) -> Void)?
     /// A connection state, the saved list or a label changed (Settings > Connections, the composer banner).
@@ -692,7 +695,7 @@ final class Environments {
         optimistic.reconcile(environmentId: id, snapshotSequence: snapshot.snapshotSequence)
         // The waiting changes go under the optimistic ones, as T3 wraps the outbox's snapshot (threadCommands.ts at 5258).
         shells.set(optimistic.apply(triage.apply(snapshot, environmentId: id), environmentId: id), environmentId: id)
-        merge()
+        merge(activity: shells.lastActivityOnly ? shells.lastChangedThreadIds : nil)
     }
 
     /// Re-merges an environment's last shell after its optimistic updates changed.
@@ -864,12 +867,27 @@ final class Environments {
         }
     }
 
-    private func merge() {
+    /// `activity` names the threads of a tick that moved only activity fields: the sidebar redraws those rows and
+    /// the thread view checks its visit, and the consumers that read structure sleep through it (perf doc P1).
+    private func merge(activity: Set<ThreadId>? = nil) {
+        let started = Self.measuresShellTicks ? ContinuousClock.now : nil
         let shown = shells.merged(order: order)
         sidebar?.setSnapshot(shown, animated: sidebar?.snapshot != nil, changedThreadIds: shells.lastChangedThreadIds)
-        if let shown { onShell?(shown) }
-        for o in shellObservers { o() }
+        if let activity, let shown {
+            onShellActivity?(shown, activity)
+        } else {
+            if let shown { onShell?(shown) }
+            for o in shellObservers { o() }
+        }
+        if let started {
+            let took = (ContinuousClock.now - started).components
+            let us = took.seconds * 1_000_000 + took.attoseconds / 1_000_000_000_000
+            FileHandle.standardError.write(Data("shell tick \(activity == nil ? "structural" : "activity") \(us) us\n".utf8))
+        }
     }
+
+    /// `--measure-shell-ticks`: log each merge's main-thread time to stderr, to compare app CPU with agents working.
+    private static let measuresShellTicks = CommandLine.arguments.contains("--measure-shell-ticks")
 
     private func publishEnvironments() {
         guard let sidebar else { return }

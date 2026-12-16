@@ -1404,6 +1404,11 @@ final class ThreadController {
         sidebar.actions.demandOlderSettled = { [weak environments] count, scope in environments?.demandOlderSettled(minimum: count, projectIds: scope) }
         environments.onSessionChange = { [weak self] env in self?.sessionChanged(env) }
         environments.onShell = { [weak self] snapshot in self?.shellChanged(snapshot) }
+        // An activity tick (`ShellTick`) can only move the open thread's visit watermark: nothing else here reads
+        // `updatedAt`, `latestVisibleMessage` or the item counts.
+        environments.onShellActivity = { [weak self] _, threads in
+            if let self, let open = self.openThreadId, threads.contains(open) { self.syncVisit() }
+        }
         environments.onRemove = { [weak self] env in self?.environmentRemoved(env) }
         environments.observe { [weak self] in self?.updateEnvironmentBanner(); self?.syncUnavailable() }
         serverUpdates.observe { [weak self] in self?.updateEnvironmentBanner() }
