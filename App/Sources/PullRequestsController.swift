@@ -1021,7 +1021,9 @@ final class ThreadPullRequestsController {
         detail.openURL = follow
         issueDetail.openURL = follow
         panel.lazyPullRequestView.set(\.context, .thread)
-        panel.lazyPullRequestView.configure { [weak self] view in
+        // The inner closure's `weak panel` needs the outer one to capture `panel` weakly too, or the panel's own
+        // LazyView holds the panel.
+        panel.lazyPullRequestView.configure { [weak self, weak panel] view in
             view.onLinkThread = { [weak self] in self?.toggleLinkFromPanel() }
             // `addCommentToChat` (4928 PullRequestDetailPanel.tsx): only beside a thread's composer.
             view.onAddToChat = { [weak self, weak panel] records in

@@ -83,6 +83,7 @@ final class ComposerController {
         settingsObserver = nil
         suggestionSubscription?.cancel()
         threadFindTask?.cancel()
+        probeOutput(nil)
         setStashMenu(false)
         for (id, task) in attachmentTasks {
             task.cancel()
@@ -456,7 +457,7 @@ final class ComposerController {
         }
         composer.onSteerNextQueued = { [weak self] in
             guard let self, case .thread = target else { return false }
-            let queue = panel.queue.state
+            let queue = self.panel.queue.state
             guard let item = queue.items.first, let first = item.runId, queue.canSend(item), !queueBusy else { return false }
             sendQueued(first)
             return true
@@ -3286,6 +3287,10 @@ final class ComposerController {
     // MARK: Prompt suggestions (#28047, #33706)
 
     private var suggestionSubscription: Task<Void, Never>?
+    /// The lone running command whose output has printed, so its line offers Details (BackgroundWorkDetails.tsx:190),
+    /// and the output subscription that waits for that (`probeOutput`).
+    var outputSeenFor: String?
+    var outputProbe: (probe: BackgroundWorkDetails.Sections.Probe, task: Task<Void, Never>)?
     private var suggestionThread: ThreadId?
     private var suggestion: ComposerPromptSuggestion.Suggestion?
 
@@ -7050,6 +7055,24 @@ extension ComposerController {
         }
     }
 
+    /// Watches a lone running command's output until its first text, then lets go and shows Details
+    /// (BackgroundWorkDetails.tsx:187-202 at 6316). Nothing is watched without a probe, so a silent command costs one
+    /// subscription while it runs and nothing after.
+    private func probeOutput(_ probe: BackgroundWorkDetails.Sections.Probe?) {
+        guard probe != outputProbe?.probe else { return }
+        outputProbe?.task.cancel()
+        outputProbe = nil
+        guard let probe, let subscribe = panel.model.commandOutput else { return }
+        let task = subscribe(probe.threadId, probe.itemId) { [weak self] result in
+            guard let self, case .success(let frame) = result, !frame.text.isEmpty, self.outputProbe?.probe == probe else { return }
+            self.outputSeenFor = probe.itemId
+            self.outputProbe?.task.cancel()
+            self.outputProbe = nil
+            self.updateBackgroundWorkBanner(self.shellThread)
+        }
+        outputProbe = (probe, task)
+    }
+
     /// `backgroundWorkBannerItem` (ThreadActivityBanners.tsx:100-170, ChatView.tsx:3791-3819, 3930-3939): shown
     /// only while the thread isn't working. One subagent gets "Show", several get their titles as links; Stop
     /// sends what the composer's Stop sends and reads "Stopping..." until the server accepts it.
@@ -7061,7 +7084,7 @@ extension ComposerController {
         let presentation = split.map(\.background) ?? all
         panel.showsBackgroundWork = presentation != nil
         panel.showsUserAction = split?.userAction != nil
-        guard let thread, all != nil else { return }
+        guard let thread, all != nil else { probeOutput(nil); return }
         let stopping = BackgroundWorkPresentation.stopPending(backgroundWorkStop, threadId: thread.id, tasks: thread.backgroundTasks)
         if let userAction = split?.userAction {
             let banner = panel.lazyUserActionBanner.view
@@ -7077,7 +7100,7 @@ extension ComposerController {
             banner.disabledActions = stopping || !environments.canOperate(thread.id.environmentId) ? [0] : []
             banner.onAction = { [weak self] index in if index != nil { self?.stopBackgroundWork(thread, stopping: stopping) } }
         }
-        guard let presentation else { return }
+        guard let presentation else { probeOutput(nil); return }
         let stopWork: @MainActor () -> Void = { [weak self] in self?.stopBackgroundWork(thread, stopping: stopping) }
         typealias Part = ComposerNoticeBannerView.Content.DescriptionPart
         var parts: [Part] = []
@@ -7116,7 +7139,8 @@ extension ComposerController {
         let backgroundTasks = thread.backgroundTasks.filter { !$0.needsUserAction || split == nil }
         let details = BackgroundWorkDetails.make(tasks: backgroundTasks, turnItems: projection?.turnItems ?? [], threadId: thread.id.localId,
                                                  lineLabel: items.count == 1 ? items[0].label : nil,
-                                                 streamsOutput: panel.model.commandOutputEnabled)
+                                                 streamsOutput: panel.model.commandOutputEnabled, outputSeenFor: outputSeenFor)
+        probeOutput(details.probe)
         let openDetails: @MainActor () -> Void = { [weak self] in self?.presentBackgroundWorkDetails(thread, details) }
         if !ThemeRuntime.isDither(dark: panel.effectiveAppearance.isDark) {
             let activity = BackgroundWorkPresentation.activity(presentation, turnItems: projection?.turnItems ?? [])

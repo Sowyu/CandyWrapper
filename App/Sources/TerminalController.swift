@@ -26,14 +26,26 @@ final class TerminalController {
     private let panel: ThreadPanelView
     private weak var sidebar: SidebarContentView?
     private let environments: Environments
-    private var states: [String: TerminalDrawerState]
+    /// One drawer state per thread for every window, as T3's `terminalUiStateByThreadKey` is one store, so a
+    /// pop-out's save never undoes the main window's changes to other threads.
+    private static var sharedStates: [String: TerminalDrawerState]?
+    private var states: [String: TerminalDrawerState] {
+        get { Self.sharedStates ?? [:] }
+        set { Self.sharedStates = newValue }
+    }
     private var threadId: ThreadId?
     private let drawerHost: Host
     private let panelHost: Host
     private var metadata: [String: (session: ShellSession, task: Task<Void, Never>, activity: TerminalActivity)] = [:]
     private var modal: ModalHost?
     private var resizeObserver: NSObjectProtocol?
-    isolated deinit { if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) } }
+    isolated deinit {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        // A pop-out window's controller goes with its window: its attach and metadata streams end with it.
+        drawerHost.detachAll()
+        panelHost.detachAll()
+        for entry in metadata.values { entry.task.cancel() }
+    }
     /// "Add to chat" from a terminal: the composer inserts the excerpt chip.
     var onAddToChat: ((ComposerContext.TerminalSelection) -> Void)?
     /// The set of terminals running a subprocess changed, in any environment.
@@ -93,7 +105,7 @@ final class TerminalController {
         self.environments = environments
         drawerHost = Host(panel.lazyTerminalDrawer)
         panelHost = Host(LazyView { [unowned panel] in panel.terminalPanel })
-        states = Self.loadStates()
+        if Self.sharedStates == nil { Self.sharedStates = Self.loadStates() }
         panel.onTerminalToggle = { [weak self] in self?.toggle() }
         panel.lazyTerminalDrawer.configure { [weak self] drawer in self?.wireDrawer(drawer) }
         let tab = panel.terminalPanel

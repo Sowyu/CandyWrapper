@@ -47,9 +47,19 @@ final class FilesController {
     }
 
     private var threadId: ThreadId?
-    private var states: [String: RightPanelState] = [:]
-    private var order: [String] = []
-    private var closed = ClosedPanelTabs()
+    /// Every window's panels share one store keyed by thread, as T3's `useRightPanelStore` is one store for the main
+    /// window and its pop-outs (rightPanelStore.ts:1836-1840 at 6316). Each controller writes the whole map, so a
+    /// copy per controller let a pop-out's save undo the main window's changes to other threads.
+    @MainActor private final class Store {
+        var states: [String: RightPanelState] = [:]
+        var order: [String] = []
+        var closed = ClosedPanelTabs()
+        var loaded = false
+    }
+    private static let store = Store()
+    private var states: [String: RightPanelState] { get { Self.store.states } set { Self.store.states = newValue } }
+    private var order: [String] { get { Self.store.order } set { Self.store.order = newValue } }
+    private var closed: ClosedPanelTabs { get { Self.store.closed } set { Self.store.closed = newValue } }
 
     /// The open thread's workspace: environment, cwd and project title.
     private struct Workspace: Equatable {
@@ -184,6 +194,8 @@ final class FilesController {
     // MARK: Persistence
 
     private func load() {
+        guard !Self.store.loaded else { return }
+        Self.store.loaded = true
         let d = UserDefaults.standard
         if let data = d.data(forKey: Self.statesKey),
            let saved = try? JSONDecoder().decode([String: RightPanelState].self, from: data) {
@@ -219,9 +231,14 @@ final class FilesController {
         mutation = nil
         followTask?.cancel()
         updateWorkspace()
-        panel.setPanelState(id.flatMap { states[$0.rawValue] } ?? RightPanelState())
+        let stored = id.flatMap { states[$0.rawValue] } ?? RightPanelState()
+        panel.setPanelState(inPopout ? stored.withoutConversations() : stored)
         syncSurfaces()
     }
+
+    /// A thread pop-out's panel: it shows no conversation tabs and leaves the stored ones alone (6316
+    /// ChatView.tsx:1335-1340, 1378-1382).
+    var inPopout = false
 
     /// The shell changed: the thread's worktree or project may have moved.
     func shellChanged() {
@@ -264,7 +281,7 @@ final class FilesController {
             closed.remember(surface, threadKey: key)
             if let path = surface.filePath { flushEdits(path: path) }
         }
-        store(state, for: key)
+        store(inPopout ? state.keepingConversations(of: states[key] ?? RightPanelState()) : state, for: key)
         if !browserTabs.isEmpty { onBrowserTabsClosed?(browserTabs) }
         if !terminalTabs.isEmpty { onTerminalTabsClosed?(terminalTabs) }
         syncSurfaces()

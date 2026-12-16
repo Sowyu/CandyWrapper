@@ -28,6 +28,10 @@ final class GitController {
     isolated deinit {
         if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
         ClientSettingsStore.shared.removeObserver(detailsItemsObserver)
+        // A pop-out window's controller goes with its window: its status stream ends with it.
+        statusTask?.cancel()
+        resolveTask?.cancel()
+        tick?.invalidate()
     }
     /// Settings > Source Control, set by the app.
     var openSourceControlSettings: (() -> Void)?

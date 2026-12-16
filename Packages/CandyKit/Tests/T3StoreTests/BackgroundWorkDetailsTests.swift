@@ -31,10 +31,16 @@ struct BackgroundWorkDetailsTests {
         #expect(same.repeatsLine && same.other[0].waiting && same.otherLabel == "Tasks")
         let other = BackgroundWorkDetails.make(tasks: [task], turnItems: [], threadId: "p", lineLabel: "background task", streamsOutput: true)
         #expect(!other.repeatsLine)
-        // A running command with output to show adds to the line; without the capability it does not stream.
+        // A running command adds to the line once its output has printed (:187-204): until then its output is
+        // probed. Without the capability it does not stream, so there is nothing to probe.
         let cmd = PendingBackgroundTask(taskId: "cmd-1", kind: .command, command: "npm run dev")
-        #expect(!BackgroundWorkDetails.make(tasks: [cmd], turnItems: [Self.command], threadId: "p", lineLabel: "npm run dev", streamsOutput: true).repeatsLine)
-        #expect(BackgroundWorkDetails.make(tasks: [cmd], turnItems: [Self.command], threadId: "p", lineLabel: "npm run dev", streamsOutput: false).repeatsLine)
+        let silent = BackgroundWorkDetails.make(tasks: [cmd], turnItems: [Self.command], threadId: "p", lineLabel: "npm run dev", streamsOutput: true)
+        #expect(silent.repeatsLine && silent.probe == .init(threadId: "thread-1", itemId: "cmd-1"))
+        let printed = BackgroundWorkDetails.make(tasks: [cmd], turnItems: [Self.command], threadId: "p", lineLabel: "npm run dev",
+                                                 streamsOutput: true, outputSeenFor: "cmd-1")
+        #expect(!printed.repeatsLine && printed.probe == nil)
+        let off = BackgroundWorkDetails.make(tasks: [cmd], turnItems: [Self.command], threadId: "p", lineLabel: "npm run dev", streamsOutput: false)
+        #expect(off.repeatsLine && off.probe == nil)
     }
 
     @Test func newTaskFieldsRoundTrip() throws {

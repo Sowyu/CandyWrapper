@@ -13,6 +13,10 @@ final class MainWindow: NSWindow {
     static let trafficLightX: CGFloat = 16
 
     private var workspaceZoom: Double = 0
+    var workspaceZoomLevel: Double { workspaceZoom }
+    private var observers: [NSObjectProtocol] = []
+    /// A thread pop-out is one of these too, and its observers go with it.
+    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     func changeWorkspaceZoom(_ delta: Double) { setWorkspaceZoom(workspaceZoom + delta) }
     func setWorkspaceZoom(_ level: Double) {
         workspaceZoom = min(5, max(-3, level))
@@ -45,9 +49,9 @@ final class MainWindow: NSWindow {
         backgroundColor = NSColor(name: nil) { $0.isDark ? NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 10 / 255, alpha: 1) : .white }
         for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                      NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.applyWorkspaceZoom(); self?.layoutTrafficLights() }
-            }
+            })
         }
     }
 

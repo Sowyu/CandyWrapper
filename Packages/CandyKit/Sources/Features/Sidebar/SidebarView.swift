@@ -100,6 +100,14 @@ public final class SidebarContentView: DSView {
     let filterButton = SidebarContentView.headerButton(.folder, "Projects")
     let addProjectButton = SidebarContentView.headerButton(.folderPlus, "Add project")
     let newThreadButton = SidebarContentView.headerButton(.squarePen, "New thread")
+    /// Where the footer starts, from the last layout.
+    private var footerTopY: CGFloat = .greatestFiniteMagnitude
+    /// The footer's empty space drags the window, and its controls keep their clicks (6316 SidebarChrome.tsx:345,
+    /// #54980 `drag-region`). A press there reaches this view only when no control took it.
+    public override func mouseDown(with event: NSEvent) {
+        if let window, convert(event.locationInWindow, from: nil).y >= footerTopY { window.performDrag(with: event); return }
+        super.mouseDown(with: event)
+    }
     let settingsButton = SidebarContentView.footerButton(.settings, "Settings")
     let pullRequestsButton = SidebarContentView.footerButton(.gitPullRequestArrow, "Pull Requests")
     let usageButton = SidebarContentView.footerButton(.chartNoAxesColumn, "Usage")
@@ -1383,6 +1391,7 @@ public final class SidebarContentView: DSView {
         let fade = capy ? RedesignTokens.Space.xl : 12
         if scrollArea.fadeSize != fade { scrollArea.fadeSize = fade }
         scrollArea.frame = NSRect(x: 0, y: listTop, width: w, height: max(0, footerTop - listTop))
+        footerTopY = footerTop
         list.frame.size.width = w
         // Fit's growing titles wrap at the cards' width, so their heights follow it.
         let cardWidth = !state.dither && SidebarCardLines.titleGrows(state.rowLayout) ? w - 2 * SidebarListView.padding : 0

@@ -39,6 +39,13 @@ public enum BackgroundWorkDetails {
         public var watches: [PendingBackgroundTask] = []
         /// The dialog would only repeat the line, so the line offers no Details.
         public var repeatsLine = false
+        /// A lone running command whose output says whether the dialog adds to the line: it is watched until its
+        /// first text arrives, then the line offers Details (BackgroundWorkDetails.tsx:180-204 at 6316).
+        public var probe: Probe?
+        public struct Probe: Equatable, Sendable {
+            public var threadId: String
+            public var itemId: String
+        }
         /// The other section reads "Commands" when every row is a command, else "Tasks".
         public var otherLabel: String { other.allSatisfy { $0.task.kind == .command } ? "Commands" : "Tasks" }
         public init() {}
@@ -103,11 +110,10 @@ public enum BackgroundWorkDetails {
     }
 
     /// `lineLabel` is the single task's text as the line shows it; nil offers Details always. `streamsOutput` is the
-    /// server's command output capability (`useCommandOutputStreaming`).
-    // ponytail: T3 probes a lone running command's output and offers Details once it prints; here a lone running
-    // command always offers it, add the probe if silent commands make the link feel empty
+    /// server's command output capability (`useCommandOutputStreaming`). `outputSeenFor` is the command item whose
+    /// output has printed (`outputSeenFor`, BackgroundWorkDetails.tsx:190).
     public static func make(tasks: [PendingBackgroundTask], turnItems: [TurnItem], threadId: ThreadId, lineLabel: String?,
-                            streamsOutput: Bool) -> Sections {
+                            streamsOutput: Bool, outputSeenFor: String? = nil) -> Sections {
         var sections = Sections()
         sections.watches = tasks.filter(isPullRequestWatch)
         let rows = tasks.filter { !isPullRequestWatch($0) }.map { task -> Row in
@@ -137,8 +143,12 @@ public enum BackgroundWorkDetails {
         }
         sections.agents = rows.filter { $0.task.kind == .subagent }
         sections.other = rows.filter { $0.task.kind != .subagent }
-        if tasks.count == 1, let only = rows.first {
-            sections.repeatsLine = !only.addsToLine && only.outputItemId == nil
+        // A silent running command sends nothing after its first frame, so only its output says whether the dialog
+        // would show more than the line (BackgroundWorkDetails.tsx:187-204).
+        if tasks.count == 1, let only = rows.first, !only.addsToLine {
+            let printed = only.outputItemId != nil && only.outputItemId == outputSeenFor
+            sections.repeatsLine = !printed
+            if let item = only.outputItemId, !printed { sections.probe = .init(threadId: only.outputThreadId, itemId: item) }
         }
         return sections
     }

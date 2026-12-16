@@ -25,23 +25,29 @@ final class DevicePanelController {
     private var streamKey: String?
     private var occlusion: NSObjectProtocol?
     private var view: DevicePanelView { panel.devicePanel }
+    /// A pop-out window's controller goes with its window, and its device stream with it.
+    isolated deinit {
+        if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
+        for task in [subscription, load, connect, detailTask] { task?.cancel() }
+        stream?.stop()
+    }
     init(panel: ThreadPanelView, environments: Environments, files: FilesController) {
         self.panel = panel; self.environments = environments; self.files = files
         panel.deviceMiniPlayer.deviceContent = floatingViewer
         panel.deviceMiniPlayer.setAccessibilityLabel("Floating device preview")
         view.onFloat = { [weak self] in
             guard let self, active != nil else { return }
-            floating = true; panel.deviceMiniPlayerShown = true
-            panel.mutatePanel { $0.isOpen = false; return [] }; render()
+            floating = true; self.panel.deviceMiniPlayerShown = true
+            self.panel.mutatePanel { $0.isOpen = false; return [] }; render()
         }
         panel.deviceMiniPlayer.onClose = { [weak self] in
             guard let self else { return }
-            floating = false; panel.deviceMiniPlayerShown = false; sync()
+            floating = false; self.panel.deviceMiniPlayerShown = false; sync()
         }
         panel.deviceMiniPlayer.onOpenInPanel = { [weak self] in
             guard let self else { return }
-            floating = false; panel.deviceMiniPlayerShown = false
-            panel.mutatePanel { $0.open(.device); return [] }; sync()
+            floating = false; self.panel.deviceMiniPlayerShown = false
+            self.panel.mutatePanel { $0.open(.device); return [] }; sync()
         }
         panel.deviceMiniPlayer.onMove = { [weak self] in self?.panel.deviceMiniPlayerOrigin = $0 }
         panel.deviceMiniPlayer.onResize = { [weak self] in self?.panel.deviceMiniPlayerSize = $0 }
@@ -57,7 +63,7 @@ final class DevicePanelController {
         view.onClose = { [weak self] device in
             guard let self else { return }
             let id = DevicePanelSurface(hostId: device.hostId, deviceId: device.id, platform: device.platform, name: device.name).id
-            panel.mutatePanel { $0.close(id) }
+            self.panel.mutatePanel { $0.close(id) }
             sync()
         }
         view.onStop = { [weak self] devices in self?.stop(devices) }

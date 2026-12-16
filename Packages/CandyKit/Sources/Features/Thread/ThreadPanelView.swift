@@ -478,10 +478,10 @@ public final class ThreadPanelView: DSView {
     public let environmentBanner = EnvironmentBannerView()
     public var showsEnvironmentBanner = false { didSet { if showsEnvironmentBanner != oldValue { needsLayout = true } } }
     /// Redesign's header controls sit in the window's tab band, so its chat starts at the panel's top.
-    private var chatTop: CGFloat { (isEmbedded && !popoutHeader) || ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 0 : ThreadHeaderView.height }
-    /// A pop-out window's chat keeps the thread's header, its title, rename, menu and cost, without the panel and
-    /// terminal toggles, since the window has neither (6316 ThreadPopoutHost.tsx draws the whole ChatView).
-    // ponytail: Redesign's header lives in the main window's tab band, so a Redesign pop-out has none; give it a band when pop-outs leave Labs
+    private var chatTop: CGFloat { isEmbedded || ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 0 : ThreadHeaderView.height }
+    /// A thread pop-out window's chat, the whole ChatView with its header (6316 ThreadPopoutHost.tsx:166-172). Under
+    /// Redesign the window's own band holds the title pill and the header pill, and has no tabs, so the title pill
+    /// names the thread even with thread tabs on.
     public var popoutHeader = false { didSet { if popoutHeader != oldValue { needsLayout = true } } }
     /// A side chat's chat inside its parent's right panel (`ChatView embedded`, SideChatPane.tsx:184-189): no
     /// header of its own and no right panel; the side chat pane's header sits above it.
@@ -2137,14 +2137,15 @@ public final class ThreadPanelView: DSView {
     private func layoutThreadTitle(chat: CGFloat, above: CGFloat) {
         ditherTopFade = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) && !isDraft && !isEmbedded && chat > 0
             && readingLane.width > 0
-        // The inset card clips the rows at its top row's hairline, so there is no top edge to fade.
-        headerShade.isHidden = !ditherTopFade || ThemeRuntime.insetPanel(dark: effectiveAppearance.isDark)
+        // The inset card clips the rows at its top row's hairline, so there is no top edge to fade. A pop-out window
+        // has no inset card, so its rows fade under the band.
+        headerShade.isHidden = !ditherTopFade || (ThemeRuntime.insetPanel(dark: effectiveAppearance.isDark) && !popoutHeader)
         if !headerShade.isHidden {
             headerShade.frame = NSRect(x: 0, y: -above, width: chat, height: DitherChrome.band)
         }
         threadTitle.set(project: header.projectTitle, title: header.threadTitle)
         threadTitle.titleTyping = header.titleTyping
-        threadTitle.isHidden = !ditherTopFade || ThreadTabsSetting.isOn || threadTitle.isEmpty || isHiddenOrHasHiddenAncestor
+        threadTitle.isHidden = !ditherTopFade || (ThreadTabsSetting.isOn && !popoutHeader) || threadTitle.isEmpty || isHiddenOrHasHiddenAncestor
         guard threadTitle.superview === self else { threadTitle.superview?.needsLayout = true; return }
         guard !threadTitle.isHidden else { return }
         let pill = header.pill
@@ -2627,8 +2628,7 @@ public final class ThreadPanelView: DSView {
         updateTimelineStatus()
         placePanelToggles()
         header.syncPill()
-        header.isHidden = chat == 0 || ditherHeader || (isEmbedded && !popoutHeader)
-        if popoutHeader { header.toggles.forEach { $0.isHidden = true } }
+        header.isHidden = chat == 0 || ditherHeader || isEmbedded
         timeline.isHidden = chat == 0
         header.frame = NSRect(x: 0, y: 0, width: chat, height: ThreadHeaderView.height)
         fileDropOverlay.frame = NSRect(x: 8, y: chatTop + 8, width: max(0, chat - 16), height: max(0, bounds.height - chatTop - 16))

@@ -762,6 +762,9 @@ final class ThreadController {
     /// after the first shell, as a click would, then 2 s later the thread open before it, then 2 s
     /// later the match again (a reopen). scripts/perf-review times both with CANDY_THREAD_TIMING.
     private var perfOpen: (delay: Double, prefix: String)?
+    /// Development: `--popout-check <prefix>` pops the first thread matching the prefix out, 2 s after the first shell,
+    /// and runs `ThreadPopoutController.checkRelease` on it.
+    private var popoutCheck: String?
     /// Development: `--perf-switch <seconds> <count> <prefix|prefix|...>` opens the first thread matching each
     /// prefix in turn, one every 2 s, `count` times, that long after the first shell, printing `perf-switch <n>`
     /// and then `perf-switch done` to stderr, so switches can be timed and sampled without input.
@@ -789,6 +792,7 @@ final class ThreadController {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--open-thread"), i + 1 < args.count { openPrefix = args[i + 1] }
         if let i = args.firstIndex(of: "--perf-open"), i + 2 < args.count, let delay = Double(args[i + 1]) { perfOpen = (delay, args[i + 2]) }
+        if let i = args.firstIndex(of: "--popout-check"), i + 1 < args.count { popoutCheck = args[i + 1] }
         if let i = args.firstIndex(of: "--perf-switch"), i + 3 < args.count, let delay = Double(args[i + 1]), let count = Int(args[i + 2]) {
             perfSwitch = (delay, count, args[i + 3].split(separator: "|").map(String.init))
         }
@@ -881,6 +885,7 @@ final class ThreadController {
         sideChats.openThread = { [weak self] id in self?.open(id) }
         lineage.onSubagentsChange = { [weak sideChats] in sideChats?.subagentsChanged() }
         popouts = ThreadPopoutController(sidebar: sidebar, environments: environments, composer: composer)
+        popouts.threads = self
         popouts.onReturn = { [weak self] id in
             // The main window takes the thread back where it showed the placeholder for it.
             guard let self, self.poppedOutThread == id else { return }
@@ -1705,6 +1710,7 @@ final class ThreadController {
         browser.sessionChanged(environmentId)
         devices.sync()
         linkedThreads.sync()
+        popouts.sessionChanged(environmentId)
         guard let session, session.environmentId == environmentId else { return }
         if let shell = environments.session(environmentId) { session.attach(shell) } else { session.detach() }
     }
@@ -2577,6 +2583,16 @@ final class ThreadController {
                             }
                         }
                     }
+                }
+            }
+        }
+        if let prefix = popoutCheck, let match = snapshot.threads.first(where: { $0.title.hasPrefix(prefix) }) {
+            popoutCheck = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.togglePopout(match.id)
+                    self.popouts.checkRelease(match.id)
                 }
             }
         }

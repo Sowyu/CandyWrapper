@@ -27,6 +27,13 @@ final class BrowserController {
     isolated deinit {
         if let profileObserver { ClientSettingsStore.shared.removeObserver(profileObserver) }
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        // A pop-out window's controller goes with its window: its preview streams end with it.
+        for stream in eventStreams.values { stream.task.cancel() }
+        for task in profileReports.values { task.cancel() }
+        listTask?.cancel()
+        discovery?.task.cancel()
+        panelStream?.client.stop()
+        miniStream?.client.stop()
     }
     private var profileReports: [String: Task<Void, Never>] = [:]
     private var capabilityTasks: Set<String> = []
