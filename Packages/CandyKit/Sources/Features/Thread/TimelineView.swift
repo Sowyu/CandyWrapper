@@ -34,8 +34,13 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     static let maxLane: CGFloat = 736
     /// The list footer under the last row (`h-3 sm:h-4`).
     static let footer: CGFloat = 16
-    /// Distance from the top that asks for older history.
-    static let nearTop: CGFloat = 600
+    /// Distance from the top that asks for older history (`resolveThreadHistoryPrefetchDistance`, 6316
+    /// packages/client-runtime/src/state/threadHistoryAutoLoad.ts:141-160, #49827): 1.25 viewports and at least 700,
+    /// at most 65% of the scroll range. T3's scroll velocity lookahead is left out.
+    static func nearTop(viewport: CGFloat, maxScroll: CGFloat) -> CGFloat {
+        let base = max(viewport * 1.25, 700)
+        return maxScroll > 0 ? min(base, maxScroll * 0.65) : base
+    }
 
     enum Kind: Hashable { case approval, user, workflowOpening, assistant, meta, plan, work, toggle, live, thinking, working, turnFold, attemptFold, compaction, event, subagent, secret, feedback, linkRequest, handoffRequest, htmlRender, mcpApp, viewedImages }
 
@@ -965,7 +970,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 
     private func requestEarlierIfNearTop() {
         guard !adjusting else { return }
-        if viewport.minY < Self.nearTop, let first = items.first?.id, first != lastNearTopId, onNearTop != nil {
+        if viewport.minY < Self.nearTop(viewport: viewport.height, maxScroll: maxScroll), let first = items.first?.id, first != lastNearTopId, onNearTop != nil {
             lastNearTopId = first
             onNearTop?()
         }

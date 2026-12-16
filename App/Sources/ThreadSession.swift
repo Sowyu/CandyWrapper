@@ -345,8 +345,9 @@ final class ThreadSession {
         guard historyLoad == nil, let shell else { return }
         if let linked { return loadEarlierLinked(shell, linked, throughEntryId: throughEntryId) }
         var http = shell.http
-        // T3's history request timeout (RT/threadHistoryHttp.ts).
-        http.timeout = 6
+        // T3's history request timeout: a long page over Tailscale or a relay takes longer than 6 s
+        // (6316 packages/client-runtime/src/state/threadHistoryHttp.ts:16, #56290).
+        http.timeout = 60
         let store = self.store, token = shell.token
         historyLoad = Task { [weak self] in
             guard var request = await store.beginLoadEarlier(throughEntryId: throughEntryId) else {
@@ -461,7 +462,7 @@ final class ThreadSession {
         // ponytail: `PeerLinkThreadHistoryInput` has no `view`, so a linked thread's folded work stays folded; read it whole if T3 adds the field
         guard let shell, linked == nil else { return false }
         var http = shell.http
-        http.timeout = 6
+        http.timeout = 60 // the same history endpoint, threadHistoryHttp.ts:16
         return await Self.loadDeferredWork(anchors, store: store, http: http, token: shell.token)
     }
 

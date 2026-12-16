@@ -180,6 +180,28 @@ struct ThreadTimelineTests {
         #expect(!t.followsEnd)
     }
 
+    /// 6316 threadHistoryAutoLoad.ts:141-160: older rows load 1.25 viewports (at least 700) ahead, capped at 65% of
+    /// the scroll range, and arriving rows leave the row being read where it was.
+    @Test func olderRowsLoadAheadAndKeepTheReadRowInPlace() throws {
+        #expect(TimelineView.nearTop(viewport: 400, maxScroll: 10_000) == 700)
+        #expect(TimelineView.nearTop(viewport: 1000, maxScroll: 10_000) == 1250)
+        #expect(TimelineView.nearTop(viewport: 1000, maxScroll: 1000) == 650)
+        let items = try Self.manyItems()
+        let t = Self.timeline(Array(items.suffix(150)))
+        var calls = 0
+        t.onNearTop = { calls += 1 }
+        let ahead = TimelineView.nearTop(viewport: Self.viewport(t).height, maxScroll: t.documentHeight - Self.viewport(t).height) - 20
+        #expect(ahead > 600)
+        t.scrollView.contentView.scroll(to: NSPoint(x: 0, y: ahead))
+        #expect(calls == 1)
+        let top = Self.viewport(t).minY
+        let anchor = try #require(t.items.first { t.view(forRow: $0.id).map { $0.frame.maxY > top } ?? false })
+        let before = t.view(forRow: anchor.id)!.frame.minY - Self.viewport(t).minY
+        t.setItems(Array(items.suffix(200)))
+        let after = try #require(t.view(forRow: anchor.id)).frame.minY - Self.viewport(t).minY
+        #expect(abs(before - after) <= 0.5)
+    }
+
     /// A thread switch keeps the last thread's rows until the new thread's first projection, then
     /// swaps in one pass that starts at the end (T3's `resolveThreadSwitchTimeline`). Clearing first
     /// painted an empty window between the two threads.
