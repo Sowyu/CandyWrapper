@@ -1,0 +1,90 @@
+import AppKit
+import Foundation
+import Testing
+@testable import DesignSystem
+@testable import T3Protocol
+import T3Store
+@testable import Features
+
+/// Redesign's subagent rows and Subagents panel, pixel for pixel against `design/redesign-baseline`: threads with 1, 3,
+/// 4 and 12 subagents, live and settled, in light and dark. Record with CANDY_RECORD_REDESIGN_BASELINE=1. With
+/// CANDY_SUBAGENT_SHOTS set to a folder, both looks are also written there to look at; the default themes get no
+/// baseline here, since their references have to come from T3.
+@MainActor
+@Suite(.serialized) struct SubagentRedesignBaselineTests {
+    static let counts = [1, 3, 4, 12]
+
+    static func panel(count: Int, live: Bool) -> SubagentsPanelView {
+        let titles = ["Audit the upload queue", "Trace the retry path", "Read the server logs", "Check the cache keys",
+                      "Review the migration", "Profile the list view"]
+        let records: [JSONValue] = (0..<count).map { i in
+            let status = live ? (i == 1 ? "failed" : "running") : "completed"
+            let started = SubagentRowsRenderTests.at(2 + i).raw
+            let completed = ["completed", "failed"].contains(status) ? "\"\(SubagentRowsRenderTests.at(20 + i).raw)\"" : "null"
+            let json = """
+                {"id":"agent-\(i)","threadId":"parent","runId":"run-1","origin":"app_owned","driver":"\(i % 2 == 0 ? "codex" : "claudeAgent")",
+                 "providerInstanceId":"\(i % 2 == 0 ? "codex" : "claudeAgent")","childThreadId":"child-\(i)","prompt":"Look at part \(i) of the upload path",
+                 "title":"\(titles[i % titles.count])","model":"\(i % 2 == 0 ? "gpt-5" : "claude-sonnet-5-5")","status":"\(status)",
+                 "result":null,"startedAt":"\(started)","completedAt":\(completed),"updatedAt":"\(started)"}
+                """
+            return try! JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        }
+        let view = SubagentsPanelView()
+        view.content = .loaded(ThreadSubagentsOverview.make(currentThreadId: "parent", subagents: records, shells: []))
+        return view
+    }
+
+    private static func theme(redesign: Bool) {
+        FontRuntime.apply(.init())
+        guard redesign else { ThemeRuntime.apply(ThemeRuntimeInput()); return }
+        var input = ThemeRuntimeInput(
+            light: ThemeRuntimeHalf(colors: ThemeDefinition.dither.colors(for: .light)!),
+            dark: ThemeRuntimeHalf(colors: ThemeDefinition.dither.colors(for: .dark)!))
+        input.ditherLight = true; input.ditherDark = true; input.ditherGradientAnimates = false
+        ThemeRuntime.apply(input)
+    }
+
+    @Test func rowsAndPanel() throws {
+        let previous = ThemeRuntime.input, fonts = FontRuntime.input, clock = SubagentClock.now
+        let motion = Motion.reducedOverride, appearance = NSApp?.appearance
+        defer {
+            ThemeRuntime.apply(previous); FontRuntime.apply(fonts); SubagentClock.now = clock
+            Motion.reducedOverride = motion; NSApp?.appearance = appearance
+        }
+        SubagentClock.now = { RedesignBaselineTests.now }
+        Motion.reducedOverride = true
+        let env = ProcessInfo.processInfo.environment
+        let record = env["CANDY_RECORD_REDESIGN_BASELINE"] == "1"
+        let shots = env["CANDY_SUBAGENT_SHOTS"].map { URL(fileURLWithPath: $0) }
+        if let shots { try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true) }
+        try FileManager.default.createDirectory(at: RedesignBaselineTests.output, withIntermediateDirectories: true)
+        for redesign in shots == nil ? [true] : [true, false] {
+            Self.theme(redesign: redesign)
+            for dark in [false, true] {
+                NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                func capture(_ name: String, _ view: NSView, _ size: NSSize) throws {
+                    let base = "\(name).\(dark ? "dark" : "light")"
+                    let ours = RedesignBaselineTests.image(view, size: size, dark: dark)
+                    if let shots { try Snapshot.writePNG(ours, to: shots.appendingPathComponent((redesign ? "redesign-" : "default-") + base + ".png")) }
+                    guard redesign else { return }
+                    let url = RedesignBaselineTests.directory.appendingPathComponent(base + ".png")
+                    if record { try Snapshot.writePNG(ours, to: url); return }
+                    guard FileManager.default.fileExists(atPath: url.path) else {
+                        Issue.record("Missing Redesign baseline: \(url.path)"); return
+                    }
+                    let reference = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
+                    try RedesignBaselineTests.compare(reference, ours, name: base)
+                }
+                for count in Self.counts {
+                    for live in [true, false] {
+                        let state = live ? "live" : "settled"
+                        try capture("subagent-rows-\(count)-\(state)", SubagentRowsRenderTests.timeline(count: count, live: live),
+                                    NSSize(width: 640, height: 260))
+                        try capture("subagents-panel-\(count)-\(state)", Self.panel(count: count, live: live),
+                                    NSSize(width: 360, height: count > 4 ? 560 : 300))
+                    }
+                }
+            }
+        }
+    }
+}
