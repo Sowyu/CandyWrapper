@@ -142,6 +142,8 @@ final class WorkLineView: DSView {
     /// (McpSignInAction.tsx:106-125, TimelineWorkEntryRow.tsx:455-466, 595-640 at 5258).
     private var signIn: ThreadStatusLineAction?
     private var signedIn: LabelView?
+    private var mcpOffer: ThreadStatusLineAction?
+    private var mcpTurnedOff: LabelView?
     private var note: LabelView?
 
 
@@ -226,6 +228,34 @@ final class WorkLineView: DSView {
         signIn?.action = action
         signIn?.setAccessibilityLabel("Sign in to \(server)")
         signedIn?.isHidden = state != true
+        needsLayout = true
+    }
+
+    /// After Sign in, `gap-1.5`: "Turn off" for the agent's own server or "Don't ask again" for one T3 gives agents
+    /// (`InlineButton`); a turned-off server reads "Turned off" (muted) in place of Sign in (6316 McpSignInAction.tsx:62-112).
+    func setMcpOffer(_ offer: McpNoticeState.Offer?, turnedOff: Bool, server: String, _ action: @escaping @MainActor (McpNoticeState.Offer) -> Void) {
+        if offer != nil, mcpOffer == nil {
+            let a = ThreadStatusLineAction()
+            a.label.font = TL.font(14, .medium)
+            a.label.lineHeight = 24
+            a.tone = .foreground
+            addSubview(a)
+            mcpOffer = a
+        }
+        if turnedOff, mcpTurnedOff == nil {
+            let l = LabelView("Turned off", font: TL.font(14), color: TL.c(\.mutedForeground))
+            l.lineHeight = 24
+            addSubview(l)
+            mcpTurnedOff = l
+        }
+        if let offer, let a = mcpOffer {
+            a.label.text = offer == .turnOff ? "Turn off" : "Don't ask again"
+            a.setAccessibilityLabel(offer == .turnOff ? "Turn off \(server) for agents in T3 Code" : "Don't ask to sign in to \(server) again")
+            a.action = { action(offer) }
+        }
+        mcpOffer?.isHidden = offer == nil || turnedOff
+        mcpTurnedOff?.isHidden = !turnedOff
+        if turnedOff { signIn?.isHidden = true }
         needsLayout = true
     }
 
@@ -317,11 +347,15 @@ final class WorkLineView: DSView {
             right = a.frame.minX - 6
         }
         let after: NSView? = signIn.flatMap { $0.isHidden ? nil : $0 } ?? signedIn.flatMap { $0.isHidden ? nil : $0 }
-            ?? note.flatMap { $0.isHidden ? nil : $0 }
-        let afterWidth = (after as? ThreadStatusLineAction)?.preferredWidth ?? (after as? LabelView).map { ceil($0.textWidth) + 1 } ?? 0
-        let labelRoom = right - 30 - (after == nil ? 0 : afterWidth + 6)
+            ?? mcpTurnedOff.flatMap { $0.isHidden ? nil : $0 } ?? note.flatMap { $0.isHidden ? nil : $0 }
+        func width(_ v: NSView?) -> CGFloat { (v as? ThreadStatusLineAction)?.preferredWidth ?? (v as? LabelView).map { ceil($0.textWidth) + 1 } ?? 0 }
+        let afterWidth = width(after)
+        let offer = mcpOffer.flatMap { $0.isHidden ? nil : $0 }
+        let offerWidth = offer == nil ? 0 : width(offer) + 6
+        let labelRoom = right - 30 - (after == nil ? 0 : afterWidth + 6) - offerWidth
         label.frame = NSRect(x: 30, y: 0, width: max(0, min(ceil(label.textWidth) + 1, labelRoom)), height: h)
         after?.frame = NSRect(x: label.frame.maxX + 6, y: 0, width: afterWidth, height: h)
+        offer?.frame = NSRect(x: (after?.frame.maxX ?? label.frame.maxX) + 6, y: 0, width: offerWidth - 6, height: h)
         if let link = threadLink, !link.isHidden {
             // The three runs sit flush, as inline text does.
             let closeWidth = ceil(threadLinkClose.textWidth) + 1
@@ -486,6 +520,7 @@ final class WorkRowView: WorkRowBase {
             details.forEach { $0.isHidden = true }
             failures.forEach { $0?.isHidden = true }
             cards.forEach { $0?.stop(); $0?.isHidden = true }
+            signInCards.forEach { $0?.isHidden = true }
             traces.forEach { $0?.isHidden = true }
             needsLayout = true
             return
@@ -509,6 +544,23 @@ final class WorkRowView: WorkRowBase {
                 continue
             }
             if let card = cards[i] { card.stop(); card.isHidden = true }
+            // 6316 TimelineWorkEntryRow.tsx:477-494: a requested sign-in draws as a card until it signs in.
+            let notice = e.projectedItem?.item
+            if let notice, let server = notice.mcpSignInServer, let state = item.ui.mcpNotice[e.id], state.card,
+               item.ui.mcpSignIn[e.id] == false, let providerThread = notice.string("providerThreadId") {
+                let view = signInCard(i)
+                let model = context.model
+                view.configure(server: server, icon: state.icon, summary: state.summary) {
+                    model?.onMcpSignIn?(notice.threadId, providerThread, server)
+                }
+                line(i).isHidden = true
+                entries[i].detail = WorkDetail()
+                entries[i].open = false
+                if details.count > i { details[i].isHidden = true }
+                if failures.count > i { failures[i]?.isHidden = true }
+                continue
+            }
+            if i < signInCards.count { signInCards[i]?.isHidden = true }
             let thought = e.itemType == .reasoning
             // An open thought's heading steps back to Thinking or Thought; the trace below holds the text (:5491-5496).
             let label = thought && open ? (e.toolLifecycleStatus == .inProgress ? "Thinking" : "Thought")
@@ -530,12 +582,23 @@ final class WorkRowView: WorkRowBase {
             let readTitle = readTarget.flatMap { model?.threadTitle?($0) }
             l.setThreadLink(prefix: readTitle == nil ? nil : WorkLog.threadReadLabelPrefix(label), title: readTitle,
                             readTarget.map { id in { model?.onOpenThread?(id) } })
-            let notice = e.projectedItem?.item
             let server = notice?.mcpSignInServer
-            l.setSignIn(item.ui.mcpSignIn[e.id], server: server ?? "", server.map { server in {
+            let mcp = item.ui.mcpNotice[e.id]
+            var signInState = item.ui.mcpSignIn[e.id]
+            if let server, notice?.mcpSignInRequested == true, signInState != false {
+                // The card settles into a quiet row (McpSignInCard.tsx:62-82).
+                l.configure(icon: icon, text: signInState == true ? "Signed in to \(server)" : "\(server) needs a sign-in in T3 Code",
+                            style: .plain, failed: false, time: e.createdAt, expanded: open, now: context.now(), animated: sameRow)
+                signInState = nil
+            }
+            l.setSignIn(signInState, server: server ?? "", server.map { server in {
                 guard let notice, let providerThread = notice.string("providerThreadId") else { return }
                 model?.onMcpSignIn?(notice.threadId, providerThread, server)
             } })
+            l.setMcpOffer(signInState == false ? mcp?.offer : nil, turnedOff: signInState == false && mcp?.turnedOff == true, server: server ?? "") { offer in
+                guard let server else { return }
+                if offer == .turnOff { model?.onMcpTurnOff?(server) } else { model?.onMcpDontAsk?(server) }
+            }
             l.setNote(item.ui.unrestrictedApproved.contains(e.id) ? UnrestrictedAutoApprove.timelineNote : nil)
             if pinnedTime.count <= i { pinnedTime.append(false) }
             pinnedTime[i] = severe && !isNotice(i)
@@ -578,6 +641,7 @@ final class WorkRowView: WorkRowBase {
         for d in details.dropFirst(entries.count) { d.isHidden = true }
         for f in failures.dropFirst(entries.count) { f?.isHidden = true }
         for c in cards.dropFirst(entries.count) { c?.stop(); c?.isHidden = true }
+        for c in signInCards.dropFirst(entries.count) { c?.isHidden = true }
         needsLayout = true
     }
 
@@ -598,6 +662,18 @@ final class WorkRowView: WorkRowBase {
     }
 
     private func isCard(_ i: Int) -> Bool { i < cards.count && cards[i]?.isHidden == false }
+
+    /// MCP sign-in cards by entry index (McpSignInCard.tsx); nil draws the work line.
+    private var signInCards: [McpSignInCardView?] = []
+    private func signInCard(_ i: Int) -> McpSignInCardView {
+        while signInCards.count <= i { signInCards.append(nil) }
+        if let c = signInCards[i] { c.isHidden = false; return c }
+        let c = McpSignInCardView()
+        addSubview(c)
+        signInCards[i] = c
+        return c
+    }
+    private func shownSignInCard(_ i: Int) -> McpSignInCardView? { i < signInCards.count && signInCards[i]?.isHidden == false ? signInCards[i] : nil }
 
     /// Failed error rows keep their timestamp visible.
     private var pinnedTime: [Bool] = []
@@ -639,6 +715,7 @@ final class WorkRowView: WorkRowBase {
     private func entryHeight(_ i: Int, _ width: CGFloat) -> CGFloat {
         if isCard(i) { return SubagentLineView.height }
         let inner = width - indent - 4
+        if let c = shownSignInCard(i) { return rowPad * 2 + 4 + c.height(forWidth: inner) + 4 }
         return max(minEntryHeight, rowPad * 2 + 24 + (failure(i)?.height(forWidth: inner) ?? 0) + detailHeight(i, width))
     }
 
@@ -668,6 +745,11 @@ final class WorkRowView: WorkRowBase {
             let entryEnd = y + entryHeight(i, bounds.width)
             defer { y = entryEnd }
             y += rowPad
+            if let c = shownSignInCard(i) {
+                let w = bounds.width - indent - 4
+                c.frame = NSRect(x: indent + 2, y: y + 4, width: w, height: c.height(forWidth: w))
+                continue
+            }
             lines[i].frame = NSRect(x: indent + 2, y: y, width: bounds.width - indent - 4, height: 24)
             if isNotice(i) {
                 lines[i].layoutSubtreeIfNeeded()

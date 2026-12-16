@@ -65,6 +65,8 @@ public struct DevicePanelState: Codable, Sendable, Equatable {
     public var supportsToolInspection: Bool? = nil
     /// Servers from before Expo hosts ignore `easDeviceHosts` (device.ts:266-268).
     public var supportsEasHosts: Bool? = nil
+    /// 6316 servers that read `simlockDeviceHosts` (IntegrationsSettings.tsx:885).
+    public var supportsSimlockHosts: Bool? = nil
     public var devices: [DevicePanelDevice]
     public var sessions: [DevicePanelSession]
     public var onboardingCompleted: Bool

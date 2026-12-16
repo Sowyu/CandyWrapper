@@ -6,7 +6,7 @@ import T3Protocol
 /// devices from, one row each, in place of the old Device hosts rows. Local simulators, then SSH hosts grouped across
 /// environments (deviceHostsSettings.logic.ts:21-56), then Expo hosts on servers that support them. A row shows the
 /// source's kind, address, problems per environment with Refresh or Retry, a spinner while one starts, and the platforms
-/// it offers. The Simlock pool is left out.
+/// it offers. Simlock pools follow while the Labs switch is on (6316).
 public enum DeviceSourcesLogic {
     public enum Tone: Equatable, Sendable { case pending, warning, error }
     public struct Status: Equatable, Sendable {
@@ -28,7 +28,7 @@ public enum DeviceSourcesLogic {
         public var platforms: [DevicePanelHost.Platform]?
     }
     public struct Row: Equatable, Sendable {
-        public enum Kind: Equatable, Sendable { case local, ssh(JSONValue, holders: [String]), eas(JSONValue) }
+        public enum Kind: Equatable, Sendable { case local, ssh(JSONValue, holders: [String]), eas(JSONValue), simlock(JSONValue) }
         public var key: String
         public var title: String
         /// "SSH" or "Expo".
@@ -99,7 +99,7 @@ public enum DeviceSourcesLogic {
     }
 
     /// The rows (:380-560), for the members with devices on.
-    public static func rows(_ members: [Member], supportsEas: Bool) -> [Row] {
+    public static func rows(_ members: [Member], supportsEas: Bool, supportsSimlock: Bool = false) -> [Row] {
         let active = members.filter { $0.settings["enableDeviceSupport"].boolValue == true }
         var rows: [Row] = []
         rows.append(Row(key: "local", title: "Local simulators", badge: nil,
@@ -133,7 +133,38 @@ public enum DeviceSourcesLogic {
                             }, shared: true, kind: .ssh(g.host, holders: holders),
                             hostIds: g.members.compactMap { $0.host["id"]?.stringValue }))
         }
-        guard supportsEas else { return rows }
+        if supportsEas { rows += easRows(members, active: active) }
+        if supportsSimlock && simlockEnabled(members) { rows += simlockRows(members, active: active) }
+        return rows
+    }
+
+    /// `simlockEnabled`: some selected environment has the Labs switch on.
+    public static func simlockEnabled(_ members: [Member]) -> Bool {
+        members.contains { $0.settings["simlockDeviceHostsEnabled"].boolValue == true }
+    }
+
+    /// Simlock pools (6316 DeviceSourcesSettings.tsx:533-561): one row per host id, its own token per environment.
+    static func simlockRows(_ members: [Member], active: [Member]) -> [Row] {
+        var seen: Set<String> = []
+        var rows: [Row] = []
+        for m in members {
+            for host in m.settings["simlockDeviceHosts"].arrayValue ?? [] {
+                guard let id = host["id"]?.stringValue, seen.insert(id).inserted else { continue }
+                rows.append(Row(key: "simlock:\(id)", title: host["label"]?.stringValue ?? "Simlock", badge: "Simlock",
+                                description: SimlockHosts.summary(host),
+                                environments: active.map { a in
+                                    let added = (a.settings["simlockDeviceHosts"].arrayValue ?? []).contains { $0["id"]?.stringValue == id }
+                                    return Environment(environmentId: a.environmentId, label: a.label, added: added,
+                                                       status: added ? hostStatus(a.state, hostId: id) : nil,
+                                                       platforms: added ? a.state?.hosts.first { $0.id == id }?.platforms : nil)
+                                }, shared: true, kind: .simlock(host)))
+            }
+        }
+        return rows
+    }
+
+    static func easRows(_ members: [Member], active: [Member]) -> [Row] {
+        var rows: [Row] = []
         var seen: Set<String> = []
         for m in members {
             for host in m.settings["easDeviceHosts"].arrayValue ?? [] {
@@ -201,7 +232,13 @@ final class DeviceSourcesSection {
             guard let self, let add else { return }
             var ssh = MenuItem("Machine over SSH")
             ssh.action = { [weak self] in self?.edit(nil) }
-            MenuPopupView.show([ssh], from: add, placement: .dropdown)
+            var items = [ssh]
+            if supportsSimlock && DeviceSourcesLogic.simlockEnabled(members) {
+                var simlock = MenuItem("Simlock pool (alpha)")
+                simlock.action = { [weak self] in self?.editSimlock(nil) }
+                items.append(simlock)
+            }
+            MenuPopupView.show(items, from: add, placement: .dropdown)
         }
     }
 
@@ -226,7 +263,7 @@ final class DeviceSourcesSection {
         let disabled = context.scope.isProjectScope || busy || context.scope.targets.isEmpty || !context.scope.canWrite
         add.isEnabled = !disabled
         let supportsEas = states.values.contains { $0.supportsEasHosts == true }
-        section.group.rows = DeviceSourcesLogic.rows(members, supportsEas: supportsEas).map { row in
+        section.group.rows = DeviceSourcesLogic.rows(members, supportsEas: supportsEas, supportsSimlock: supportsSimlock).map { row in
             let view = DeviceSourceRowView(row: row, testing: testing)
             view.onAction = { [weak self] env, retry in self?.list(env, retryHostId: retry) }
             if !disabled, case .ssh(let host, let holders) = row.kind {
@@ -234,9 +271,29 @@ final class DeviceSourcesSection {
                              more: [("Test connection", { [weak self] in self?.test(host, ids: row.hostIds) }), ("Remove", { [weak self] in self?.remove(sshHost: host, holders: holders) })])
             } else if !disabled, case .eas(let host) = row.kind {
                 view.actions(edit: nil, more: [("Remove", { [weak self] in self?.remove(easHost: host) })])
+            } else if !disabled, case .simlock(let host) = row.kind {
+                view.actions(edit: { [weak self] in self?.editSimlock(host) }, more: [("Remove", { [weak self] in self?.remove(simlockHost: host) })])
             }
             return view
         }
+    }
+
+    /// `supportsSimlockHosts` from any selected environment's device state.
+    private var supportsSimlock: Bool { states.values.contains { $0.supportsSimlockHosts == true } }
+    private var simlockEditor: SimlockHostEditor?
+
+    private func editSimlock(_ host: JSONValue?) {
+        simlockEditor = SimlockHostEditor(context: context, original: host)
+        simlockEditor?.present()
+    }
+
+    private func remove(simlockHost host: JSONValue) {
+        let patches = context.scope.targets.compactMap { t -> (String, JSONValue)? in
+            let current = t.settings["simlockDeviceHosts"].arrayValue ?? []
+            guard current.contains(where: { $0["id"]?.stringValue == host["id"]?.stringValue }) else { return nil }
+            return (t.environmentId, .object(["simlockDeviceHosts": .array(SimlockHosts.update(current, host, remove: true))]))
+        }
+        write(patches, failedTitle: "Simlock host not removed everywhere")
     }
 
     private func edit(_ host: JSONValue?) {
