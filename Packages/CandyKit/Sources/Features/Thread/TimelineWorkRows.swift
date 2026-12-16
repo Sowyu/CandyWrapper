@@ -156,6 +156,14 @@ final class WorkLineView: DSView {
     private func updateChevron(animated: Bool) {
         chevron.isHidden = !expandable
         chevron.setRotation(expanded ? 90 : 0, motion: animated ? .ease(0.2) : .none)
+        updateChevronReveal()
+    }
+
+    /// The pointer is on this line. At 6316 the default look shows the chevron only on hover, focus and while open
+    /// (#53137 285ca4f7d7); Redesign keeps it.
+    var revealed = false { didSet { if revealed != oldValue { updateChevronReveal() } } }
+    private func updateChevronReveal() {
+        chevron.alphaValue = revealed || expanded || ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 1 : 0
     }
 
     override init(frame frameRect: NSRect) {
@@ -606,25 +614,37 @@ final class WorkRowView: WorkRowBase {
         hoveredEntry = entry
         for (i, l) in lines.enumerated() {
             l.showsTime = (i == entry && !(i < entries.count && isNotice(i))) || (i < pinnedTime.count && pinnedTime[i])
+            l.revealed = i == entry
         }
     }
 
     private var rowPad: CGFloat { isGroupBody ? 0 : 2 }
 
-    /// Detail box `mt-0.5 mb-1.5`, indented like `ms-7` for text (28px) and flush for panels.
+    /// The default look at 6316 (#53250, #53251): open group rows sit under `WorkLogList`'s `ps-4` in a `min-h-7` box
+    /// (TimelineWorkGroupRows.tsx:291, WorkLog.tsx:40-44), and panels start under the row's text (`ms-7.5`, WorkLog.tsx:
+    /// 177-185). Redesign takes the indent and keeps its own spacing.
+    private var plainLook: Bool { !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
+    private var indent: CGFloat { isGroupBody ? 16 : 0 }
+    private var minEntryHeight: CGFloat { isGroupBody && plainLook ? 28 : 0 }
+    private var detailX: CGFloat { indent + 2 + (plainLook ? 30 : 0) }
+    private func detailWidth(_ width: CGFloat) -> CGFloat { max(0, width - detailX - 2) }
+
+    /// Detail box `mt-0.5 mb-1.5`, `ms-7.5` for panels; reasoning text keeps `ms-7`.
     private func detailHeight(_ i: Int, _ width: CGFloat) -> CGFloat {
-        if hasTrace(i), let t = traces[i] { return t.height(forWidth: ReasoningTraceView.width(in: width)) }
+        if hasTrace(i), let t = traces[i] { return t.height(forWidth: ReasoningTraceView.width(in: width - indent)) }
         guard entries[i].open, !entries[i].detail.blocks.isEmpty else { return 0 }
-        return 2 + details[i].height(forWidth: max(0, width - 4)) + 6
+        return 2 + details[i].height(forWidth: detailWidth(width)) + 6
+    }
+
+    private func entryHeight(_ i: Int, _ width: CGFloat) -> CGFloat {
+        if isCard(i) { return SubagentLineView.height }
+        let inner = width - indent - 4
+        return max(minEntryHeight, rowPad * 2 + 24 + (failure(i)?.height(forWidth: inner) ?? 0) + detailHeight(i, width))
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         if traceOnly, let t = groupTrace { return t.height(forWidth: ReasoningTraceView.width(in: width)) + 4 }
-        var h: CGFloat = 0
-        for i in entries.indices {
-            h += isCard(i) ? SubagentLineView.height
-                : rowPad * 2 + 24 + (failure(i)?.height(forWidth: width - 4) ?? 0) + detailHeight(i, width)
-        }
+        let h = entries.indices.reduce(0) { $0 + entryHeight($1, width) }
         return h + (isGroupBody ? 4 : blockPadding)
     }
 
@@ -645,8 +665,10 @@ final class WorkRowView: WorkRowBase {
                 y += SubagentLineView.height
                 continue
             }
+            let entryEnd = y + entryHeight(i, bounds.width)
+            defer { y = entryEnd }
             y += rowPad
-            lines[i].frame = NSRect(x: 2, y: y, width: bounds.width - 4, height: 24)
+            lines[i].frame = NSRect(x: indent + 2, y: y, width: bounds.width - indent - 4, height: 24)
             if isNotice(i) {
                 lines[i].layoutSubtreeIfNeeded()
                 let cut = lines[i].labelCutOff
@@ -658,15 +680,14 @@ final class WorkRowView: WorkRowBase {
             }
             y += 24
             if let f = failure(i) {
-                let fh = f.height(forWidth: bounds.width - 4)
-                f.frame = NSRect(x: 2, y: y, width: bounds.width - 4, height: fh)
+                let fh = f.height(forWidth: bounds.width - indent - 4)
+                f.frame = NSRect(x: indent + 2, y: y, width: bounds.width - indent - 4, height: fh)
                 y += fh
             }
             let dh = detailHeight(i, bounds.width)
             if hasTrace(i), let t = traces[i] {
-                t.frame = NSRect(x: ReasoningTraceView.inset, y: y, width: ReasoningTraceView.width(in: bounds.width), height: dh)
-            } else if dh > 0 { details[i].frame = NSRect(x: 2, y: y + 2, width: bounds.width - 4, height: dh - 8) }
-            y += dh + rowPad
+                t.frame = NSRect(x: indent + ReasoningTraceView.inset, y: y, width: ReasoningTraceView.width(in: bounds.width - indent), height: dh)
+            } else if dh > 0 { details[i].frame = NSRect(x: detailX, y: y + 2, width: detailWidth(bounds.width), height: dh - 8) }
         }
         // An entry that opened or closed under a still pointer moves the spans.
         if hovered { hoverChanged() }
@@ -693,7 +714,8 @@ final class WorkFailureView: DSView {
     private let retry = ButtonView("Retry", icon: .rotateCcw, variant: .outline, size: .xs)
     private let verify = ButtonView("Verify Google account", variant: .outline, size: .xs)
     var verificationURL: URL? { didSet { verify.isHidden = verificationURL == nil; needsLayout = true } }
-    private static let inset: CGFloat = 28
+    /// `ms-7.5` at 6316 (TimelineWorkEntryRow.tsx:543-560); Redesign keeps `ms-7`.
+    private var inset: CGFloat { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 28 : 30 }
 
     var message: String? { didSet { text.text = message ?? ""; text.isHidden = message == nil; needsLayout = true } }
     var onRetry: (@MainActor () -> Void)? {
@@ -714,7 +736,7 @@ final class WorkFailureView: DSView {
 
     private func textHeight(_ width: CGFloat) -> CGFloat {
         guard let message else { return 0 }
-        return 4 + (message.isEmpty ? 0 : text.height(forWidth: max(0, width - Self.inset))) + 4
+        return 4 + (message.isEmpty ? 0 : text.height(forWidth: max(0, width - inset))) + 4
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
@@ -724,10 +746,10 @@ final class WorkFailureView: DSView {
     override func layout() {
         super.layout()
         let th = textHeight(bounds.width)
-        text.frame = NSRect(x: Self.inset, y: 4, width: max(0, bounds.width - Self.inset), height: max(0, th - 8))
-        verify.frame = NSRect(x: Self.inset, y: th, width: verify.intrinsicContentSize.width, height: 24)
+        text.frame = NSRect(x: inset, y: 4, width: max(0, bounds.width - inset), height: max(0, th - 8))
+        verify.frame = NSRect(x: inset, y: th, width: verify.intrinsicContentSize.width, height: 24)
         let ry = th + (verificationURL == nil ? 0 : 24 + 4)
-        retry.frame = NSRect(x: Self.inset, y: ry, width: retry.intrinsicContentSize.width, height: 24)
+        retry.frame = NSRect(x: inset, y: ry, width: retry.intrinsicContentSize.width, height: 24)
     }
 }
 

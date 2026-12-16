@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import Foundation
 import Testing
 import T3Protocol
@@ -37,8 +38,10 @@ struct ModelSwitchRowTests {
         #expect(Self.label(Self.selection("opus", effort: nil), Self.selection("opus", effort: "low")) == nil)
     }
 
-    @Test func theRowGrowsByTheDivider() {
-        func row(_ modelSwitch: String?) -> CGFloat {
+    /// The note shares the hover line under the bubble (TimelineUserMessageRow.tsx:1320-1326 at 6316): the row keeps its
+    /// height, and nothing sits above the bubble.
+    @Test func theNoteSitsOnTheFooterLine() throws {
+        func row(_ modelSwitch: String?) -> (CGFloat, NSView?) {
             let message = ChatMessage(id: MessageId("u1"), role: .user, text: "hi", createdAt: T3Timestamp("2026-01-01T00:00:00Z"))
             let item = TimelineItem(row: TimelineRow(id: "u1", createdAt: message.createdAt,
                 kind: .message(message, projectedItem: Self.item(modelSwitch), showAssistantMeta: false,
@@ -46,10 +49,19 @@ struct ModelSwitchRowTests {
             let view = UserMessageRowView()
             view.context = TimelineContext()
             view.configure(item)
-            return view.height(forWidth: 600)
+            let h = view.height(forWidth: 600)
+            view.frame = NSRect(x: 0, y: 0, width: 600, height: h)
+            view.layoutSubtreeIfNeeded()
+            let note = view.subviews.first { ($0 as? LabelView)?.text == "opus → sonnet" }
+            return (h, note)
         }
         let plain = row(nil)
         let switched = #"{"from":\#(Self.selection("opus", effort: nil)),"to":\#(Self.selection("sonnet", effort: nil))}"#
-        #expect(row(switched) == plain + HandoffDividerView.height)
+        let (height, note) = row(switched)
+        #expect(height == plain.0)
+        let frame = try #require(note).frame
+        // Right aligned with `pe-1`, under the bubble.
+        #expect(abs(frame.maxX - (600 - 4)) < 0.5)
+        #expect(frame.minY > 20)
     }
 }

@@ -51,7 +51,7 @@ final class SideChatController {
             self.id = id
             pane = SideChatPaneView(threadId: id.localId)
             contextDivider.sideChat = true
-            chat.timeline.setHeader(contextDivider, height: TimelineParentLinkView.height)
+            chat.timeline.setHeader(contextDivider, height: contextDivider.preferredHeight)
         }
     }
 

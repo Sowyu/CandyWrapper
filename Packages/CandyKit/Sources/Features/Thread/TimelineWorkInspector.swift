@@ -152,9 +152,18 @@ struct WorkDetail: Hashable {
             return d
         }
         if let item = e.projectedItem?.item ?? e.structuredPayload, e.projectedItem != nil {
-            return inspector(item, row: e.projectedItem, workspaceRoot: workspaceRoot, output: output, checkpointStatus: checkpointStatus)
+            return inspector(item, row: e.projectedItem, workspaceRoot: workspaceRoot, output: output, checkpointStatus: checkpointStatus,
+                             rowLabel: label)
         }
         return plain(e, label: label, workspaceRoot: workspaceRoot)
+    }
+
+    /// `labelNamesFile` (V2ItemInspector.logic.ts, #53252 132ca30c45): the row's label is the file's path or its
+    /// workspace-relative tail.
+    static func labelNamesFile(_ label: String, _ filePath: String) -> Bool {
+        let text = label.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
+        let path = filePath.replacingOccurrences(of: "\\", with: "/")
+        return !text.isEmpty && (path == text || path.hasSuffix("/" + text))
     }
 
     /// `ToolOutput` (V2ItemInspector.tsx:149-175): the images, then the text, else loading, error or empty.
@@ -208,7 +217,7 @@ struct WorkDetail: Hashable {
     }
 
     static func inspector(_ item: TurnItem, row: ProjectedTurnItem? = nil, workspaceRoot: String?, output: ToolOutputState?,
-                          checkpointStatus: ((String) -> String?)?) -> WorkDetail {
+                          checkpointStatus: ((String) -> String?)?, rowLabel: String? = nil) -> WorkDetail {
         var d = WorkDetail()
         d.fetches = TurnItemDetail.needsFetch(item) || (item.type == .commandExecution && output != nil)
         func structured(_ text: String?) {
@@ -241,8 +250,12 @@ struct WorkDetail: Hashable {
         case .fileChange:
             let file = item["fileName"]?.stringValue ?? ""
             let action = row.map { Action.openDiff(ToolCallDiffTarget($0)) }
-            d.blocks.append(Block(text: formatWorkspaceRelativePath(file, workspaceRoot: workspaceRoot),
-                                  kind: .fileHeader(additions: item["additions"]?.intValue, deletions: item["deletions"]?.intValue), action: action))
+            let additions = item["additions"]?.intValue, deletions = item["deletions"]?.intValue
+            let path = formatWorkspaceRelativePath(file, workspaceRoot: workspaceRoot)
+            // The open row already names the file: the panel drops the path when it shows counts or "Open diff"
+            // (V2ItemInspector.tsx:453-455 at 6316, #53252).
+            let repeats = !file.isEmpty && Self.labelNamesFile(rowLabel ?? "", file) && (additions != nil || deletions != nil || action != nil)
+            d.blocks.append(Block(text: repeats ? "" : path, kind: .fileHeader(additions: additions, deletions: deletions), action: action))
             if item.status == .failed, let diff = item["diffStr"]?.stringValue, !diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 structured(diff)
             }

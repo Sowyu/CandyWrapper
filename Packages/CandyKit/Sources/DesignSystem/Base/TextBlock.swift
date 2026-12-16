@@ -119,7 +119,7 @@ public final class TextBlockView: DSView {
         super.fontRuntimeDidChange()
         if let recipe = fontRecipe { font = recipe.resolve() }
     }
-    public var color: NSColor = ThemeColors.main.color(\.foreground) { didSet { needsDisplay = true } }
+    public var color: NSColor = ThemeColors.main.color(\.foreground) { didSet { if dimmedFrom != nil, color != oldValue { invalidate() } else { needsDisplay = true } } }
     /// CSS line-height in points. Defaults to the font's natural height.
     public var lineHeight: CGFloat? { didSet { invalidate() } }
     public var alignment: NSTextAlignment = .left { didSet { needsDisplay = true } }
@@ -136,6 +136,10 @@ public final class TextBlockView: DSView {
     /// A leading run drawn semibold in `boldColor` (`<span class="font-semibold text-foreground">`).
     public var boldPrefix: String? { didSet { if boldPrefix != oldValue { invalidate() } } }
     public var boldColor: NSColor? { didSet { if boldPrefix != nil { invalidate() } } }
+    /// The text from this UTF-16 offset on draws in `color` at `dimmedAlpha` (an `opacity-70` detail span that wraps
+    /// with its label).
+    public var dimmedFrom: Int? { didSet { if dimmedFrom != oldValue { invalidate() } } }
+    public var dimmedAlpha: CGFloat = 0.7
 
     public override var wantsUpdateLayer: Bool { false }
 
@@ -155,7 +159,7 @@ public final class TextBlockView: DSView {
     /// The cached layouts carry the font, and Redesign's chrome stops at 500 (`RedesignTokens.Weight`).
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if (fontRecipe?.weight.rawValue ?? 0) > RedesignTokens.Weight.heaviest.rawValue || boldPrefix != nil { invalidate() }
+        if (fontRecipe?.weight.rawValue ?? 0) > RedesignTokens.Weight.heaviest.rawValue || boldPrefix != nil || dimmedFrom != nil { invalidate() }
     }
 
     private var cache: [CGFloat: TextBlockLayout] = [:]
@@ -187,6 +191,12 @@ public final class TextBlockView: DSView {
                 string.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: range)
                 string.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: boldColor.cgColor(in: self), range: range)
             }
+        }
+        if let dimmedFrom, dimmedFrom < string.length {
+            let range = NSRange(location: dimmedFrom, length: string.length - dimmedFrom)
+            string.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: range)
+            string.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                                value: color.withAlphaComponent(color.alphaComponent * dimmedAlpha).cgColor(in: self), range: range)
         }
         let made = TextBlockLayout(string, width: width, lineHeight: resolvedLineHeight, maxLines: maxLines, balanced: balanced, pretty: pretty)
         cache[width] = made

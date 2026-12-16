@@ -15,7 +15,9 @@ struct UserMessageFidelityTests {
     static let ceilings: FidelityCeilings = [
         "userMessage": .init(0.06),
     ]
-    static let harnessed: Set<String> = ["burst", "file-card", "model-switch", "quote-card", "media.above-text", "media.image-only", "media.collage"]
+    /// "model-switch" drew 4928's divider above the message; 6316 moved the switch to a note under it (#53249), so its
+    /// reference is out of date until it is recaptured.
+    static let harnessed: Set<String> = ["burst", "file-card", "quote-card", "media.above-text", "media.image-only", "media.collage"]
     /// The rows hold their model weakly.
     static var model: ThreadViewModel?
 
@@ -76,9 +78,7 @@ struct UserMessageFidelityTests {
             v.frame = NSRect(x: 8, y: 8, width: width, height: v.height(forWidth: width))
             return [v]
         default:
-            let divider = HandoffDividerView(frame: NSRect(x: 8, y: 8, width: width, height: 40))
-            divider.configure(label: native["label"]!)
-            return [divider]
+            return []
         }
     }
 
