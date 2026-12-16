@@ -145,6 +145,33 @@ struct RPCConnectionTests {
         #expect(Array(socket.sent.dropFirst()) == [.ack(.string("1")), .ack(.string("1"))])
     }
 
+    /// f1f5c2b4ee #48440 (session.ts:511-531 at 6316): with a window of 4, eight chunks send two Acks; a terminal stream
+    /// stays one Ack per chunk; an advertised window above 4 is 4, and none is 1.
+    @Test func anAckWindowAcksEveryFourthChunkButTerminalStreamsEachOne() async throws {
+        let (c, socket) = await makeConnection()
+        await c.setAckWindow(9)
+        #expect(await c.ackWindow == 4)
+        let stream = await c.stream("orchestration.subscribeThread")
+        let terminal = await c.stream("terminal.attach")
+        var it = stream.makeAsyncIterator(), term = terminal.makeAsyncIterator()
+        #expect(await eventually { socket.sent.count == 2 })
+        for n in 1...8 {
+            socket.deliver(.chunk(requestId: .string("1"), values: [.number(Double(n))]))
+            socket.deliver(.chunk(requestId: .string("2"), values: [.number(Double(n))]))
+        }
+        for n in 1...8 {
+            #expect(try await it.next() == .number(Double(n)))
+            #expect(try await term.next() == .number(Double(n)))
+        }
+        #expect(await eventually { socket.sent.count == 2 + 2 + 8 })
+        await settle()
+        let acks = socket.sent.dropFirst(2)
+        #expect(acks.filter { $0 == .ack(.string("1")) }.count == 2)
+        #expect(acks.filter { $0 == .ack(.string("2")) }.count == 8)
+        await c.setAckWindow(nil)
+        #expect(await c.ackWindow == 1)
+    }
+
     @Test func cancellingTheConsumerSendsInterrupt() async throws {
         let (c, socket) = await makeConnection()
         let stream = await c.stream("orchestration.subscribeShell")

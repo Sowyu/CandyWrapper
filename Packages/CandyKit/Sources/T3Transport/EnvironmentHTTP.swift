@@ -280,6 +280,8 @@ public struct EnvironmentHTTP: Sendable {
             URLQueryItem(name: "orchestrationProtocol", value: String(T3Protocol.orchestrationProtocolVersion)),
             // Large frames arrive in parts on 4928 servers; older ones ignore it (rpc/session.ts:250, ws.ts frameParts).
             URLQueryItem(name: "frameParts", value: "1"),
+            // One Ack frees up to four chunks once the server advertises `wsAckWindow` (session.ts:428-429 at 6316).
+            URLQueryItem(name: "ackWindow", value: String(RPCConnection.maxAckWindow)),
         ]
         if let caps = T3Protocol.clientCapabilitiesQueryItem { c.queryItems?.append(URLQueryItem(name: caps.name, value: caps.value)) }
         // URLComponents leaves `+` alone in queries; the ticket is base64url so it has none.

@@ -213,6 +213,12 @@ public actor ServerConfigFeed {
         if type == "snapshot" {
             // A snapshot carries config at the top level (server.ts:693-697), never under payload.
             guard case .object? = value["config"] else { return }
+            // The relay route learns the ack window here; the direct route already had it from the descriptor.
+            if let generation {
+                let window = value["config"]?["environment"]?["capabilities"]?["wsAckWindow"]?.doubleValue.map { Int($0) }
+                let supervisor = self.supervisor
+                Task { await supervisor.setAckWindow(window, generation: generation) }
+            }
             // Only a subscription's first snapshot is fresh; later ones may repeat its serverTime
             // (client-runtime rpc/session.ts at 4928, #36420).
             if let requested = clockRequestedAtMs, let environmentId {
