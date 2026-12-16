@@ -378,11 +378,39 @@ final class SidebarCommands {
     /// What `thread.copyReference` copies, nil when there is none.
     var threadReferenceTarget: ThreadReferenceClipboard? {
         guard let id = threads.openThreadId, let env = id.environmentId else { return nil }
+        if let surface = panelReferenceTarget(env: env) { return surface }
         let target = threads.pullRequests.copyReferenceTarget(threadId: id.localId.rawValue)
         let title = sidebar?.snapshot?.threads.first { $0.id == id }?.title ?? id.localId.rawValue
         return ThreadReferenceClipboard(threadId: id.localId.rawValue, title: title, environmentId: env,
                                         pullRequestURL: target.value == id.localId.rawValue ? nil : target.value,
                                         pullRequestTitle: target.title)
+    }
+
+    /// The open right panel tab's own reference (`resolveActiveReferenceCopyTarget`, copyThreadReference.ts:191-311 at
+    /// 6316, #52141): a browser tab's page, an issue's link, a file's or the workspace's path, a side chat or linked
+    /// thread. Other tabs, and a browser tab with no page yet, fall back to the thread. The pull request tab keeps its
+    /// own path in `copyReferenceTarget`.
+    // ponytail: the Changes tab falls back to the thread; T3 copies the picked file's path or commit SHA, read the diff panel's selection if that gets asked for
+    private func panelReferenceTarget(env: String) -> ThreadReferenceClipboard? {
+        let state = threads.panel.panelState
+        guard state.isOpen, let active = state.active else { return nil }
+        switch active {
+        case .browser:
+            return threads.browser.panelURL.map { ThreadReferenceClipboard(value: $0, title: "Browser URL copied") }
+        case .issue(let target):
+            return target.url.map { ThreadReferenceClipboard(value: $0, title: "Issue link copied") }
+        case .file(let path, _, _) where !path.trimmingCharacters(in: .whitespaces).isEmpty:
+            return ThreadReferenceClipboard(value: path, title: "File path copied")
+        case .files:
+            return threads.panel.model.workspaceRoot.map { ThreadReferenceClipboard(value: $0, title: "Folder path copied") }
+        case .sideChat(let thread):
+            let title = sidebar?.snapshot?.threads.first { $0.id.localId == thread }?.title ?? ""
+            return ThreadReferenceClipboard(threadId: thread.rawValue, title: title, environmentId: env)
+        case .linkedThread(let target):
+            return ThreadReferenceClipboard(threadId: target.threadId, title: target.title ?? target.label, environmentId: target.environmentId)
+        default:
+            return nil
+        }
     }
 
     /// The value `thread.copyReference` copies, nil when there is none.

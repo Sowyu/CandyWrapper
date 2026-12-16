@@ -83,6 +83,11 @@ public struct ThreadReferenceClipboard {
         }
     }
 
+    /// A plain reference to a panel tab: a URL or a path, copied as text (copyThreadReference.ts:191-300 at 6316).
+    public init(value: String, title: String) {
+        self.value = value; description = value; self.title = title; html = nil
+    }
+
     @MainActor @discardableResult public func write(to pasteboard: NSPasteboard) -> Bool {
         let item = NSPasteboardItem()
         item.setString(value, forType: .string)
