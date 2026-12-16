@@ -1091,6 +1091,7 @@ final class SidebarCommands {
     private var workspaceHost: ModalHost?
     /// Folder drop answers for the drag in flight, keyed by thread and header, until the shell moves on; a drag asks on
     /// every pointer move.
+    // ponytail: a machine's capabilities or scope changing between two shell updates leaves an old answer; the server still refuses the move
     private var folderDropCache: (sequence: Int, answers: [String: ProjectId?])?
 
     /// The project a thread dropped on the folder `key` moves to (Sidebar.tsx:2037-2135): one that can move and is

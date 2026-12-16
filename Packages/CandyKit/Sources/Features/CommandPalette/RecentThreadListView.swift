@@ -229,7 +229,9 @@ public final class RecentThreadListView: DSView {
             if let s = row.status {
                 trailing.text = row.statusLabel ?? ""
                 trailing.color = SB.status(s)
-                status.set(status: s, color: SB.status(s))
+                // Redesign keeps its outline glyphs, as in the sidebar.
+                if ThemeRuntime.isDither(dark: effectiveAppearance.isDark) { status.set(SB.statusIcon(s), color: SB.status(s)) }
+                else { status.set(status: s, color: SB.status(s)) }
             } else {
                 trailing.text = row.current ? "Current" : row.timeLabel
                 trailing.color = Themed.color(\.mutedForeground)
