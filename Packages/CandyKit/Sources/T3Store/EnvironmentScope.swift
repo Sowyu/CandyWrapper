@@ -82,7 +82,7 @@ public enum EnvironmentScope {
     // ponytail: T3 also hides a copy whose continuation was archived or deleted (`continuationGoneAtom`, :1025-1044),
     // which takes a fetch per copy; add it when moved copies pile up in real use.
     public static func markMovedCopies(_ snapshot: inout ShellSnapshot) {
-        guard snapshot.threads.contains(where: { $0.handoff?.state == .departed }) else { return }
+        guard snapshot.threads.indices.contains(where: { snapshot.threads[$0].handoff?.state == .departed }) else { return }
         let listed = Set(snapshot.threads.lazy.filter { $0.archivedAt == nil }.map(\.id))
         for i in snapshot.threads.indices {
             guard let next = snapshot.threads[i].handoff?.continuation else { continue }
@@ -161,9 +161,16 @@ public struct MergedShell: Sendable {
         lastActivityOnly = !structural
     }
 
-    /// Same ids in the same order.
+    /// Same ids in the same order. Reads the ids in place: an iterator copies each 1.8 KB shell.
     private static func sameIds<T: Identifiable>(_ a: [T], _ b: [T]) -> Bool where T.ID: Equatable {
-        a.count == b.count && zip(a, b).allSatisfy { $0.id == $1.id }
+        guard a.count == b.count else { return false }
+        return a.withUnsafeBufferPointer { a in
+            b.withUnsafeBufferPointer { b in
+                if a.baseAddress == b.baseAddress { return true }
+                for i in a.indices where a[i].id != b[i].id { return false }
+                return true
+            }
+        }
     }
 
     /// `new` scoped, reusing the scoped copy of every item equal to its previous value. Items usually
