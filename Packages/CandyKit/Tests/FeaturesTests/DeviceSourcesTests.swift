@@ -80,7 +80,7 @@ struct DeviceSourcesTests {
 }
 
 /// 6316 DevicePanel.tsx:117 and :415: only a running simulator or emulator can be stopped, and a real phone says so.
-struct DevicePanelStopTests {
+@MainActor struct DevicePanelStopTests {
     @Test func onlyRunningVirtualDevicesStop() throws {
         func device(_ id: String, booted: Bool, physical: Bool) throws -> DevicePanelDevice {
             try JSONDecoder().decode(DevicePanelDevice.self, from: Data(#"{"hostId":"h","id":"\#(id)","platform":"android","name":"\#(id)","version":"15","booted":\#(booted),"physical":\#(physical)}"#.utf8))
