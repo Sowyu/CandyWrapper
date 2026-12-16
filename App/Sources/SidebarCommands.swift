@@ -442,7 +442,6 @@ final class SidebarCommands {
     /// 6316, #52141): a browser tab's page, an issue's link, a file's or the workspace's path, a side chat or linked
     /// thread. Other tabs, and a browser tab with no page yet, fall back to the thread. The pull request tab keeps its
     /// own path in `copyReferenceTarget`.
-    // ponytail: the Changes tab falls back to the thread; T3 copies the picked file's path or commit SHA, read the diff panel's selection if that gets asked for
     private func panelReferenceTarget(env: String) -> ThreadReferenceClipboard? {
         let state = threads.panel.panelState
         guard state.isOpen, let active = state.active else { return nil }
@@ -453,6 +452,11 @@ final class SidebarCommands {
             return target.url.map { ThreadReferenceClipboard(value: $0, title: "Issue link copied") }
         case .file(let path, _, _) where !path.trimmingCharacters(in: .whitespaces).isEmpty:
             return ThreadReferenceClipboard(value: path, title: "File path copied")
+        case .diff:
+            // The revealed file's path or the shown commit's SHA (copyThreadReference.ts:272-296 at 6316).
+            return threads.panel.lazyDiffPanel.loaded?.copyReference.map {
+                ThreadReferenceClipboard(value: $0.value, title: $0.isCommit ? "Commit SHA copied" : "File path copied")
+            }
         case .files:
             return threads.panel.model.workspaceRoot.map { ThreadReferenceClipboard(value: $0, title: "Folder path copied") }
         case .sideChat(let thread):
