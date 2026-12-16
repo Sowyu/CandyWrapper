@@ -153,4 +153,38 @@ extension IssueListLogicTests {
         m.hiddenProjects = ["a:p1", "a:p2"]
         #expect(m.filterCount == 1)
     }
+
+    /// #49151: an issue failure reads as the tracker's reason, like a pull request's (T3's own cases).
+    @Test func issueFailureDropsTheOperationPrefix() {
+        let failure = { (detail: String) in IssueFailure.message(tag: "IssueOperationError", fields: ["operation": .string("comment"), "detail": .string(detail)]) ?? "" }
+        #expect(PullRequestDetailLogic.readableFailure(failure("Comments are locked."), hint: "Try again.") == "Comments are locked.")
+        #expect(PullRequestDetailLogic.readableFailure(failure("GitHub CLI failed."), hint: "Try again.") == "Try again.")
+    }
+
+    /// #46405: an unsent comment stays with its issue when you leave and come back, and a post
+    /// that lands after you moved on drops only the text that went.
+    @Test @MainActor func unsentCommentStaysWithItsIssue() {
+        IssueCommentComposerView.drafts = [:]
+        let c = IssueCommentComposerView()
+        c.draftKey = "https://github.com/o/r/issues/1"
+        c.box.text = "first"
+        c.box.onChange?("first")
+        c.draftKey = "https://github.com/o/r/issues/2"
+        #expect(c.box.text.isEmpty)
+        c.draftKey = "https://github.com/o/r/issues/1"
+        #expect(c.box.text == "first")
+        var sent: String?
+        c.onSubmit = { sent = $0 }
+        c.submit()
+        #expect(sent == "first")
+        c.posted()
+        #expect(c.box.text.isEmpty && IssueCommentComposerView.drafts.isEmpty)
+        c.box.text = "third"
+        c.box.onChange?("third")
+        c.submit()
+        IssueCommentComposerView.drafts["https://github.com/o/r/issues/1"] = "third, edited"
+        c.posted()
+        #expect(IssueCommentComposerView.drafts["https://github.com/o/r/issues/1"] == "third, edited")
+        IssueCommentComposerView.drafts = [:]
+    }
 }

@@ -32,6 +32,26 @@ struct RightPanelStateTests {
         #expect(!s.isOpen && s.activeSurfaceId == nil && s.isEmpty)
     }
 
+    /// #43946: selected tabs close and move together.
+    @Test func selectedTabsCloseAndMoveTogether() {
+        var s = RightPanelState()
+        s.open(.diff); s.openFile("a"); s.openFile("b"); s.openFile("c"); s.openFile("d")
+        s.move(["file:a", "file:b"], to: "file:d")
+        #expect(s.surfaces.map(\.id) == ["diff", "file:c", "file:d", "file:a", "file:b"])
+        s.move(["file:a", "file:b"], to: "diff")
+        #expect(s.surfaces.map(\.id) == ["file:a", "file:b", "diff", "file:c", "file:d"])
+        s.move(["file:a"], to: "file:a")
+        #expect(s.surfaces.map(\.id) == ["file:a", "file:b", "diff", "file:c", "file:d"])
+        s.activate("file:b")
+        #expect(s.close(["file:b", "diff"]).map(\.id) == ["diff", "file:b"])
+        #expect(s.activeSurfaceId == "file:c")
+        s.activate("file:d")
+        s.close(["file:c", "file:d"])
+        #expect(s.activeSurfaceId == "file:a" && s.isOpen)
+        s.close(["file:a"])
+        #expect(!s.isOpen && s.activeSurfaceId == nil)
+    }
+
     @Test func closeOthersAndToRightRememberActiveLast() {
         var s = RightPanelState()
         s.open(.diff); s.openFile("a"); s.openFile("b"); s.openFile("c")

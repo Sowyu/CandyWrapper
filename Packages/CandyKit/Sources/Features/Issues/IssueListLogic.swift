@@ -158,7 +158,7 @@ public enum IssueListLogic {
                 guard let group = groups[key] else { continue }
                 // A tracker that cannot search is narrowed here instead.
                 if !needle.isEmpty, group.tracker.capabilities?.search != true,
-                   !entry.title.lowercased().contains(needle), !entry.displayKey.lowercased().contains(needle) { continue }
+                   !SearchFold.contains(entry.title, needle), !SearchFold.contains(entry.displayKey, needle) { continue }
                 // Environments holding the same repository answer the same issue; the first keeps it (#38205).
                 guard listed.insert(entry.url).inserted else { continue }
                 groups[key]!.rows.append(Row(entry: entry, environmentId: env))

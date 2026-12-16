@@ -204,7 +204,9 @@ public final class DiffPanelView: DSView {
         set {
             guard let threadId else { return }
             var all = UserDefaults.standard.dictionary(forKey: Self.baseRefsKey) as? [String: String] ?? [:]
-            all[threadId.rawValue] = newValue?.trimmingCharacters(in: .whitespaces).isEmpty == false ? newValue : nil
+            // Only ASCII whitespace goes, so a name with a Unicode space keeps it (#44746).
+            let normalized = newValue.map(BranchToolbarLogic.trimAsciiWhitespace)
+            all[threadId.rawValue] = normalized?.isEmpty == false ? normalized : nil
             UserDefaults.standard.set(all, forKey: Self.baseRefsKey)
         }
     }
@@ -1012,6 +1014,19 @@ public final class DiffPanelView: DSView {
         }
         MenuPopupView.show(items + [.submenu("Turn", turns)] + [commits].compactMap { $0 } + compare, from: scopeButton, placement: .dropdown)
         if gitLoader != nil { loadBranchCommits() }
+    }
+
+    private var statusRevision: String?
+
+    /// Git status moved outside a turn, after a Git menu commit or a branch checkout: a shown git scope
+    /// reads the checkout again (#46714, #47406, #47385; DiffPanel.tsx passes `branchChangesStatusRevision`
+    /// as the query's `detail` at 6316). A hidden panel only remembers it.
+    public func gitStatusChanged(revision: String?) {
+        guard revision != statusRevision else { return }
+        let first = statusRevision == nil
+        statusRevision = revision
+        guard !first, gitScope != nil, gitResultShown, window != nil, !isHiddenOrHasHiddenAncestor else { return }
+        reload()
     }
 
     /// A git scope reads the checkout again when the window comes forward (`refreshOnFocus`, DiffPanel.tsx:512-517).

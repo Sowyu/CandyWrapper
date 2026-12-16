@@ -558,6 +558,7 @@ final class TerminalController {
             guard let self, let attachment, host?.attachments[terminalId] === attachment else { return }
             self.resize(attachment, cols: cols, rows: rows)
         }
+        surface.linkFolder = launch.cwd
         surface.onLink = { [weak self, weak surface] link in
             guard let surface else { return }
             self?.openLink(link, cwd: launch.cwd, threadId: threadId, surface: surface)

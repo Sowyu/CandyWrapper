@@ -4,7 +4,7 @@ import T3Protocol
 
 /// ThreadFindBar.tsx:27-122. The owner cancels requests when this view closes.
 public final class ThreadFindBarView: DSView {
-    public let group = InputGroupView(placeholder: "Find in thread", variant: .popover, size: .lg)
+    public let group: InputGroupView
     public var input: InputView { group.input }
     private let count = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private let previous = ButtonView(icon: .chevronUp, variant: .ghost, size: .iconXs)
@@ -14,7 +14,9 @@ public final class ThreadFindBarView: DSView {
     public var onStep: ((Int) -> Void)?
     public var onClose: (() -> Void)?
     public var onRetry: (() -> Void)?
-    public override init(frame: NSRect) {
+    /// `label` names the bar: "Find in thread", or "Find in terminal" over a terminal (FindBar.tsx is shared).
+    public init(frame: NSRect = .zero, label: String = "Find in thread") {
+        group = InputGroupView(placeholder: label, variant: .popover, size: .lg)
         super.init(frame: frame)
         addSubview(group)
         [count, previous, next, close, retry].forEach(addSubview)
@@ -24,7 +26,7 @@ public final class ThreadFindBarView: DSView {
         TooltipController.redesign(previous, "Previous match") { "⇧Return" }
         TooltipController.redesign(next, "Next match") { "Return" }
         TooltipController.redesign(close, "Close find") { "Esc" }
-        input.setAccessibilityLabel("Find in thread")
+        input.setAccessibilityLabel(label)
         previous.action = { [weak self] in self?.onStep?(-1) }
         next.action = { [weak self] in self?.onStep?(1) }
         close.action = { [weak self] in self?.onClose?() }

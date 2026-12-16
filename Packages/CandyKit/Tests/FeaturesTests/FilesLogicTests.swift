@@ -51,6 +51,40 @@ struct FilesLogicTests {
         #expect(FilePicker.matches(entries, query: "", limit: 1).count == 1)
     }
 
+    /// #47797: `Add to chat` shows only when the owner offers it and stays disabled until the file is added.
+    @MainActor @Test func attachmentAddToChatWaitsForTheFile() async {
+        let surface = FileSurfaceView(frame: NSRect(x: 0, y: 0, width: 460, height: 120))
+        surface.attachment = .init(name: "a.ts", sizeBytes: 1, inline: true, onSave: {})
+        #expect(surface.attachButton.isHidden)
+        var open = false, added = 0
+        surface.attachment = .init(name: "a.ts", sizeBytes: 1, inline: true, onSave: {}, onAttach: {
+            while !open { await Task.yield() }
+            added += 1
+        })
+        #expect(!surface.attachButton.isHidden && surface.attachButton.isEnabled)
+        surface.attachButton.action?()
+        #expect(!surface.attachButton.isEnabled)
+        surface.attachButton.action?()
+        open = true
+        while !surface.attachButton.isEnabled { await Task.yield() }
+        #expect(added == 1)
+    }
+
+    /// #43018: one click opens a chain of single folders, which the tree shows as one row.
+    @Test func clickOpensAChainOfSingleFolders() {
+        var m = FileTreeModel()
+        m.setChildren([ProjectEntry(path: "a", isDirectory: true), ProjectEntry(path: "b.txt", isDirectory: false)], of: "")
+        #expect(m.toggle("a") == "a")
+        #expect(m.setChildren([ProjectEntry(path: "a/b", isDirectory: true)], of: "a") == "a/b")
+        #expect(m.setChildren([ProjectEntry(path: "a/b/c.ts", isDirectory: false), ProjectEntry(path: "a/b/d.ts", isDirectory: false)], of: "a/b") == nil)
+        #expect(m.rows.map(\.label) == ["a / b", "c.ts", "d.ts", "b.txt"])
+        #expect(m.rows.first?.isExpanded == true)
+        // A refresh of a folder nobody clicked opens nothing.
+        var r = FileTreeModel()
+        #expect(r.setChildren([ProjectEntry(path: "x/y", isDirectory: true)], of: "x") == nil)
+        #expect(!r.expanded.contains("x/y"))
+    }
+
     @Test func breadcrumbs() {
         let c = FileBreadcrumbs.crumbs(projectName: "demo", path: "src/lib/a.ts")
         #expect(c.map(\.label) == ["demo", "src", "lib", "a.ts"])
@@ -73,11 +107,10 @@ struct FilesLogicTests {
                        ProjectEntry(path: "a10", isDirectory: false), ProjectEntry(path: "a9", isDirectory: false)], of: "")
         #expect(t.rows.map(\.label) == ["src", "a9", "a10", "b.txt"])
         #expect(t.toggle("src") == "src")
-        t.setChildren([ProjectEntry(path: "src/lib", isDirectory: true)], of: "src")
-        // `src` holds only `lib`: one row, acting on the deeper folder.
+        // `src` holds only `lib`: one row, acting on the deeper folder, which the same click opens (#43018).
+        #expect(t.setChildren([ProjectEntry(path: "src/lib", isDirectory: true)], of: "src") == "src/lib")
         #expect(t.rows.first == FileTreeModel.Row(path: "src/lib", label: "src / lib", depth: 0, isDirectory: true,
-                                                   isExpanded: false, ignored: false, isLoading: false, isSearchMatch: false))
-        #expect(t.toggle("src/lib") == "src/lib")
+                                                   isExpanded: true, ignored: false, isLoading: false, isSearchMatch: false))
         t.setChildren([ProjectEntry(path: "src/lib/x.ts", isDirectory: false)], of: "src/lib")
         #expect(t.rows[1].path == "src/lib/x.ts" && t.rows[1].depth == 1)
         #expect(t.allExpanded)

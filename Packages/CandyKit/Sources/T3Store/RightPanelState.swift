@@ -509,6 +509,35 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         return [removed]
     }
 
+    /// `closeSurfaces` (rightPanelStore.ts at 6316, #43946): the first tab left after the active one's place takes
+    /// over, else the last; the panel closes with its last tab.
+    @discardableResult
+    public mutating func close(_ ids: Set<String>) -> [RightPanelSurface] {
+        let before = self
+        let kept = surfaces.filter { !ids.contains($0.id) }
+        guard kept.count != surfaces.count else { return [] }
+        if let active = activeSurfaceId, ids.contains(active), let index = surfaces.firstIndex(where: { $0.id == active }) {
+            let fallback = surfaces[..<index].filter { !ids.contains($0.id) }.count
+            activeSurfaceId = kept.isEmpty ? nil : kept[min(fallback, kept.count - 1)].id
+        }
+        surfaces = kept
+        isOpen = !surfaces.isEmpty && isOpen
+        return Self.closedInOrder(before: before, after: self)
+    }
+
+    /// `moveSurfaces` (#43946): the tabs keep their order and land before `targetId` when they came from its
+    /// right, after it when they came from its left.
+    public mutating func move(_ ids: [String], to targetId: String) {
+        let moving = Set(ids)
+        guard !moving.contains(targetId), let first = surfaces.firstIndex(where: { moving.contains($0.id) }),
+              let target = surfaces.firstIndex(where: { $0.id == targetId }) else { return }
+        let block = surfaces.filter { moving.contains($0.id) }
+        var rest = surfaces.filter { !moving.contains($0.id) }
+        let insert = rest.firstIndex(where: { $0.id == targetId })! + (first < target ? 1 : 0)
+        rest.insert(contentsOf: block, at: insert)
+        surfaces = rest
+    }
+
     /// `closeOtherSurfaces`.
     @discardableResult
     public mutating func closeOthers(_ id: String) -> [RightPanelSurface] {

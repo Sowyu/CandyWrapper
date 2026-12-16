@@ -7,7 +7,9 @@ import T3Protocol
 /// always-visible picker. A press shows at once (`applyPendingPullRequestReactions`) and is
 /// forgotten once the host's counts move; the caller sends `pullRequests.setReaction`.
 public final class PullRequestReactionBarView: DSView {
-    public var reactions: [PullRequestReaction] = [] { didSet { rebuild() } }
+    public var reactions: [PullRequestReaction] = [] { didSet { retainPending(); rebuild() } }
+    /// Reactions the host saved; the next counts it reports already hold them.
+    private var saved: Set<String> = []
     public var canReact = false { didSet { rebuild() } }
     /// Presses in flight, cleared when `reactions` moves on.
     private var pending: (signature: String, values: [String: Bool]) = ("", [:])
@@ -26,16 +28,31 @@ public final class PullRequestReactionBarView: DSView {
         rebuild()
     }
 
-    private var shown: [PullRequestReaction] {
+    var shown: [PullRequestReaction] {
         let values = pending.signature == PullRequestReactions.signature(reactions) ? pending.values : [:]
         return PullRequestReactions.applyPending(reactions, values)
     }
 
-    private func toggle(_ content: String, _ reacted: Bool) {
+    /// New counts from the host keep the presses it has not caught up with: unsaved, and still differing
+    /// from what it reports (`retainPendingPullRequestReactions`, client-runtime/src/pullRequestReactions.ts
+    /// at 6316, #47470). Before, any new counts dropped them, so a refresh that raced a removal brought the
+    /// reaction back.
+    private func retainPending() {
+        let sig = PullRequestReactions.signature(reactions)
+        guard pending.signature != sig else { return }
+        let reacted = Set(reactions.filter(\.viewerHasReacted).map(\.content))
+        let kept = pending.values.filter { content, value in !saved.contains(content) && reacted.contains(content) != value }
+        pending = (sig, kept)
+        inFlight = inFlight.filter { kept[$0.key] != nil }
+        saved = []
+    }
+
+    func toggle(_ content: String, _ reacted: Bool) {
         let sig = PullRequestReactions.signature(reactions)
         var values = pending.signature == sig ? pending.values : [:]
         if pending.signature != sig { inFlight = [:] }
         values[content] = reacted
+        saved.remove(content)
         pending = (sig, values)
         inFlight[content, default: 0] += 1
         rebuild()
@@ -45,6 +62,13 @@ public final class PullRequestReactionBarView: DSView {
     /// The host refused: the pill goes back (lines 80-87), unless a newer press of the same reaction is
     /// still waiting, whose choice stands (#37853, 4928 PullRequestReactions.tsx).
     // ponytail: counts presses rather than naming them, so of two in flight the first failure keeps the choice either way; pass a press id through onToggle if that order matters
+    /// The host saved the latest press of `content`: the next counts it reports replace it.
+    public func pressSaved(_ content: String) {
+        let left = max(0, (inFlight[content] ?? 1) - 1)
+        inFlight[content] = left == 0 ? nil : left
+        if left == 0, pending.values[content] != nil { saved.insert(content) }
+    }
+
     public func pressFailed(_ content: String) {
         let left = max(0, (inFlight[content] ?? 1) - 1)
         inFlight[content] = left == 0 ? nil : left

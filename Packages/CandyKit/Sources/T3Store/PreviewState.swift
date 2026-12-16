@@ -103,6 +103,18 @@ public struct ThreadPreviewState: Sendable, Equatable {
         if sessions[tabId] != nil { activeTabId = tabId }
     }
 
+    /// The tab the browser shortcut opens: the active one, else the panel's, else the newest, never one an
+    /// agent keeps in the background or one closing (`panelBrowserTabId`, preview/agentOpenedPreviews.ts at
+    /// 6316, #53257).
+    public func panelBrowserTabId(panelTabId: String?) -> String? {
+        let shown = { (id: String?) -> String? in
+            guard let id, let s = sessions[id], !(s.isServerTab && s.reveal == false), !suppressedTabIds.contains(id) else { return nil }
+            return id
+        }
+        return shown(activeTabId) ?? shown(panelTabId)
+            ?? sessions.values.sorted { $0.updatedAt < $1.updatedAt }.last { shown($0.tabId) != nil }?.tabId
+    }
+
     /// Tabs the panel lists: every one but server tabs an agent opened hidden (`reveal: false`),
     /// ChatView.tsx:2406-2420.
     public var panelTabIds: (all: [String], hidden: Set<String>) {

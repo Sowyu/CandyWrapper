@@ -151,7 +151,7 @@ public final class IssueDetailView: DSView {
         activity.set(m)
         composer.isHidden = !m.detail.capabilities.comment
         composer.blocked = m.access.comment ? nil : (m.access.blocked ?? "You cannot comment here.")
-        if issueChanged { composer.clear() }
+        if issueChanged { composer.draftKey = m.detail.url }
         // Room for the floating composer, so the last comment scrolls clear of it (`pb-32`).
         stack.document.insets = NSEdgeInsets(top: 0, left: 0, bottom: m.detail.capabilities.comment ? 128 : 16, right: 0)
         stack.reload()
@@ -159,8 +159,8 @@ public final class IssueDetailView: DSView {
     }
 
     /// The comment posted: the box empties (IssueCommentComposer.tsx:57).
-    public func commentPosted() { composer.clear() }
-    public func commentFailed() { composer.submitting = false }
+    public func commentPosted() { composer.posted() }
+    public func commentFailed() { composer.failed() }
     public func finishTitleEdit() { header.stopEditing() }
     public func finishBodyEdit() { descriptionItem.stopEditing(); stack.reload() }
 
@@ -790,12 +790,25 @@ final class IssueEventLine: DSView, StackItem {
 /// and the round send button. Mod+Enter sends; the reason the viewer cannot comment is the
 /// placeholder and the box locks.
 public final class IssueCommentComposerView: DSView {
-    private let box = TextareaView(placeholder: "Leave a comment")
+    let box = TextareaView(placeholder: "Leave a comment")
     private let send = ComposerPrimaryButton()
     private let card = CALayer()
     var onSubmit: ((String) -> Void)?
     public var blocked: String? { didSet { update() } }
     public var submitting = false { didSet { update() } }
+    /// Unsent comments per issue, in memory like T3's kept-alive `commentDrafts` atom, so leaving an
+    /// issue keeps what you typed (#46405, client-runtime/src/state/issues.ts:54-127 at 6316).
+    static var drafts: [String: String] = [:]
+    private var sent: (key: String, body: String)?
+    /// The issue the box writes for; setting it shows that issue's draft.
+    public var draftKey: String? {
+        didSet {
+            guard draftKey != oldValue else { return }
+            box.text = draftKey.flatMap { Self.drafts[$0] } ?? ""
+            submitting = sent != nil && sent?.key == draftKey
+            update()
+        }
+    }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -804,7 +817,12 @@ public final class IssueCommentComposerView: DSView {
         box.bare = true
         box.bareMinHeight = 40
         box.setAccessibilityLabel("Add a comment")
-        box.onChange = { [weak self] _ in self?.update(); self?.superview?.needsLayout = true }
+        box.onChange = { [weak self] text in
+            guard let self else { return }
+            if let key = self.draftKey { Self.drafts[key] = text.isEmpty ? nil : text }
+            self.update()
+            self.superview?.needsLayout = true
+        }
         box.onCommand = { [weak self] sel in
             guard sel == #selector(NSResponder.insertNewline(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true else { return false }
             self?.submit()
@@ -818,11 +836,21 @@ public final class IssueCommentComposerView: DSView {
         update()
     }
 
-    func clear() { box.text = ""; submitting = false; update() }
+    /// The post landed: its draft goes unless it changed meanwhile (`finishIssueCommentPost`).
+    func posted() {
+        if let sent, Self.drafts[sent.key] == sent.body { Self.drafts[sent.key] = nil }
+        if sent?.key == draftKey { box.text = draftKey.flatMap { Self.drafts[$0] } ?? "" }
+        sent = nil
+        submitting = false
+        update()
+    }
 
-    private func submit() {
+    func failed() { sent = nil; submitting = false }
+
+    func submit() {
         let text = box.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, blocked == nil, !submitting else { return }
+        if let draftKey { sent = (draftKey, text) }
         submitting = true
         onSubmit?(text)
     }

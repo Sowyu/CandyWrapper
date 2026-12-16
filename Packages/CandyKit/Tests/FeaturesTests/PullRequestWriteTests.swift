@@ -146,6 +146,24 @@ struct PullRequestWriteTests {
         #expect(PullRequestReactions.signature(base) == "laugh:1:1 thumbs-up:2:0")
     }
 
+    /// #47470: a removal stays removed while the host's counts still lag, and goes once the host saved it.
+    @Test @MainActor func removedReactionStaysRemovedAcrossARefresh() {
+        let bar = PullRequestReactionBarView()
+        let mine = { (count: Int, reacted: Bool) in [PullRequestReaction(content: "heart", count: count, actors: [], viewerHasReacted: reacted)] }
+        bar.reactions = mine(2, true)
+        bar.toggle("heart", false)
+        #expect(bar.shown.first?.viewerHasReacted == false)
+        // Someone else reacted meanwhile; the host has not seen the removal yet.
+        bar.reactions = mine(3, true)
+        #expect(bar.shown.first?.viewerHasReacted == false)
+        bar.pressSaved("heart")
+        bar.reactions = mine(2, false)
+        #expect(bar.shown.first?.viewerHasReacted == false)
+        // Saved: the host's next word stands, even if someone else's reaction changes it later.
+        bar.reactions = mine(3, true)
+        #expect(bar.shown.first?.viewerHasReacted == true)
+    }
+
     static func stack(_ states: [(String, Bool, String?)]) -> PullRequestStackDetail {
         PullRequestStackDetail(id: "s", number: 9, url: "u", base: "main", layers: states.enumerated().map { i, s in
             PullRequestStackDetail.Layer(number: i + 1, title: "L\(i + 1)", isDraft: s.1, headSha: s.2, headBranch: "b\(i + 1)", state: s.0)
@@ -218,6 +236,24 @@ struct PullRequestWriteTests {
         #expect(store.summary(key) == "draft")
         store.clearSummary(key, submitted: "draft")
         #expect(store.summary(key).isEmpty)
+        // #49137: the unsent comment is the store's, and only the exact text that went is dropped.
+        store.setCommentBody(key, "lgtm")
+        store.clearCommentBody(key, submitted: "lg")
+        #expect(store.commentBody(key) == "lgtm")
+        store.clearCommentBody(key, submitted: "lgtm")
+        #expect(store.commentBody(key).isEmpty && store.commentBodies.isEmpty)
+    }
+
+    /// #49137: leaving the pull request drops the composer view, and the next one shows the unsent comment.
+    @Test @MainActor func unsentCommentSurvivesLeaving() throws {
+        let store = PullRequestReviewStore()
+        var d = try PullRequestFixtures.detail()
+        d.state = "open"
+        let first = PullRequestComposerView(detail: d, reviewKey: "k", store: store)
+        first.commentBox.text = "half a thought"
+        first.commentBox.onChange?("half a thought")
+        let second = PullRequestComposerView(detail: d, reviewKey: "k", store: store)
+        #expect(second.commentBox.text == "half a thought")
     }
 
     /// #42090: drafts and summaries come back after a relaunch; entries that fail the schema are dropped.
@@ -229,7 +265,9 @@ struct PullRequestWriteTests {
         let c = PullRequestReviewCommentDraft(id: store.nextId(), path: "b", oldPath: "a", position: .context(oldLine: 2, newLine: 3, side: "left"), body: "why")
         store.add("k", c)
         store.setSummary("k", "summary")
+        store.setCommentBody("k", "unsent")
         let reopened = PullRequestReviewStore(defaults: defaults)
+        #expect(reopened.commentBody("k") == "unsent")
         #expect(reopened.comments("k") == [c])
         #expect(reopened.summary("k") == "summary")
         defaults.set(Data(#"{"drafts":{"k":[{"id":"x","path":"a","body":"b","position":{"kind":"added"}}],"j":[]},"summaries":{"k":1}}"#.utf8),
@@ -250,6 +288,13 @@ struct PullRequestWriteTests {
         #expect(PullRequestWriteLogic.filterLabels(labels, query: "BROK").map(\.name) == ["bug"])
         let people = [PullRequestReviewerCandidate(login: "ana", name: "Ana Lee", avatarUrl: nil, isBot: nil, id: "1", kind: "user", isRequested: false)]
         #expect(PullRequestWriteLogic.filterReviewers(people, query: "lee").count == 1 && PullRequestWriteLogic.filterReviewers(people, query: "zed").isEmpty)
+        // #54265, #51927, #48613: typed without accents, or with decomposed ones, still matches.
+        let accented = [PullRequestReviewerCandidate(login: "rlefevre", name: "Ren\u{e9}e", avatarUrl: nil, isBot: nil, id: "2", kind: "user", isRequested: false)]
+        #expect(PullRequestWriteLogic.filterReviewers(accented, query: "Renee").count == 1)
+        #expect(PullRequestWriteLogic.filterLabels([PullRequestLabelCandidate(name: "caf\u{e9}", color: nil, description: nil, isApplied: false)], query: "cafe").count == 1)
+        #expect(PullRequestWriteLogic.filterLabels([PullRequestLabelCandidate(name: "cafe\u{301}", color: nil, description: nil, isApplied: false)], query: "caf\u{e9}").count == 1)
+        #expect(SearchFold.fold("T\u{ec}m \u{141}\u{f3}d\u{17a} Stra\u{df}e") == "tim lodz strasse")
+        #expect(SearchFold.fold("\u{304c}") == "\u{304c}")
         #expect(PullRequestWriteLogic.linkMenuItems(canOpenInPreview: false, threadLinkAction: "link-to-thread").map(\.label)
                 == ["Link to thread", "Open in system browser", "Copy Link"])
         #expect(PullRequestWriteLogic.linkMenuItems(canOpenInPreview: true, threadLinkAction: nil).first?.label == "Open in integrated browser")

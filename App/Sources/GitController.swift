@@ -262,6 +262,7 @@ final class GitController {
 
     private func statusChanged() {
         syncLiveBranch()
+        panel.lazyDiffPanel.loaded?.gitStatusChanged(revision: GitActionsLogic.statusRevision(status))
         render()
     }
 
@@ -313,12 +314,18 @@ final class GitController {
     }
 
     private var currentGitBranch: String? { status?.refName ?? refs.first(where: \.current)?.name }
+    /// A known repository's ref, nil inside when HEAD is detached; the refs list only while status is unknown
+    /// (BranchToolbarBranchSelector.tsx at 6316, #47434).
+    private var shownGitBranch: String?? {
+        if let status, status.isRepo { return .some(status.refName) }
+        return refs.first(where: \.current).map { .some($0.name) } ?? nil
+    }
 
     /// `resolveBranchToolbarValue`, with a pending switch shown at once (`useOptimistic`).
     private var resolvedBranch: String? {
         guard let target else { return nil }
         return optimisticBranch ?? BranchToolbarLogic.toolbarValue(mode: target.envMode, worktreePath: target.worktreePath,
-                                                                    threadBranch: target.branch, currentGitBranch: currentGitBranch)
+                                                                    threadBranch: target.branch, currentGitBranch: shownGitBranch)
     }
 
     private var forceNewWorktree: Bool { composer.currentDraft != nil && composer.pickers.currentMultiple != nil }
@@ -855,6 +862,7 @@ final class GitController {
     private func runBranchAction(optimistic name: String, _ body: @escaping (ShellSession) async throws -> (String, String?),
                                  failure title: @escaping () -> String) {
         guard let origin = target, let shell else { return }
+        let workspace = composer.currentDraft.map(BranchToolbarLogic.DraftWorkspace.init)
         optimisticBranch = name
         branchActionPending = true
         render()
@@ -864,7 +872,7 @@ final class GitController {
                 guard let self else { return }
                 self.optimisticBranch = nil
                 self.branchActionPending = false
-                self.setThreadBranch(branch, worktreePath: worktree, on: origin)
+                self.setThreadBranch(branch, worktreePath: worktree, on: origin, draftWorkspace: workspace)
             } catch {
                 guard let self else { return }
                 self.optimisticBranch = nil
@@ -882,7 +890,8 @@ final class GitController {
     /// target the operation started on, captured before any await, so a late result never lands on the thread
     /// or environment open now.
     // ponytail: T3 also stops a running session when the worktree changes; server threads with a worktree are locked here
-    private func setThreadBranch(_ branch: String, worktreePath: String?, on origin: Target) {
+    private func setThreadBranch(_ branch: String, worktreePath: String?, on origin: Target,
+                                 draftWorkspace: BranchToolbarLogic.DraftWorkspace? = nil) {
         let draftId: String
         switch BranchToolbarLogic.resultTarget(startedThreadId: origin.threadId?.localId.rawValue, startedDraftId: origin.draftId) {
         case .thread(let threadId):
@@ -898,6 +907,8 @@ final class GitController {
             draftId = id
         }
         composer.updateDraft(id: draftId) { d in
+            // A draft moved elsewhere while the checkout ran keeps its new workspace.
+            if let draftWorkspace, BranchToolbarLogic.DraftWorkspace(d) != draftWorkspace { return }
             d.envMode = BranchToolbarLogic.envModeAfterBranchChange(nextWorktreePath: worktreePath, currentWorktreePath: origin.worktreePath, mode: origin.envMode)
             d.branch = branch
             d.worktreePath = worktreePath
@@ -1090,7 +1101,7 @@ final class GitController {
                 let success = GitActionsLogic.inlineSuccess(result, terminology: self.terminology)
                 self.showSuccess(success.title, success.description, key: key)
             case .failure(let error):
-                self.toast("Action failed", Self.message(error), kind: .error)
+                self.toast("Action failed", Self.reason(error), kind: .error)
             }
             self.refreshStatus()
             self.render()
@@ -1160,7 +1171,7 @@ final class GitController {
                 self?.showSuccess(copy.title, copy.description, key: key)
             } catch {
                 self?.running = nil
-                self?.toast("Pull failed", Self.message(error), kind: .error)
+                self?.toast("Pull failed", Self.reason(error), kind: .error)
             }
             self?.stopTicking()
             self?.refreshStatus()
@@ -1321,6 +1332,7 @@ final class GitController {
                                                                           threadId: EnvironmentScope.localId(of: draft.threadId)) else { return }
         dialog.preparing = mode
         let term = terminology.singular
+        let workspace = BranchToolbarLogic.DraftWorkspace(draft)
         Task { [weak self] in
             do {
                 let value = try await shell.supervisor.request("git.preparePullRequestThread", payload: payload)
@@ -1329,6 +1341,7 @@ final class GitController {
                 dialog.preparing = nil
                 // The dialog can close mid-request and another draft open; this result belongs to `draft` only.
                 self.composer.updateDraft(id: draft.draftId) { d in
+                    guard BranchToolbarLogic.DraftWorkspace(d) == workspace else { return }
                     d.branch = result.branch
                     d.worktreePath = result.worktreePath
                     d.envMode = result.worktreePath == nil ? .local : .worktree
@@ -1472,6 +1485,13 @@ final class GitController {
         if let e = error as? RPCClientError, let typed = e.typedError { return GitErrorText.message(typed) }
         if let e = error as? RPCClientError { return e.description }
         return "An error occurred."
+    }
+
+    /// A git action's toast: a `GitCommandError` reads as its detail and reason, without the internal
+    /// operation and folder (`gitCommandErrorDetail`, client-runtime/src/errors/git.ts at 6316, #56148).
+    nonisolated static func reason(_ error: Error) -> String {
+        if let typed = (error as? RPCClientError)?.typedError { return GitErrorText.branchAction(typed) }
+        return message(error)
     }
 
     struct GitActionError: Error { let message: String; init(_ m: String) { message = m } }

@@ -38,10 +38,13 @@ public final class FileSurfaceView: DSView {
         public var onSave: (@MainActor () -> Void)?
         public var onRemove: (@MainActor () -> Void)?
         public var onClose: (@MainActor () -> Void)?
+        /// Adds the file to the composer's draft; the button stays disabled until it returns.
+        public var onAttach: (@MainActor () async -> Void)?
         public init(origin: String = "Attachment", name: String, sizeBytes: Int, inline: Bool,
-                    onSave: (@MainActor () -> Void)? = nil, onRemove: (@MainActor () -> Void)? = nil, onClose: (@MainActor () -> Void)? = nil) {
+                    onSave: (@MainActor () -> Void)? = nil, onRemove: (@MainActor () -> Void)? = nil, onClose: (@MainActor () -> Void)? = nil,
+                    onAttach: (@MainActor () async -> Void)? = nil) {
             self.origin = origin; self.name = name; self.sizeBytes = sizeBytes; self.inline = inline
-            self.onSave = onSave; self.onRemove = onRemove; self.onClose = onClose
+            self.onSave = onSave; self.onRemove = onRemove; self.onClose = onClose; self.onAttach = onAttach
         }
     }
     public var attachment: AttachmentChrome? {
@@ -94,6 +97,9 @@ public final class FileSurfaceView: DSView {
     private let copyButton = ButtonView(nil, icon: .copy, variant: .ghost, size: .iconSm)
     private let saveButton = ButtonView(nil, icon: .download, variant: .ghost, size: .iconSm)
     private let removeButton = ButtonView(nil, icon: .trash2, variant: .ghost, size: .iconSm)
+    /// `Add to chat` (AttachmentFilePreview.tsx at 6316, #47797), disabled while the file downloads.
+    let attachButton = ButtonView(nil, icon: .messageSquarePlus, variant: .ghost, size: .iconSm)
+    private var attaching = false
     private let closeButton = ButtonView(nil, icon: .x, variant: .ghost, size: .iconSm)
     private let headerBorder = CALayer()
     private var copiedUntil: Date?
@@ -110,6 +116,8 @@ public final class FileSurfaceView: DSView {
 
     static let explorerKey = "t3code.fileExplorerOpen"
     static let renderMarkdownKey = "t3code.renderMarkdown"
+    /// `Open preview` from the file tree (#30027) sets the Markdown preference before it opens the file.
+    public static func preferRenderedMarkdown() { UserDefaults.standard.set(true, forKey: renderMarkdownKey) }
     static let renderTableKey = "t3code.renderTable"
     static let renderBrowserKey = "t3code.renderBrowserFile"
 
@@ -153,7 +161,7 @@ public final class FileSurfaceView: DSView {
         configureExplorerHandle()
         attachmentCrumbs.isHidden = true
         addSubview(attachmentCrumbs)
-        for (b, label) in [(copyButton, "Copy contents"), (saveButton, "Save file"), (removeButton, "Remove from draft"), (closeButton, "Close")] {
+        for (b, label) in [(copyButton, "Copy contents"), (saveButton, "Save file"), (attachButton, "Add to chat"), (removeButton, "Remove from draft"), (closeButton, "Close")] {
             b.iconSize = 14
             b.isHidden = true
             b.setAccessibilityLabel(label)
@@ -163,6 +171,16 @@ public final class FileSurfaceView: DSView {
         copyButton.action = { [weak self] in self?.copyContents() }
         saveButton.action = { [weak self] in self?.attachment?.onSave?() }
         removeButton.action = { [weak self] in self?.attachment?.onRemove?() }
+        attachButton.action = { [weak self] in
+            guard let self, let onAttach = self.attachment?.onAttach, !self.attaching else { return }
+            self.attaching = true
+            self.updateActions()
+            Task { @MainActor [weak self] in
+                await onAttach()
+                self?.attaching = false
+                self?.updateActions()
+            }
+        }
         closeButton.action = { [weak self] in self?.attachment?.onClose?() }
         headerBorder.isHidden = true
         headerBorder.actions = ["frame": NSNull(), "hidden": NSNull()]
@@ -455,6 +473,8 @@ public final class FileSurfaceView: DSView {
         copyButton.setTooltip(copyLabel)
         saveButton.isHidden = attachment?.onSave == nil
         removeButton.isHidden = attachment?.onRemove == nil
+        attachButton.isHidden = attachment?.onAttach == nil
+        attachButton.isEnabled = !attaching
         closeButton.isHidden = attachment?.onClose == nil
         let explorerLabel = explorerOpen ? "Hide file explorer" : "Show file explorer"
         explorerToggle.setAccessibilityLabel(explorerLabel)
@@ -530,7 +550,7 @@ public final class FileSurfaceView: DSView {
         let h: CGFloat = dialogHeader ? 40 : 28
         let buttonY = (h - 28) / 2
         var right = w - 12
-        for t in [closeButton, removeButton, saveButton, explorerToggle, copyButton, wrapToggle, renderToggle] as [NSView] where !t.isHidden {
+        for t in [closeButton, removeButton, attachButton, saveButton, explorerToggle, copyButton, wrapToggle, renderToggle] as [NSView] where !t.isHidden {
             t.frame = NSRect(x: right - 28, y: buttonY, width: 28, height: 28)
             right -= 28 + 8
         }

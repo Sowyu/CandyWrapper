@@ -1093,6 +1093,8 @@ public final class ThreadPanelView: DSView {
         rightPanel.onActivate = { [weak self] id in self?.mutatePanel { $0.activate(id); return [] } }
         rightPanel.onClose = { [weak self] id in self?.closeSurface(id) }
         rightPanel.onCloseOthers = { [weak self] id in self?.mutatePanel { $0.closeOthers(id) } }
+        rightPanel.onCloseSelected = { [weak self] ids in self?.mutatePanel { $0.close(Set(ids)) } }
+        rightPanel.onMoveSelected = { [weak self] ids, target in self?.mutatePanel { $0.move(ids, to: target); return [] } }
         rightPanel.onCloseToRight = { [weak self] id in self?.mutatePanel { $0.closeToRight(id) } }
         rightPanel.onCloseAll = { [weak self] in self?.mutatePanel { $0.closeAll() } }
         rightPanel.onAdd = { [weak self] kind in
@@ -1674,16 +1676,28 @@ public final class ThreadPanelView: DSView {
         }
     }
 
-    /// `rightPanel.close` (ChatView.tsx:8093-8100): closes the active tab. False with nothing open.
+    /// `rightPanel.close` (ChatView.tsx at 6316, #43946): closes the shift-click range, else the active tab.
+    /// False with nothing open.
     @discardableResult
     public func closeRightPanel() -> Bool {
         guard panelState.isOpen, let id = panelState.activeSurfaceId else { return false }
+        if rightPanel.closeSelectedTabs() { return true }
         closeSurface(id)
         return true
     }
 
     /// `toggleRightPanelMaximized` (ChatView.tsx:6059-6064): the control, and `rightPanel.toggleMaximized`.
     public func toggleMaximized() {
+        // A closed panel opens straight into maximized (useRightPanelActions.ts at 6316, #33801).
+        if !rightPanelOpen {
+            mutatePanel { s in
+                s.maximized = true
+                s.toggleVisibility()
+                return []
+            }
+            updateMaximizeControl()
+            return
+        }
         guard canMaximizeRightPanel else { return }
         // `setMaximized` is layout only: no user-action revision, so proactive panels still apply
         // (rightPanelStore.ts:976-984 in 2994).

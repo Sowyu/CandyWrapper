@@ -205,6 +205,15 @@ public enum GitActionsLogic {
         return t.baseRef.map { "vs \($0)" } ?? "Uncommitted"
     }
 
+    /// `branchChangesStatusRevision` with `workingTreeStatusRevision` (client-runtime/src/state/revisionedQuery.ts:118-142
+    /// at 6316): changes when the ref, the working tree or the branch totals move, so the diff reads again.
+    public static func statusRevision(_ s: VcsStatus?) -> String? {
+        guard let s else { return nil }
+        let files = s.workingTree.files.map { "\($0.path)\u{1f}\($0.insertions)\u{1f}\($0.deletions)" }.joined(separator: "\u{1e}")
+        let branch = s.branchChanges.map { "\($0.baseRef ?? "")\u{1f}\($0.insertions)\u{1f}\($0.deletions)" } ?? ""
+        return [s.refName ?? "", "\(s.workingTree.insertions)", "\(s.workingTree.deletions)", files, branch].joined(separator: "\u{1d}")
+    }
+
     /// `resolveFeatureBranchUnavailableReason` (logic.ts:395-405): the server names the feature
     /// branch from the uncommitted changes, so a clean tree can't use it.
     /// Push and Create PR don't commit, so they can't name one either (#29845).

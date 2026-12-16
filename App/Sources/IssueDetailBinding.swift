@@ -162,7 +162,9 @@ final class IssueDetailBinding {
                 self?.reload()
             } catch {
                 done(false)
-                self?.toast(title, Self.message(error, fallback: "The tracker refused it."), .error)
+                // The tracker's reason without the operation prefix (`readableFailure`, IssueDetailPanel.tsx:175 at 6316, #49151).
+                self?.toast(title, PullRequestDetailLogic.readableFailure(Self.message(error, fallback: "The tracker refused it."),
+                                                                          hint: "The tracker refused it."), .error)
             }
         }
     }
@@ -201,6 +203,7 @@ final class IssueDetailBinding {
         Task { [weak self] in
             do {
                 _ = try await self?.environments.request(env, "issues.react", IssueWrites.react(ref, subjectId: subjectId, content: content, reacted: reacted))
+                bar.pressSaved(content)
                 self?.reload()
             } catch {
                 bar.pressFailed(content)

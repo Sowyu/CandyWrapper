@@ -24,6 +24,17 @@ public enum BranchToolbarLogic {
         return startedDraftId.map(ResultTarget.draft) ?? .none
     }
 
+    /// The parts of a draft's workspace a checkout result may land on. A draft moved to another project,
+    /// mode or worktree while the checkout ran keeps its new place, and the late result is dropped
+    /// (`beginBranchPick`, BranchToolbarBranchSelector.tsx at 6316, c1cce2e8c6 #44916; `prepareDraftCheckout`'s
+    /// `isCancelled`, usePullRequestActions.ts, da0c243658 #43865).
+    public struct DraftWorkspace: Equatable, Sendable {
+        public var projectId: String
+        public var envMode: EnvMode?
+        public var worktreePath: String?
+        public init(_ d: DraftSession) { projectId = d.projectId; envMode = d.envMode; worktreePath = d.worktreePath }
+    }
+
     /// `resolveLocalCheckoutBranchMismatch` (BranchToolbar.logic.ts:250-264): a Current checkout thread whose
     /// branch differs from the branch the checkout is on now.
     public static func localCheckoutBranchMismatch(envMode: EnvMode, worktreePath: String?, threadBranch: String?,
@@ -118,9 +129,21 @@ public enum BranchToolbarLogic {
     }
 
     /// `resolveBranchToolbarValue`: a new worktree shows its chosen base, otherwise the checkout's ref.
-    public static func toolbarValue(mode: EnvMode, worktreePath: String?, threadBranch: String?, currentGitBranch: String?) -> String? {
-        if mode == .worktree && worktreePath == nil { return threadBranch ?? currentGitBranch }
-        return currentGitBranch ?? threadBranch
+    /// `currentGitBranch` is `.some(nil)` for a detached HEAD, which shows no branch, and nil while the
+    /// status is unknown (#47434, BranchToolbar.logic.ts at 6316).
+    public static func toolbarValue(mode: EnvMode, worktreePath: String?, threadBranch: String?, currentGitBranch: String??) -> String? {
+        if mode == .worktree && worktreePath == nil { return threadBranch ?? currentGitBranch ?? nil }
+        guard let currentGitBranch else { return threadBranch }
+        return currentGitBranch
+    }
+
+    /// `trimAsciiWhitespace` (contracts/src/baseSchemas.ts:59-69 at 6316): only space and tab to carriage
+    /// return go, so a branch name with a no-break or ideographic space keeps it (#46205).
+    public static func trimAsciiWhitespace(_ s: String) -> String {
+        let ascii: (Unicode.Scalar) -> Bool = { $0 == " " || (0x09...0x0d).contains($0.value) }
+        let scalars = s.unicodeScalars
+        guard let start = scalars.firstIndex(where: { !ascii($0) }), let end = scalars.lastIndex(where: { !ascii($0) }) else { return "" }
+        return String(scalars[start...end])
     }
 
     /// `resolveBranchTriggerLabel` (BranchToolbar.logic.ts:205-227): only the server knows a local branch's remote.
@@ -162,7 +185,7 @@ public enum BranchToolbarLogic {
 
     /// `sanitizeNewRefName` (shared/git.ts:313-315): trimmed, whitespace runs become one dash.
     public static func sanitizeNewRefName(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        trimAsciiWhitespace(raw)
             .replacingOccurrences(of: "[ \\t\\n\\r\\f\\x{0B}]+", with: "-", options: .regularExpression)
     }
 
@@ -196,7 +219,7 @@ public enum BranchToolbarLogic {
     /// The picker rows for `refs` and the typed query: every ref, then "Create new ref" when the query names
     /// a ref that doesn't exist and creating is allowed, filtered by `includes`.
     public static func pickerItems(refs: [VcsRef], query: String, canCreate: Bool) -> [String] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimAsciiWhitespace(query)
         let createItem = canCreate && !trimmed.isEmpty ? createRefPrefix + trimmed : nil
         var items = refs.map(\.name)
         if let createItem, !refs.contains(where: { $0.name == sanitizeNewRefName(trimmed) }) { items.append(createItem) }

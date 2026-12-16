@@ -796,6 +796,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             code.showFind()
             return true
         }
+        // Cmd+F in a terminal opens "Find in terminal" over it; again, it refocuses the field
+        // (ThreadTerminalDrawer.tsx isTerminalFindShortcut at 6316, #53160, #56055).
+        shortcuts.onKey { event in
+            guard event.charactersIgnoringModifiers?.lowercased() == "f", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+                  let responder = event.window?.firstResponder as? NSView,
+                  let surface = sequence(first: responder, next: { $0.superview }).first(where: { $0 is TerminalSurfaceView }) as? TerminalSurfaceView else { return false }
+            surface.showFind()
+            return true
+        }
         shortcuts.registerChat { threads.registerShortcuts(shortcuts) }
         commands.registerShortcuts(shortcuts) { [weak threads] in threads?.composer.pickers.isModelPickerOpen ?? false }
         palette.registerShortcuts(shortcuts)

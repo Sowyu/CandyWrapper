@@ -67,7 +67,8 @@ public enum PullRequestDetailLogic {
 
     public static func readableFailure(_ raw: String, hint: String) -> String {
         var detail = raw
-        if let r = detail.range(of: #"^Pull request operation \w+ failed:\s*"#, options: [.regularExpression, .caseInsensitive]) { detail.removeSubrange(r) }
+        // An issue operation's prefix goes too (#49151, pullRequestDetail.logic.ts OPERATION_PREFIX at 6316).
+        if let r = detail.range(of: #"^(?:Pull request|Issue) operation \w+ failed:\s*"#, options: [.regularExpression, .caseInsensitive]) { detail.removeSubrange(r) }
         detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         let noise = [#"^(GitHub|GitLab|Bitbucket|Azure DevOps|Forgejo|GitCafe|Cursor Origin)?\s*(cli|api)?\s*(command\s*)?failed\.?$"#,
                      #"^exited? with (code|status) \d+\.?$"#, #"^unknown error\.?$"#]

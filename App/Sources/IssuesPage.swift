@@ -209,7 +209,7 @@ final class IssuesPageController {
             // `rightPanel.close` closes the active tab; with the panel shut the key keeps its native meaning
             // (#42417, IssuesPage.tsx:487-497 at 5258).
             if command == "rightPanel.close", self.container.panelState.isOpen, let id = self.container.panelState.activeSurfaceId {
-                if !event.isARepeat { self.container.mutate { $0.close(id) } }
+                if !event.isARepeat, !self.container.closeSelectedTabs() { self.container.mutate { $0.close(id) } }
                 return nil
             }
             return event

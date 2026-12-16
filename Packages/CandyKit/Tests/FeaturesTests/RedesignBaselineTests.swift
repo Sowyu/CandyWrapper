@@ -361,6 +361,20 @@ struct RedesignBaselineTests {
             let filesError = FilesPanelView(frame: NSRect(origin: .zero, size: stateSize))
             filesError.errorText = "Reconnect to the environment and try again."
             try capture("files-error", filesError, stateSize)
+            // Three right panel tabs in a shift-click range (#43946).
+            var tabState = RightPanelState()
+            for name in ["notes.md", "main.ts", "README.md", "app.css"] { tabState.openFile(name) }
+            tabState.activate("file:main.ts")
+            let tabStrip = RightPanelView(frame: NSRect(x: 0, y: 0, width: 600, height: 44))
+            tabStrip.apply(tabState)
+            tabStrip.extendSelection(to: "file:app.css")
+            try capture("panel-tabs-selected", tabStrip, NSSize(width: 600, height: 44))
+            // A sent attachment in the right panel with `Add to chat` beside Save (#47797).
+            let sent = FileSurfaceView(frame: NSRect(x: 0, y: 0, width: 460, height: 120))
+            sent.attachment = .init(name: "report.ts", sizeBytes: 12 * 1024, inline: true, onSave: {}, onAttach: {})
+            sent.show(path: "report.ts", revealLine: nil)
+            sent.setContent(.text("export const answer = 42", truncated: false, byteLength: 24, editable: false))
+            try capture("attachment-add-to-chat", sent, NSSize(width: 460, height: 120))
             try capture("terminal-empty", TerminalDrawerView(frame: NSRect(origin: .zero, size: stateSize)), NSSize(width: 460, height: 320))
             try capture("browser-empty", BrowserEmptyStateView(frame: NSRect(origin: .zero, size: stateSize)), stateSize)
             let wall = ThreadImageWallView(frame: .zero)
@@ -396,6 +410,13 @@ struct RedesignBaselineTests {
             threadFind.present(query: "greet", index: 1, total: 4)
             find.addSubview(threadFind)
             try capture("find-panels", find, NSSize(width: 440, height: 120))
+            // Find in terminal over the terminal's top right corner (#53160).
+            let terminalFind = TerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 440, height: 140))
+            terminalFind.apply(.write("$ npm test\r\n> greet.test.ts passed\r\n> farewell.test.ts passed\r\n$ "))
+            terminalFind.showFind()
+            terminalFind.findBar?.input.text = "passed"
+            terminalFind.changeFindQuery("passed")
+            try capture("terminal-find", terminalFind, NSSize(width: 440, height: 140))
             // A choice that says what it does takes a row of its own, its note beside the button.
             let question = DSView(frame: .zero)
             let questionCard = try WorkflowsFidelityTests.make(["kind": "question"], size: NSSize(width: 560, height: 200))
@@ -471,7 +492,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 200)
+        #expect(count == 206)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

@@ -11,6 +11,21 @@ struct PreviewStateTests {
                                reveal: reveal, updatedAt: at)
     }
 
+    /// #53257: the browser shortcut never opens a tab an agent keeps in the background or one closing.
+    @Test func browserShortcutSkipsBackgroundTabs() {
+        var s = ThreadPreviewState()
+        s.sessions = ["mine": snap("mine", "1"), "panel": snap("panel", "2"), "agent": snap("agent", "3", reveal: false)]
+        s.activeTabId = "agent"
+        #expect(s.panelBrowserTabId(panelTabId: "panel") == "panel")
+        #expect(s.panelBrowserTabId(panelTabId: nil) == "panel")
+        s.suppressedTabIds = ["panel"]
+        #expect(s.panelBrowserTabId(panelTabId: "panel") == "mine")
+        s.activeTabId = "mine"
+        #expect(s.panelBrowserTabId(panelTabId: nil) == "mine")
+        s.sessions = ["agent": snap("agent", "3", reveal: false)]
+        #expect(s.panelBrowserTabId(panelTabId: nil) == nil)
+    }
+
     @Test func listAndEvents() {
         var s = ThreadPreviewState()
         s.reconcile(PreviewListResult(sessions: [snap("a", "1"), snap("b", "2")], serverEpoch: "e1", revision: 3))

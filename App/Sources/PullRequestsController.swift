@@ -664,7 +664,7 @@ final class PullRequestDetailBinding {
     /// `PullRequestReactionBar.toggle`: the pill already moved; a refusal takes it back.
     private func react(_ subject: String?, _ content: String, _ reacted: Bool, _ bar: PullRequestReactionBarView) {
         write("pullRequests.setReaction", { PullRequestPayloads.setReaction($0, subjectId: subject, content: content, reacted: reacted) },
-              failure: "The reaction could not be saved") { [weak bar] ok in if !ok { bar?.pressFailed(content) } }
+              failure: "The reaction could not be saved") { [weak bar] ok in if ok { bar?.pressSaved(content) } else { bar?.pressFailed(content) } }
     }
 
     private func loadThreadComments(_ threadId: String, _ cursor: String, _ done: @escaping @MainActor (PullRequestThreadCommentsResult?) -> Void) {

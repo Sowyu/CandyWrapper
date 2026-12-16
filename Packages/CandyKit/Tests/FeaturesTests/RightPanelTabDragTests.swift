@@ -94,6 +94,16 @@ struct RightPanelTabDragTests {
         #expect(tabs(panel.rightPanel).allSatisfy { $0.layer?.affineTransform() == .identity })
     }
 
+    /// #33801: maximize on a closed panel opens it maximized.
+    @Test func maximizeOpensAClosedPanel() {
+        let (window, panel) = makePanel()
+        _ = window
+        panel.mutatePanel { $0.isOpen = false; return [] }
+        #expect(!panel.rightPanelOpen && !panel.rightPanelMaximized)
+        panel.toggleMaximized()
+        #expect(panel.rightPanelOpen && panel.rightPanelMaximized)
+    }
+
     @Test func orderAndMaximizeSurviveTheRoundTrip() throws {
         let (window, panel) = makePanel()
         _ = window

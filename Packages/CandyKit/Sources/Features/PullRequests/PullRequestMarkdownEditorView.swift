@@ -21,6 +21,8 @@ public final class PullRequestMarkdownEditorView: DSView {
     public var onCancel: (() -> Void)?
     /// The height changed (preview toggled, text grew); the host relays out.
     public var onResize: (() -> Void)?
+    /// Each edit, so a host can keep the words past a rebuild (`onDraftChange`, #50011).
+    public var onDraftChange: ((String) -> Void)?
     /// The preview breaks lines where the host does (`lineBreaks` from the panel's context, #26060).
     public var lineBreaks = false
 
@@ -47,7 +49,7 @@ public final class PullRequestMarkdownEditorView: DSView {
             self.update()
             self.onResize?()
         }
-        textarea.onChange = { [weak self] _ in self?.update(); self?.onResize?() }
+        textarea.onChange = { [weak self] text in self?.update(); self?.onDraftChange?(text); self?.onResize?() }
         textarea.onCommand = { [weak self] sel in
             guard let self else { return false }
             if sel == #selector(NSResponder.cancelOperation(_:)), !self.saving { self.onCancel?(); return true }

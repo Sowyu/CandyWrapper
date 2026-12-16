@@ -25,6 +25,11 @@ public struct FileTreeModel: Sendable {
     /// Listed folders a refresh has not read again yet. Each one is read once a row it puts on
     /// screen shows (useDirectoryEntries.ts:198-217 at 5258, #42870).
     public var stale: Set<String> = []
+    /// Folders a click opened and not listed yet, with how many only-child folders may open below each
+    /// (`openingPathsRef`, FileBrowserPanel.tsx at 6316, #43018).
+    private var opening: [String: Int] = [:]
+    /// `MAX_FOLDERS_OPENED_WITH_PARENT`: a symlink to its own parent lists itself as an only child without end.
+    static let maxFoldersOpenedWithParent = 16
     /// Path search results while the search field has text (`useProjectPathSearch`).
     public private(set) var search: (query: String, entries: [ProjectEntry])?
 
@@ -35,7 +40,10 @@ public struct FileTreeModel: Sendable {
     public var ready: Bool { directories[""] != nil }
 
     /// Stores a folder's listing; only direct children count (useDirectoryEntries.ts:56-63).
-    public mutating func setChildren(_ entries: [ProjectEntry], of directory: String) {
+    /// When a click opened the folder and it holds one folder only, that folder opens too, since the
+    /// tree shows the chain as one row (#43018). Returns the folder to load next, if any.
+    @discardableResult
+    public mutating func setChildren(_ entries: [ProjectEntry], of directory: String) -> String? {
         let children = entries.filter { $0.parent == directory }
         stale.remove(directory)
         if let pathOrder {
@@ -44,6 +52,17 @@ public struct FileTreeModel: Sendable {
                 return a == b ? $0.path < $1.path : a < b
             }
         } else { directories[directory] = Self.sorted(children) }
+        guard var left = opening.removeValue(forKey: directory) else { return nil }
+        var folder = directory
+        // Like expand all, an ignored folder such as `node_modules` opens by hand.
+        while left > 0, let only = directories[folder], only.count == 1, only[0].isDirectory, !only[0].ignored,
+              !expanded.contains(only[0].path) {
+            folder = only[0].path
+            expanded.insert(folder)
+            left -= 1
+            if directories[folder] == nil { opening[folder] = left; return folder }
+        }
+        return nil
     }
 
     public mutating func setSearch(_ query: String, entries: [ProjectEntry]?) {
@@ -93,7 +112,9 @@ public struct FileTreeModel: Sendable {
     public mutating func toggle(_ path: String) -> String? {
         if expanded.contains(path) { expanded.remove(path); return nil }
         expanded.insert(path)
-        return directories[path] == nil ? path : nil
+        guard directories[path] == nil else { return nil }
+        opening[path] = Self.maxFoldersOpenedWithParent
+        return path
     }
 
     /// Opens every ancestor of `path` (a reveal from the picker or a chat link). Returns the

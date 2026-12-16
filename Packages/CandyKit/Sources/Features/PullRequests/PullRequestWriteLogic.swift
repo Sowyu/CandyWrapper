@@ -158,14 +158,12 @@ public enum PullRequestWriteLogic {
 
     /// `matches` (LabelPicker line 23): name or description contains the query.
     public static func filterLabels(_ c: [PullRequestLabelCandidate], query: String) -> [PullRequestLabelCandidate] {
-        let q = query.lowercased()
-        return q.isEmpty ? c : c.filter { $0.name.lowercased().contains(q) || ($0.description ?? "").lowercased().contains(q) }
+        c.filter { SearchFold.contains($0.name, query) || SearchFold.contains($0.description ?? "", query) }
     }
 
     /// `matches` (ReviewerPicker line 28): login or name contains the query.
     public static func filterReviewers(_ c: [PullRequestReviewerCandidate], query: String) -> [PullRequestReviewerCandidate] {
-        let q = query.lowercased()
-        return q.isEmpty ? c : c.filter { $0.login.lowercased().contains(q) || ($0.name ?? "").lowercased().contains(q) }
+        c.filter { SearchFold.contains($0.login, query) || SearchFold.contains($0.name ?? "", query) }
     }
 
     /// `hostReviewerQuery` (4928 client-runtime pullRequestReviewers.ts:38-43): what to ask the host for,
@@ -181,7 +179,7 @@ public enum PullRequestWriteLogic {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let key = { (c: PullRequestReviewerCandidate) in "\(c.kind):\(c.id)" }
         let known = Set(loaded.map(key)), hostMatches = Set(searched.map(key))
-        return loaded.filter { hostMatches.contains(key($0)) || needle.isEmpty || $0.login.lowercased().contains(needle) || ($0.name ?? "").lowercased().contains(needle) }
+        return loaded.filter { hostMatches.contains(key($0)) || SearchFold.contains($0.login, needle) || SearchFold.contains($0.name ?? "", needle) }
             + searched.filter { !known.contains(key($0)) }
     }
 
