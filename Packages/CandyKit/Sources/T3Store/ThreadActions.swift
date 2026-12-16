@@ -284,6 +284,9 @@ public struct OptimisticThreadOverlay: Sendable {
         entries.removeAll { $0.environmentId == environmentId && ($0.sequence.map { snapshotSequence >= $0 } ?? false) }
     }
 
+    /// Whether any update of the environment is held, applied or not.
+    public func holds(environmentId: String) -> Bool { entries.contains { $0.environmentId == environmentId } }
+
     /// The environment left the view: its updates go with it.
     public mutating func remove(environmentId: String) {
         entries.removeAll { $0.environmentId == environmentId }

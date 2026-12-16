@@ -18,8 +18,8 @@ struct LazyShellTests {
         let negotiated = ShellOmissions(config: .object([
             "shellThreadFamilies": .bool(true), "shellOlderSettled": .bool(true)]))
         #expect(negotiated == policy)
-        #expect(negotiated.snapshotPath == "/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1")
-        #expect(ShellOmissions().snapshotPath == "/api/orchestration/shell")
+        #expect(negotiated.snapshotPath == "/api/orchestration/shell?compactIds=1&compactShell=1&omitIdleSubagents=1&omitOlderSettled=1")
+        #expect(ShellOmissions().snapshotPath == "/api/orchestration/shell?compactIds=1&compactShell=1")
     }
 
     @Test func diskCacheCannotResumeButMatchingAuthoritativeMemoryCan() {

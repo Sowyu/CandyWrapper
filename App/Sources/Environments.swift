@@ -139,7 +139,8 @@ final class Environments {
     /// rows out (`shellThreadFamilies`); nil elsewhere, where the shell already holds every thread.
     func threadFamily(_ environmentId: String, threadId: ThreadId) async -> [ThreadShell]? {
         guard hasPartialShell(environmentId), let session = session(environmentId), session.omissions.omitIdleSubagents else { return nil }
-        let json = try? await session.supervisor.request("orchestration.getThreadFamily", payload: .object(["threadId": .string(threadId.localId.rawValue)]))
+        let json = try? await session.supervisor.request("orchestration.getThreadFamily",
+                                                         payload: .object(ShellWireFlags.payload.merging(["threadId": .string(threadId.localId.rawValue)]) { $1 }))
         return (try? json?.decode(as: ShellThreadRead.self))?.threads
     }
 
@@ -706,9 +707,9 @@ final class Environments {
                 if id == self.primaryId { LaunchTiming.mark("live sidebar") }
                 if id != self.primaryId { Task { await self.cache.noteChanged(snapshot, environmentId: id) } }
             }
-            session.onDisplaySnapshot = { [weak self, weak session] snapshot in
+            session.onDisplaySnapshot = { [weak self, weak session] snapshot, activity in
                 guard let self, let session, self.entries[id]?.session === session else { return }
-                self.shellChanged(id, snapshot)
+                self.shellChanged(id, snapshot, activity: activity)
             }
             iconRoutes.set(id, IconRoutes.Route(supervisor: session.supervisor, http: session.http, token: session.token))
             ProjectIconStore.shared.forget(environmentId: id)
@@ -717,12 +718,16 @@ final class Environments {
         onSessionChange?(id)
     }
 
-    private func shellChanged(_ id: String, _ snapshot: ShellSnapshot) {
+    /// `activity`: threads the store says moved only activity fields since its last update (6316 patches). It holds only
+    /// while no optimistic or waiting change sits on this environment, since those rewrite rows here.
+    private func shellChanged(_ id: String, _ snapshot: ShellSnapshot, activity: Set<ThreadId> = []) {
         guard entries[id] != nil else { return }
         entries[id]?.snapshot = snapshot
+        let overlaid = optimistic.holds(environmentId: id) || !triage.pending(environmentId: id).isEmpty
         optimistic.reconcile(environmentId: id, snapshotSequence: snapshot.snapshotSequence)
         // The waiting changes go under the optimistic ones, as T3 wraps the outbox's snapshot (threadCommands.ts at 5258).
-        shells.set(optimistic.apply(triage.apply(snapshot, environmentId: id), environmentId: id), environmentId: id)
+        shells.set(optimistic.apply(triage.apply(snapshot, environmentId: id), environmentId: id), environmentId: id,
+                   activityOnly: overlaid ? [] : activity)
         merge(activity: shells.lastActivityOnly ? shells.lastChangedThreadIds : nil)
     }
 

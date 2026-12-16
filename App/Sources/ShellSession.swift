@@ -62,7 +62,9 @@ final class ShellSession {
     private var olderAttempted = 0
     private var olderCursor: OlderSettledCursor?
     private var olderFinished = false
-    var onDisplaySnapshot: ((ShellSnapshot) -> Void)?
+    /// After each change window, with the shell the sidebar shows and the threads a `thread.patched` moved only
+    /// activity fields of since the last call (`ShellChangeSet.threadsActivityOnly`).
+    var onDisplaySnapshot: ((ShellSnapshot, Set<ThreadId>) -> Void)?
     /// After each change window, with the store's whole shell, unscoped (merge, disk cache, activity).
     var onSnapshot: ((ShellSnapshot) -> Void)?
 
@@ -261,7 +263,7 @@ final class ShellSession {
     /// yet, so its identities still hold (state/shell.ts:703-707).
     private var knownProjectIdentities: String?
     private func subscribeInput() async -> JSONValue {
-        var payload = omissions.payload
+        var payload = omissions.payload.merging(ShellWireFlags.subscription) { $1 }
         if completionMarker { payload["requestCompletionMarker"] = .bool(true) }
         if resumePrepared, let sequence = await store.afterSequence {
             payload["afterSequence"] = .number(Double(sequence))
@@ -299,6 +301,8 @@ final class ShellSession {
             missingThreads.insert(id)
             if olderRead == nil { olderAttempted = 0 }
             if await store.needsCountRefresh { refreshCounts() }
+        case .threadPatched(let sequence, _, _, _) where sequence > previousSequence:
+            if await store.needsCountRefresh { refreshCounts() }
         default: break
         }
     }
@@ -332,7 +336,8 @@ final class ShellSession {
             // subagents come from its own detail (`useOpenThreadFamily`, ThreadRouteView.tsx:34-46 and :111 at 4928, #26762).
             if await store.snapshot?.threads.contains(where: { $0.id == id }) == true { return }
             do {
-                let json = try await supervisor.request("orchestration.getThreadFamily", payload: .object(["threadId": .string(id.rawValue)]))
+                let json = try await supervisor.request("orchestration.getThreadFamily",
+                                                        payload: .object(ShellWireFlags.payload.merging(["threadId": .string(id.rawValue)]) { $1 }))
                 let family = try json.decode(as: ShellThreadRead.self)
                 guard !Task.isCancelled, generation == (await store.generation) else { return }
                 loadedFamilies[id] = generation
@@ -402,7 +407,7 @@ final class ShellSession {
                         scopedProjectIds: scope.map(Set.init), capabilities: .init(threadSettlement: true, threadSnooze: true),
                         nowMs: Int64(Date().timeIntervalSince1970 * 1000)).settled.count
                     if count >= requested { break }
-                    var payload: [String: JSONValue] = ["before": Self.json(cursor), "limit": .number(50)]
+                    var payload = ShellWireFlags.payload.merging(["before": Self.json(cursor), "limit": .number(50)]) { $1 }
                     if let scope { payload["projectIds"] = .array(scope.map { .string($0.rawValue) }) }
                     let json = try await supervisor.request("orchestration.getOlderSettledThreads", payload: .object(payload))
                     let page = try json.decode(as: OlderSettledPage.self)
@@ -437,8 +442,8 @@ final class ShellSession {
                 // A removal can land while the first read is in flight. Retry only when that
                 // response's sequence predates a later relevant event, never while idle.
                 while !Task.isCancelled, generation == (await store.generation), let cut = await store.snapshot?.olderSettled {
-                    let json = try await supervisor.request("orchestration.getOlderSettledThreads", payload: .object([
-                        "before": Self.json(OlderSettledCursor(settledAt: cut.before)), "limit": .number(0)]))
+                    let json = try await supervisor.request("orchestration.getOlderSettledThreads", payload: .object(ShellWireFlags.payload.merging([
+                        "before": Self.json(OlderSettledCursor(settledAt: cut.before)), "limit": .number(0)]) { $1 }))
                     guard !Task.isCancelled else { return }
                     let page = try json.decode(as: OlderSettledPage.self)
                     await store.updateCounts(page, generation: generation)
@@ -499,7 +504,7 @@ final class ShellSession {
         Task { @MainActor in
             if let update = await store.takeUpdate() {
                 if update.authoritativeChanged, let snapshot = update.snapshot { onSnapshot?(snapshot) }
-                if let snapshot = update.displaySnapshot { onDisplaySnapshot?(snapshot) }
+                if let snapshot = update.displaySnapshot { onDisplaySnapshot?(snapshot, update.changes.threadsActivityOnly) }
                 let generation = await store.generation
                 if shownGeneration != generation {
                     shownGeneration = generation
