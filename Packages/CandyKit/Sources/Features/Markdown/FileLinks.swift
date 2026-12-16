@@ -45,17 +45,28 @@ public enum FileLinks {
     /// in an absolute path of plain names (#37750).
     public static func inlineCodeCandidate(_ codeText: String) -> String? {
         let trimmed = codeText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.contains("`") { return nil }
+        if trimmed.isEmpty || trimmed.contains("`") || trimmed.contains("<") || trimmed.contains(">") { return nil }
         if trimmed.contains(where: \.isWhitespace), !isSpacedAbsoluteFilePath(trimmed) { return nil }
+        if matches(escapedCurrency, trimmed) { return nil }
         let candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replacingOccurrences(of: "\\", with: "/")
-        let hasPosition = matches(positionSuffix, candidate)
+        // 6316 markdownLinks.ts:282-300: a `#L12` anchor counts as a position too.
+        let hasPosition = matches(inlinePosition, candidate)
+        let withoutPosition = replace(inlinePosition, in: candidate)
+        // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
+        if withoutPosition.contains("#") || withoutPosition.contains("?") { return nil }
+        // `$HOME/.zshrc` starts at a shell variable, which no link resolver expands.
+        if matches(shellVariablePrefix, candidate) { return nil }
         if !hasPosition, !candidate.contains("/"), !candidate.contains("\\") { return nil }
-        if matches(elidedSegment, replace(positionSuffix, in: candidate)) { return nil }
+        if matches(elidedSegment, withoutPosition) { return nil }
+        // A bare root has no folder or file name to show or open (#49778 5e27f62a6e).
+        if matches(rootOnly, withoutPosition) { return nil }
         let explicit = matches(relativePrefix, candidate) || candidate.hasPrefix("/") || isWindowsAbsolutePath(candidate)
         if !explicit {
-            let withoutPosition = replace(positionSuffix, in: candidate)
             // Markdown destinations accept `patches/`; inline code still needs a file-shaped last segment (6de7da548d).
             if withoutPosition.hasSuffix("/") { return nil }
+            // Link destinations allow these in a name; in code they are `!dist/a.js`, `a.ts,b.ts`, `make&&./run.sh`.
+            let decoded = withoutPosition.removingPercentEncoding ?? withoutPosition
+            if decoded.contains(where: { "&',!#%?".contains($0) }) { return nil }
             let firstSegment = withoutPosition.split(separator: "/", omittingEmptySubsequences: false).first.map(String.init) ?? withoutPosition
             if looksLikeHostname(firstSegment, hasPosition: hasPosition) { return nil }
             var base = withoutPosition
@@ -125,6 +136,7 @@ public enum FileLinks {
         // `src\a.ts` is Windows-relative: a path that doesn't parse as written tries again with `/` (markdownLinks.ts:342-360, #33643).
         if let position = filePosition(path, hash: hash) { return position }
         if path.hasPrefix("/") || path.hasPrefix("\\") || isWindowsAbsolutePath(path) || !path.contains("\\") { return nil }
+        if matches(escapedCurrency, path) { return nil }
         return filePosition(path.replacingOccurrences(of: "\\", with: "/"), hash: hash)
     }
 
@@ -296,7 +308,7 @@ public enum FileLinks {
     static func looksLikeFilePath(_ path: String, authored: String) -> Bool {
         if isWindowsAbsolutePath(path) || matches(relativePrefix, path) { return true }
         if path.hasPrefix("/") { return looksLikePosixFilesystemPath(authored) }
-        if extensionlessNames.contains(path) { return true }
+        if extensionlessNames.contains(path) || matches(dotfileName, path) { return true }
         return matches(relativeFilePath, authored) || matches(relativeFileName, path)
     }
 
@@ -388,10 +400,24 @@ public enum FileLinks {
     }
 
     nonisolated(unsafe) static let relativePrefix = regex(#"^(~/|\.{1,2}/)"#)
+    /// A SvelteKit matcher (`[id=integer]`, #56528) or a TanStack Router param (`{-$locale}`, `{$}`, #56757);
+    /// never `${dir}`. 6316 packages/shared/src/markdownLinks.ts:29-32.
+    static let paramAtom = #"(?:\[[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\})"#
+    /// Names in any script with routing punctuation and `&',!` (`docs/R&D/notes.md`); `#%?` arrive percent-encoded
+    /// (markdownLinks.ts:34-37).
+    static let pathName = #"(?:[\p{L}\p{M}\p{N}._$+@()\[\]&',!#%?-]|"# + paramAtom + #")+(?: +(?:[\p{L}\p{M}\p{N}._$+@()\[\]&',!#%?-]|"# + paramAtom + #")+)*"#
+    /// No `@` in a bare name: `me@example.com` is an address (markdownLinks.ts:48-53).
+    static let fileNameWord = #"(?:[\p{L}\p{M}\p{N}._$+()\[\]&',!#%?-]|"# + paramAtom + #")+"#
     /// The last segment is optional, so a folder link may end in `/` (`patches/`); a bare name still fails (6de7da548d).
-    /// T3 3814 packages/shared/src/markdownLinks.ts:17-25 accepts names in every script.
-    nonisolated(unsafe) static let relativeFilePath = regex(#"^(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()\[\]-]+)*/)+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()\[\]-]+)*(?::\d+(?::\d+|-\d+)?)?)?$"#)
-    nonisolated(unsafe) static let relativeFileName = regex(#"^[\p{L}\p{M}\p{N}._$+()\[\]-]+(?: +[\p{L}\p{M}\p{N}._$+()\[\]-]+)*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$"#)
+    nonisolated(unsafe) static let relativeFilePath = regex(#"^(?:"# + pathName + #"/)+(?:"# + pathName + #"(?::\d+(?::\d+|-\d+)?)?)?$"#)
+    nonisolated(unsafe) static let relativeFileName = regex("^" + fileNameWord + "(?: +" + fileNameWord + #")*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$"#)
+    /// A bare dotfile (`.gitignore`) has no name before its only dot (markdownLinks.ts:44-46).
+    nonisolated(unsafe) static let dotfileName = regex(#"^\.[\p{L}\p{N}][\p{L}\p{N}_-]*$"#)
+    nonisolated(unsafe) static let rootOnly = regex(#"^(?:~/|\.{1,2}/|/|[A-Za-z]:[\\/]|\\\\)$"#)
+    /// Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
+    nonisolated(unsafe) static let escapedCurrency = regex(#"^~?\\\$\d"#)
+    nonisolated(unsafe) static let shellVariablePrefix = regex(#"^\$[A-Z_][A-Z0-9_]*/"#)
+    nonisolated(unsafe) static let inlinePosition = try! NSRegularExpression(pattern: #"(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$"#, options: .caseInsensitive)
     nonisolated(unsafe) static let externalScheme = regex(#"^([A-Za-z][A-Za-z0-9+.-]*):(.*)$"#)
     nonisolated(unsafe) static let positionSuffix = regex(#":\d+(?::\d+|-\d+)?$"#)
     nonisolated(unsafe) static let positionCapture = regex(#":(\d+)(?::(\d+)|-(\d+))?$"#)
@@ -413,7 +439,8 @@ public enum FileLinks {
                              "/media/", "/workspace/", "/workspaces/"]
     static let extensionlessNames: Set<String> = [
         "Makefile", "makefile", "GNUmakefile", "Dockerfile", "Containerfile", "Justfile", "justfile", "Rakefile", "Gemfile",
-        "Procfile", "Brewfile", "Caddyfile", "Vagrantfile", "Jenkinsfile", "Podfile", "Fastfile", "BUILD", "WORKSPACE",
+        "Procfile", "Brewfile", "Caddyfile", "Vagrantfile", "Jenkinsfile", "Podfile", "Fastfile", "Appfile", "Pipfile", "Tiltfile",
+        "Earthfile", "Snakefile", "Dangerfile", "Guardfile", "Capfile", "Cartfile", "Berksfile", "BUILD", "WORKSPACE",
         "LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS", "CONTRIBUTORS", "CHANGELOG", "README", "CODEOWNERS"]
     static let genericTLDs: Set<String> = ["com", "net", "org", "io", "dev", "app", "ai", "co", "edu", "gov", "mil", "info", "biz",
                                            "xyz", "me", "tv", "gg", "chat", "cloud", "site", "online", "tech", "store", "link"]
