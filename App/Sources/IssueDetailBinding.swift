@@ -203,6 +203,7 @@ final class IssueDetailBinding {
         Task { [weak self] in
             do {
                 _ = try await self?.environments.request(env, "issues.react", IssueWrites.react(ref, subjectId: subjectId, content: content, reacted: reacted))
+                bar.pressSaved(content)
                 self?.reload()
             } catch {
                 bar.pressFailed(content)
