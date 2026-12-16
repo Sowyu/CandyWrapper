@@ -1063,16 +1063,59 @@ public final class MarkdownView: DSView {
             MenuItem("Copy as HTML") { [weak self] in
                 let html = MarkdownLayout.tableHTML(table)
                 self?.copy(html, html: "<meta charset=\"utf-8\">" + html, button: index)
-            }
+            },
+            // 6316 MarkdownTable.tsx:106-115 (#44055, #43435).
+            MenuItem("Copy for chat apps") { [weak self] in
+                let chat = MarkdownLayout.tableForChat(table)
+                self?.copy(chat.text, html: chat.html, button: index)
+            },
+            MenuItem("Copy as PNG") { [weak self] in self?.copyTablePNG(table, button: index) }
         ], from: button(forControl: index) ?? self, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
     }
 
-    private func copy(_ text: String, html: String? = nil, button index: Int) {
+    /// "Copy as PNG" (6316 tablePng.ts, #43435): the table drawn alone at this view's width, in its theme, at 2x.
+    // ponytail: a table wider than the view copies its visible columns, lay out at the natural width if users ask
+    private func copyTablePNG(_ table: MarkdownTable, button index: Int) {
+        guard let image = Self.tablePNG(table, width: bounds.width, appearance: effectiveAppearance) else { return }
         NSPasteboard.general.clearContents()
-        if let html { NSPasteboard.general.setString(html, forType: .html) }
-        guard NSPasteboard.general.setString(text, forType: .string) else { return }
+        guard NSPasteboard.general.setData(image, forType: .png) else { return }
+        flashCopied(button: index)
+    }
+
+    static func tablePNG(_ table: MarkdownTable, width: CGFloat, appearance: NSAppearance) -> Data? {
+        let view = MarkdownView()
+        view.appearance = appearance
+        view.document = MarkdownDocument(blocks: [.table(table)])
+        let tableSize = CGSize(width: max(1, width.rounded(.up)), height: max(1, view.height(forWidth: width).rounded(.up)))
+        view.frame = CGRect(origin: .zero, size: tableSize)
+        // A 12pt margin, so the first and last columns don't touch the image's edge.
+        let margin: CGFloat = 12
+        let size = CGSize(width: tableSize.width + 2 * margin, height: tableSize.height + 2 * margin)
+        view.layoutSubtreeIfNeeded()
+        for button in view.buttons { button.isHidden = true }
+        func bitmap(_ size: CGSize) -> NSBitmapImageRep? {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            rep?.size = size
+            return rep
+        }
+        guard let content = bitmap(tableSize), let flat = bitmap(size), let context = NSGraphicsContext(bitmapImageRep: flat) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: content)
+        // The view draws on a clear ground; the copy gets the theme's background so it reads anywhere it is pasted.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        appearance.performAsCurrentDrawingAppearance {
+            Themed.color(\.background).setFill()
+            CGRect(origin: .zero, size: size).fill()
+        }
+        content.draw(in: CGRect(origin: CGPoint(x: margin, y: margin), size: tableSize))
+        NSGraphicsContext.restoreGraphicsState()
+        return flat.representation(using: .png, properties: [:])
+    }
+
+    private func flashCopied(button index: Int) {
         needsLayout = true
-        // T3 swaps the icon to a check for 1.2s.
         button(forControl: index)?.icon = .check
         copiedResets[index]?.cancel()
         let reset = DispatchWorkItem { [weak self] in
@@ -1082,6 +1125,14 @@ public final class MarkdownView: DSView {
         }
         copiedResets[index] = reset
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: reset)
+    }
+
+    private func copy(_ text: String, html: String? = nil, button index: Int) {
+        NSPasteboard.general.clearContents()
+        if let html { NSPasteboard.general.setString(html, forType: .html) }
+        guard NSPasteboard.general.setString(text, forType: .string) else { return }
+        // T3 swaps the icon to a check for 1.2s.
+        flashCopied(button: index)
     }
 
     private func toggleDiagram(_ index: Int) {

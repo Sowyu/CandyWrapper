@@ -374,6 +374,8 @@ public final class MarkdownLayout: @unchecked Sendable {
     static func tableMarkdown(_ table: MarkdownTable) -> String { Builder.markdown(table) }
     static func tableCSV(_ table: MarkdownTable) -> String { Builder.csv(table) }
     static func tableHTML(_ table: MarkdownTable) -> String { Builder.html(table) }
+    static func tableForChat(_ table: MarkdownTable) -> (text: String, html: String) { Builder.chat(table) }
+    static func monospaceWidth(_ text: String) -> Int { Builder.monospaceWidth(text) }
 
     struct Control {
         enum Action { case copy(String), copyTable(MarkdownTable), toggleWrap(Int), toggleDiagram(Int), retryDiagram(String), runShell(String) }
@@ -1672,6 +1674,56 @@ private struct Builder {
                 return text.contains(",") || text.contains("\"") ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
             }.joined(separator: ",")
         }.joined(separator: "\n")
+    }
+
+    /// "Copy for chat apps" (6316 markdown-clipboard.ts:828-862, #44055): columns padded to monospace width, two spaces
+    /// apart, a dash line under the header, header alignment kept, trailing spaces trimmed. The plain text is a code
+    /// fence longer than any backtick run inside; the HTML flavor is a `<pre>`.
+    static func chat(_ table: MarkdownTable) -> (text: String, html: String) {
+        let columns = max(table.alignments.count, ([table.header] + table.rows).map(\.count).max() ?? 0)
+        let texts = ([table.header] + table.rows).map { row in
+            (0..<columns).map { c in
+                c < row.count ? row[c].map { $0.math?.copySource ?? $0.text }.joined().split(whereSeparator: \.isWhitespace).joined(separator: " ") : ""
+            }
+        }
+        let widths = (0..<columns).map { c in texts.map { monospaceWidth($0[c]) }.max().map { max($0, 1) } ?? 1 }
+        func line(_ cells: [String]) -> String {
+            var parts: [String] = []
+            for c in 0..<columns {
+                let text = cells[c], gap = widths[c] - monospaceWidth(text)
+                switch c < table.alignments.count ? table.alignments[c] : .none {
+                case .right: parts.append(String(repeating: " ", count: gap) + text)
+                case .center: parts.append(String(repeating: " ", count: gap / 2) + text + String(repeating: " ", count: gap - gap / 2))
+                default: parts.append(text + String(repeating: " ", count: gap))
+                }
+            }
+            var joined = parts.joined(separator: "  ")
+            while joined.hasSuffix(" ") { joined.removeLast() }
+            return joined
+        }
+        let aligned = ([line(texts[0]), widths.map { String(repeating: "-", count: $0) }.joined(separator: "  ")]
+                       + texts.dropFirst().map(line)).joined(separator: "\n")
+        var longestRun = 0, run = 0
+        for ch in aligned { run = ch == "`" ? run + 1 : 0; if run >= 3 { longestRun = max(longestRun, run) } }
+        let fence = String(repeating: "`", count: max(3, longestRun + 1))
+        let escaped = aligned.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return ("\(fence)\n\(aligned)\n\(fence)", "<meta charset=\"utf-8\"><pre>\(escaped)</pre>")
+    }
+
+    /// `monospaceWidth` (markdown-clipboard.ts:747-757): a wide grapheme (CJK, Hangul, fullwidth, emoji) counts 2.
+    static func monospaceWidth(_ text: String) -> Int {
+        if text.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) { return text.count }
+        return text.reduce(0) { $0 + ($1.unicodeScalars.contains(where: isWide) ? 2 : 1) }
+    }
+
+    private static func isWide(_ s: Unicode.Scalar) -> Bool {
+        let v = s.value
+        if s.properties.isEmojiPresentation || v == 0xFE0F || (0x1F1E6...0x1F1FF).contains(v) || v == 0x20E3 { return true }
+        let ranges: [ClosedRange<UInt32>] = [0x1100...0x115F, 0x2E80...0x3029, 0x302E...0x3098, 0x309B...0xA4CF, 0xAC00...0xD7A3,
+                                             0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x16FE0...0x16FE3,
+                                             0x16FF0...0x191D2, 0x1AFF0...0x1B2FB, 0x20000...0x2FFFD, 0x30000...0x3FFFD]
+        return ranges.contains { $0.contains(v) }
     }
 
     /// "Copy as HTML" (markdown-clipboard.ts:494-677, #33286): inline-styled, theme-independent `<table>` markup,
