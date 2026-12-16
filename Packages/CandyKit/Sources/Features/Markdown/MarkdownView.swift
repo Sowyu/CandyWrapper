@@ -1092,7 +1092,8 @@ public final class MarkdownView: DSView {
     }
 
     /// "Copy as PNG" (6316 tablePng.ts, #43435): the table drawn alone at this view's width, in its theme, at 2x.
-    // ponytail: a table wider than the view copies its visible columns, lay out at the natural width if users ask
+    /// A table wider than the view is drawn at its full width, every column, as T3 copies the whole `<table>` box
+    /// (`renderTablePng`, tablePng.ts:214-219).
     private func copyTablePNG(_ table: MarkdownTable, button index: Int) {
         guard let image = Self.tablePNG(table, width: bounds.width, appearance: effectiveAppearance) else { return }
         NSPasteboard.general.clearContents()
@@ -1104,6 +1105,9 @@ public final class MarkdownView: DSView {
         let view = MarkdownView()
         view.appearance = appearance
         view.document = MarkdownDocument(blocks: [.table(table)])
+        // A table that scrolls at `width` is laid out again at the width it needs.
+        let full = view.layout(forWidth: max(1, width)).scrollers.first { $0.index < 0 }?.contentWidth ?? 0
+        let width = max(width, full)
         let tableSize = CGSize(width: max(1, width.rounded(.up)), height: max(1, view.height(forWidth: width).rounded(.up)))
         view.frame = CGRect(origin: .zero, size: tableSize)
         // A 12pt margin, so the first and last columns don't touch the image's edge.

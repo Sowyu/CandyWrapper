@@ -47,6 +47,10 @@ public final class ComposerNoticeBannerView: ComposerBannerView {
         /// Redesign's narrow pill: each action's icon, by index, so the action can drop its label to the icon and a
         /// tooltip when there is no room. An action without one keeps its label.
         public var actionIcons: [IconName?]
+        /// A glyph outside the icon set in place of `icon`, like "Waiting on you"'s user-exclamation.
+        public var iconDefinition: IconDefinition?
+        /// The icon's color token in place of `text-muted-foreground`.
+        public var iconTint: KeyPath<Palette, TokenColor>?
         public struct DescriptionPart: Equatable, Sendable {
             public var text: String
             /// The link's VoiceOver label; nil for plain text.
@@ -136,8 +140,8 @@ public final class ComposerNoticeBannerView: ComposerBannerView {
         self.content = content
         variant = content.variant
         iconView.removeFromSuperview()
-        iconView = IconView(name: content.icon, size: 12)
-        iconView.strokeColor = content.iconIsError ? Themed.base("error") : Themed.color(\.mutedForeground)
+        iconView = content.iconDefinition.map { IconView(definition: $0, size: 12) } ?? IconView(name: content.icon, size: 12)
+        iconView.strokeColor = content.iconIsError ? Themed.base("error") : Themed.color(content.iconTint ?? \.mutedForeground)
         iconView.isHidden = content.spinner || content.dot != nil
         addSubview(iconView)
         if let dot = content.dot {

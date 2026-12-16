@@ -367,6 +367,9 @@ final class EventRowView: TimelineRowView {
     private var usesSystem: Bool { system?.isHidden == false }
     /// "Run interrupted" is a line of the work log (V2EventTimelineRow, TimelineV2EventRow.tsx:100-104).
     private var interrupt = false
+    /// The interrupt line's outline xs Retry when its worktree preparation can run again (V2LifecycleRow.tsx:117-123).
+    private var retry: ButtonView?
+    private var retryRun: RunId?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -519,12 +522,23 @@ final class EventRowView: TimelineRowView {
         for v in [leftRule, rightRule, icon, label] as [NSView] where p.item.type == .handoff { v.isHidden = true }
         if p.item.type != .handoff { icon.isHidden = false; label.isHidden = false }
         interrupt = p.item.type == .runInterruptResult
+        retryRun = interrupt ? item.ui.retryRunIds.first : nil
+        if retryRun != nil, retry == nil {
+            let b = ButtonView("Retry", variant: .outline, size: .xs)
+            b.action = { [weak self] in
+                guard let self, let run = self.retryRun else { return }
+                self.context.model?.onRetryWorkspacePreparation?(run)
+            }
+            retry = b
+        }
+        retry?.isHidden = retryRun == nil
         let systemLook = divider && p.item.type != .handoff && !ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         if systemLook {
             if system == nil { let v = SystemRowView(); addSubview(v); system = v }
             // V2LifecycleRow.tsx:101-124: the reason after a space, not a dot.
             system?.configure(icon: iconName, label: text, detail: detailText)
             system?.inset = interrupt ? 0 : 4
+            system?.trailing = retryRun == nil ? nil : retry
             system?.actionable = target != nil
             for v in [leftRule, rightRule, pill, icon, label, detailInline] as [NSView] { v.isHidden = true }
             onClick = target == nil ? nil : { [weak self] in
@@ -536,6 +550,11 @@ final class EventRowView: TimelineRowView {
         }
         setTooltip(systemLook ? opens?.1 : nil)
         system?.isHidden = !systemLook
+        // Redesign keeps the centered pill and puts Retry after it.
+        if !systemLook, let retry, retryRun != nil {
+            system?.trailing = nil
+            if retry.superview !== self { addSubview(retry) }
+        }
         switch look {
         case .divider:
             label.font = TL.font(11, .medium)
@@ -622,9 +641,12 @@ final class EventRowView: TimelineRowView {
             let pad: CGFloat = pill.isHidden ? 8 : 11
             let lw = ceil(label.textWidth), dw = detailInline.isHidden ? 0 : ceil(detailInline.textWidth) + 4
             let pw = min(320, pad + 12 + 6 + lw + dw + pad)
-            let x = ((bounds.width - pw) / 2).rounded()
+            let rw = retryRun == nil || retry?.superview !== self ? 0 : ceil(retry?.intrinsicContentSize.width ?? 0)
+            let x = ((bounds.width - pw - (rw > 0 ? rw + 8 : 0)) / 2).rounded()
             leftRule.frame = NSRect(x: 0, y: 20, width: max(0, x - 8), height: 1)
-            rightRule.frame = NSRect(x: x + pw + 8, y: 20, width: max(0, bounds.width - x - pw - 8), height: 1)
+            let rx = x + pw + (rw > 0 ? rw + 8 : 0)
+            retry?.frame = NSRect(x: x + pw + 8, y: 8, width: rw, height: 24)
+            rightRule.frame = NSRect(x: rx + 8, y: 20, width: max(0, bounds.width - rx - 8), height: 1)
             pill.frame = NSRect(x: x, y: 7, width: pw, height: 26)
             icon.frame = NSRect(x: x + pad, y: 14, width: 12, height: 12)
             label.frame = NSRect(x: x + pad + 18, y: 12, width: min(lw, pw - pad * 2 - 18), height: 16)

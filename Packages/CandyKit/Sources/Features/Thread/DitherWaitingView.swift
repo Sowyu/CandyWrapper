@@ -106,13 +106,18 @@ public final class DitherWaitingView: ControlView {
         super.updateLayer()
         layer?.backgroundColor = nil
         let lit = state.hoverOrPressed
-        let dot = (lit ? Themed.color(\.foreground, 0.85) : Themed.color(\.foreground, RedesignTokens.Text.quiet)).cgColor(in: self)
+        let rest = waitsOnUser ? Themed.color(\.infoForeground) : Themed.color(\.foreground, RedesignTokens.Text.quiet)
+        let dot = (lit ? Themed.color(\.foreground, 0.85) : rest).cgColor(in: self)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for d in dots { d.backgroundColor = dot }
         hoverFill.layer?.backgroundColor = RedesignTokens.State.fill(state, dark: effectiveAppearance.isDark)?.cgColor
         CATransaction.commit()
-        label.color = lit ? Themed.color(\.foreground) : Themed.color(\.foreground, RedesignTokens.Text.quiet)
+        label.color = lit ? Themed.color(\.foreground) : rest
     }
+
+    /// Work only the user can finish: the label and dots take the info color, as T3 tints its
+    /// "Waiting on you" icon `text-info-foreground` (ThreadActivityBanners.tsx:310-311 at 6316).
+    public var waitsOnUser = false { didSet { if waitsOnUser != oldValue { needsDisplay = true } } }
 
     public override func stateDidChange(from old: State) {
         super.stateDidChange(from: old)

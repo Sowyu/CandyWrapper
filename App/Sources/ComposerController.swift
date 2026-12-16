@@ -6147,6 +6147,29 @@ extension ComposerController {
                                                        sources: serverConfig.usageLimitSources, nowMs: TimestampFormat.nowMs(),
                                                        showUsed: ClientSettingsStore.shared.current.bool("usageLimitsShowUsed"))
         card.usage.onOpenUsage = { [weak self] in self?.openUsagePage?() }
+        // The limits fold under the provider's name, stored per machine and instance (ThreadDetailsUsage.tsx:135-139 at 6316).
+        // ponytail: one header for the instance and its HTTP quotas, where T3 groups quotas by account; split if quotas show up here
+        let provider = serverConfig.providers.first { $0.instanceId == pickers.current.instanceId }
+        card.usage.group = provider.map { p in
+            let name = p.displayName?.trimmingCharacters(in: .whitespaces) ?? ""
+            return ThreadDetailsUsageSectionView.Group(key: "\(targetEnvironmentId ?? "")|\(p.instanceId.rawValue)", driver: p.driver,
+                                                       label: name.isEmpty ? ProviderStatusBannerLogic.driverLabel(p.driver) : name)
+        }
+        card.usage.onResize = { [weak card] in card?.usageChanged() }
+        card.tasks.steps = panel.tasksView.steps
+        // Machine load reads the thread's machine while connected (ThreadDetailsMachineLoad.tsx:146-200 at 6316).
+        let env = targetEnvironmentId
+        if card.machineLoadEnvironment != env { card.machineLoadEnvironment = env; card.machineLoad.reset() }
+        card.machineLoad.pressure = env.flatMap { serverConfigs[$0]?.hostPressure }
+        if let env {
+            let environments = self.environments
+            card.machineLoad.fetch = { @MainActor () async throws -> JSONValue in
+                try await environments.request(env, "server.getHostResources", .object([:]), timeout: .seconds(5))
+            }
+        } else {
+            card.machineLoad.fetch = nil
+        }
+        card.machineLoad.active = env.map { environments.state($0)?.phase == .connected } ?? false
         card.usageChanged()
     }
 
@@ -6876,11 +6899,13 @@ extension ComposerController {
             let banner = panel.lazyUserActionBanner.view
             // One Stop interrupts the whole run, so it shows here only without other work.
             let actions = presentation == nil ? [stopping ? "Stopping..." : "Stop"] : []
-            // ponytail: a user icon in the muted tint, where T3 draws Tabler's user-exclamation in `info-foreground`;
-            // add both when the icon set gains it.
-            banner.apply(.init(variant: .neutral, icon: .userRound, title: userAction.title,
-                               description: BackgroundWorkPresentation.compacted(userAction.items).map(\.label).joined(separator: ", "),
-                               actions: actions))
+            // Tabler's user-exclamation in `text-info-foreground` (ThreadActivityBanners.tsx:310-311 at 6316).
+            var content = ComposerNoticeBannerView.Content(variant: .neutral, icon: .userRound, title: userAction.title,
+                                                           description: BackgroundWorkPresentation.compacted(userAction.items).map(\.label).joined(separator: ", "),
+                                                           actions: actions)
+            content.iconDefinition = .userExclamation
+            content.iconTint = \.infoForeground
+            banner.apply(content)
             banner.disabledActions = stopping || !environments.canOperate(thread.id.environmentId) ? [0] : []
             banner.onAction = { [weak self] index in if index != nil { self?.stopBackgroundWork(thread, stopping: stopping) } }
         }
@@ -6946,8 +6971,8 @@ extension ComposerController {
             }
         }
         if !details.repeatsLine { menuLinks.append(DitherWaitingView.Action("Details", run: openDetails)) }
-        // ponytail: Redesign reads "Waiting on you" in its usual color; tint it with the info color if it gets lost.
         let waitsOnUser = thread.backgroundTasks.contains(where: \.needsUserAction)
+        panel.waitingIndicator.waitsOnUser = waitsOnUser
         panel.waitingIndicator.configure(title: waitsOnUser ? "Waiting on you" : BackgroundWorkPresentation.shortTitle(presentation), waiting: presentation.waiting,
                                          header: presentation.title, links: menuLinks,
                                          stop: DitherWaitingView.Action(stopping ? "Stopping..." : "Stop", enabled: canStop, run: stopWork))

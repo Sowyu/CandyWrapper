@@ -43,4 +43,13 @@ import Testing
         #expect(rep.pixelsWide == 2 * (300 + 24))
         #expect(rep.pixelsHigh > 40)
     }
+
+    /// tablePng.ts:214-219: the whole table box, so a table that scrolls in a narrow view copies every column.
+    @Test func pngOfAWideTableKeepsEveryColumn() throws {
+        let words = (1...8).map { runs("Column\($0)LongHeaderName") }
+        let table = MarkdownTable(alignments: Array(repeating: .none, count: 8), header: words, rows: [words])
+        let data = try #require(MarkdownView.tablePNG(table, width: 300, appearance: NSAppearance(named: .aqua)!))
+        let rep = try #require(NSBitmapImageRep(data: data))
+        #expect(rep.pixelsWide > 2 * (900 + 24))
+    }
 }

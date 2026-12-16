@@ -330,6 +330,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
         let headings = NSAccessibilityCustomRotor(rotorType: .heading, itemSearchDelegate: self)
         headings.itemLoadingDelegate = self
         setAccessibilityCustomRotors([headings])
+        scrollView.onWheel = { [weak self] in self?.readerScrolled() }
         scrollView.onWheelUp = { [weak self] in
             // An upward wheel asks for history when a small folded window fits.
             self?.requestEarlierIfNearTop()
@@ -481,6 +482,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
             dropSpares()
             followsEnd = true
             lastNearTopId = nil
+            autoLoadsInARow = 0
             context.releasePages()
             openingPending = opensAtLastUserMessage
         }
@@ -993,13 +995,22 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
         requestEarlierIfNearTop()
     }
 
-    private func requestEarlierIfNearTop() {
-        guard !adjusting else { return }
+    /// Loads started since the reader last scrolled. Past four in a row the timeline waits for the reader
+    /// (`THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS`, 6316 threadHistoryAutoLoad.ts:116, 470-480).
+    private(set) var autoLoadsInARow = 0
+    static let maxAutoLoadsInARow = 4
+
+    func requestEarlierIfNearTop() {
+        guard !adjusting, autoLoadsInARow < Self.maxAutoLoadsInARow else { return }
         if viewport.minY < Self.nearTop(viewport: viewport.height, maxScroll: maxScroll), let first = items.first?.id, first != lastNearTopId, onNearTop != nil {
             lastNearTopId = first
+            autoLoadsInARow += 1
             onNearTop?()
         }
     }
+
+    /// A wheel or trackpad scroll by the reader starts a new run of loads.
+    func readerScrolled() { autoLoadsInARow = 0 }
 
     private func layoutMinimap() {
         let gutter = laneFrame.x
@@ -1401,7 +1412,9 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 /// Reports a genuine upward wheel on the timeline, never a programmatic scroll.
 final class TimelineScrollView: NSScrollView {
     var onWheelUp: (() -> Void)?
+    var onWheel: (() -> Void)?
     override func scrollWheel(with event: NSEvent) {
+        if !event.modifierFlags.contains(.control), event.scrollingDeltaY != 0 { onWheel?() }
         if !event.modifierFlags.contains(.control), event.scrollingDeltaY > 0 { onWheelUp?() }
         super.scrollWheel(with: event)
     }

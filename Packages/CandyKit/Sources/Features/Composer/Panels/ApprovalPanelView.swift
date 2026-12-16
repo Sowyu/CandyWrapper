@@ -23,7 +23,7 @@ public final class ApprovalPanelView: ComposerBannerView {
     /// Timeline approvals expose the whole selectable command instead of the drawer's preview.
     public var usesCompleteDetail = false
     private let detailScroll = NSScrollView()
-    private let completeDetail = NSTextView(frame: .zero)
+    private let completeDetail = ApprovalChipTextView(usingTextLayoutManager: false)
 
     public private(set) var approval: PendingApproval?
     private var threadId: ThreadId = ""
@@ -124,7 +124,7 @@ public final class ApprovalPanelView: ComposerBannerView {
             paragraph.lineBreakMode = .byCharWrapping
             let base: [NSAttributedString.Key: Any] = [.font: detailBlock.font, .foregroundColor: Themed.color(\.foreground), .paragraphStyle: paragraph]
             let named: [NSAttributedString.Key: Any] = base.merging([.foregroundColor: Themed.color(\.warningForeground),
-                                                                    .backgroundColor: Themed.color(\.warningSurface)]) { $1 }
+                                                                    .approvalChip: true]) { $1 }
             let string = NSMutableAttributedString()
             for part in scan.parts { string.append(NSAttributedString(string: part.text, attributes: part.named ? named : base)) }
             if let cutNote {
@@ -252,6 +252,36 @@ public final class ApprovalPanelView: ComposerBannerView {
             let size = view.intrinsicContentSize
             view.frame = NSRect(x: ax, y: ay, width: size.width, height: 24)
             ax += size.width + 6
+        }
+    }
+}
+
+extension NSAttributedString.Key {
+    /// A named hidden character's chip: `ApprovalChipTextView` fills it with `warning-surface`.
+    static let approvalChip = NSAttributedString.Key("candy.approvalChip")
+}
+
+/// Approval text with named characters on `warning-surface` chips. AppKit's `.backgroundColor` run sizes its box from
+/// the layout it happens to use: a plain NSTextView starts on TextKit 2, whose segment frames follow the run's glyph
+/// bounds, and drops to TextKit 1 when anything asks for its layout manager. The chip box then moved by a couple of
+/// points between runs. Make it with `init(usingTextLayoutManager: false)` so it always lays out with TextKit 1; it fills each chip itself, one
+/// `lineHeight` tall from the top of its line, so the box is the same every time.
+class ApprovalChipTextView: NSTextView {
+    var lineHeight: CGFloat = 16
+    var chipColor: NSColor = Themed.color(\.warningSurface)
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
+        chipColor.setFill()
+        let origin = textContainerOrigin
+        storage.enumerateAttribute(.approvalChip, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                  in: textContainer) { r, _ in
+                NSRect(x: r.minX + origin.x, y: r.minY + origin.y, width: r.width, height: self.lineHeight).fill()
+            }
         }
     }
 }

@@ -202,6 +202,28 @@ struct ThreadTimelineTests {
         #expect(abs(before - after) <= 0.5)
     }
 
+    /// threadHistoryAutoLoad.ts:116, 470-480 at 6316: at most four loads follow each other without the reader
+    /// scrolling; a scroll by the reader starts a new run.
+    @Test func historyLoadsStopAfterFourInARow() throws {
+        let items = try Self.manyItems()
+        let t = Self.timeline(Array(items.suffix(150)))
+        var calls = 0
+        t.onNearTop = { calls += 1 }
+        t.scrollView.contentView.scroll(to: .zero)
+        for n in 0..<6 {
+            // Each page brings a new first row while the reader stays at the top.
+            t.setItems(Array(items.suffix(151 + n)))
+            t.scrollView.contentView.scroll(to: .zero)
+            t.requestEarlierIfNearTop()
+        }
+        #expect(calls == TimelineView.maxAutoLoadsInARow)
+        t.readerScrolled()
+        t.setItems(Array(items.suffix(160)))
+        t.scrollView.contentView.scroll(to: .zero)
+        t.requestEarlierIfNearTop()
+        #expect(calls == TimelineView.maxAutoLoadsInARow + 1)
+    }
+
     /// A thread switch keeps the last thread's rows until the new thread's first projection, then
     /// swaps in one pass that starts at the end (T3's `resolveThreadSwitchTimeline`). Clearing first
     /// painted an empty window between the two threads.

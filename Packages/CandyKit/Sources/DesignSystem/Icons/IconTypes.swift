@@ -88,3 +88,14 @@ extension IconName {
         return map
     }()
 }
+
+extension IconDefinition {
+    /// Tabler's user-exclamation (MIT), which T3 draws in lucide's style for work that waits on the user
+    /// (apps/web/src/components/UserExclamationIcon.tsx at 6316). Lucide has no such glyph.
+    public static let userExclamation = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+        IconElement(.path(d: "M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0")),
+        IconElement(.path(d: "M6 21v-2a4 4 0 0 1 4 -4h4c.348 0 .686 .045 1.008 .128")),
+        IconElement(.path(d: "M19 16v3")),
+        IconElement(.path(d: "M19 22v.01")),
+    ])
+}

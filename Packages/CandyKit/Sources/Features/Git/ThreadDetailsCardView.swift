@@ -669,7 +669,7 @@ public final class ThreadDetailsCardView: DSView {
     /// repositories and usage, which Redesign has no other place for.
     public var hasRelations: Bool {
         !pullRequestRows.isEmpty || !automations.isEmpty || !lineage.isEmpty || !servers.isEmpty
-            || (showsRepositories && repositories?.visible.isEmpty == false) || showsUsage
+            || (showsRepositories && repositories?.visible.isEmpty == false) || showsUsage || showsTasks || showsMachineLoad
     }
     /// `hasRelations` changed.
     public var onRelationsChange: (@MainActor () -> Void)?
@@ -712,6 +712,11 @@ public final class ThreadDetailsCardView: DSView {
     /// Usage limits and Context window, after the relationships at every density (ThreadDetailsPanel.tsx:285-288).
     public let usage = ThreadDetailsUsageSectionView()
     public let context = ThreadDetailsUsageSectionView()
+    /// Agent tasks before them and Machine load after them (6316 ThreadDetailsPanel.tsx:324-337).
+    public let tasks = ThreadDetailsTasksSectionView()
+    public let machineLoad = ThreadDetailsMachineLoadView()
+    /// The machine `machineLoad` reads, kept by the app to drop the sample when the thread changes machines.
+    public var machineLoadEnvironment: String?
     /// "Choose what to show", only while no item has content (ThreadDetailsPanel.tsx:289-305).
     public let chooseItems = DetailsRowControl(kind: .row)
     /// The card's rows, inside the 1pt border. A card taller than the space it gets scrolls them under T3's
@@ -740,6 +745,10 @@ public final class ThreadDetailsCardView: DSView {
         content.addSubview(lineage)
         content.addSubview(usage)
         content.addSubview(context)
+        content.addSubview(tasks)
+        content.addSubview(machineLoad)
+        tasks.onResize = { [weak self] in self?.relayout() }
+        machineLoad.onResize = { [weak self] in self?.relayout() }
         chooseItems.icons = [IconName.slidersHorizontal.definition]
         chooseItems.text = "Choose what to show"
         chooseItems.action = { [weak self] in
@@ -876,7 +885,7 @@ public final class ThreadDetailsCardView: DSView {
     private func baseHeight(_ density: Density) -> CGFloat {
         if relationsOnly {
             let rows = versionRows(density).reduce(0) { $0 + rowHeight($1) }
-            return 2 + (rows > 0 ? 8 + rows + 8 : 0) + (showsUsage ? usage.preferredHeight : 0) + (showsAutomations ? 1 + automations.preferredHeight : 0)
+            return 2 + (rows > 0 ? 8 + rows + 8 : 0) + relationSectionsHeight + (showsAutomations ? 1 + automations.preferredHeight : 0)
                 + (showsLineage ? lineage.preferredHeight : 0) + (on("servers") ? servers.preferredHeight : 0)
         }
         let workspace = workspaceRows(density)
@@ -896,10 +905,38 @@ public final class ThreadDetailsCardView: DSView {
     private var showsAutomations: Bool { !automations.isEmpty && on("automations") }
     private var showsUsage: Bool { !usage.isEmpty && on("usage") }
     private var showsContext: Bool { !context.isEmpty && on("context") }
-    /// The usage and context sections, or "Choose what to show" when the card would be empty (`h` is the 2pt border).
+    private var showsTasks: Bool { !tasks.isEmpty && on("tasks") }
+    /// Shown, at no height until the first sample, whenever it may read: the section reads only while on screen.
+    private var showsMachineLoad: Bool { machineLoad.active && on("machineLoad") }
+    /// The tail's sections in T3's order (ThreadDetailsPanel.tsx:324-337); Redesign's relations card has no context.
+    private var tailSections: [(view: NSView, height: CGFloat)] {
+        tasks.compact = !relationsOnly && density != .full
+        var out: [(NSView, CGFloat)] = []
+        if showsTasks { out.append((tasks, tasks.preferredHeight(forWidth: max(1, bounds.width - 2)))) }
+        if showsUsage { out.append((usage, usage.preferredHeight)) }
+        if showsContext && !relationsOnly { out.append((context, context.preferredHeight)) }
+        if showsMachineLoad { out.append((machineLoad, machineLoad.preferredHeight)) }
+        return out
+    }
+    private var relationSectionsHeight: CGFloat { tailSections.reduce(0) { $0 + $1.height } }
+    /// The tail sections, or "Choose what to show" when the card would be empty (`h` is the 2pt border).
     private func tailHeight(_ above: CGFloat) -> CGFloat {
-        let sections = (showsUsage ? usage.preferredHeight : 0) + (showsContext ? context.preferredHeight : 0)
+        let sections = relationSectionsHeight
         return sections == 0 && above <= 2 ? 8 + 32 + 8 : sections
+    }
+    /// Places the tail sections from `y` down, each with its rule when something sits above it.
+    private func layoutSections(from start: CGFloat, width: CGFloat) {
+        var y = start
+        let shown = tailSections
+        for v in [tasks, usage, context, machineLoad] as [NSView] where !shown.contains(where: { $0.view === v }) { v.isHidden = true }
+        for (view, h) in shown {
+            view.isHidden = false
+            (view as? ThreadDetailsUsageSectionView)?.separated = y > 1
+            (view as? ThreadDetailsTasksSectionView)?.separated = y > 1
+            (view as? ThreadDetailsMachineLoadView)?.separated = y > 1
+            view.frame = NSRect(x: 0, y: y, width: width, height: h)
+            y += h
+        }
     }
     private var showsLineage: Bool { !lineage.isEmpty }
 
@@ -922,13 +959,8 @@ public final class ThreadDetailsCardView: DSView {
                 row.frame = NSRect(x: 8, y: y, width: inner, height: rowHeight(row))
                 y += rowHeight(row)
             }
-            // The thread's usage under the links, with its own rule when something sits above it.
-            usage.isHidden = !showsUsage
-            if showsUsage {
-                y = rows.isEmpty ? 0 : y + 8
-                usage.separated = y > 1
-                usage.frame = NSRect(x: 0, y: y, width: width, height: usage.preferredHeight)
-            }
+            // The thread's tasks, usage and machine load under the links, with a rule when something sits above them.
+            layoutSections(from: rows.isEmpty ? 0 : y + 8, width: width)
             divider.isHidden = true
             let lineageHeight = showsLineage ? lineage.preferredHeight : 0
             lineage.isHidden = !showsLineage
@@ -989,16 +1021,11 @@ public final class ThreadDetailsCardView: DSView {
     private func layoutTail(width: CGFloat, height: CGFloat) {
         let base = baseHeight(density)
         let tail = tailHeight(base)
-        var y = height + 1 - tail
-        let placeholder = !showsUsage && !showsContext && tail > 0
+        let y = height + 1 - tail
+        let placeholder = relationSectionsHeight == 0 && tail > 0
         chooseItems.isHidden = !placeholder
         if placeholder { chooseItems.frame = NSRect(x: 8, y: y + 8, width: width - 16, height: 32) }
-        usage.isHidden = !showsUsage
-        usage.separated = y > 1
-        if showsUsage { usage.frame = NSRect(x: 0, y: y, width: width, height: usage.preferredHeight); y += usage.preferredHeight }
-        context.isHidden = !showsContext
-        context.separated = y > 1
-        if showsContext { context.frame = NSRect(x: 0, y: y, width: width, height: context.preferredHeight) }
+        layoutSections(from: y, width: width)
     }
 
     /// The card grows when the usage rows change.

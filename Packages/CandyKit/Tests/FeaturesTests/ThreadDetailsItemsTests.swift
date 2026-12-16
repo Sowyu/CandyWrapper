@@ -66,7 +66,8 @@ struct ThreadDetailsItemsTests {
     @Test func splitItemsStartAsTheirOlderItem() {
         var settings = ClientSettings.defaults
         #expect(ThreadDetailsItems.all.map(\.id) == ["environment", "workspace", "openIn", "scripts", "branch", "gitActions", "repositories",
-                                                      "changes", "servers", "automations", "lineage", "sideChats", "usage", "context"])
+                                                      "changes", "servers", "automations", "lineage", "sideChats", "tasks", "usage", "context",
+                                                      "machineLoad"])
         settings.apply(["threadDetailsItems": .object(["gitActions": .bool(false)])])
         #expect(ThreadDetailsItems.visibility(settings)["repositories"] == false)
         // Turning Git actions back on keeps Repositories where it was.

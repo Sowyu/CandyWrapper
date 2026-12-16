@@ -16,6 +16,8 @@ public struct ThreadDetailsUsageRow: Equatable, Sendable {
     public var tooltip: [String]
     public var muted = false
     public var opensUsage = false
+    /// A weekly window, which a folded group header names (6316 ThreadDetailsUsage.tsx:124-132).
+    public var weekly = false
     public init(label: String, fill: Double?, tone: Tone?, tick: Double? = nil, value: String, tooltip: [String],
                 muted: Bool = false, opensUsage: Bool = false) {
         self.label = label; self.fill = fill; self.tone = tone; self.tick = tick; self.value = value; self.tooltip = tooltip
@@ -108,11 +110,21 @@ public struct ThreadDetailsUsageRow: Equatable, Sendable {
                     rows = [ThreadDetailsUsageRow(label: "Limits", fill: nil, tone: nil, value: "Unavailable", tooltip: [notice], opensUsage: true)]
                 }
             } else {
-                rows = limits.windows.map { limit($0, nowMs: nowMs, showUsed: showUsed) }
+                // Only native Claude windows use seven_day to tell the general allowance apart.
+                let driver = providers.first { $0.instanceId.rawValue == instanceId }?.driver
+                rows = limits.windows.map { w in
+                    var row = limit(w, nowMs: nowMs, showUsed: showUsed)
+                    row.weekly = w.kind == "weekly" && (driver != "claudeAgent" || w.id == "seven_day")
+                    return row
+                }
             }
         case nil: break
         }
-        return rows + quotas.map { limit($0.window, nowMs: nowMs, accountLabel: $0.accountLabel, showUsed: showUsed) }
+        return rows + quotas.map { q in
+            var row = limit(q.window, nowMs: nowMs, accountLabel: q.accountLabel, showUsed: showUsed)
+            row.weekly = q.window.kind == "weekly"
+            return row
+        }
     }
 }
 
@@ -134,9 +146,56 @@ public final class ThreadDetailsUsageSectionView: DSView {
     }
 
     public var isEmpty: Bool { rows.isEmpty }
-    public var preferredHeight: CGFloat { rows.isEmpty ? 0 : 1 + 8 + CGFloat(rows.count) * 24 + 10 }
+    public var preferredHeight: CGFloat {
+        guard !rows.isEmpty else { return 0 }
+        guard group != nil else { return 1 + 8 + CGFloat(rows.count) * 24 + 10 }
+        return 1 + 8 + 32 + (collapsed ? 0 : 2 + CGFloat(rows.count) * 24) + 10
+    }
+
+    /// The usage limits fold under a header per provider (6316 ThreadDetailsUsage.tsx:181-265, #55118): its name,
+    /// while folded the weekly window's label and its figure (or up to two figures and "+N"), and a chevron.
+    /// `key` stores the folded state per machine and provider instance, on this device.
+    public struct Group: Equatable, Sendable {
+        public var key: String, driver: String?, label: String
+        public init(key: String, driver: String?, label: String) { self.key = key; self.driver = driver; self.label = label }
+    }
+    public var group: Group? { didSet { if group != oldValue { rebuild() } } }
+    /// Called when a header folds or opens, so the card takes the new height.
+    public var onResize: (@MainActor () -> Void)?
+    private var header: UsageGroupHeader?
+    static let collapsedKey = "threadDetailsCollapsedLimits"
+    /// Folded unless stored otherwise when the group has a weekly window (`collapsed[key] ?? Boolean(weekly)`).
+    var collapsed: Bool {
+        guard let group else { return false }
+        let stored = UserDefaults.standard.dictionary(forKey: Self.collapsedKey)?[group.key] as? Bool
+        return stored ?? rows.contains(where: \.weekly)
+    }
+    private func setCollapsed(_ on: Bool) {
+        guard let group else { return }
+        var stored = UserDefaults.standard.dictionary(forKey: Self.collapsedKey) ?? [:]
+        stored[group.key] = on
+        UserDefaults.standard.set(stored, forKey: Self.collapsedKey)
+        rebuild()
+        onResize?()
+    }
+
+    /// The header's figures while folded: the weekly window alone, else every window, or the first two past three.
+    static func summary(_ rows: [ThreadDetailsUsageRow]) -> (shown: [ThreadDetailsUsageRow], overflow: Int) {
+        let weekly = rows.filter(\.weekly)
+        if let first = weekly.first { return ([first], weekly.count - 1) }
+        let shown = rows.count > 3 ? Array(rows.prefix(2)) : rows
+        return (shown, rows.count - shown.count)
+    }
 
     private func rebuild() {
+        header?.removeFromSuperview()
+        header = nil
+        if let group, !rows.isEmpty {
+            let h = UsageGroupHeader(group, rows: rows, collapsed: collapsed)
+            h.action = { [weak self] in guard let self else { return }; self.setCollapsed(!self.collapsed) }
+            addSubview(h)
+            header = h
+        }
         views.forEach { $0.removeFromSuperview() }
         views = rows.map { row in
             let v = RowView(row)
@@ -152,7 +211,13 @@ public final class ThreadDetailsUsageSectionView: DSView {
         rule.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
         let labelWidth = views.map(\.labelWidth).max() ?? 0, valueWidth = views.map(\.valueWidth).max() ?? 0
         var y: CGFloat = 1 + 8
+        if let header {
+            header.frame = NSRect(x: 8, y: y, width: bounds.width - 16, height: 32)
+            y += 32 + 2
+        }
+        let folded = header != nil && collapsed
         for v in views {
+            v.isHidden = folded
             v.columns = (labelWidth, valueWidth)
             v.frame = NSRect(x: 8, y: y, width: bounds.width - 16, height: 24)
             y += 24
@@ -255,5 +320,88 @@ public final class ThreadDetailsUsageSectionView: DSView {
                 value.alignment = .right
             }
         }
+    }
+}
+
+/// A usage group's `CollapsibleTrigger` as a `ThreadDetailsControl` (`h-8 px-2.5 gap-2 rounded-lg`, hover
+/// `black/3.5%`): the 16pt provider glyph, the name, the folded weekly label in `text-xs` muted, then at the right the
+/// figures (`text-xs tabular-nums`, toned like the rows) and a 16pt muted chevron turned -90 degrees while folded.
+final class UsageGroupHeader: ControlView {
+    private let icon: NSView?
+    private let label: LabelView
+    private let detail: LabelView
+    private var figures: [LabelView] = []
+    private let chevron: IconView
+    private let fill = CALayer()
+
+    init(_ group: ThreadDetailsUsageSectionView.Group, rows: [ThreadDetailsUsageRow], collapsed: Bool) {
+        icon = group.driver.map { ProviderIcon.make(driver: $0, displayName: group.label, size: 16, color: Themed.color(\.foreground)) }
+        label = LabelView(group.label, font: DSFont.ui(13, weight: .medium), color: Themed.color(\.foreground))
+        let summary = ThreadDetailsUsageSectionView.summary(rows)
+        let weekly = summary.shown.first?.weekly == true
+        detail = LabelView(collapsed && weekly ? summary.shown[0].label : "", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        chevron = IconView(name: collapsed ? .chevronRight : .chevronDown, size: 16, strokeColor: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        scalesWhenPressed = false
+        wantsLayer = true
+        fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        fill.cornerRadius = 8
+        layer?.addSublayer(fill)
+        label.lineHeight = 20
+        label.truncates = true
+        detail.lineHeight = 16
+        detail.truncates = true
+        if collapsed {
+            figures = summary.shown.map { row in
+                let color: NSColor = switch row.tone {
+                case .error: Themed.color(\.errorForeground)
+                case .warning: Themed.color(\.warningForeground)
+                case nil: Themed.color(\.foreground, 0.8)
+                }
+                return LabelView(row.value, font: DSFont.ui(12).monospacedDigits, color: color)
+            }
+            if summary.overflow > 0 { figures.append(LabelView("+\(summary.overflow)", font: DSFont.ui(12).monospacedDigits, color: Themed.color(\.mutedForeground))) }
+            figures.forEach { $0.lineHeight = 16 }
+        }
+        for v in [icon, label, detail, chevron] as [NSView?] { v.map(addSubview) }
+        figures.forEach(addSubview)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(group.label)
+        setAccessibilityExpanded(!collapsed)
+        figureGap = weekly ? 6 : 12
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// `gap-1.5` after a weekly figure, `gap-3` between several.
+    private var figureGap: CGFloat = 12
+
+    override var acceptsFirstResponder: Bool { false }
+    override func stateDidChange(from old: State) { super.stateDidChange(from: old); needsDisplay = true }
+
+    override func updateLayer() {
+        super.updateLayer()
+        let dark = effectiveAppearance.isDark
+        fill.backgroundColor = state.hoverOrPressed ? (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.08 : 0.035).cgColor : nil
+    }
+
+    override func layout() {
+        super.layout()
+        fill.frame = bounds
+        var right = bounds.width - 10
+        chevron.frame = NSRect(x: right - 16, y: 8, width: 16, height: 16)
+        right -= 16 + 8
+        for f in figures.reversed() {
+            let w = ceil(f.textWidth) + 1
+            f.frame = NSRect(x: right - w, y: 8, width: w, height: 16)
+            right -= w + figureGap
+        }
+        right += figureGap - 8
+        var x: CGFloat = 10
+        if let icon { icon.frame = NSRect(x: x, y: 8, width: 16, height: 16); x += 16 + 8 }
+        let lw = min(ceil(label.textWidth) + 1, max(0, right - x))
+        label.frame = NSRect(x: x, y: 6, width: lw, height: 20)
+        let dx = label.frame.maxX + 6
+        detail.frame = NSRect(x: dx, y: 9, width: max(0, min(ceil(detail.textWidth) + 1, right - dx)), height: 16)
     }
 }
