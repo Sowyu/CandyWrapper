@@ -186,17 +186,19 @@ struct ComposerAttachmentsTests {
         #expect(dropped == ["c"])
     }
 
-    @Test func stashStoreEvictsAndSettlesOrphans() throws {
+    @Test func fullStashRefusesAndSettlesOrphans() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stash-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = PromptStashStore(directory: dir)
-        for i in 0..<PromptStashStore.maxEntries {
-            #expect(store.stash(PromptStashEntry(id: "\(i)", createdAt: "", prompt: "p\(i)")).evicted == nil)
+        #expect(PromptStashStore.maxEntries == 100)
+        for i in 0..<(PromptStashStore.maxEntries - 1) {
+            #expect(store.stash(PromptStashEntry(id: "\(i)", createdAt: "", prompt: "p\(i)")) == (false, true))
         }
-        let (evicted, written) = store.stash(PromptStashEntry(id: "new", createdAt: "", prompt: "n", pendingImageCount: 2))
-        #expect(written)
-        #expect(evicted?.id == "0")
+        #expect(store.stash(PromptStashEntry(id: "new", createdAt: "", prompt: "n", pendingImageCount: 2)) == (false, true))
+        // Full: the oldest stays and nothing is written (#43183).
+        #expect(store.stash(PromptStashEntry(id: "more", createdAt: "", prompt: "m")) == (true, false))
         #expect(store.entries.first?.id == "new")
+        #expect(store.entries.last?.id == "0")
         #expect(store.entries.count == PromptStashStore.maxEntries)
         // A relaunch settles the images that were still encoding.
         let reopened = PromptStashStore(directory: dir)

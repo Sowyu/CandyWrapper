@@ -6064,7 +6064,13 @@ extension ComposerController {
         let entryId = UUID().uuidString.lowercased()
         let entry = PromptStashEntry(id: entryId, createdAt: Self.isoNow(), prompt: prompt, files: stashedFiles.isEmpty ? nil : stashedFiles,
                                      unreadableImageNames: [], pendingImageCount: images.count, records: records.isEmpty ? nil : records)
-        let (evicted, written) = stash.stash(entry)
+        let (full, written) = stash.stash(entry)
+        if full {
+            stashInFlight.remove(snapshot)
+            toast(.warning, "Stash is full",
+                  "The stash holds \(PromptStashStore.maxEntries) prompts. Restore or delete one to make room; the composer was left as-is.")
+            return
+        }
         guard written else {
             stashInFlight.remove(snapshot)
             toast(.error, "Could not stash this prompt", "The stash could not be written to disk, so the composer was left as-is.")
@@ -6079,11 +6085,6 @@ extension ComposerController {
         // An image-only prompt leaves the text unchanged, so nothing else redraws the attachment chips.
         refresh()
         pulseStashBadge()
-        if let evicted {
-            for file in evicted.files ?? [] { deleteUpload(file.attachmentId, environmentId: file.environmentId) }
-            toast(.warning, "Oldest stashed prompt discarded",
-                  "The stash holds \(PromptStashStore.maxEntries) prompts; the oldest was removed to make room.")
-        }
         guard !images.isEmpty else { stashInFlight.remove(snapshot); return }
         let directory = stash.directory
         Task { [weak self] in
