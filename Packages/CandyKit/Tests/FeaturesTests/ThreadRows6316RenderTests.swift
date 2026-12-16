@@ -58,16 +58,40 @@ import T3Store
         ]
     }
 
-    static let scenes: [(name: String, rows: @MainActor () -> [TimelineRow], size: NSSize)] = [
-        ("thread-system-rows", systemRows, NSSize(width: 640, height: 400)),
-        ("thread-approval-card", approvalRows, NSSize(width: 640, height: 420)),
+    /// A run stopped while its worktree was being prepared: the interrupt line offers Retry (V2LifecycleRow.tsx:101-124).
+    static func interruptRetryRows() -> [TimelineItem] {
+        let stop = item(#"{"id":"stop","type":"run_interrupt_result","runId":"run-1","status":"completed","message":"Stopped by user"}"#)
+        var ui = TimelineRowUI()
+        ui.retryRunIds = [run]
+        return [TimelineItem(row: TimelineRow(id: "stop", createdAt: at(1), kind: .event(stop, subagents: nil, resourceSummary: false)), ui: ui)]
+    }
+
+    /// A narrow chat: the full access question drops under the title, the app name under the kind, and the
+    /// answers wrap onto two rows (TimelinePendingApprovalRow.tsx:50-80, ComposerPendingApprovalActions.tsx:74).
+    static func narrowApprovalRows() -> [TimelineRow] {
+        let app = PendingApproval(requestId: "req-3", requestKind: .fileChange, detail: "Sources/App/Config.swift",
+                                  appName: "Linear for Teams",
+                                  options: [ApprovalOption(.decline, "Decline and explain"), ApprovalOption(.accept, "Approve this change")],
+                                  fullAccessOverride: "ask_rule")
+        return [TimelineRow(id: "approval-3", createdAt: at(1), kind: .pendingApproval(app))]
+    }
+
+    static func plain(_ rows: @escaping @MainActor () -> [TimelineRow]) -> @MainActor () -> [TimelineItem] {
+        { rows().map { TimelineItem(row: $0) } }
+    }
+
+    static let scenes: [(name: String, rows: @MainActor () -> [TimelineItem], size: NSSize)] = [
+        ("thread-system-rows", plain(systemRows), NSSize(width: 640, height: 400)),
+        ("thread-approval-card", plain(approvalRows), NSSize(width: 640, height: 420)),
+        ("thread-interrupt-retry", interruptRetryRows, NSSize(width: 640, height: 80)),
+        ("thread-approval-narrow", plain(narrowApprovalRows), NSSize(width: 300, height: 320)),
     ]
 
-    static func timeline(_ rows: [TimelineRow], size: NSSize) -> TimelineView {
+    static func timeline(_ items: [TimelineItem], size: NSSize) -> TimelineView {
         let t = TimelineView(frame: NSRect(origin: .zero, size: size))
         t.context.now = { RedesignBaselineTests.now }
         t.layoutSubtreeIfNeeded()
-        t.setItems(rows.map { TimelineItem(row: $0) })
+        t.setItems(items)
         t.layoutSubtreeIfNeeded()
         return t
     }

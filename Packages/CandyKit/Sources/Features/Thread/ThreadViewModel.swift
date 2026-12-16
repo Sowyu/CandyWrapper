@@ -769,6 +769,12 @@ public final class ThreadViewModel {
         case .event(let p, let group, _) where p.item.type == .subagent:
             let ids = Set((group ?? [p]).compactMap { $0.string("subagentId") })
             ui.subagentRecords = projection?.subagents.filter { ids.contains($0["id"]?.stringValue ?? "") } ?? []
+        case .event(let p, _, _) where p.item.type == .runInterruptResult:
+            // TimelineV2EventRow.tsx:16-22: a local interrupt line of a run whose worktree never got prepared.
+            if p.visibility == "local", let runId = p.item.runId, let projection,
+               Self.interruptedPreparationRetryable(runId, runs: projection.runs, items: projection.turnItems) {
+                ui.retryRunIds = [runId]
+            }
         case .htmlRender(let page):
             ui.htmlHeights = htmlHeights[page.attachmentId] ?? .init()
         case .mcpApp:
@@ -786,6 +792,17 @@ public final class ThreadViewModel {
               let run = projection?.runs.first(where: { $0.id == runId }),
               run.status.rawValue == "failed", run.workspacePreparation != nil else { return nil }
         return runId
+    }
+
+    /// The interrupted half of `workspacePreparationRetryRunIds` (turnItemPresentation.ts:32-69 at 6316): the run
+    /// stopped before it started, while preparing a worktree, and its "Preparing workspace" command was interrupted.
+    nonisolated static func interruptedPreparationRetryable(_ runId: RunId, runs: [Run], items: [TurnItem]) -> Bool {
+        guard let run = runs.first(where: { $0.id == runId }), run.status.rawValue == "interrupted", run.startedAt == nil,
+              run.workspacePreparation?["type"]?.stringValue == "worktree" else { return false }
+        return items.contains {
+            $0.runId == runId && $0.type == .commandExecution && $0.status == .interrupted
+                && $0.input?.stringValue == "Preparing workspace"
+        }
     }
 
     // MARK: Omitted tool output

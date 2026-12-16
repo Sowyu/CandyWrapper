@@ -308,6 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { composer?.refreshDetailsUsage() }
         }
         threads.composer.configObservers.append { [weak composer = threads.composer] _ in composer?.refreshDetailsUsage() }
+        // Machine load reads only while its machine is connected.
+        _ = environments.observe { [weak composer = threads.composer] in composer?.refreshDetailsUsage() }
         self.sidebarCommands = commands
         commands.closeSettings = { [weak settings] in settings?.close(record: false) }
         settings.willOpen = { [weak commands] in commands?.prepareForSettings() }

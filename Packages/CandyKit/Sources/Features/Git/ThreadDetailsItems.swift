@@ -25,11 +25,11 @@ public enum ThreadDetailsItems {
         Item(id: "automations", label: "Automations", defaultVisible: true),
         Item(id: "lineage", label: "Lineage", defaultVisible: true),
         Item(id: "sideChats", label: "Side chats", defaultVisible: true),
+        Item(id: "tasks", label: "Agent tasks", defaultVisible: false),
         Item(id: "usage", label: "Usage limits", defaultVisible: false),
         Item(id: "context", label: "Context window", defaultVisible: false),
+        Item(id: "machineLoad", label: "Machine load", defaultVisible: false),
     ]
-    // ponytail: "Agent tasks" (`tasks`, after Side chats) and "Machine load" (`machineLoad`, last) are left out until
-    // their sections exist; add them with ThreadDetailsTasks.tsx and `server.getHostResources`.
 
     /// Items split out of an older one start as that one was set, until changed (`SPLIT_FROM`, threadDetailsItems.ts:50).
     static let splitFrom = ["repositories": "gitActions", "workspace": "environment"]

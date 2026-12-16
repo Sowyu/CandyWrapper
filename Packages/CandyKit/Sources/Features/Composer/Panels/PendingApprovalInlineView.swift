@@ -11,7 +11,8 @@ final class PendingApprovalInlineView: DSView {
     private let card = ApprovalCardBox(radius: 12, fill: \.card, borderAlpha: 0.6)
     private let box = ApprovalCardBox(radius: 8, fill: \.background, borderAlpha: 1)
     private let shield = IconView(name: .shield, size: 16, strokeColor: Themed.color(\.warning))
-    private let title = LabelView("", font: DSFont.ui(14, weight: .medium), color: Themed.color(\.foreground))
+    /// `text-sm font-medium wrap-anywhere`.
+    private let title = TextBlockView()
     private let app = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private let why = ThreadStatusLineAction()
     private let head = ApprovalTextBox()
@@ -33,7 +34,9 @@ final class PendingApprovalInlineView: DSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        title.font = DSFont.ui(14, weight: .medium)
         title.lineHeight = 20
+        title.color = Themed.color(\.foreground)
         app.lineHeight = 20
         clipNote.lineHeight = 16
         for (block, color) in [(cutNote, \Palette.warningForeground), (question, \.foreground), (reason, \.mutedForeground),
@@ -157,11 +160,70 @@ final class PendingApprovalInlineView: DSView {
         return parts.reduce(0) { $0 + $1.1 } + CGFloat(max(0, parts.count - 1)) * 8 + 2 * Self.boxPadY + 2
     }
 
+    /// The header (TimelinePendingApprovalRow.tsx:50-80), in card coordinates. Two nested `flex-wrap` rows: the full
+    /// access link (`ms-auto`, `gap-x-2 gap-y-1`) drops under the rest when it doesn't fit beside it, and the app name
+    /// (`gap-x-2 gap-y-0.5`, `truncate`) drops under the title, which wraps anywhere.
+    struct Header: Equatable {
+        var title: NSRect, app: NSRect, why: NSRect, height: CGFloat
+    }
+
+    static func header(width inner: CGFloat, titleWidth: CGFloat, titleHeight: (CGFloat) -> CGFloat,
+                       appWidth: CGFloat?, whyWidth: CGFloat?) -> Header {
+        let lead: CGFloat = 16 + 8
+        let names = titleWidth + (appWidth.map { 8 + $0 } ?? 0)
+        let whyBelow = whyWidth.map { lead + names + 8 + $0 > inner } ?? false
+        let room = max(1, inner - lead - (whyBelow ? 0 : whyWidth.map { $0 + 8 } ?? 0))
+        let titleW = min(titleWidth, room)
+        let th = titleWidth <= room ? 20 : titleHeight(room)
+        var app = NSRect.zero, left = th
+        if let appWidth {
+            if titleWidth + 8 + appWidth <= room {
+                // `items-baseline`: the 12pt name on the 14pt title's baseline.
+                app = NSRect(x: lead + titleW + 8, y: 1, width: appWidth, height: 20)
+            } else {
+                // A 16pt `text-xs` line, drawn in the label's 20pt box.
+                app = NSRect(x: lead, y: th + 2 - 2, width: min(appWidth, room), height: 20)
+                left = th + 2 + 16
+            }
+        }
+        var why = NSRect.zero, height = left
+        if let whyWidth {
+            why = whyBelow ? NSRect(x: inner - whyWidth, y: left + 4, width: whyWidth, height: 16)
+                : NSRect(x: inner - whyWidth, y: 2, width: whyWidth, height: 16)
+            if whyBelow { height = left + 4 + 16 }
+        }
+        return Header(title: NSRect(x: lead, y: 0, width: titleW, height: th), app: app, why: why, height: height)
+    }
+
+    /// The answers' rows (`flex-wrap justify-end gap-2`): each row right aligned, the widths in order, top down.
+    static func buttonRows(_ widths: [CGFloat], width: CGFloat) -> [[Int]] {
+        var rows: [[Int]] = [], row: [Int] = [], used: CGFloat = 0
+        for (i, w) in widths.enumerated() {
+            if !row.isEmpty, used + 8 + w > width { rows.append(row); row = []; used = 0 }
+            used += (row.isEmpty ? 0 : 8) + w
+            row.append(i)
+        }
+        if !row.isEmpty { rows.append(row) }
+        return rows
+    }
+
+    private var answerViews: [NSView] { buttons + (more.isHidden ? [] : [more]) }
+    private func answerWidths() -> [CGFloat] { buttons.map { $0.intrinsicContentSize.width } + (more.isHidden ? [] : [28]) }
+
+    private func header(_ width: CGFloat) -> Header {
+        let measured = ceil(title.layout(forWidth: 100_000).widths.max() ?? 0)
+        return Self.header(width: innerWidth(width), titleWidth: measured, titleHeight: { [title] in title.height(forWidth: $0) },
+                           appWidth: app.isHidden ? nil : ceil(app.textWidth), whyWidth: why.isHidden ? nil : ceil(why.label.textWidth))
+    }
+
     private func cardHeight(_ width: CGFloat) -> CGFloat {
-        var h = Self.pad + 20 + Self.gap + boxHeight(width)
+        var h = Self.pad + header(width).height + Self.gap + boxHeight(width)
         if !reason.isHidden { h += Self.gap + reason.height(forWidth: innerWidth(width)) }
         if !gone.isHidden { h += Self.gap + gone.height(forWidth: innerWidth(width)) }
-        else if !buttons.isEmpty || !more.isHidden { h += Self.gap + 28 }
+        else if !answerViews.isEmpty {
+            let rows = CGFloat(Self.buttonRows(answerWidths(), width: innerWidth(width)).count)
+            h += Self.gap + rows * 28 + (rows - 1) * 8
+        }
         return h + Self.pad
     }
 
@@ -174,17 +236,12 @@ final class PendingApprovalInlineView: DSView {
         card.frame = NSRect(x: 0, y: 6, width: width, height: cardHeight(width))
         let pad = Self.pad, inner = innerWidth(width)
         shield.frame = NSRect(x: pad, y: pad + 2, width: 16, height: 16)
-        let whyWidth = why.isHidden ? 0 : why.label.textWidth
-        why.frame = NSRect(x: width - pad - whyWidth, y: pad + 2, width: whyWidth, height: 16)
-        let textX = pad + 16 + 8
-        let textRight = why.isHidden ? width - pad : why.frame.minX - 8
-        // ponytail: title and app name share one line and truncate, where T3 wraps them; wrap if long labels show up.
-        let titleWidth = min(title.textWidth, max(0, textRight - textX))
-        title.frame = NSRect(x: textX, y: pad, width: titleWidth, height: 20)
-        let appX = title.frame.maxX + 8
-        app.frame = NSRect(x: appX, y: pad + 1, width: max(0, min(app.textWidth, textRight - appX)), height: 20)
+        let head = header(width)
+        title.frame = head.title.offsetBy(dx: pad, dy: pad)
+        app.frame = head.app.offsetBy(dx: pad, dy: pad)
+        why.frame = head.why.offsetBy(dx: pad, dy: pad)
 
-        var y = pad + 20 + Self.gap
+        var y = pad + head.height + Self.gap
         let bh = boxHeight(width)
         box.frame = NSRect(x: pad, y: y, width: inner, height: bh)
         var by = 1 + Self.boxPadY
@@ -203,14 +260,15 @@ final class PendingApprovalInlineView: DSView {
             gone.frame = NSRect(x: pad, y: y + Self.gap, width: inner, height: gone.height(forWidth: inner))
             return
         }
-        // `justify-end gap-2`. ponytail: one row, where T3 wraps; wrap if an option label ever runs long.
-        var x = width - pad
-        if !more.isHidden { x -= 28; more.frame = NSRect(x: x, y: y + Self.gap, width: 28, height: 28); x -= 8 }
-        for button in buttons.reversed() {
-            let w = button.intrinsicContentSize.width
-            x -= w
-            button.frame = NSRect(x: x, y: y + Self.gap, width: w, height: 28)
-            x -= 8
+        let views = answerViews, widths = answerWidths()
+        var ry = y + Self.gap
+        for row in Self.buttonRows(widths, width: inner) {
+            var x = width - pad - row.reduce(0) { $0 + widths[$1] } - CGFloat(row.count - 1) * 8
+            for i in row {
+                views[i].frame = NSRect(x: x, y: ry, width: min(widths[i], inner), height: 28)
+                x += widths[i] + 8
+            }
+            ry += 28 + 8
         }
     }
 }
@@ -237,7 +295,7 @@ final class ApprovalCardBox: DSView {
 /// Named characters draw on `warning-surface` in `warning-foreground`.
 final class ApprovalTextBox: DSView {
     private let scroll = NSScrollView()
-    private let text = DetailTextView()
+    private let text = DetailTextView(usingTextLayoutManager: false)
     private let breaks = SpaceBreaks()
     /// Opens scrolled to its last line: the end of the text is what this box is for.
     var fromEnd = false
@@ -246,6 +304,7 @@ final class ApprovalTextBox: DSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         text.layoutManager?.delegate = breaks
+        text.lineHeight = 20
         text.isEditable = false
         text.isSelectable = true
         text.isRichText = false
@@ -277,7 +336,7 @@ final class ApprovalTextBox: DSView {
             var attributes = base
             if part.named {
                 attributes[.foregroundColor] = Themed.color(\.warningForeground)
-                attributes[.backgroundColor] = Themed.color(\.warningSurface)
+                attributes[.approvalChip] = true
             }
             string.append(NSAttributedString(string: part.named ? part.text : SpaceBreaks.marked(part.text), attributes: attributes))
         }
@@ -331,7 +390,7 @@ private final class SpaceBreaks: NSObject, NSLayoutManagerDelegate {
 
 /// Copies the text without the zero-width spaces `SpaceBreaks.marked` adds, and draws with the font smoothing
 /// setting as the app's labels do (Text.swift), which NSTextView would otherwise ignore.
-private final class DetailTextView: NSTextView {
+private final class DetailTextView: ApprovalChipTextView {
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(FontRuntime.smoothing)
         super.draw(dirtyRect)

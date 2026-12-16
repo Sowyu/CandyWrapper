@@ -30,8 +30,25 @@ final class SystemRowView: DSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The host row takes the clicks and the hover.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// A control after the label (`trailing` in WorkLog.tsx:59-87), like the interrupt line's Retry.
+    var trailing: NSView? {
+        didSet {
+            guard trailing !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            trailing.map(addSubview)
+            needsLayout = true
+        }
+    }
+    private var trailingWidth: CGFloat {
+        guard let trailing, !trailing.isHidden else { return 0 }
+        return ceil(trailing.intrinsicContentSize.width) + 6
+    }
+
+    /// The host row takes the clicks and the hover, except on the trailing control.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let trailing, !trailing.isHidden else { return nil }
+        return trailing.hitTest(convert(point, from: superview))
+    }
 
     /// One row. A string detail wraps with the label at 70%.
     func configure(icon name: IconName?, label: String, detail: String? = nil, danger: Bool = false) {
@@ -70,7 +87,7 @@ final class SystemRowView: DSView {
 
     private func textHeight(_ width: CGFloat) -> CGFloat {
         guard accessory == nil else { return 24 }
-        return max(24, text.height(forWidth: max(1, width - textX - 2)))
+        return max(24, text.height(forWidth: max(1, width - textX - 2 - trailingWidth)))
     }
 
     func height(forWidth width: CGFloat) -> CGFloat { inset + 2 + textHeight(width) + 2 + inset }
@@ -79,7 +96,11 @@ final class SystemRowView: DSView {
         super.layout()
         let top = inset + 2
         icon?.frame = NSRect(x: 2 + 4, y: top + 4, width: 16, height: 16)
-        let room = max(0, bounds.width - textX - 2)
+        let tw = trailingWidth
+        let room = max(0, bounds.width - textX - 2 - tw)
+        if let trailing, tw > 0 {
+            trailing.frame = NSRect(x: bounds.width - 2 - (tw - 6), y: top, width: tw - 6, height: 24)
+        }
         if let accessory {
             let lw = min(room, ceil(text.layout(forWidth: 100_000).widths.max() ?? 0) + 1)
             text.frame = NSRect(x: textX, y: top + (24 - TL.relaxed) / 2, width: lw, height: TL.relaxed)
