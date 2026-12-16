@@ -203,8 +203,10 @@ final class UserMessageRowView: TimelineRowView {
     private let mediaBlock = UserMediaBlockView()
     private var fileCards: [UserFileCardView] = []
     private var fileCardIds: [String] = []
-    /// "<from> → <to>" above the message when the model or effort changed with it (TimelineUserMessageRow.tsx:270-283 at 4928).
-    private let modelSwitch = HandoffDividerView()
+    /// "<from> → <to>" on the footer line under the message when the model or effort changed with it, `text-xs
+    /// text-muted-foreground text-end`, always visible beside the hover actions (`useModelSwitchNote`,
+    /// V2LifecycleRow.tsx:798-821, TimelineUserMessageRow.tsx:1320-1326 at 6316, #53249 0b1547017a).
+    private let modelSwitch = LabelView("", font: TL.font(12), color: TL.c(\.mutedForeground))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -212,6 +214,7 @@ final class UserMessageRowView: TimelineRowView {
         bubble.radius = ThreadDesign.uses3814(dark: effectiveAppearance.isDark) ? 16 : 18
         attribution.lineHeight = 16
         modelSwitch.isHidden = true
+        modelSwitch.lineHeight = 16
         addSubview(modelSwitch)
         addSubview(attribution)
         addSubview(marker)
@@ -274,7 +277,7 @@ final class UserMessageRowView: TimelineRowView {
             ModelSwitchPresentation.label(from: $0.from, to: $0.to, providers: context.model?.providers ?? [])
         }
         modelSwitch.isHidden = switchLabel == nil
-        if let switchLabel { modelSwitch.configure(label: switchLabel) }
+        modelSwitch.text = switchLabel ?? ""
         // "Sent by T3 Code", or in its place a guest's name (`GuestMessageName`, guestMessageStyle.tsx at 3669),
         // which VoiceOver skips because the row's heading names the guest (TimelineUserMessageRow.tsx:433-438).
         attribution.text = presentation.guestName ?? "Sent by T3 Code"
@@ -441,8 +444,26 @@ final class UserMessageRowView: TimelineRowView {
     }
 
     /// The attribution and marker lines, each with the 4px gap under it (`flex-col gap-1`).
-    private var switchSpace: CGFloat { modelSwitch.isHidden ? 0 : HandoffDividerView.height }
-    private var attributionSpace: CGFloat { switchSpace + (attribution.isHidden ? 0 : 16 + 4) }
+    private var attributionSpace: CGFloat { attribution.isHidden ? 0 : 16 + 4 }
+
+    /// The model switch note's width, and whether it shares the actions' line (`flex-wrap-reverse max-w-[80%]
+    /// gap-x-2 pe-1`): when it doesn't fit it wraps upward, above the actions.
+    // ponytail: the note stays one line and truncates where T3 breaks it, fine for model names; wrap if one overflows
+    private func noteLine(_ width: CGFloat) -> (width: CGFloat, shared: Bool) {
+        guard !modelSwitch.isHidden else { return (0, true) }
+        let room = max(0, width * 0.8 - 4)
+        let note = min(room, ceil(modelSwitch.textWidth) + 1)
+        if floatsActions(width) { return (note, true) }
+        let actions = ceil(time.textWidth) + 8 + copyButton.intrinsicContentSize.width + (editButton.isHidden ? 0 : 28)
+        return (note, actions + 8 + note <= room)
+    }
+
+    /// The footer line under the bubble: the actions (24), the note alone when the actions float (16), or both stacked.
+    private func actionsHeight(_ width: CGFloat) -> CGFloat {
+        let note = noteLine(width)
+        if floatsActions(width) { return modelSwitch.isHidden ? 0 : 4 + 16 }
+        return 4 + 24 + (note.shared ? 0 : 16)
+    }
     private var markerSpace: CGFloat { attributionSpace + (marker.isHidden ? 0 : UserIntentMarkerView.height + 4) }
 
     /// `useTallEnoughToFold` (4928 useTallEnoughToFold.ts, #34306): a fold shows only when the unclipped text is at
@@ -498,10 +519,12 @@ final class UserMessageRowView: TimelineRowView {
         let m = metrics(width)
         if fold != nil {
             let header = markerSpace + FoldedMessageHeaderView.height
-            return item?.ui.messageExpanded == true ? header + m.attachments + m.body + Self.padding + 4 + 24 + 16 : header + 16
+            // An automation's note sits under the block (`flex max-w-full justify-end pe-1`, TimelineUserMessageRow.tsx:480).
+            let note: CGFloat = modelSwitch.isHidden ? 0 : 4 + 16
+            return item?.ui.messageExpanded == true ? header + m.attachments + m.body + Self.padding + 4 + 24 + note + 16 : header + note + 16
         }
         let footer: CGFloat = m.collapsible ? 6 + 24 : 0
-        let actions: CGFloat = floatsActions(width) ? 0 : 4 + 24
+        let actions = actionsHeight(width)
         let pad = shape.drawsBubble ? Self.padding * 2 : 0
         return markerSpace + mediaAboveSpace(width) + m.attachments + m.body + footer + pad + actions + bottomPadding
     }
@@ -527,8 +550,7 @@ final class UserMessageRowView: TimelineRowView {
         let mediaAbove = mediaAboveSpace(width)
         let top = markerSpace + mediaAbove
         let attributionWidth = ceil(attribution.textWidth) + 1
-        modelSwitch.frame = NSRect(x: 0, y: 0, width: width, height: HandoffDividerView.height)
-        attribution.frame = NSRect(x: width - 4 - attributionWidth, y: switchSpace, width: attributionWidth, height: 16)
+        attribution.frame = NSRect(x: width - 4 - attributionWidth, y: 0, width: attributionWidth, height: 16)
         let markerWidth = marker.fittingWidth
         marker.frame = NSRect(x: width - 4 - markerWidth, y: attributionSpace, width: markerWidth, height: UserIntentMarkerView.height)
         bubble.frame = NSRect(x: width - m.bubble, y: top, width: m.bubble, height: bubbleHeight)
@@ -578,10 +600,24 @@ final class UserMessageRowView: TimelineRowView {
             editButton.frame = NSRect(x: copyButton.frame.minX - 28, y: buttonsTop, width: 24, height: 24)
             let timeRight = wraps ? right : right - buttonsWidth - 8
             time.frame = NSRect(x: timeRight - timeWidth, y: wraps ? blockTop : blockTop + 4, width: timeWidth, height: 16)
+        }
+        let note = noteLine(width)
+        let lineTop = top + bubbleHeight + 4
+        // A folded message's note has its own line under the block.
+        let ownLine = fold == nil && !note.shared
+        if fold != nil {
+            modelSwitch.frame = NSRect(x: width - 4 - note.width, y: lineTop + (item?.ui.messageExpanded == true ? 24 + 4 : 0), width: note.width, height: 16)
+        } else if floatsActions(width) || ownLine {
+            modelSwitch.frame = NSRect(x: width - 4 - note.width, y: lineTop, width: note.width, height: 16)
         } else {
-            // Hover row: `max-w-[80%] justify-end pe-1 gap-2`, 24px tall under a 4px gap.
-            let rowTop = top + bubbleHeight + 4
-            copyButton.frame = NSRect(x: width - 4 - copySize.width, y: rowTop, width: copySize.width, height: 24)
+            modelSwitch.frame = NSRect(x: width - 4 - note.width, y: lineTop + 4, width: note.width, height: 16)
+        }
+        if !floatsActions(width) {
+            // Hover row: `max-w-[80%] justify-end pe-1 gap-2`, 24px tall under a 4px gap, the note at its right end
+            // or on its own line above it.
+            let rowTop = ownLine ? lineTop + 16 : lineTop
+            let right = width - 4 - (fold == nil && note.shared && !modelSwitch.isHidden ? note.width + 8 : 0)
+            copyButton.frame = NSRect(x: right - copySize.width, y: rowTop, width: copySize.width, height: 24)
             editButton.frame = NSRect(x: copyButton.frame.minX - 28, y: rowTop, width: 24, height: 24)
             time.frame = NSRect(x: (editButton.isHidden ? copyButton.frame.minX : editButton.frame.minX) - 8 - timeWidth, y: rowTop + 4, width: timeWidth, height: 16)
         }
@@ -593,7 +629,7 @@ final class UserMessageRowView: TimelineRowView {
     /// row's `pb-4` under the hover line does not reveal it.
     override var tracksPointerMoves: Bool { true }
     override func hoverChanged() {
-        let inGroup = pointer.map { $0.y >= switchSpace && $0.y < bounds.height - bottomPadding } ?? false
+        let inGroup = pointer.map { $0.y < bounds.height - bottomPadding } ?? false
         Self.reveal([time, copyButton, editButton, openLink], inGroup || focusWithin)
     }
 }

@@ -22,6 +22,7 @@ struct TimelineRowUI: Hashable {
     /// A secret request's answer in flight, and the error of the last one.
     var approvalResponding = false
     var canRespondToApproval = true
+    var canRememberApproval = false
     var secretSubmitting = false
     var secretError: String?
     /// The height an MCP App reported for itself, in points.
@@ -156,6 +157,9 @@ public final class ThreadViewModel {
     public var onRespondToApproval: (@MainActor (JSONValue) -> Void)?
     public var respondingApprovalRequestIds: Set<String> = [] { didSet { if respondingApprovalRequestIds != oldValue { refreshItems() } } }
     public var canOperateThread = true { didSet { if canOperateThread != oldValue { refreshItems() } } }
+    /// `settings:write` on the thread's environment: approval options with `scope: "project"` show only with it
+    /// (ComposerPendingApprovalActions.tsx:60-68 at 6316).
+    public var canRememberApproval = false { didSet { if canRememberApproval != oldValue { refreshItems() } } }
     /// Whether this client may sign MCP servers in on the thread's environment (`providers:manage`,
     /// McpSignInAction.tsx:62-63). Without it the notice offers nothing.
     public var canSignInMcp = false { didSet { if canSignInMcp != oldValue { refreshItems() } } }
@@ -705,6 +709,7 @@ public final class ThreadViewModel {
         case .pendingApproval(let approval):
             ui.approvalResponding = respondingApprovalRequestIds.contains(approval.requestId)
             ui.canRespondToApproval = canOperateThread
+            ui.canRememberApproval = canRememberApproval
         case .work(let entries, _, _):
             for e in entries where !expandedEntries.isEmpty && expandedEntries.contains(e.id) {
                 ui.expandedEntries.insert(e.id)

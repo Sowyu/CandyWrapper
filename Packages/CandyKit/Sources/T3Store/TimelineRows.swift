@@ -162,8 +162,9 @@ public struct TimelineRow: Sendable, Hashable, Identifiable {
     var isWorkLog: Bool {
         switch kind {
         case .work, .workToggle, .workLive, .thinking: true
-        // Subagent rows are lines of the work log (`timelineRowIsWorkLog`, MessagesTimeline.logic.ts:2892-2903 at 6316).
-        case .event(let p, _, _): p.item.type == .subagent
+        // Subagent and "Run interrupted" rows are lines of the work log (`timelineRowIsWorkLog`,
+        // MessagesTimeline.logic.ts:2892-2903 at 6316).
+        case .event(let p, _, _): p.item.type == .subagent || p.item.type == .runInterruptResult
         default: false
         }
     }
@@ -370,13 +371,14 @@ public enum TimelineRows {
 
     /// `deriveTerminalAssistantMessageIds`: the last assistant message per run (or per prompt for
     /// runless replies) gets the footer and never folds.
+    /// A mid-turn async reply is never the terminal one (MessagesTimeline.logic.ts:787-814 at 6316).
     static func terminalAssistantMessageIds(_ entries: [TimelineEntry]) -> Set<MessageId> {
         var lastByKey: [String: MessageId] = [:]
         var unkeyedIndex = 0
         for entry in entries {
             guard let message = entry.message else { continue }
             if message.role == .user { unkeyedIndex += 1; continue }
-            guard message.role == .assistant else { continue }
+            guard message.role == .assistant, entry.messageRow?.item.assistantDelivery != "async" else { continue }
             lastByKey[message.runId.map { "turn:\($0.rawValue)" } ?? "unkeyed:\(unkeyedIndex)"] = message.id
         }
         return Set(lastByKey.values)
@@ -553,19 +555,6 @@ public enum TimelineRows {
         return failed
     }
 
-    /// `itemizedFailedRunIds` (5258 MessagesTimeline.logic.ts:1045-1061, #40905): a usage-limit pause keeps its tool
-    /// groups; any other failure itemizes the run's work. CW keeps the limit's error row in the timeline, so its
-    /// failure class names the paused run (T3 also passes `usageLimitRunId` because it hides that row).
-    static func itemizedFailedRunIds(_ entries: [TimelineEntry], failed: Set<RunId>) -> Set<RunId> {
-        guard !failed.isEmpty else { return [] }
-        var usageLimited = Set<RunId>(), other = Set<RunId>()
-        for entry in entries {
-            guard let item = failedItem(entry), let run = item.runId else { continue }
-            if item["failure"]?["class"]?.stringValue == "usage_limit" { usageLimited.insert(run) } else { other.insert(run) }
-        }
-        return failed.filter { !usageLimited.contains($0) || other.contains($0) }
-    }
-
     // MARK: Folds (L:739-806, 961-1138)
 
     struct TurnFold {
@@ -676,13 +665,28 @@ public enum TimelineRows {
         return bm > am ? b : a
     }
 
-    /// `deriveTurnFolds` (L:961-1138): a settled turn hides its activity before the terminal
-    /// answer behind "Worked for ...". Failures, work in progress and resource cards stay.
+    /// `timelineEntryEnd` (MessagesTimeline.logic.ts:1031-1039 at 6316, #52794): a message ends when it last
+    /// changed; work cut short by Stop or a restart ends when it stopped, not when it started.
+    static func entryEnd(_ entry: TimelineEntry) -> T3Timestamp {
+        if let message = entry.message { return message.updatedAt }
+        guard let item = entry.work?.projectedItem?.item, let completed = item.completedAt,
+              item.status == .interrupted || item.status == .cancelled else { return entry.createdAt }
+        return maxTimestamp(entry.createdAt, completed) ?? entry.createdAt
+    }
+
+    /// `deriveTurnFolds` (MessagesTimeline.logic.ts:1363-1549 at 6316): a settled turn hides its activity before the
+    /// terminal answer behind "Worked for ...". Failed error rows, work in progress and resource cards stay. A
+    /// stopped turn stays open only while it is the latest run (#46443), and a failed one folds like any other (#49837).
+    ///
+    /// Also `deriveStandaloneTrailingWorkEntryIds` (:1320-1353): work after a folding turn's terminal reply that is
+    /// still running or failed stays as its own rows instead of grouping.
     static func turnFolds(
         _ entries: [TimelineEntry], terminalIds: Set<MessageId>, latestRun: TimelineLatestRun?, unfoldedRunIds: Set<RunId>,
         runlessWorkActive: Bool, liveSubagentEntryIds: Set<String>, completeSupersededReplyEntryIds: Set<String> = []
-    ) -> [String: TurnFold] {
+    ) -> (folds: [String: TurnFold], standaloneTrailing: Set<String>, retainedReplies: Set<String>) {
         var interruptedRunIds = Set<RunId>()
+        // A stopped turn ran until its stop landed.
+        var stoppedAtByRunId: [RunId: T3Timestamp] = [:]
         // Where each run's prompt sits (T3 3105 9a01524f3, MessagesTimeline.logic.ts:1034-1040).
         var promptIndexByRunId: [RunId: Int] = [:]
         for (index, entry) in entries.enumerated() {
@@ -693,6 +697,7 @@ public enum TimelineRows {
                 item.type == .runInterruptRequest || item.type == .runInterruptResult
             {
                 interruptedRunIds.insert(runId)
+                if item.type == .runInterruptResult { stoppedAtByRunId[runId] = maxTimestamp(stoppedAtByRunId[runId], entry.createdAt) }
             }
         }
         struct Group {
@@ -707,7 +712,6 @@ public enum TimelineRows {
         }
         var order: [RunId] = []
         var groups: [RunId: Group] = [:]
-        var runlessFailedKeys = Set<RunId>()
         var runlessKey: RunId?
         var responseKey: RunId?
         var pendingBoundary: (createdAt: T3Timestamp, anchorEntryId: String)?
@@ -731,7 +735,6 @@ public enum TimelineRows {
             // Resuming a subagent moves its item to the resuming run, but the item keeps its place in the turn that
             // started it. It folds with that turn, so the later run's fold still opens under its own prompt.
             let runId = responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId
-            if runId == runlessKey, failedItem(entry) != nil { runlessFailedKeys.insert(runId) }
             if groups[runId] == nil {
                 order.append(runId)
                 // Each prompt starts at most one turn; a second turn after it uses its own first entry.
@@ -745,29 +748,50 @@ public enum TimelineRows {
             }
         }
 
+        func isFoldableTrailing(_ entry: TimelineEntry) -> Bool {
+            entry.work.map { $0.toolLifecycleStatus != .inProgress && !WorkLog.displayIndicatesFailure($0) } ?? false
+        }
         var folds: [String: TurnFold] = [:]
+        var standaloneTrailing = Set<String>()
+        var retainedReplies = Set<String>()
         for runId in order {
             guard let group = groups[runId] else { continue }
-            if unfoldedRunIds.contains(runId) || interruptedRunIds.contains(runId) || runlessFailedKeys.contains(runId)
-                || (runlessWorkActive && runId == runlessKey) || group.hasStreamingMessage
-            {
-                continue
+            // `deriveFoldRetainedAssistantEntryIds` (L:1292-1318): replies a folded turn keeps beside its answer.
+            // ponytail: groups by fold run only, T3 also counts unfoldable events in the response; add if a card ever pauses a turn.
+            if !group.hasStreamingMessage {
+                let steerIndexes = Set(group.steerSegments.map(\.startIndex))
+                var replies: [TurnFoldReplies.Entry] = []
+                for index in 0...group.entries.count {
+                    if steerIndexes.contains(index) { replies.append(.steer) }
+                    if index < group.entries.count, let reply = foldReplyEntry(group.entries[index]) { replies.append(reply) }
+                }
+                retainedReplies.formUnion(TurnFoldReplies.retainedIds(replies))
             }
-            var hidden = Set<String>()
+            if unfoldedRunIds.contains(runId) || (runlessWorkActive && runId == runlessKey) || group.hasStreamingMessage { continue }
             let terminalIndex = group.terminal.flatMap { t in group.entries.firstIndex { $0.id == t.id } } ?? group.entries.count
+            if group.terminal != nil {
+                for entry in group.entries[(terminalIndex + 1)...] where entry.work != nil
+                    && entry.work?.sourceActivityKind != "context-compaction" && !isFoldableTrailing(entry) {
+                    standaloneTrailing.insert(entry.id)
+                }
+            }
+            // A stopped run stays itemized only until a newer run starts.
+            if interruptedRunIds.contains(runId), latestRun == nil || latestRun?.runId == runId { continue }
+            var hidden = Set<String>()
             // Folded dividers lose their place in the turn, so only the latest stays visible (MessagesTimeline.logic.ts at 4928, #34177).
             let visibleCompactionId = group.entries.last { $0.work?.sourceActivityKind == "context-compaction" }?.id
             for (index, entry) in group.entries.enumerated() {
                 if entry.id == group.terminal?.id { continue }
                 let isCompaction = entry.work?.sourceActivityKind == "context-compaction"
-                let isFoldableTrailing = entry.work.map { $0.toolLifecycleStatus != .inProgress && !WorkLog.displayIndicatesFailure($0) } ?? false
-                if !isCompaction, index > terminalIndex, !isFoldableTrailing { continue }
+                if !isCompaction, index > terminalIndex, !isFoldableTrailing(entry) { continue }
                 // Linked resources and still-working children outlive their run.
                 // A finished reply a steer superseded answers its prompt, so it stays out (MessagesTimeline.logic.ts:1110-1116).
                 if entry.id == visibleCompactionId || entry.isPersistentResourceCard || liveSubagentEntryIds.contains(entry.id)
-                    || completeSupersededReplyEntryIds.contains(entry.id) {
+                    || completeSupersededReplyEntryIds.contains(entry.id) || retainedReplies.contains(entry.id) {
                     continue
                 }
+                // A failed error row never folds away (:1444).
+                if failedItem(entry) != nil { continue }
                 if entry.work?.itemType == .notification { continue }
                 // User input stays visible after the surrounding work settles (80df91b52b, MessagesTimeline.logic.ts:1151-1152).
                 if entry.work?.questionAnswer != nil { continue }
@@ -786,14 +810,17 @@ public enum TimelineRows {
                 index > terminalIndex && entry.work?.itemType == .subagent ? entry.id : nil
             })
             let lastTurnEntry = group.entries.last { !lateSubagentIds.contains($0.id) } ?? last
-            let lastEntryEnd = lastTurnEntry.message?.updatedAt ?? lastTurnEntry.createdAt
+            let stoppedAt = stoppedAtByRunId[runId]
+            let lastWorkEnd = entryEnd(lastTurnEntry)
+            let lastEntryEnd = maxTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd
             let elapsed: Double? = if isLatest, let started = latestRun?.startedAt, let completed = latestRun?.completedAt {
                 elapsedMs(started, completed)
             } else {
                 elapsedMs(group.startBoundary ?? first.createdAt, maxTimestamp(group.terminal?.message?.updatedAt, lastEntryEnd) ?? lastEntryEnd)
             }
             let duration = elapsed.map(formatDuration)
-            let label = isLatest && latestRun?.status == .interrupted
+            let isStoppedTurn = interruptedRunIds.contains(runId) || (isLatest && latestRun?.status == .interrupted)
+            let label = isStoppedTurn
                 ? (duration.map { "You stopped after \($0)" } ?? "You stopped this response")
                 : (duration.map { "Worked for \($0)" } ?? "Worked")
             // The top row keeps the whole turn's time, steers included. Work after a steer folds under its own row
@@ -810,8 +837,8 @@ public enum TimelineRows {
                 let end = index + 1 < group.steerSegments.count ? group.steerSegments[index + 1].startIndex : group.entries.count
                 let entries = group.entries[split.startIndex..<end]
                 guard let anchor = entries.first, hidesNonCompaction(entries) else { continue }
-                let segmentEnd = entries.filter { !lateSubagentIds.contains($0.id) }.map { $0.message?.updatedAt ?? $0.createdAt }
-                    .reduce(nil, maxTimestamp) ?? split.steer.createdAt
+                let segmentEnd = entries.filter { !lateSubagentIds.contains($0.id) }.map(entryEnd)
+                    .reduce(index == group.steerSegments.count - 1 ? stoppedAt : nil, maxTimestamp) ?? split.steer.createdAt
                 let ms = elapsedMs(split.steer.createdAt, segmentEnd)
                 let members = segment(entries)
                 folds[anchor.id] = TurnFold(
@@ -819,7 +846,27 @@ public enum TimelineRows {
                     hiddenEntryIds: members.hidden, entryIds: members.ids, label: ms.map { "Continued for \(formatDuration($0))" } ?? "Continued")
             }
         }
-        return folds
+        return (folds, standaloneTrailing, retainedReplies)
+    }
+
+    /// `timelineEntryToTurnFoldReplyEntry` (MessagesTimeline.logic.ts:1147-1166 at 6316).
+    static func foldReplyEntry(_ entry: TimelineEntry) -> TurnFoldReplies.Entry? {
+        switch entry.kind {
+        case .message(let message, let row):
+            guard message.role == .assistant else { return nil }
+            // `isBlankSettledReply` (:1110-1117).
+            if !message.streaming, message.attachments.isEmpty, message.text.allSatisfy(\.isWhitespace) { return nil }
+            let item = row?.item.type == .assistantMessage ? row?.item : nil
+            return .assistant(id: entry.id, text: message.text, phase: item?.assistantPhase, delivery: item?.assistantDelivery)
+        case .work(let work):
+            if work.questionAnswer != nil { return .questionAnswer }
+            if work.itemType == .reasoning { return .reasoning }
+            return TurnFoldReplies.entry(work.projectedItem?.item)
+        case .event(let row):
+            return TurnFoldReplies.entry(row.item)
+        default:
+            return TurnFoldReplies.entry(nil)
+        }
     }
 
     // MARK: Pre-passes (L:1246-1299)
@@ -849,11 +896,15 @@ public enum TimelineRows {
         let terminalIds = terminalAssistantMessageIds(entries)
         let steerAnswers = inFlightSteerAnswerIds(entries)
         let retained = completeSupersededReplyEntryIds(entries)
+        // Replies a folded turn keeps also show in Zen once the turn settled (MessagesTimeline.logic.ts:1808-1821 at 6316).
+        let foldRetained = turnFolds(entries, terminalIds: terminalIds, latestRun: input?.latestRun, unfoldedRunIds: [],
+                                     runlessWorkActive: false, liveSubagentEntryIds: []).retainedReplies
         let pending = Set(input?.pendingApprovals.map(\.requestId) ?? [])
         return entries.enumerated().filter { index, entry in
             guard let message = entry.message else { return shownAsFinalAnswerOnly(entry, pendingApprovalRequestIds: pending) }
             return message.role != .assistant || steerAnswers.contains(message.id) || retained.contains(entry.id)
-                || (terminalIds.contains(message.id) && index < answeringFrom && (answeringRunId == nil || message.runId != answeringRunId))
+                || ((terminalIds.contains(message.id) || foldRetained.contains(entry.id))
+                    && index < answeringFrom && (answeringRunId == nil || message.runId != answeringRunId))
         }.map(\.element)
     }
 
@@ -917,7 +968,6 @@ public enum TimelineRows {
         let terminalIds = terminalAssistantMessageIds(entries)
         let unsettled = unsettledRunId(input.latestRun, runningRunId: input.runningRunId)
         let failed = failedRunIds(entries, latestRun: input.latestRun)
-        let itemized = itemizedFailedRunIds(entries, failed: failed)
         let liveSubagents = liveSubagentCardEntryIds(entries)
         let completeReplies = completeSupersededReplyEntryIds(entries)
         let attemptFolds = supersededAttemptFolds(entries, unfoldedRunIds: failed, liveSubagentEntryIds: liveSubagents,
@@ -927,8 +977,9 @@ public enum TimelineRows {
             : activeVisualResponseRunIds(entries, unsettledRunId: unsettled, isWorking: input.isWorking)
         let runlessWorkActive = input.isWorking && input.runlessWorkActive
         // Live runless work keeps only the last prompt's runless turn open, and that prompt is later.
-        let folds = input.zen ? [:] : turnFolds(
-            entries, terminalIds: terminalIds, latestRun: input.latestRun, unfoldedRunIds: activeResponseRunIds.union(failed),
+        // Only the live response stays unfolded; a failed run folds like the rest (MessagesTimeline.logic.ts:1962 at 6316).
+        let (folds, standaloneTrailing, _) = input.zen ? ([:], [], []) : turnFolds(
+            entries, terminalIds: terminalIds, latestRun: input.latestRun, unfoldedRunIds: activeResponseRunIds,
             runlessWorkActive: runlessWorkActive && !head, liveSubagentEntryIds: liveSubagents,
             completeSupersededReplyEntryIds: completeReplies)
         var collapsed = Set<String>()
@@ -1191,7 +1242,7 @@ public enum TimelineRows {
                 continue
 
             case .work(let work):
-                if (work.runId.map { itemized.contains($0) } ?? false) || (work.itemType == .error && work.toolLifecycleStatus == .failed)
+                if (work.itemType == .error && work.toolLifecycleStatus == .failed)
                     || work.tone == .error || work.sourceActivityKind == "runtime.error" || work.itemType == .systemNotice
                     || work.itemType == .notification || work.itemType == .todoList || work.questionAnswer != nil
                 {
@@ -1200,9 +1251,11 @@ public enum TimelineRows {
                 }
                 var grouped = [work]
                 var cursor = index + 1
-                while cursor < entries.count {
+                // Running or failed work after a folding turn's reply stays on its own (MessagesTimeline.logic.ts:2460-2466).
+                while cursor < entries.count, !standaloneTrailing.contains(entry.id) {
                     let next = entries[cursor]
-                    guard let nextWork = next.work, nextWork.sourceActivityKind != "context-compaction", nextWork.tone != .error,
+                    guard let nextWork = next.work, !standaloneTrailing.contains(next.id),
+                        nextWork.sourceActivityKind != "context-compaction", nextWork.tone != .error,
                         nextWork.sourceActivityKind != "runtime.error", nextWork.itemType != .systemNotice,
                         nextWork.itemType != .notification, nextWork.itemType != .todoList, nextWork.questionAnswer == nil, pendingApproval(next) == nil, !activeWorkEntryIds.contains(next.id), !collapsed.contains(next.id),
                         !collapsedSuperseded.contains(next.id), folds[next.id] == nil, attemptFolds[next.id] == nil,
@@ -1592,7 +1645,8 @@ public enum TimelineRows {
                     hasTrailingToolGroup = true
                     lastTrailing = index
                     continue
-                case .event(let p, _, true) where p.item.runId == runId:
+                // The run's "Run interrupted" line counts too, so the footer sits under it (MessagesTimeline.logic.ts:1582-1590).
+                case .event(let p, _, let summary) where (summary || p.item.type == .runInterruptResult) && p.item.runId == runId:
                     hasTrailingToolGroup = true
                     lastTrailing = index
                     continue

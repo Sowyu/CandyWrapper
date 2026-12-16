@@ -516,6 +516,10 @@ public final class ThreadPanelView: DSView {
     public let lazyBackgroundWorkBanner = LazyView { ComposerNoticeBannerView() }
     public var backgroundWorkBanner: ComposerNoticeBannerView { lazyBackgroundWorkBanner.view }
     public var showsBackgroundWork = false { didSet { if showsBackgroundWork != oldValue { needsLayout = true } } }
+    /// The default timeline's "Waiting on you" line for work only the user can finish (ThreadActivityBanners.tsx:231-250
+    /// at 6316). Built the first time it shows.
+    public let lazyUserActionBanner = LazyView { ComposerNoticeBannerView() }
+    public var showsUserAction = false { didSet { if showsUserAction != oldValue { needsLayout = true } } }
     /// Redesign shows the background work as this quiet indicator under the composer, at the right beside the
     /// context ring, instead of the banner pill above it.
     public let waitingIndicator = DitherWaitingView()
@@ -679,6 +683,7 @@ public final class ThreadPanelView: DSView {
         let runStop = runStopState.flatMap { _ in lazyRunStopBanner.loaded }
         if runStopState == .unresponsive, let runStop { lines.append(("attention", runStop)) }
         else if childInputKey != nil, let view = lazyChildInputBanner.loaded { lines.append(("attention", view)) }
+        if runStopState != .stopping, showsUserAction, let view = lazyUserActionBanner.loaded { lines.append(("user-action", view)) }
         if runStopState == .stopping, let runStop { lines.append(("work", runStop)) }
         else if showsBackgroundWork, let view = lazyBackgroundWorkBanner.loaded { lines.append(("work", view)) }
         if showsActivity {

@@ -98,22 +98,6 @@ private func messageFlags(_ row: TimelineRow?) -> (meta: Bool, copy: Bool, strea
         #expect(first.work?.toolLifecycleStatus == .inProgress)
     }
 
-    // LT:1026
-    /// 5258 MessagesTimeline.logic.ts:1045-1061 (#40905): a usage-limit pause keeps its tool groups; another failure in
-    /// the same run itemizes them.
-    @Test func usageLimitPausesKeepTheirToolGroups() {
-        func failure(_ run: String, _ cls: String) -> TimelineEntry {
-            let item = turnItem(#"{"id":"e-\#(run)-\#(cls)","type":"error","status":"failed","runId":"\#(run)","failure":{"class":"\#(cls)","message":"x"}}"#)
-            var entry = WorkLogEntry(id: item.id.rawValue, createdAt: "2026-01-01T00:00:09.000Z", runId: RunId(run), label: "x", tone: .error)
-            entry.projectedItem = ProjectedTurnItem(local: item)
-            return .work(item.id.rawValue, entry)
-        }
-        let limited = [failure("r1", "usage_limit")]
-        #expect(TimelineRows.itemizedFailedRunIds(limited, failed: ["r1"]).isEmpty)
-        #expect(TimelineRows.itemizedFailedRunIds(limited + [failure("r1", "provider_error")], failed: ["r1"]) == ["r1"])
-        #expect(TimelineRows.itemizedFailedRunIds([], failed: ["r2"]) == ["r2"])
-    }
-
     @Test func keepsContextCompactionVisibleOutsideFoldedWork() {
         let rows = derive([work("compaction-entry", "compaction", at: "2026-01-01T00:00:00Z", label: "Compacted context 899K → 19K tokens", tone: .info) {
             $0.sourceActivityKind = "context-compaction"
@@ -367,7 +351,8 @@ private func messageFlags(_ row: TimelineRow?) -> (meta: Bool, copy: Bool, strea
             "user:launch", "fold:Worked for 8s", "work-toggle", "assistant:launch-answer", "user:resume", "fold:Worked for 8s", "assistant:resume-answer",
         ])
         #expect(shape(rows(.running, working: true)) == ["user:launch", "fold:Worked for 8s", "assistant:launch-answer", "user:resume", "working", "work-live"])
-        #expect(shape(rows(.failed, working: false)) == ["user:launch", "fold:Worked for 8s", "assistant:launch-answer", "user:resume", "work", "work", "assistant:resume-answer"])
+        // A failed run folds like any other since 6316 (#49837); its failed error row stays out of the fold.
+        #expect(shape(rows(.failed, working: false)) == ["user:launch", "fold:Worked for 8s", "assistant:launch-answer", "user:resume", "fold:Worked for 8s", "work", "assistant:resume-answer"])
     }
 
     // LT:2340

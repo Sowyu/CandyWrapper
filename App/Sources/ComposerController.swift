@@ -1951,6 +1951,7 @@ final class ComposerController {
         }
         panel.model.respondingApprovalRequestIds = responding
         panel.model.canOperateThread = environments.canOperate(threadId.environmentId)
+        panel.model.canRememberApproval = threadId.environmentId.flatMap { environments.authSession($0) }?.grants(AuthScopes.settingsWrite) ?? false
         panel.model.canSignInMcp = threadId.environmentId.flatMap { environments.authSession($0) }.map { $0.grants(AuthScopes.providersManage) } ?? true
         if let input = requests.activeUserInput {
             let question = panel.questionPanel
@@ -6675,39 +6676,61 @@ extension ComposerController {
         }
     }
 
+    /// The background work line's Stop: it sends what the composer's Stop sends.
+    private func stopBackgroundWork(_ thread: ThreadShell, stopping: Bool) {
+        guard !stopping, openThreadId == thread.id else { return }
+        let request = BackgroundWorkPresentation.StopRequest(threadId: thread.id, taskIds: Set(thread.backgroundTasks.map(\.taskId)))
+        backgroundWorkStop = request
+        updateThreadBanners()
+        // Acceptance does not end the tasks: "Stopping..." stays while they are listed, and Stop comes back
+        // after 10 s for a retry (useThreadLifecycle.tsx:436-473).
+        stop { [weak self] accepted in
+            guard let self, self.backgroundWorkStop == request else { return }
+            if accepted {
+                self.backgroundWorkStop?.retryAt = Date().addingTimeInterval(BackgroundWorkPresentation.stopRetryAfter)
+                DispatchQueue.main.asyncAfter(deadline: .now() + BackgroundWorkPresentation.stopRetryAfter) { [weak self] in
+                    guard let self, self.backgroundWorkStop?.taskIds == request.taskIds, self.backgroundWorkStop?.threadId == thread.id else { return }
+                    self.backgroundWorkStop = nil
+                    self.updateThreadBanners()
+                }
+            } else {
+                self.backgroundWorkStop = nil
+            }
+            self.updateThreadBanners()
+        }
+    }
+
     /// `backgroundWorkBannerItem` (ThreadActivityBanners.tsx:100-170, ChatView.tsx:3791-3819, 3930-3939): shown
     /// only while the thread isn't working. One subagent gets "Show", several get their titles as links; Stop
     /// sends what the composer's Stop sends and reads "Stopping..." until the server accepts it.
     private func updateBackgroundWorkBanner(_ thread: ThreadShell?) {
-        let presentation = composer.runState.canInterrupt ? nil : thread.flatMap { BackgroundWorkPresentation.present($0.backgroundTasks, awaitedMarked: $0.marksAwaitedWork) }
+        let all = composer.runState.canInterrupt ? nil : thread.flatMap { BackgroundWorkPresentation.present($0.backgroundTasks, awaitedMarked: $0.marksAwaitedWork) }
+        // The default timeline shows work waiting on the user on its own line (ThreadActivityBanners.tsx:231-250 at 6316).
+        let plain = !ThemeRuntime.isDither(dark: panel.effectiveAppearance.isDark)
+        let split = plain && all != nil ? thread.map { BackgroundWorkPresentation.split($0.backgroundTasks, awaitedMarked: $0.marksAwaitedWork) } : nil
+        let presentation = split.map(\.background) ?? all
         panel.showsBackgroundWork = presentation != nil
-        guard let thread, let presentation else { return }
+        panel.showsUserAction = split?.userAction != nil
+        guard let thread, all != nil else { return }
         let stopping = BackgroundWorkPresentation.stopPending(backgroundWorkStop, threadId: thread.id, tasks: thread.backgroundTasks)
-        let stopWork: @MainActor () -> Void = { [weak self] in
-            guard let self, !stopping, self.openThreadId == thread.id else { return }
-            let request = BackgroundWorkPresentation.StopRequest(threadId: thread.id, taskIds: Set(thread.backgroundTasks.map(\.taskId)))
-            self.backgroundWorkStop = request
-            self.updateThreadBanners()
-            // Acceptance does not end the tasks: "Stopping..." stays while they are listed, and Stop comes back
-            // after 10 s for a retry (useThreadLifecycle.tsx:436-473).
-            self.stop { [weak self] accepted in
-                guard let self, self.backgroundWorkStop == request else { return }
-                if accepted {
-                    self.backgroundWorkStop?.retryAt = Date().addingTimeInterval(BackgroundWorkPresentation.stopRetryAfter)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + BackgroundWorkPresentation.stopRetryAfter) { [weak self] in
-                        guard let self, self.backgroundWorkStop?.taskIds == request.taskIds, self.backgroundWorkStop?.threadId == thread.id else { return }
-                        self.backgroundWorkStop = nil
-                        self.updateThreadBanners()
-                    }
-                } else {
-                    self.backgroundWorkStop = nil
-                }
-                self.updateThreadBanners()
-            }
+        if let userAction = split?.userAction {
+            let banner = panel.lazyUserActionBanner.view
+            // One Stop interrupts the whole run, so it shows here only without other work.
+            let actions = presentation == nil ? [stopping ? "Stopping..." : "Stop"] : []
+            // ponytail: a user icon in the muted tint, where T3 draws Tabler's user-exclamation in `info-foreground`;
+            // add both when the icon set gains it.
+            banner.apply(.init(variant: .neutral, icon: .userRound, title: userAction.title,
+                               description: BackgroundWorkPresentation.compacted(userAction.items).map(\.label).joined(separator: ", "),
+                               actions: actions))
+            banner.disabledActions = stopping || !environments.canOperate(thread.id.environmentId) ? [0] : []
+            banner.onAction = { [weak self] index in if index != nil { self?.stopBackgroundWork(thread, stopping: stopping) } }
         }
+        guard let presentation else { return }
+        let stopWork: @MainActor () -> Void = { [weak self] in self?.stopBackgroundWork(thread, stopping: stopping) }
         typealias Part = ComposerNoticeBannerView.Content.DescriptionPart
         var parts: [Part] = []
-        let items = presentation.items
+        // Pull request watches read as one label (threadExecution.ts:842-872 at 6316).
+        let items = BackgroundWorkPresentation.compacted(presentation.items)
         if items.count > 1 || items.first?.childThreadId != nil {
             for (index, item) in items.enumerated() {
                 let separator = index < items.count - 1 ? "," : ""
@@ -6753,7 +6776,9 @@ extension ComposerController {
                 DitherWaitingView.Action(items.count == 1 ? "Show subagent" : item.label) { [weak self] in self?.openThread?(child) }
             }
         }
-        panel.waitingIndicator.configure(title: BackgroundWorkPresentation.shortTitle(presentation), waiting: presentation.waiting,
+        // ponytail: Redesign reads "Waiting on you" in its usual color; tint it with the info color if it gets lost.
+        let waitsOnUser = thread.backgroundTasks.contains(where: \.needsUserAction)
+        panel.waitingIndicator.configure(title: waitsOnUser ? "Waiting on you" : BackgroundWorkPresentation.shortTitle(presentation), waiting: presentation.waiting,
                                          header: presentation.title, links: menuLinks,
                                          stop: DitherWaitingView.Action(stopping ? "Stopping..." : "Stop", enabled: canStop, run: stopWork))
     }

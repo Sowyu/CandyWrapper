@@ -177,7 +177,7 @@ public final class ThreadLineageController {
             parentLink.parentTitle = link.title
             parentLink.delegated = !thread.isProviderNativeSubagent
             parentLink.onOpen = { [weak self] in self?.open(link.threadId) }
-            panel.timeline.setHeader(parentLink, height: TimelineParentLinkView.height)
+            panel.timeline.setHeader(parentLink, height: parentLink.preferredHeight)
             panel.header.parentThreadTitle = link.title
             panel.header.onOpenParent = { [weak self] in self?.open(link.threadId) }
             panel.parentPillTitle = thread.isProviderNativeSubagent ? nil : link.title
@@ -188,7 +188,7 @@ public final class ThreadLineageController {
             parentLink.sideChat = true
             parentLink.parentTitle = local.first { $0.id == parent }?.title ?? "Parent thread"
             parentLink.onOpen = { [weak self] in self?.open(parent) }
-            panel.timeline.setHeader(parentLink, height: TimelineParentLinkView.height)
+            panel.timeline.setHeader(parentLink, height: parentLink.preferredHeight)
             panel.parentPillTitle = nil
             panel.header.parentThreadTitle = nil
         } else {
@@ -613,7 +613,7 @@ private final class FooterStack: DSView, TimelineSizedFooter {
 
     func set(_ handoff: HandoffDividerView?, _ guest: GuestPendingMessagesView?, _ status: ThreadStatusLineView?) {
         let next: [(NSView, (CGFloat) -> CGFloat)] = [
-            handoff.map { ($0 as NSView, { _ in HandoffDividerView.height }) },
+            handoff.map { h in (h as NSView, { [weak h] _ in h?.preferredHeight ?? 0 }) },
             guest.map { g in (g as NSView, { [weak g] w in g?.height(forWidth: w) ?? 0 }) },
             status.map { ($0 as NSView, { _ in ThreadStatusLineView.height }) },
         ].compactMap { $0 }

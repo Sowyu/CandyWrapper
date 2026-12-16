@@ -365,6 +365,46 @@ private func fold(_ rows: [TimelineRow]) -> (runId: RunId, label: String, expand
         #expect(!meta && !copy)
     }
 
+    /// 6316 (#53135, #53138): "Run interrupted" is a work row, so the stopped reply's footer moves under it
+    /// (MessagesTimeline.logic.ts:1582-1590) and it joins the work rows around it (:2892-2903).
+    @Test func movesTheFooterBelowRunInterrupted() {
+        let stop = TimelineEntry(id: "stop", createdAt: "2026-01-01T00:00:03Z", kind: .event(ProjectedTurnItem(local: turnItem(
+            #"{"id":"stop","type":"run_interrupt_result","runId":"r","message":"Stopped by user","status":"completed"}"#))))
+        let entries = [
+            user("u", "u", at: "2026-01-01T00:00:00Z"),
+            assistant("a", "a", run: "r", at: "2026-01-01T00:00:01Z", updated: "2026-01-01T00:00:02Z"),
+            stop,
+        ]
+        let result = rows(entries) { $0.latestRun = TimelineLatestRun(runId: "r", status: .interrupted, startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:04Z") }
+        #expect(result.map(\.id) == ["u", "a", "stop", "assistant-meta:a"])
+        #expect(result[2].isWorkLog)
+    }
+
+    /// 6316 (#46443, #52794): a stopped turn folds once a newer run starts, and its time runs to the stop.
+    @Test func foldsAStoppedTurnOnceANewRunStarts() {
+        let stop = TimelineEntry(id: "stop", createdAt: "2026-01-01T00:00:10Z", kind: .event(ProjectedTurnItem(local: turnItem(
+            #"{"id":"stop","type":"run_interrupt_result","runId":"r1","message":"Stopped by user","status":"completed"}"#))))
+        let entries = [
+            user("u1", "u1", at: "2026-01-01T00:00:00Z"),
+            work("w1", WorkLogEntry(id: "w1", createdAt: "2026-01-01T00:00:01Z", runId: "r1", label: "x", command: "ls", tone: .tool, toolLifecycleStatus: .completed)),
+            assistant("a1", "a1", run: "r1", at: "2026-01-01T00:00:02Z", updated: "2026-01-01T00:00:02Z"),
+            stop,
+            user("u2", "u2", at: "2026-01-01T00:00:11Z"),
+            assistant("a2", "a2", run: "r2", at: "2026-01-01T00:00:12Z", updated: "2026-01-01T00:00:13Z"),
+        ]
+        let latest = TimelineLatestRun(runId: "r2", status: .completed, startedAt: "2026-01-01T00:00:11Z", completedAt: "2026-01-01T00:00:13Z")
+        let labels = rows(entries) { $0.latestRun = latest }.compactMap { row -> String? in
+            if case .turnFold(_, let label, _, _) = row.kind { return label }
+            return nil
+        }
+        #expect(labels == ["You stopped after 10s"])
+        // While it is the latest run it stays open.
+        let open = rows(Array(entries.prefix(4))) {
+            $0.latestRun = TimelineLatestRun(runId: "r1", status: .interrupted, startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:10Z")
+        }
+        #expect(open.map(\.id).contains("w1"))
+    }
+
     /// MessagesTimeline.logic.ts:2409-2436 at 4928: your back-to-back messages form one burst, and a
     /// steer under a steer drops its label. A message from another agent breaks the burst.
     @Test func marksBackToBackUserMessagesAsABurst() {
@@ -386,12 +426,18 @@ private func fold(_ rows: [TimelineRow]) -> (runId: RunId, label: String, expand
     }
 
     @Test func marksAdjacentWorkRowsAsOneList() {
+        // Failed tool calls group like any others since 6316 (#49837), so the list is a tool group and the
+        // "Run interrupted" row, which is a work row too (#52794).
+        let stop = TimelineEntry(id: "stop", createdAt: "2026-01-01T00:00:02Z", kind: .event(ProjectedTurnItem(local: turnItem(
+            #"{"id":"stop","type":"run_interrupt_result","runId":"r1","message":"Stopped by user","status":"completed"}"#))))
         let entries = [
             work("w1", WorkLogEntry(id: "w1", createdAt: "2026-01-01T00:00:01Z", runId: "r1", label: "x", command: "ls", tone: .tool, toolLifecycleStatus: .failed)),
-            work("w2", WorkLogEntry(id: "w2", createdAt: "2026-01-01T00:00:02Z", runId: "r1", label: "y", command: "pwd", tone: .tool, toolLifecycleStatus: .failed)),
+            stop,
         ]
-        let result = rows(entries) { $0.latestRun = TimelineLatestRun(runId: "r1", status: .failed, completedAt: "2026-01-01T00:00:03Z") }
-        #expect(result.map(\.id) == ["w1", "w2"] && result.map(\.continuesWorkLog) == [true, false])
+        let result = rows(entries) {
+            $0.latestRun = TimelineLatestRun(runId: "r1", status: .interrupted, completedAt: "2026-01-01T00:00:03Z")
+        }.filter(\.isWorkLog)
+        #expect(result.count == 2 && result.last?.id == "stop" && result.map(\.continuesWorkLog) == [true, false])
     }
 
     // LT:596

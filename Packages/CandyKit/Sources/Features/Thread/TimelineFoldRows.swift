@@ -78,22 +78,29 @@ final class TurnFoldRowView: TimelineRowView {
     }
 }
 
-/// `AttemptFoldTimelineRow` (:2723-2743): a bordered full-width button for a superseded attempt.
+/// `AttemptFoldTimelineRow` (MessagesTimeline.tsx:2399-2435 at 6316, #53248 50f5f49385): one plain row over a
+/// `border-b border-border/60` hairline, `pb-1 pe-0.5`. The button is `p-1 text-sm leading-relaxed
+/// text-muted-foreground`, `hover:text-foreground`: the label, a 14pt chevron `gap-1` after it, then "Cut off by a
+/// steer" in `text-xs text-muted-foreground`, `gap-x-2.5`. Redesign keeps 4928's bordered box.
 final class AttemptFoldRowView: TimelineRowView {
     private let box = FillView()
+    private let rule = FillView()
     /// `MorphIcon` chevron-right to chevron-down (:2735-2738), a quarter turn on a spring.
     private let chevron = IconView(name: .chevronRight, size: 14, strokeColor: TL.c(\.mutedForeground))
     private let label = LabelView("", font: TL.font(12, .medium), color: TL.c(\.foreground, 0.8))
     private let note = LabelView("Cut off by a steer", font: TL.font(11), color: TL.c(\.mutedForeground))
+    private var plain: Bool { !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         box.radius = 8
         box.border = TL.c(\.border, 0.6)
         addSubview(box)
+        rule.fill = TL.c(\.border, 0.6)
+        addSubview(rule)
         label.lineHeight = 16
         note.lineHeight = 16
-        for v in [chevron, label, note] as [NSView] { box.addSubview(v) }
+        for v in [chevron, label, note] as [NSView] { addSubview(v) }
         hoverChanged()
         setAccessibilityRole(.button)
         onClick = { [weak self] in
@@ -116,27 +123,56 @@ final class AttemptFoldRowView: TimelineRowView {
         setAccessibilityValue(item.ui.deferredWorkLoading ? "Loading work history" : nil)
         chevron.setRotation(expanded ? 90 : 0, motion: sameRow ? .morph : .none)
         setAccessibilityExpanded(expanded)
+        let plain = plain
+        box.isHidden = plain
+        rule.isHidden = !plain
+        label.font = plain ? TL.font(14) : TL.font(12, .medium)
+        label.lineHeight = plain ? TL.relaxed : 16
+        note.font = TL.font(plain ? 12 : 11)
+        hoverChanged()
         needsLayout = true
     }
 
+    /// The plain row: `p-1` around the 22.75pt line, `pb-1`, the hairline.
+    private static let plainHeight: CGFloat = 4 + TL.relaxed + 4 + 4 + 1
+
     override func height(forWidth width: CGFloat) -> CGFloat {
-        34 + (item?.ui.deferredWorkLoading == true ? WorkHistorySkeletonView.height : 0) + 8
+        (plain ? Self.plainHeight : 34) + (item?.ui.deferredWorkLoading == true ? WorkHistorySkeletonView.height : 0) + 8
     }
 
     override func layout() {
         super.layout()
+        let lw = ceil(label.textWidth)
+        if plain {
+            let top: CGFloat = 4
+            label.frame = NSRect(x: 4, y: top, width: min(lw, bounds.width - 30), height: TL.relaxed)
+            chevron.frame = NSRect(x: label.frame.maxX + 4, y: top + (TL.relaxed - 14) / 2, width: 14, height: 14)
+            let noteX = chevron.frame.maxX + 10
+            note.frame = NSRect(x: noteX, y: top + (TL.relaxed - 16) / 2, width: max(0, bounds.width - 2 - 4 - noteX), height: 16)
+            let ruleY = 4 + TL.relaxed + 4 + 4
+            rule.frame = NSRect(x: 0, y: ruleY, width: bounds.width, height: 1)
+            skeleton?.frame = NSRect(x: 0, y: ruleY + 1, width: bounds.width, height: WorkHistorySkeletonView.height)
+            return
+        }
         box.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 34)
         skeleton?.frame = NSRect(x: 0, y: 34, width: bounds.width, height: WorkHistorySkeletonView.height)
         chevron.frame = NSRect(x: 11, y: 10, width: 14, height: 14)
-        let lw = ceil(label.textWidth)
         label.frame = NSRect(x: 33, y: 9, width: lw, height: 16)
         note.frame = NSRect(x: 33 + lw + 8, y: 9, width: max(0, bounds.width - 33 - lw - 8 - 11), height: 16)
     }
 
-    override var hoverTransitions: Motion.Transition { .colors } // MessagesTimeline.tsx:2733
+    override var hoverTransitions: Motion.Transition { .colors } // MessagesTimeline.tsx:2420
 
     override func hoverChanged() {
-        box.fill = TL.c(\.muted, hovered ? 0.35 : 0.2)
+        if plain {
+            let color = hovered ? TL.c(\.foreground) : TL.c(\.mutedForeground)
+            label.color = color
+            chevron.strokeColor = color
+        } else {
+            label.color = TL.c(\.foreground, 0.8)
+            chevron.strokeColor = TL.c(\.mutedForeground)
+            box.fill = TL.c(\.muted, hovered ? 0.35 : 0.2)
+        }
     }
 }
 
@@ -184,15 +220,17 @@ final class WorkHistorySkeletonView: NSView {
     }
 }
 
-/// `ContextCompactionTimelineRow` (MessagesTimeline.tsx:1327-1377): a rule, the minimize icon and label, a rule.
-/// Token counts draw "Context compacted 12k", an arrow icon, "5k tokens" (abfc5727bf), all `gap-1.5`. A failed
-/// compaction draws `text-destructive` with a circle-alert icon, `bg-destructive/30` rules and "· {summary}" at 80%.
+/// `ContextCompactionTimelineRow` at 6316 (MessagesTimeline.tsx:2238-2310, #53247): in the default themes a work row
+/// in `py-1`, the 16pt `minimize-2` in `text-icon-muted`, "Context compacted 12k", an `mx-1` 12pt arrow, "5k tokens"
+/// in `text-sm text-secondary-label`; a failed one in `text-destructive` with `circle-alert` and " · {summary}" at
+/// 80%. Redesign keeps 4928's look (:1327-1377): a rule, the 12pt icon and label `gap-1.5`, a rule.
 final class CompactionRowView: TimelineRowView {
     private let left = FillView(), right = FillView()
-    private let icon = IconView(name: .minimize2, size: 12, strokeColor: TL.c(\.mutedForeground))
-    private let failedIcon = IconView(name: .circleAlert, size: 12, strokeColor: TL.c(\.destructive))
+    private var icon = IconView(name: .minimize2, size: 12, strokeColor: TL.c(\.mutedForeground))
+    private var failedIcon = IconView(name: .circleAlert, size: 12, strokeColor: TL.c(\.destructive))
     private let label = ShineLabelView()
     private let arrow = IconView(name: .arrowRight, size: 12, strokeColor: TL.c(\.mutedForeground))
+    private var plain = false
     private let after = LabelView("", font: TL.font(12), color: TL.c(\.mutedForeground))
     private let failure = LabelView("", font: TL.font(12), color: TL.c(\.destructive, 0.8))
 
@@ -222,6 +260,24 @@ final class CompactionRowView: TimelineRowView {
     override func configure(_ item: TimelineItem) {
         super.configure(item)
         guard case .contextCompaction(let text, let active, let failed, let failureText) = item.row.kind else { return }
+        let plain = !ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        if plain != self.plain || icon.superview == nil {
+            self.plain = plain
+            let size: CGFloat = plain ? 16 : 12
+            icon.removeFromSuperview()
+            failedIcon.removeFromSuperview()
+            icon = IconView(name: .minimize2, size: size, strokeColor: plain ? TL.c(\.iconMuted) : TL.c(\.mutedForeground))
+            failedIcon = IconView(name: .circleAlert, size: size, strokeColor: TL.c(\.destructive))
+            addSubview(icon)
+            addSubview(failedIcon)
+        }
+        let textColor = plain ? TL.c(\.secondaryLabel) : TL.c(\.mutedForeground)
+        for l in [after, failure] { l.font = TL.font(plain ? 14 : 12); l.lineHeight = plain ? 24 : 16 }
+        label.font = TL.font(plain ? 14 : 12)
+        label.lineHeight = plain ? 24 : 16
+        after.color = failed && plain ? TL.c(\.destructive) : textColor
+        arrow.strokeColor = failed && plain ? TL.c(\.destructive) : textColor
+        for r in [left, right] { r.isHidden = plain }
         let parts = Self.split(text)
         label.text = parts.before
         after.text = parts.after ?? ""
@@ -231,7 +287,7 @@ final class CompactionRowView: TimelineRowView {
         failedIcon.isHidden = !failed
         failure.text = failureText.map { "· \($0)" } ?? ""
         failure.isHidden = failureText == nil
-        label.base.color = failed ? TL.c(\.destructive) : TL.c(\.mutedForeground)
+        label.base.color = failed ? TL.c(\.destructive) : textColor
         for r in [left, right] { r.fill = failed ? TL.c(\.destructive, 0.3) : TL.c(\.border, 0.7) }
         setAccessibilityLabel(failureText.map { "\(text): \($0)" } ?? text)
         label.fastMode = context.fastGlimmer
@@ -239,11 +295,26 @@ final class CompactionRowView: TimelineRowView {
         needsLayout = true
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { 4 + 16 + 4 + 16 }
+    /// Default: `py-1`, the row's `py-0.5` around 24, the wrapper's `pb-2`.
+    override func height(forWidth width: CGFloat) -> CGFloat { plain ? 4 + 2 + 24 + 2 + 4 + 8 : 4 + 16 + 4 + 16 }
 
     override func layout() {
         super.layout()
         let lw = ceil(label.textWidth)
+        if plain {
+            // ponytail: one line, the failure truncates where T3 wraps it (d210e9c3c4 keeps failures on one line too)
+            let top: CGFloat = 4 + 2
+            icon.frame = NSRect(x: 6, y: top + 4, width: 16, height: 16)
+            failedIcon.frame = icon.frame
+            label.frame = NSRect(x: 32, y: top, width: min(lw, max(0, bounds.width - 34)), height: 24)
+            arrow.frame = NSRect(x: label.frame.maxX + 4 + 4, y: top + 6, width: 12, height: 12)
+            let aw = after.isHidden ? 0 : ceil(after.textWidth) + 1
+            // A space and `mx-1` on each side of the arrow.
+            after.frame = NSRect(x: arrow.frame.maxX + 4 + 4, y: top, width: aw, height: 24)
+            let fx = after.isHidden ? label.frame.maxX : after.frame.maxX
+            failure.frame = NSRect(x: fx + 4, y: top, width: max(0, min(ceil(failure.textWidth) + 1, bounds.width - 2 - fx - 4)), height: 24)
+            return
+        }
         let aw = after.isHidden ? 0 : ceil(after.textWidth)
         // `min-w-0 truncate` on the failure: it gives way before the rules shrink below nothing.
         let fixed = 12 + 6 + lw + (after.isHidden ? 0 : 6 + 12 + 6 + aw)
@@ -291,6 +362,11 @@ final class EventRowView: TimelineRowView {
     private let chevron = IconView(name: .chevronRight, size: 14)
     /// The thread this row opens, and the pill's tooltip.
     private var target: ThreadId?
+    /// The default themes draw dividers as work rows (`TimelineSystemDivider` at 6316); Redesign keeps the pill.
+    private var system: SystemRowView?
+    private var usesSystem: Bool { system?.isHidden == false }
+    /// "Run interrupted" is a line of the work log (V2EventTimelineRow, TimelineV2EventRow.tsx:100-104).
+    private var interrupt = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -442,6 +518,24 @@ final class EventRowView: TimelineRowView {
         handoff?.isHidden = p.item.type != .handoff
         for v in [leftRule, rightRule, icon, label] as [NSView] where p.item.type == .handoff { v.isHidden = true }
         if p.item.type != .handoff { icon.isHidden = false; label.isHidden = false }
+        interrupt = p.item.type == .runInterruptResult
+        let systemLook = divider && p.item.type != .handoff && !ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        if systemLook {
+            if system == nil { let v = SystemRowView(); addSubview(v); system = v }
+            // V2LifecycleRow.tsx:101-124: the reason after a space, not a dot.
+            system?.configure(icon: iconName, label: text, detail: detailText)
+            system?.inset = interrupt ? 0 : 4
+            system?.actionable = target != nil
+            for v in [leftRule, rightRule, pill, icon, label, detailInline] as [NSView] { v.isHidden = true }
+            onClick = target == nil ? nil : { [weak self] in
+                guard let self, let target = self.target else { return }
+                self.context.model?.onOpenThread?(target)
+            }
+            setAccessibilityRole(target == nil ? nil : .button)
+            setAccessibilityLabel(opens?.1)
+        }
+        setTooltip(systemLook ? opens?.1 : nil)
+        system?.isHidden = !systemLook
         switch look {
         case .divider:
             label.font = TL.font(11, .medium)
@@ -484,6 +578,7 @@ final class EventRowView: TimelineRowView {
     override var hoverTransitions: Motion.Transition { .colors }
 
     override func hoverChanged() {
+        system?.hovered = hovered
         guard look == .card, tone == .muted, onClick != nil else { return }
         card.fill = hovered ? TL.c(\.accent, 0.2) : TL.c(\.card, 0.3)
         chevron.strokeColor = hovered ? TL.c(\.foreground) : TL.c(\.mutedForeground, 0.6)
@@ -500,7 +595,10 @@ final class EventRowView: TimelineRowView {
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        switch look {
+        // A work log block's `pb-2`, nothing when a work row follows; the other system rows sit in the event wrapper's `pb-2`.
+        if let system, usesSystem { return system.height(forWidth: width) + (interrupt && item?.row.continuesWorkLog == true ? 0 : 8) }
+        if let handoff, !handoff.isHidden { return handoff.preferredHeight + 8 }
+        return switch look {
         case .divider: 8 + 24 + 8 + 8
         // `py-0.5` around the 24pt line, then the block's `pb-2`.
         case .line: 2 + 24 + 2 + 8
@@ -514,9 +612,13 @@ final class EventRowView: TimelineRowView {
         super.layout()
         switch look {
         case .divider:
+            if let system, usesSystem {
+                system.frame = NSRect(x: 0, y: 0, width: bounds.width, height: system.height(forWidth: bounds.width))
+                return
+            }
             // `gap-1.5 rounded-full px-2 py-1`, max 320px, centered between two rules with `gap-2`; with an
             // action the pill is a bordered button with `px-2.5`.
-            handoff?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: HandoffDividerView.height)
+            handoff?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: handoff?.preferredHeight ?? 0)
             let pad: CGFloat = pill.isHidden ? 8 : 11
             let lw = ceil(label.textWidth), dw = detailInline.isHidden ? 0 : ceil(detailInline.textWidth) + 4
             let pw = min(320, pad + 12 + 6 + lw + dw + pad)
