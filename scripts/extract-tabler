@@ -96,6 +96,7 @@ LUCIDE_TO_TABLER = {
     "messages-square": "messages",
     "minimize-2": "arrows-diagonal-minimize-2",
     "monitor": "device-desktop",
+    "monitor-up": "device-desktop-up",
     "more-vertical": "dots-vertical",
     "mouse-pointer-2": "pointer",
     "mouse-pointer-click": "click",

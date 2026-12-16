@@ -929,6 +929,14 @@ extension IconName {
                 IconElement(.path(d: "M9 16v4")),
                 IconElement(.path(d: "M15 16v4")),
             ])
+        case .monitorUp: // device-desktop-up
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M13.5 16h-9.5a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v7.5")),
+                IconElement(.path(d: "M19 22v-6")),
+                IconElement(.path(d: "M22 19l-3 -3l-3 3")),
+                IconElement(.path(d: "M7 20h5")),
+                IconElement(.path(d: "M9 16v4")),
+            ])
         case .moon: // moon
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008")),
