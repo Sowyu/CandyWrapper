@@ -14,6 +14,9 @@ public struct SubscribeThreadInput: Codable, Hashable, Sendable {
     public var acceptCompactIds: Bool?
     /// Streamed text arrives as `text-delta` items (orchestrationV2.ts:4720 at 6316, d7cdf038b0 #48441).
     public var acceptTextDeltas: Bool?
+    /// A bounded snapshot may leave out completed assistant messages outside its window; history pages bring them
+    /// back (orchestrationV2.ts:4725 at 6316, 282678e9c4 #48472).
+    public var acceptPrunedOffWindowMessages: Bool?
 
     public init(
         threadId: ThreadId, afterSequence: Int? = nil, requestCompletionMarker: Bool? = nil,
@@ -173,6 +176,8 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
             URLQueryItem(name: "dedupeBodies", value: "1"),
             URLQueryItem(name: "compactIds", value: "1"),
             URLQueryItem(name: "deferWork", value: "1"),
+            // 6316 (boundedThreadSnapshotHttp.ts:40); older servers ignore it and send every message.
+            URLQueryItem(name: "pruneOffWindowMessages", value: "1"),
         ]
         return components.string ?? components.path
     }

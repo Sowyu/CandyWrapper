@@ -551,7 +551,7 @@ public struct ThreadReducer: Sendable {
             && !page.items.contains { Self.startsTurn($0.item) }
         // "History did not advance." (threads.ts:820-825): a page that repeats its cursor ends the load.
         let next = keepPaging && page.nextCursor != requestCursor ? page.nextCursor : nil
-        let merged = ThreadReduction.mergeOlderHistory(current, page.items)
+        let merged = ThreadReduction.mergeRestoredHistoryMessages(ThreadReduction.mergeOlderHistory(current, page.items), page.items)
         changes.projectionChanged = merged != current
         projection = merged
         // `applyHistoryPageMeta` keeps the partial-window watermark.
@@ -597,7 +597,8 @@ public struct ThreadReducer: Sendable {
             return (changes, cursor == nil ? .noop : .failed("Work history changed. Try again."))
         }
         if let next = page.nextCursor, next == requestCursor { return (changes, .failed("Work history did not advance.")) }
-        let merged = ThreadReduction.mergeOlderHistory(current, page.items, work: (anchorId, page.nextCursor))
+        let merged = ThreadReduction.mergeRestoredHistoryMessages(
+            ThreadReduction.mergeOlderHistory(current, page.items, work: (anchorId, page.nextCursor)), page.items)
         changes.projectionChanged = merged != current
         projection = merged
         history.expanded = true

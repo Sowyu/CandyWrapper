@@ -100,6 +100,8 @@ public actor ThreadStore {
         var input = reducer.subscribeInput(requestCompletionMarker: requestCompletionMarker)
         input.acceptDedupedBodies = true
         input.acceptCompactIds = true
+        // threads.ts:1676 at 6316. History pages restore the messages (`mergeRestoredHistoryMessages`).
+        input.acceptPrunedOffWindowMessages = true
         // threads.ts:1662, 1681 at 6316: deltas until they have mismatched twice.
         if textDeltaResyncs < ThreadReduction.maxTextDeltaResyncs { input.acceptTextDeltas = true }
         return input

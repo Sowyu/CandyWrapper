@@ -37,7 +37,7 @@ private func ids(_ p: ThreadProjection?) -> [String] { p?.visibleTurnItems.map(\
 
 @Suite struct DeferredWorkTests {
     @Test func optsInOnTheSnapshotPagesAndSubscription() throws {
-        #expect(ThreadHistoryRequest.boundedSnapshotPath("t").hasSuffix("&deferWork=1"))
+        #expect(ThreadHistoryRequest.boundedSnapshotPath("t").contains("&deferWork=1"))
         #expect(ThreadHistoryRequest(threadId: "t", cursor: "c").path.contains("deferWork=1"))
         let work = ThreadHistoryRequest(threadId: "t", cursor: "c", throughEntryId: "a", view: .work).path
         #expect(work.contains("view=work") && work.contains("throughEntryId=a") && !work.contains("deferWork"))
