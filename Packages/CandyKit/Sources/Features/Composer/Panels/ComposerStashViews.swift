@@ -293,11 +293,14 @@ public final class ComposerStashMenuView: ComposerBannerView {
             highlight(entries[next].id)
             if let row = rows[safe: next] { scroll.scrollView.contentView.scrollToVisible(row.frame) }
             return true
+        // Holding the restore or delete key acts once, and the repeats stay claimed (6316 #46493, #46506).
         case 36, 76:
+            if event.isARepeat { return true }
             guard let entry = entries.first(where: { $0.id == highlightedId }) ?? entries.first else { return false }
             onRestore?(entry)
             return true
         case 51 where !mods.intersection([.command, .control]).isEmpty:
+            if event.isARepeat { return true }
             guard let entry = entries.first(where: { $0.id == highlightedId }) ?? entries.first else { return false }
             onDelete?(entry)
             return true

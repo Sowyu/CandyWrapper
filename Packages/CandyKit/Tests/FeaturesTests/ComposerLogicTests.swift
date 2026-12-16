@@ -294,4 +294,15 @@ struct ComposerLogicTests {
     @Test func queuedEditUsesUpdate() {
         #expect(L.primaryAction(run: .init(activeRunId: RunId("r"), running: true), hasContent: true, busy: false, mode: .queue, editingQueued: true) == .update)
     }
+
+    /// `trimMessageText` (6316 shared/model.ts:628-638, #49803).
+    @Test func trimKeepsFirstLineIndentationOfSeveralLines() {
+        #expect(ComposerLogic.trimMessageText("  hi  ") == "hi")
+        #expect(ComposerLogic.trimMessageText("\n\n    let a = 1\n    let b = 2\n\n") == "    let a = 1\n    let b = 2")
+        #expect(ComposerLogic.trimMessageText("  \n  x\ny") == "  x\ny")
+        #expect(ComposerLogic.trimMessageText("  /clear now\nmore") == "/clear now\nmore")
+        #expect(ComposerLogic.trimMessageText("  /a/b\nmore") == "  /a/b\nmore")
+        #expect(ComposerLogic.trimMessageText("   ") == "")
+        #expect(PromptHistory.recallable("\n  indented\nnext\n") == "  indented\nnext")
+    }
 }

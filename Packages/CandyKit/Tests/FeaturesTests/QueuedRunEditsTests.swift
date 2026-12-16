@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 import T3Protocol
 @testable import Features
@@ -75,5 +76,41 @@ struct QueuedRunEditsTests {
         #expect(edit.reply == reply && !edit.replyChanged)
         edits.cancelReply(thread)
         #expect(edits.edit(thread)?.reply == nil && edits.edit(thread)?.replyChanged == true)
+    }
+
+    /// Mod+S moves an edited queued message to the stash only when the stash holds all of it (6316 #44881).
+    @Test func movesToStashOnlyWhatTheStashCanHold() {
+        var edits = QueuedRunEdits()
+        let thread = ThreadId("t"), run = RunId("r")
+        let reply: JSONValue = .object(["kind": .string("response"), "contextId": .string("response_1")])
+        edits.begin(thread: thread, run: run, text: "hi", reply: reply)
+        let threadRecord: JSONValue = .object(["kind": .string("thread"), "contextId": .string("thread_1")])
+        edits.setAttachments(thread, [], records: [reply, threadRecord])
+        #expect(edits.edit(thread)?.canMoveToStash == true)
+        let other: JSONValue = .object(["kind": .string("response"), "contextId": .string("response_2")])
+        edits.setAttachments(thread, [], records: [other])
+        #expect(edits.edit(thread)?.canMoveToStash == false)
+        let image: JSONValue = .object(["id": .string("a"), "type": .string("image"), "name": .string("a.png")])
+        edits.setAttachments(thread, [image], records: [])
+        #expect(edits.edit(thread)?.canMoveToStash == false)
+    }
+
+    /// Holding Return or Mod+Backspace in the stash list acts once (6316 #46493, #46506).
+    @MainActor @Test func stashMenuIgnoresKeyRepeat() throws {
+        let menu = ComposerStashMenuView()
+        menu.entries = [PromptStashEntry(id: "1", createdAt: "", prompt: "a")]
+        var restored = 0, deleted = 0
+        menu.onRestore = { _ in restored += 1 }
+        menu.onDelete = { _ in deleted += 1 }
+        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags = [], repeats: Bool) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+                                          context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: repeats, keyCode: code))
+        }
+        #expect(menu.handleKey(try key(36, repeats: true)))
+        #expect(menu.handleKey(try key(51, .command, repeats: true)))
+        #expect(restored == 0 && deleted == 0)
+        _ = menu.handleKey(try key(36, repeats: false))
+        _ = menu.handleKey(try key(51, .command, repeats: false))
+        #expect(restored == 1 && deleted == 1)
     }
 }

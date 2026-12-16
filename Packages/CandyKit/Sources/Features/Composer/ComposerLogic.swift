@@ -147,6 +147,22 @@ public enum ComposerLogic {
         return "Prompt is \(n) character\(over == 1 ? "" : "s") over the \(limit)-character limit. Shorten or split it before sending."
     }
 
+    /// `trimMessageText` (6316 packages/shared/src/model.ts:628-638, #49803): blank leading lines and trailing space go,
+    /// but a message of several lines keeps its first line's indentation unless it starts with a slash command.
+    public static func trimMessageText(_ text: String) -> String {
+        var trimmed = Substring(text)
+        // `^\s*\n`: the leading whitespace up to its last line break.
+        if let cut = trimmed.prefix(while: \.isWhitespace).lastIndex(where: \.isNewline) {
+            trimmed = trimmed[trimmed.index(after: cut)...]
+        }
+        while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
+        let body = trimmed.drop(while: \.isWhitespace)
+        // `^\/[^\s/]+(?:\s|$)`
+        let command = body.dropFirst().prefix(while: { !$0.isWhitespace })
+        let slash = body.first == "/" && !command.isEmpty && !command.contains("/")
+        return trimmed.contains(where: \.isNewline) && !slash ? String(trimmed) : String(body)
+    }
+
     /// `deriveThreadTitleSeed` (client-runtime operations/threadTitle.ts:16-56): the prompt with context
     /// links as their labels and citations as plain text; image links only count. An image-only message
     /// is "Attached image" or "Attached images", a file-only one "File: <name>".

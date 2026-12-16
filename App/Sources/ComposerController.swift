@@ -1083,7 +1083,7 @@ final class ComposerController {
         shortcuts.on("composer.stash") { [weak self] call in
             guard let self else { return false }
             guard self.isActive else { return false }
-            if !call.isRepeat { self.stashShortcut() }
+            if !call.isRepeat, !self.stashShortcutBlocked { self.stashShortcut() }
             return true
         }
         // `thread.stop` (Escape by default since 6316, sh/keybindings.ts:103-107): interrupts a running turn, else leaves
@@ -1102,6 +1102,16 @@ final class ComposerController {
         let window = composer.window
         return panel.menus.isOpen || panel.stashMenuOpen || panel.findOpen || queuedEdit != nil
             || composer.editorHasMarkedText || PopupHost.hasOpenLayer(in: window) || ModalHost.isPresented(in: window)
+    }
+
+    /// Mod+S is claimed but does nothing while a dialog or sheet is up, or while typing in a field outside the composer
+    /// (6316 useComposerStash.ts:906-922, #46623, #46955).
+    private var stashShortcutBlocked: Bool {
+        let window = composer.window
+        if ModalHost.isPresented(in: window) || window?.attachedSheet != nil { return true }
+        guard let text = window?.firstResponder as? NSText else { return false }
+        let editor = (text as? NSTextView).map { $0.isFieldEditor ? ($0.delegate as? NSView) ?? $0 : $0 } ?? text
+        return !editor.isDescendant(of: composer)
     }
 
     /// The composer shows for a thread or draft in this window.
@@ -2367,7 +2377,8 @@ final class ComposerController {
             menuState.records[id] = reply
             text = ComposerReply.prompt(text, replyingTo: reply)
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A message of several lines keeps its first line's indentation (`trimMessageText`, 6316 ChatView.logic.ts, #49803).
+        let trimmed = ComposerLogic.trimMessageText(text)
         // An edit with only attachments left still saves (useQueuedRunEdit.ts:475-481 at 5258).
         if let edit = queuedEdit {
             if !trimmed.isEmpty || !edit.existingAttachments.isEmpty || !(draftAttachments[edit.pickerKey] ?? []).isEmpty {
@@ -6207,7 +6218,12 @@ extension ComposerController {
     /// images are encoded into it afterwards.
     private func stashCurrentPrompt() {
         guard let key = draftKey, let env = targetEnvironmentId else { return }
-        if (preparingImages[key] ?? 0) > 0 {
+        // An edited queued message moves to the stash, and leaves the queue so it never sends
+        // (`editingQueuedMessage`, 6316 useComposerStash.ts, useQueuedRunEdit.ts:277-287, #44881).
+        let editing = queuedEdit
+        if let editing, !editing.canMoveToStash { return }
+        let attachKey = attachmentKey ?? key
+        if (preparingImages[attachKey] ?? 0) > 0 {
             toast(.info, "Still bringing a pasted attachment into this message.", "Stash again once its chip resolves.")
             return
         }
@@ -6219,6 +6235,7 @@ extension ComposerController {
         let attachments = currentAttachments
         let images = attachments.filter { $0.kind == .image }, files = attachments.filter { $0.kind == .file }
         if prompt.isEmpty, attachments.isEmpty {
+            if editing != nil { return }
             if stash.entries.count == 1, let only = stash.entries.first, (only.pendingImageCount ?? 0) == 0 {
                 restoreStash(only)
             } else {
@@ -6239,7 +6256,7 @@ extension ComposerController {
         guard stashInFlight.insert(snapshot).inserted else { return }
         let referenced = contextRecords(for: prompt)
         // The reply rides first, so it comes back with the prompt (useComposerStash.ts:518-530 at 4928).
-        let reply = replyTargets[key]
+        let reply = editing.map { $0.reply } ?? replyTargets[key]
         let records = (reply.map { [$0] } ?? []) + ComposerContext.referencedIds(prompt).compactMap { referenced[$0] }
         let entryId = UUID().uuidString.lowercased()
         let entry = PromptStashEntry(id: entryId, createdAt: Self.isoNow(), prompt: prompt, files: stashedFiles.isEmpty ? nil : stashedFiles,
@@ -6257,11 +6274,15 @@ extension ComposerController {
             return
         }
         // Everything the entry carries leaves the draft with it; images are uploaded again on restore.
-        draftAttachments[key] = nil
-        if reply != nil { replyTargets[key] = nil; updateReplyBanner() }
+        draftAttachments[attachKey] = nil
+        if editing == nil, reply != nil { replyTargets[key] = nil; updateReplyBanner() }
         for image in images { release(image) }
         composer.text = ""
         remember("")
+        if let editing {
+            endEdit()
+            queueCommand("queued-run.cancel", ["runId": .string(editing.runId.rawValue)])
+        }
         // An image-only prompt leaves the text unchanged, so nothing else redraws the attachment chips.
         refresh()
         pulseStashBadge()
