@@ -181,7 +181,7 @@ public final class SelectView: ControlView {
             }
             if state.focusVisible {
                 let ring = isInvalid ? Themed.color(light: \.destructive, 0.16, dark: \.destructive, 0.24) : Themed.color(\.ring, 0.24)
-                box.shadows = [BoxShadow(spread: 3, color: ring)]
+                box.shadows = [BoxShadow(spread: 3, color: ring, inset: true)] // focus-visible:ring-inset (select.tsx:33 at 6316)
             }
             label.color = placeholderShown ? Themed.color(\.contrastPlaceholder) : Themed.color(\.contrastForeground)
             chevron.strokeColor = Themed.color(\.contrastIconMuted)

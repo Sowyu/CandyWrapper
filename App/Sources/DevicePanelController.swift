@@ -98,6 +98,11 @@ final class DevicePanelController {
             floating = false; panel.deviceMiniPlayerShown = false
             thread = next; selected = nil
         }
+        // `dockFloatingPreviewInPanel`: the float ends once the panel shows its device.
+        if floating, panel.panelState.isOpen, let target = panel.panelState.active?.deviceTarget,
+           target.hostId + ":" + target.deviceId == selected {
+            floating = false; panel.deviceMiniPlayerShown = false
+        }
         guard let thread, let env = thread.environmentId, let shell = environments.session(env) else {
             stopStream(); subscription?.cancel(); subscription = nil; subscribedEnvironment = nil; subscribedShell = nil; state = nil; load?.cancel(); return
         }
@@ -131,7 +136,7 @@ final class DevicePanelController {
         let previous = previousSessions.updateValue(Set(opened.map(\.key)), forKey: thread)
         if let previous, (panel.window?.contentView?.bounds.width ?? 0) > 980 {
             for device in opened where !previous.contains(device.key) {
-                if ClientSettingsStore.shared.current.bool("autoShowFloatingPreview") {
+                if ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
                     selected = device.key; floating = true; panel.deviceMiniPlayerShown = true
                 } else {
                     let target = DevicePanelSurface(hostId: device.hostId, deviceId: device.id, platform: device.platform, name: device.name)
@@ -143,6 +148,13 @@ final class DevicePanelController {
         }
         listIfShown()
         render()
+    }
+    /// `floatDeviceSurface` (agentOpenedPreviews.ts:310-324 at 6316): hiding the panel floats the device it showed while
+    /// its session lives and Auto-show floating preview is on.
+    func floatOnPanelHide(_ surface: RightPanelSurface) {
+        guard ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview"),
+              surface.kind == .device, let device = active else { return }
+        selected = device.key; floating = true; panel.deviceMiniPlayerShown = true
     }
     private func selectDevice(_ device: DevicePanelDevice) {
         selected = device.key

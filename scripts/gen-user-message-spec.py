@@ -1,6 +1,6 @@
 """Writes design/component-reference/user-message.json for scripts/component-reference: the shapes your
 own messages take at Nightly 4928 (TimelineUserMessageRow.tsx), the quote card in a sent message
-(AssistantCitationChip.tsx) and the model and effort switch divider (V2LifecycleRow.tsx).
+(AssistantCitationChip.tsx) and the model switch note under a message (V2LifecycleRow.tsx at 6316).
 
 Each case is the row's column (`group @container flex flex-col items-end gap-1`, TimelineUserMessageRow.tsx:903-906)
 in a 640px lane. Deviations: the hover actions row (timestamp, copy) is left out, since it is invisible at
@@ -21,7 +21,7 @@ def load(name, until):
 m = {"__file__": os.path.join(ROOT, "scripts/gen-markdown-spec.py")}
 exec(load("gen-markdown-spec.py", "main_chunk = "), m)
 lucide, button = m["lucide"], m["button"]
-MAIN_CHUNK = glob.glob(os.path.join(m["ASSETS"], "main-*.js"))[0]
+MAIN_CHUNK = m["chunk_url"](m["asset"]("main-*.js"))
 
 # UserMessageBody renders ChatMarkdown with className "text-message-foreground user-message-markdown"
 # (TimelineUserMessageRow.tsx:1300-1311), which replaces the body color.
@@ -92,13 +92,6 @@ def quote_card():
             '<mark class="rounded-sm bg-foreground/12 px-0.5 text-foreground">parses the config on every request</mark> before it…</span></a>'
             '<span class="mt-1.5 block whitespace-pre-wrap" dir="ltr">Can we cache this?</span></span></span>')
 
-def divider(label):
-    """TimelineSystemDivider (TimelineSystemDivider.tsx) with the ModelSwitchRow label (V2LifecycleRow.tsx:637-660)."""
-    return ('<div class="flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground">'
-            '<span aria-hidden="true" class="h-px flex-1 bg-border/70"></span>'
-            '<span class="min-w-0 rounded-full px-2 py-1 flex flex-wrap items-center justify-center gap-1.5">'
-            f'<span class="inline-flex items-baseline gap-1.5 align-baseline font-medium">{html.escape(label)}</span></span>'
-            '<span aria-hidden="true" class="h-px flex-1 bg-border/70"></span></div>')
 
 LANE = "display:block;width:640px"
 CASES = []
@@ -133,14 +126,24 @@ case("file-card", f'<div class="{ROW}">' + bubble('<div class="flex flex-col ite
 case("quote-card", f'<div class="{ROW}">' + bubble(body(f"<p>{quote_card()}</p>")) + '</div>',
      {"kind": "quote", "text": "parses the config on every request", "comment": "Can we cache this?"})
 
-# A same-harness effort change shows only what changed (#28995).
-case("model-switch", divider("Medium → High"), {"kind": "model-switch", "label": "Medium → High"})
+# A same-harness switch shows only what changed (#28995). At 6316 it is a note under the message that switched
+# (#53249): useModelSwitchNote (V2LifecycleRow.tsx:797-820) in the footer line beside the actions
+# (TimelineUserMessageRow.tsx:1320-1325). The actions are invisible at rest, so a 24px placeholder of the
+# icon-xs buttons' height stands in for them. With no provider catalog the label is the model slugs.
+NOTE_ROW = "flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1"
+ACTIONS = "flex max-w-full shrink-0 justify-end items-center text-xs tabular-nums opacity-0"
+def switched(text, label):
+    return (f'<div class="{ROW}">' + bubble(body(f"<p>{html.escape(text)}</p>"))
+            + f'<div class="{NOTE_ROW}"><div class="{ACTIONS}"><span style="display:inline-block;width:96px;height:24px"></span></div>'
+            + f'<span class="min-w-0 text-end text-xs text-muted-foreground wrap-break-word">{html.escape(label)}</span></div></div>')
+case("model-switch", switched("Try the bigger model", "claude-sonnet-5-5 → claude-opus-5-5"),
+     {"kind": "model-switch", "text": "Try the bigger model", "from": "claude-sonnet-5-5", "to": "claude-opus-5-5"})
 
 # Importing main writes the runtime context chip colors and appearance variables; the stored mode keeps a
 # dark page dark (useTheme.ts:162-172). It also tints the pierre icons for the theme.
 PREPARE = ("(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') "
            "? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), "
-           f"import('file://{MAIN_CHUNK}').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'ok'))")
+           f"import('{MAIN_CHUNK}').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'ok'))")
 spec = {"component": "user-message", "sourceVersion": "v0.1.11-nightly.20261119.4928",
         "source": "apps/web/src/components/chat/TimelineUserMessageRow.tsx; AssistantCitationChip.tsx; V2LifecycleRow.tsx",
         "states": ["rest"], "themes": ["light", "dark"], "prepare": PREPARE, "cases": CASES}

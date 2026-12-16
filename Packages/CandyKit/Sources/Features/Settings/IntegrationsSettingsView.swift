@@ -109,7 +109,7 @@ public final class IntegrationsSettingsView: ScopedSettingsPage {
                                  key: "browserLinkTarget", options: [("system", "Your default browser"), ("app", "CandyWrapper")], width: 160,
                                  reset: "link target", label: "Open links in")
         let floating = clientSwitch("browser-auto-show-floating-preview",
-                                    "Show the floating preview when an agent opens a browser or device unless the agent says otherwise.",
+                                    "Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.",
                                     key: "browserAutoShowFloatingPreview", reset: "auto-show floating preview", label: "Auto-show floating preview")
         let (engine, customURL) = searchEngineRows()
         let s = section("browser", "Browser", [browserAccessRow()] + browserProfileRows()

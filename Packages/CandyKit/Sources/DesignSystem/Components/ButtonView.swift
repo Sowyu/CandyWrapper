@@ -50,6 +50,8 @@ public final class ButtonView: ControlView {
     public var trailingIcon: IconName? { didSet { updateIcons() } }
     /// `justify-between`: the label at the start, the trailing icon at the end.
     public var justifiesBetween = false { didSet { needsLayout = true } }
+    /// A width class such as `sm:w-44`, which beats the content width outside Redesign.
+    public var fixedWidth: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
     /// An explicit icon class such as `size-3`, which beats the size's default icon size.
     public var iconSize: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
     /// Replaces the variant's icon color, for icons with their own `text-*` class.
@@ -139,6 +141,8 @@ public final class ButtonView: ControlView {
         if let iconSize { m.icon = iconSize }
         let joined = CGFloat((joinedSides.leading ? 1 : 0) + (joinedSides.trailing ? 1 : 0))
         if size.isIconOnly { return NSSize(width: m.height - joined, height: m.height) }
+        // Redesign sizes these triggers to their label.
+        if let fixedWidth, !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) { return NSSize(width: fixedWidth, height: m.height) }
         // CSS: padding and the 1px border on both sides, plus the exact text advance.
         var width = 2 * (m.padding + 1) + labelSlotWidth - joined
         let icons = [leadingIconView, trailingIconView].compactMap { $0 }
@@ -272,6 +276,7 @@ public final class ButtonView: ControlView {
         super.viewDidChangeEffectiveAppearance()
         decoration.setNeedsDisplay()
         restyle()
+        if fixedWidth != nil { invalidateIntrinsicContentSize() }
     }
 
     /// The box path with `cornerRadii`, in the decoration's coordinates (its frame starts `outset` outside the box).

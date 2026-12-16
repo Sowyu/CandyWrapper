@@ -836,7 +836,7 @@ public final class ThreadPanelView: DSView {
             if lazyDiffPanel.loaded?.handleReviewEscape() == true { return true }
             // A held Esc that closed a nested menu leaves the sheet open (RightPanelSheet.tsx at 5258, #42262).
             if event.isARepeat { return false }
-            mutatePanel { $0.isOpen = false; return [] }
+            hideRightPanel()
             return true
         }
         guard event.keyCode == 48 else { return false }
@@ -1234,6 +1234,8 @@ public final class ThreadPanelView: DSView {
     /// The user changed the panel: the new state and the tabs that closed (the active one last),
     /// for the store and the reopen stack.
     public var onPanelChange: (@MainActor (RightPanelState, [RightPanelSurface]) -> Void)?
+    /// The user is about to hide the open panel, which shows this tab.
+    public var onRightPanelHide: (@MainActor (RightPanelSurface) -> Void)?
     /// The files surfaces, for the app to fill.
     public var filesPanel: FilesPanelView { rightPanel.files }
     public var fileSurface: FileSurfaceView { rightPanel.file }
@@ -1674,10 +1676,15 @@ public final class ThreadPanelView: DSView {
     /// shows what it had, or the launcher.
     public func toggleRightPanel() {
         guard model.projection != nil else { return }
-        mutatePanel { s in
-            if s.isOpen { s.isOpen = false } else { s.toggleVisibility() }
-            return []
-        }
+        if panelState.isOpen { hideRightPanel() } else { mutatePanel { $0.toggleVisibility(); return [] } }
+    }
+
+    /// `closePreviewPanel` (useRightPanelActions.ts:218-232 at 6316): the user hides the panel, and the browser or
+    /// device it showed may float over the chat instead.
+    public func hideRightPanel() {
+        guard panelState.isOpen else { return }
+        if let active = panelState.active { onRightPanelHide?(active) }
+        mutatePanel { $0.isOpen = false; return [] }
     }
 
     /// `rightPanel.close` (ChatView.tsx at 6316, #43946): closes the shift-click range, else the active tab.

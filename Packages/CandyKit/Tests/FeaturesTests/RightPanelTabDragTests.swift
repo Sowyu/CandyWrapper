@@ -110,8 +110,13 @@ struct RightPanelTabDragTests {
         panel.toggleMaximized()
         #expect(panel.rightPanelMaximized)
         // Closing and opening again keeps it maximized; so does restoring the thread's saved state.
+        // Hiding it names the tab it showed, which may float over the chat (6316 `closePreviewPanel`); opening doesn't.
+        var hidden: [String] = []
+        let shown = panel.panelState.active?.id
+        panel.onRightPanelHide = { hidden.append($0.id) }
         panel.toggleRightPanel()
         panel.toggleRightPanel()
+        #expect(hidden == [shown])
         #expect(panel.rightPanelMaximized)
         var state = panel.panelState
         state.move("pull-requests", to: 0)

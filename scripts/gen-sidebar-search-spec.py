@@ -68,7 +68,8 @@ def draft_row(project, preview, active=False, divider=False):
     row = (f'<li class="list-none py-0.5"><div role="button" tabindex="0" data-testid="sidebar-draft-row" '
            f'class="group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {surface}">'
            f'<span class="sr-only">{preview}</span>'
-           '<div class="relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">'
+           # 6316 sizes the card by layout (SidebarDraftBlock.tsx:47-67, 242-243); the default layout is 78px.
+           '<div class="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)" style="--sidebar-card-height:4.875rem">'
            '<div class="flex h-5 min-w-0 items-center gap-1.5">'
            f'{svg(SQUARE_PEN, "size-3 shrink-0 text-warning-foreground")}{favicon(project)}'
            f'<span class="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">{project}</span>'

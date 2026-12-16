@@ -51,6 +51,8 @@ public final class SettingsRowView: DSView {
     public var detailIsError = false { didSet { detailText.color = detailIsError ? Themed.color(\.destructive) : Themed.color(\.contrastMutedForeground, 0.8); applyDither() } }
     /// `aria-disabled`: opacity .64 (and muted text, which the dimmed foreground approximates).
     public var isDisabled = false { didSet { alphaValue = isDisabled ? 0.64 : 1 } }
+    /// `[&_h3]:opacity-64 [&_p]:opacity-64` from a `SettingsUnavailableGroup`: the title and description dim, the control keeps its own state.
+    public var dimsText = false { didSet { titleLabel.alphaValue = dimsText ? 0.64 : 1; detailText.alphaValue = dimsText ? 0.64 : 1 } }
     /// The 1px `border-t border-border/50` a divided group gives every row after the first.
     var topBorder = false { didSet { needsDisplay = true; invalidateIntrinsicContentSize() } }
     /// 20pt slots after the title (`flex min-h-5 items-center gap-1.5`): the inheritance indicator and

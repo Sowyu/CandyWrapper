@@ -231,7 +231,7 @@ final class BrowserController {
             let surface = surfaces.first { $0.browserTabId == session.tabId }
             if let surface, requested?.force == true {
                 panel.mutatePanel { $0.activate(surface.id); return [] }
-            } else if surface == nil, ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
+            } else if surface == nil || !panel.panelState.isOpen, ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
                 miniTab[key] = session.tabId
             }
         }
@@ -285,6 +285,8 @@ final class BrowserController {
 
         // The floating player: its tab unless the panel shows that tab right now.
         let key = threadKey
+        // `dockFloatingPreviewInPanel` (agentOpenedPreviews.ts:347-358 at 6316): the float ends once the panel shows its tab.
+        if let key, let floating = miniTab[key], panel.panelState.isOpen, panelTab?.tabId == floating { miniTab[key] = nil }
         let tab = key.flatMap { miniTab[$0] }
         let shownInPanel = panel.panelState.isOpen && panelTab?.tabId == tab
         if let tab, let snapshot = state.sessions[tab], snapshot.isServerTab, !shownInPanel, windowVisible {
@@ -785,6 +787,15 @@ final class BrowserController {
         NSWorkspace.shared.open(u)
     }
 
+    /// `floatBrowserSurface` (agentOpenedPreviews.ts:326-334 at 6316): hiding the panel floats the tab it showed, unless
+    /// the tab never navigated or Auto-show floating preview is off.
+    func floatOnPanelHide(_ surface: RightPanelSurface) {
+        guard ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview"), let key = threadKey,
+              let tab = surface.browserTabId, let snapshot = currentState?.sessions[tab],
+              snapshot.isServerTab, !snapshot.navStatus.isIdle else { return }
+        miniTab[key] = tab
+    }
+
     /// `handlePictureInPicture`: floats the tab over the chat and closes the panel, or closes the float.
     private func togglePictureInPicture() {
         guard let key = threadKey, let tab = panelTab?.tabId else { return }
@@ -924,7 +935,7 @@ final class BrowserController {
                 return true
             }
             if self.panel.panelState.isOpen, self.panel.panelState.active?.kind == .browser {
-                self.panel.mutatePanel { $0.isOpen = false; return [] }
+                self.panel.hideRightPanel()
             } else if let tab = self.currentState?.panelBrowserTabId(panelTabId: self.panel.panelState.active?.browserTabId) {
                 self.panel.mutatePanel { $0.openBrowser(tab); return [] }
             } else {

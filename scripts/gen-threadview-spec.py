@@ -157,12 +157,12 @@ for kind, (chip, source) in CHIPS.items():
                              "rgb": ",".join(map(str, IMAGE_RGB))}})
 
 import glob
-MAIN_CHUNK = glob.glob(os.path.join(m["ASSETS"], "main-*.js"))[0]
+MAIN_CHUNK = m["chunk_url"](m["asset"]("main-*.js"))
 # Importing main writes T3's runtime root styles, the context chip colors among them; the stored
 # appearance mode keeps the dark page dark (useTheme.ts:162-172).
 PREPARE = ("(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') "
            "? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), "
-           f"import('file://{MAIN_CHUNK}').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'tinted'))")
+           f"import('{MAIN_CHUNK}').then(() => new Promise(r => setTimeout(r, 300))).then(() => 'tinted'))")
 spec = {"component": "threadview", "source": "apps/web/src/components/chat/ThreadDetailsPanel.tsx; chat/MessagesTimeline.tsx; ContextChip.tsx",
         "states": ["rest"], "themes": ["light", "dark"], "prepare": PREPARE, "cases": cases}
 with open(os.path.join(ROOT, "design/component-reference/threadview.json"), "w") as fh:

@@ -1257,6 +1257,7 @@ final class ThreadController {
         pullRequests.openBrowserLink = { [weak self] url in self?.browser.openLink(url) ?? false }
         WorkDetailLinks.open = { [weak self] url in self?.browser.openLink(url) ?? false }
         devices = DevicePanelController(panel: panel, environments: environments, files: files)
+        panel.onRightPanelHide = { [weak self] in self?.browser.floatOnPanelHide($0); self?.devices.floatOnPanelHide($0) }
         files.onSync = { [weak self] in self?.pullRequests.sync(); self?.browser.sync(); self?.terminal.panelChanged(); self?.devices.sync() }
         files.onTerminalTabsClosed = { [weak self] tabs in self?.terminal.panelTerminalsClosed(tabs) }
         files.onSaveAttachment = { [weak self] a in

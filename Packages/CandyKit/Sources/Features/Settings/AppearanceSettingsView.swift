@@ -350,7 +350,7 @@ public final class AppearanceSettingsView: SettingsPageBase {
         let trigger = ButtonView("", variant: .outline, size: .sm).menuTrigger()
         trigger.trailingIcon = .chevronDown
         trigger.justifiesBetween = true
-        trigger.frame.size.width = 160  // `sm:w-40`
+        trigger.fixedWidth = 160  // `sm:w-40`
         let detail = redesign ? Self.redesignThreadDetailsDetail : "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it."  // 6316 ThreadDetailsItemsRow.tsx:28
         let r = row(nil, title: "Thread details", detail: detail, control: trigger)
         anchors["thread-details-items"] = r
@@ -382,7 +382,7 @@ public final class AppearanceSettingsView: SettingsPageBase {
     /// while the layout differs from the default. AppearanceSettingsPanel.tsx:349 puts it after Thread details.
     private func sidebarRowLayoutRow() -> SettingsRowView {
         let customize = ButtonView("Customize", variant: .outline, size: .sm)
-        customize.frame.size.width = 160  // `sm:w-40`
+        customize.fixedWidth = 160  // `sm:w-40`
         let r = row("sidebar-row-layout", detail: "Choose what sidebar thread cards show, and where.", control: customize)
         let slot = ResetSlot(label: "sidebar thread rows")
         slot.tooltip = "Reset sidebar thread rows to default"

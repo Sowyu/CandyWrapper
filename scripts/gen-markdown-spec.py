@@ -28,7 +28,7 @@ ASSETS = os.path.join(RESEARCH, "t3-client-assets")  # outside the repo, re-extr
 
 def extract_assets():
     """Unpacks apps/server/dist/client/assets from app.asar (header JSON, then file bytes)."""
-    if glob.glob(os.path.join(ASSETS, "diffRendering-*.js")):
+    if glob.glob(os.path.join(ASSETS, "main-*.js")):
         return
     with open(ASAR, "rb") as f:
         _, header_size, _, json_len = struct.unpack("<4I", f.read(16))
@@ -42,6 +42,18 @@ def extract_assets():
             f.seek(8 + header_size + int(entry["offset"]))
             with open(os.path.join(ASSETS, name), "wb") as out:
                 out.write(f.read(entry["size"]))
+
+def asset(*patterns):
+    """The first client chunk matching one of the patterns. Vite renames chunks between Nightlies:
+    pierre's icon sprite is pierre-icons-*.js up to 5258 and PierreEntryIcon-*.js at 6316."""
+    extract_assets()
+    return next(p for pattern in patterns for p in glob.glob(os.path.join(ASSETS, pattern)))
+
+def chunk_url(path):
+    """A file URL for a prepare script, with the home folder as `~` (scripts/component-reference.swift expands it)."""
+    return "file://" + path.replace(os.path.expanduser("~"), "~", 1)
+
+PIERRE_PATTERNS = ("pierre-icons-*.js", "PierreEntryIcon-*.js")
 
 def lucide(name, cls):
     src = open(os.path.join(LUCIDE, f"{name}.svg")).read()
@@ -68,7 +80,7 @@ def code_title(language):
         return f'<span class="truncate">{language}</span>'
     import re
     extract_assets()
-    bundle = open(glob.glob(os.path.join(ASSETS, "pierre-icons-*.js"))[0], encoding="utf-8").read()
+    bundle = open(asset(*PIERRE_PATTERNS), encoding="utf-8").read()
     token, light, dark = TITLE_ICONS[language]
     m = re.search(r'<symbol id="file-tree-builtin-' + token + r'" viewBox="([^"]*)">(.*?)</symbol>', bundle, re.S)
     return (f'<span class="inline-flex shrink-0 rounded-sm" aria-label="Language: {language}">'
@@ -288,7 +300,7 @@ CHIP = ("inline-flex max-w-full items-center gap-[0.2em] font-medium leading-[no
         "focus-visible:outline-current rounded-sm disabled:cursor-default [--context-chip-accent:var(--context-chip-mention)] chat-markdown-file-link")
 
 extract_assets()
-PIERRE = open(glob.glob(os.path.join(ASSETS, "pierre-icons-*.js"))[0], encoding="utf-8").read()
+PIERRE = open(asset(*PIERRE_PATTERNS), encoding="utf-8").read()
 ICON_COLORS = {"typescript": ("#1a85d4", "#69b1ff"), "npm": ("#d52c36", "#ff6762")}
 def pierre(token):
     import re
@@ -308,16 +320,19 @@ f"""<p>Created {chip("/tmp/cw-approval-demo", FOLDER, "cw-approval-demo")}.</p>
 <p>The entry point is {chip("/repo/src/main.ts:12", pierre("typescript"), "main.ts · L12")}, see <span>the manifest {chip("/repo/package.json", pierre("npm"), "package.json")}</span> and run <code>npm test</code> before you ship it.</p>""",
 cwd="/repo")
 
-main_chunk = glob.glob(os.path.join(ASSETS, "main-*.js"))[0]
-# Nightly 4928: main `eo` is pierre's getSharedHighlighter. A finished block renders
+main_chunk = chunk_url(asset("main-*.js"))
+pierre_chunk = chunk_url(asset(*PIERRE_PATTERNS))
+# Nightly 6316: pierre's getSharedHighlighter is PierreEntryIcon-*.js's `$C` (main's `eo` at 4928). A finished block renders
 # highlighter.codeToHtml(code, {lang, theme}) (chat/MarkdownCodeBlock.tsx:353-357) with the Highlights
 # highlighter and DIFF_THEME_NAMES (syntaxHighlighting.ts:26-35, diffRendering.ts:10-13). Importing
 # main registers t3-light (readableSyntaxTheme.ts:68).
 # useTheme.ts:162-172: the stored appearance mode decides which palette main applies to the root, so
 # it is set before the import. Without it main switches a dark page to light.
-PREPARE = f"""(document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') ? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), import('file://{main_chunk}')).then(async m => {{
+# Vite's preload helper fails a chunk import when a CSS preload fails, as /assets/ paths do under file://;
+# preventDefault on vite:preloadError lets the import finish (6316's PierreEntryIcon chunk preloads CSS).
+PREPARE = f"""(window.addEventListener('vite:preloadError', e => e.preventDefault()), document.querySelectorAll('svg[data-light]').forEach(s => s.style.color = document.documentElement.classList.contains('dark') ? s.dataset.dark : s.dataset.light), localStorage.setItem('t3code:theme-appearance-mode', document.documentElement.classList.contains('dark') ? 'dark' : 'light'), import('{main_chunk}')).then(() => import('{pierre_chunk}')).then(async m => {{
   const pres = [...document.querySelectorAll('pre[data-shiki-lang]')];
-  const h = await m.eo({{themes: ['t3-light', 'pierre-dark'], langs: [...new Set(pres.map(p => p.dataset.shikiLang))], preferredHighlighter: 'highlights'}});
+  const h = await m.$C({{themes: ['t3-light', 'pierre-dark'], langs: [...new Set(pres.map(p => p.dataset.shikiLang))], preferredHighlighter: 'highlights'}});
   const theme = document.documentElement.classList.contains('dark') ? 'pierre-dark' : 't3-light';
   for (const pre of pres) pre.outerHTML = h.codeToHtml(pre.dataset.code, {{lang: pre.dataset.shikiLang, theme}});
   return pres.length + ' code blocks highlighted';
