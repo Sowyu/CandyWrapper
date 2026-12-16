@@ -73,16 +73,19 @@ struct ServerUpdaterTests {
 
     @Test func aRolledBackUpdateFailsWithTheLaunchersReason() async throws {
         let (s, h) = await connected(2)
+        let stages = Stages()
         let caps = ServerUpdateCapabilities(["serverSelfUpdate": .string("boot-service"), "serverSelfUpdateProgress": .bool(true)])
         let update = Task {
             try await ServerUpdater.run(supervisor: s, targetVersion: new, continueRunningThreads: true, capabilities: caps,
-                                        nudgeInterval: .milliseconds(10)) { _, _ in }
+                                        nudgeInterval: .milliseconds(10)) { stage, _ in stages.add(stage) }
         }
         let first = h.lastSocket!
         let call = try #require(await request(first, "server.updateServerWithProgress"))
         #expect(call.payload == .object(["targetVersion": .string(new), "continueRunningThreads": .bool(true)]))
         let result: JSONValue = .object(["targetVersion": .string(new), "method": .string("boot-service"), "updateId": .string("u2")])
         first.deliver(.chunk(requestId: call.id, values: [.object(["type": .string("complete"), "result": result])]))
+        // A write that fails on the closed socket drops what hasn't been read, so close only once `complete` was.
+        #expect(await eventually { stages.all.last == .resuming })
         first.close()
         // The harness counts the attempt before it adds the socket, so wait for the new socket itself.
         #expect(await eventually { h.attemptCount == 2 && h.lastSocket !== first })

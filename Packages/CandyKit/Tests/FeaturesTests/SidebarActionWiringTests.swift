@@ -157,6 +157,8 @@ struct SidebarActionWiringTests {
             model.environmentLabel = meta ? "This Mac" : nil
             model.pullRequestBadge = nil; model.issueBadge = nil
             model.terminalProcessCount = 0; model.timeInMeta = false
+            let content = model
+            model.cardLines = SidebarCardLines.resolve(SidebarRowLayouts.default) { content.hasContent($0) }
             #expect(model.hasMetaLine == meta)
             let height = SidebarItem.row(model).height
             #expect(height == (meta ? 82 : 64))
