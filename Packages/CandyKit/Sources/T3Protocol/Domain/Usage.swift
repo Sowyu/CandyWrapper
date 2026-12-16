@@ -198,7 +198,11 @@ public struct UsageSummary: Equatable, Sendable {
         buckets = (json["buckets"]?.arrayValue ?? []).compactMap(UsageBucket.init(json:))
         sources = (json["sources"]?.arrayValue ?? []).compactMap(UsageSource.init(json:))
         scanDurationMs = json["scanDurationMs"]?.doubleValue ?? 0
+        accessRequests = (json["accessRequests"]?.arrayValue ?? []).compactMap(UsageAccessRequest.init(json:))
     }
+
+    /// Agents the server may not read yet (6316 usage.ts:183, #43948). Empty from servers that read every agent without asking.
+    public var accessRequests: [UsageAccessRequest] = []
 
     /// True while a slow source answered from its cache; ask again with `awaitRefresh`.
     public var hasRefreshingSource: Bool { sources.contains { $0.refreshing } }

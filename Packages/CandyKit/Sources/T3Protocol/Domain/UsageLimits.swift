@@ -89,7 +89,12 @@ public struct ProviderUsageLimits: Hashable, Sendable {
         if let e = json["externalUsage"], let label = e["label"]?.stringValue, let url = e["url"]?.stringValue { externalUsage = ExternalUsage(label: label, url: url) }
         unavailableReason = json["unavailable"]?["reason"]?.stringValue
         unavailableMessage = json["unavailable"]?["message"]?.stringValue
+        needsUsageAccess = json["needsUsageAccess"]?.boolValue == true
     }
+
+    /// Limits need the server to read the agent's sign-in, and nobody allowed usage access yet
+    /// (6316 contracts/src/providerUsageLimits.ts:60-61, #43948).
+    public var needsUsageAccess = false
 
     var checkedMs: Int64 { T3Timestamp.parseEpochMs(checkedAt) ?? 0 }
 }

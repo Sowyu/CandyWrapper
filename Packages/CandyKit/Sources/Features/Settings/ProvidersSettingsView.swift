@@ -20,6 +20,17 @@ public enum ProvidersLogic {
 
     public static func label(_ driver: String) -> String? { drivers.first { $0.driver == driver }?.label }
 
+    /// `readsUsage` (6316 ProviderInstanceCard.tsx:1006-1008): the Usage page reads this driver (`PROVIDER_PRESENTATION`).
+    public static func readsUsage(_ driver: String) -> Bool { UsageProviderKind.allCases.contains { $0.driverKind == driver } }
+
+    /// Whether the server asks before reading usage (#43948, 2026-11-27). No capability marks it, so the switch shows on
+    /// servers with `hostPressure` (70709c4d4d, the next day) or where an answer is already saved; a 5258 server would
+    /// ignore the key.
+    // ponytail: capability proxy, switch to a real usage access capability if T3 adds one.
+    public static func asksUsageAccess(capabilities: Set<String>, instance: JSONValue) -> Bool {
+        capabilities.contains("hostPressure") || instance["usageAccess"]?.stringValue != nil
+    }
+
     /// One card in the list (`InstanceRow`).
     public struct Row: Equatable, Sendable {
         public var instanceId: String
@@ -936,7 +947,22 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
             status.statusLineHeight = 17
         }
         status.status = statusLine(row, provider)
-        header.group.rows = [status, nameRow] + (accentRow.map { [$0] } ?? [])
+        // `Usage access` (6316 ProviderInstanceCard.tsx:1006-1010, :1473-1485, #43948): for agents the Usage page reads,
+        // on only once allowed. Saved by rewriting the instance like the name.
+        var usageRow: SettingsRowView?
+        if ProvidersLogic.readsUsage(row.driver),
+           ProvidersLogic.asksUsageAccess(capabilities: context.configs[env.id]?.capabilities ?? [], instance: row.instance) {
+            let toggle = SwitchView(isOn: row.instance["usageAccess"]?.stringValue == "allowed")
+            toggle.isEnabled = !readOnly
+            toggle.setAccessibilityLabel("Usage access for \(displayName)")
+            toggle.onChange = { [weak self] on in
+                var o = current().objectValue ?? [:]
+                o["usageAccess"] = .string(on ? "allowed" : "denied")
+                self?.upsert(row, .object(o), env: env.id)
+            }
+            usageRow = SettingsRowView(title: "Usage access", detail: UsageAccess.reads(driver: row.driver), control: toggle)
+        }
+        header.group.rows = [status, nameRow] + (accentRow.map { [$0] } ?? []) + (usageRow.map { [$0] } ?? [])
         var sections: [NSView & SettingsGroupRow] = [header]
 
         // ProviderSettingsPanel.tsx:970-1014: a managed Codex instance gets the ChatGPT setup and its own

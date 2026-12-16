@@ -4038,7 +4038,7 @@ extension ComposerController {
     /// Read the list on demand; no idle timer probes linked machines.
     private var composerOffersLinks: Bool {
         guard let env = targetEnvironmentId, let config = serverConfigs[env] else { return false }
-        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw)
+        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw, managedPolicy: config.managedPolicy)
     }
 
     private var composerLinkedNames: [String: String] {

@@ -57,7 +57,8 @@ public enum UsagePageOptions {
 /// the metric and period toggles and refresh; under it a `max-w-5xl` page with the totals, chart, type split
 /// and breakdown, or the pooled limits.
 public final class UsagePageView: DSView {
-    public enum Body: Equatable { case message(String), skeleton, errors([String]), usage, limits }
+    /// `access`: a 6316 server waits for usage access answers (UsagePage.tsx:545-546), in place of usage and limits.
+    public enum Body: Equatable { case message(String), skeleton, errors([String]), usage, limits, access([UsageAccessPrompt]) }
 
     public struct Model {
         public var metric = "limits"
@@ -100,6 +101,10 @@ public final class UsagePageView: DSView {
     public var onBreakdown: ((String) -> Void)?
     public var onSelectModel: ((String) -> Void)?
     public var onEnableCursor: ((String) -> Void)?
+    /// The usage access answer: every prompt, and the keys allowed (none for `Don't allow`).
+    public var onAnswerAccess: (([UsageAccessPrompt], Set<String>) -> Void)?
+    /// The question while it shows, kept across model updates so its switches hold.
+    public private(set) var accessQuestion: UsageAccessQuestionView?
     /// Escape returns to the previous page (`useEscapeToGoBack`).
     public var onEscape: (() -> Void)?
 
@@ -160,7 +165,18 @@ public final class UsagePageView: DSView {
         sections.forEach { $0.removeFromSuperview() }
         sections = []
         let m = model
+        if case .access(let prompts) = m.body {
+            if accessQuestion?.prompts != prompts {
+                let q = UsageAccessQuestionView(prompts: prompts)
+                q.onAnswer = { [weak self] all, allowed in self?.onAnswerAccess?(all, allowed) }
+                accessQuestion = q
+            }
+        } else {
+            accessQuestion = nil
+        }
         switch m.body {
+        case .access:
+            if let q = accessQuestion { sections = [q] }
         case .message(let text):
             sections = [UsageParagraphRow(text)]
         case .errors(let lines):
@@ -238,6 +254,7 @@ public final class UsagePageView: DSView {
         let inner = outer - 2 * pad
         let x0 = (bounds.width - outer) / 2 + pad
         breakdownTable.showsShare = viewport >= 640
+        accessQuestion?.setViewport(height: scroll.frame.height)
         var y: CGFloat = 24
         for (i, s) in sections.enumerated() {
             let h = sectionHeight(s, inner)
