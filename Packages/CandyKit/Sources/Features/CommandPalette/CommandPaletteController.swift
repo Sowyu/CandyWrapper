@@ -510,6 +510,14 @@ public final class CommandPaletteOverlay: DSView {
         }
     }
 
+    /// `COMMAND_VIEWPORT_CLASS` (6316 ui/command.tsx:50-51, #43493): from `sm` up the palette sits at a quarter of the
+    /// height, raised so a 420pt list still fits in 90%, never above 10% or under the title bar; `pb-[10vh]` below.
+    static func insets(size: NSSize, titlebar: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+        let h = size.height
+        guard size.width >= 640 else { return (max(16, h * 0.04, titlebar + 8).rounded(), max(16, h * 0.04).rounded()) }
+        return (max(min(h * 0.25, h * 0.9 - 420), h * 0.1, titlebar + 8).rounded(), (h * 0.1).rounded())
+    }
+
     public override func layout() {
         super.layout()
         CATransaction.begin()
@@ -518,8 +526,8 @@ public final class CommandPaletteOverlay: DSView {
         blurred.frame = bounds
         CATransaction.commit()
         let width = min(CommandPaletteView.width, bounds.width - 32)
-        let top = max(16, (bounds.height * 0.1).rounded())
-        let height = min(controller.view.intrinsicContentSize.height, bounds.height - 2 * top)
+        let (top, bottom) = Self.insets(size: bounds.size, titlebar: window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0)
+        let height = min(controller.view.intrinsicContentSize.height, bounds.height - top - bottom)
         controller.view.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
     }
 
