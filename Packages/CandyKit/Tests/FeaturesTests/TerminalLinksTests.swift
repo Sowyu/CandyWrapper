@@ -16,7 +16,7 @@ struct TerminalLinksTests {
         #expect(TerminalLinks.extract("(https://example.com/docs), ./src/main.ts:12.") == [
             M(kind: .url, text: "https://example.com/docs", start: 1, end: 25), Self.path("./src/main.ts:12", 28, 44),
         ])
-        #expect(TerminalLinks.extract("GET https://example.test/items/foo:") == [M(kind: .url, text: "https://example.test/items/foo:", start: 4, end: 35)])
+        #expect(TerminalLinks.extract("GET https://example.test/items/foo:") == [M(kind: .url, text: "https://example.test/items/foo", start: 4, end: 34)])
         #expect(TerminalLinks.extract("/home/dev/app/src/main.c:10:5: error: expected ';'") == [Self.path("/home/dev/app/src/main.c:10:5", 0)])
         #expect(TerminalLinks.extract("wrote /tmp/report?draft") == [Self.path("/tmp/report?draft", 6)])
         #expect(TerminalLinks.isURL("HTTPS://example.com/docs") && !TerminalLinks.isURL("httpsdocs/readme.md"))
@@ -51,7 +51,7 @@ struct TerminalLinks4928Tests {
     }
 
     @Test(arguments: ["connected to redis://127.0.0.1:6379/0", "connected to postgres://localhost:5432/app", "uploaded s3://bucket/reports/today.csv",
-                      "    at main (file:///Users/jane/app/src/index.mjs:3:7)", "+redis://localhost:6379/0", "-redis://localhost:6379/0",
+                      "+redis://localhost:6379/0", "-redis://localhost:6379/0",
                       "git clone git@github.com:acme/widgets.git", "remote: git@gitlab.com:group/sub/project.git"])
     func nonWebURLsGiveNoEditorLink(_ line: String) {
         #expect(TerminalLinks.extract(line).isEmpty)

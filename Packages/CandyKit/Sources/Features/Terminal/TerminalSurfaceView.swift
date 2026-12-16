@@ -43,7 +43,7 @@ public final class TerminalSurfaceView: DSView, @preconcurrency TerminalViewDele
         terminal.surface = self
         // T3 activates links on a plain click and underlines them under the pointer, found by its rules.
         terminal.linkHighlightMode = .hover
-        terminal.getTerminal().implicitLinkDetector = TerminalLinks.detector
+        terminal.getTerminal().implicitLinkDetector = { TerminalLinks.detector($0) }
         // libghostty's embedder in T3 does not ring; nothing in the drawer reacts to BEL.
         terminal.bellStyle = .none
         terminal.optionAsMetaKey = false
@@ -63,6 +63,13 @@ public final class TerminalSurfaceView: DSView, @preconcurrency TerminalViewDele
     /// "Find in terminal" over the terminal's top right corner (ThreadTerminalDrawer.tsx:1393-1464 at 6316,
     /// #53160). Built on ⌘F and dropped on close, so a closed bar holds nothing.
     private(set) var findBar: ThreadFindBarView?
+    /// The terminal's folder, so a path under a folder whose name has a space links whole (terminal-links.ts).
+    public var linkFolder: String? {
+        didSet {
+            let folder = linkFolder
+            terminal.getTerminal().implicitLinkDetector = { TerminalLinks.detector($0, folder: folder) }
+        }
+    }
     private var findQuery = ""
 
     /// ⌘F: opens the bar, or focuses its field again when it is open (#56055).
