@@ -142,6 +142,8 @@ public struct ClientSettings: Equatable, Sendable {
         "snapShotEnabled": SettingSpec(.bool, .bool(false)),
         "snapShotIncludeAccessibility": SettingSpec(.bool, .bool(true)),
         "snapShotShortcut": SettingSpec(.any, .object(["kind": .string("both-shift-keys")])),
+        // 6316 contracts/readAloud.ts:24-62; `ReadAloudSettings` reads it.
+        "readAloud": SettingSpec(.any, ReadAloudSettings().encoded),
         "snapShotPlaySound": SettingSpec(.bool, .bool(true)),
         "snapShotSound": SettingSpec(.literals(["soft-pop", "camera-shutter"]), .string("soft-pop")),
         "snapShotFlash": SettingSpec(.bool, .bool(true)),

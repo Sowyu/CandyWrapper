@@ -8,6 +8,8 @@ import DesignSystem
 public final class AssistantSelectionToolbar: BoxView {
     public let cite: ButtonView
     public let askInSideChat: ButtonView?
+    /// "Read from here" (`volume-2`), only with read aloud on (6316 AssistantSelectionToolbar.tsx:247-254, 294-299).
+    public let readFromHere: ButtonView?
 
     /// The Cite button alone, as T3 drew it before 6316; kept for the reference captures of that era.
     public static func button(tooLong: Bool) -> ButtonView {
@@ -18,7 +20,8 @@ public final class AssistantSelectionToolbar: BoxView {
         return button
     }
 
-    public init(tooLong: Bool, sideChat: Bool) {
+    public init(tooLong: Bool, sideChat: Bool, readFromHere readable: Bool = false) {
+        readFromHere = readable ? ButtonView("Read from here", icon: .volume2, variant: .ghost, size: .sm) : nil
         cite = ButtonView(tooLong ? "Shorten selection" : "Cite", icon: .quote, variant: .ghost, size: .sm)
         cite.isEnabled = !tooLong
         cite.setAccessibilityLabel(tooLong ? "Selection is too long to cite" : "Cite selection in composer")
@@ -33,11 +36,11 @@ public final class AssistantSelectionToolbar: BoxView {
                        BoxShadow(y: 4, blur: 6, spread: -4, color: PopupSurface.stockShadow(Themed.black(0.1))),
                        PopupSurface.redesignFloating]
         boxStyle = box
-        ([cite] + [askInSideChat].compactMap { $0 }).forEach(addSubview)
+        buttons.forEach(addSubview)
         frame.size = intrinsicContentSize
     }
 
-    private var buttons: [ButtonView] { [cite] + [askInSideChat].compactMap { $0 } }
+    private var buttons: [ButtonView] { [cite] + [askInSideChat, readFromHere].compactMap { $0 } }
 
     public override var intrinsicContentSize: NSSize {
         let widths = buttons.map(\.intrinsicContentSize.width)

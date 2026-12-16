@@ -902,6 +902,9 @@ final class AssistantMessageRowView: TimelineRowView {
             model?.onAskSelectionInSideChat?(m.id.rawValue, selection)
         }
         markdown.canAskInSideChat = { [weak model = context.model] in model?.sideChatAvailable == true }
+        markdown.onReadFromHere = m.streaming ? nil : { selection, tail in
+            ReadAloudController.shared.read(id: m.id.rawValue, markdown: m.text, from: selection.text, tail: tail)
+        }
         markdown.document = document
         meta.isHidden = !showMeta
         meta.configure(m, projected: projected, showCopy: showCopy, streaming: copyStreaming, now: context.now(), fork: context.forkAction(projected), reply: context.replyAction(m, projected: projected))
@@ -937,7 +940,7 @@ final class AssistantMessageRowView: TimelineRowView {
 }
 
 /// `AssistantMessageMeta` (:2860-2912): status pill, copy button, fork button, time; `gap-2`, `text-xs`.
-final class AssistantMetaContent: DSView {
+final class AssistantMetaContent: DSView, ReadAloudListener {
     private let pill = FillView()
     private let pillLabel = LabelView("", font: DSFont.mono(10), color: TL.c(\.mutedForeground))
     private let copyButton = Features.copyButton()
@@ -947,6 +950,13 @@ final class AssistantMetaContent: DSView {
     /// `AssistantReplyButton` (TimelineAssistantRows.tsx:279-327 at 4928): `xs ghost-muted`, a 12pt reply, after Fork.
     private let replyButton = ButtonView(nil, icon: .reply, variant: .ghostMuted, size: .xs)
     private var reply: (() -> Void)?
+    /// `ReadAloudButton` (6316 ReadAloudButton.tsx:18-64, after Reply at TimelineAssistantRows.tsx:301-303): `xs`, a 12pt
+    /// volume-2, `ghost` while this reply is read and `ghost-muted` otherwise. Only with read aloud on.
+    let readButton = ButtonView(nil, icon: .volume2, variant: .ghostMuted, size: .xs)
+    private var readable = false
+    private var messageId = ""
+    /// Tests give it a controller of their own.
+    var readAloud = ReadAloudController.shared
     private let time = LabelView("", font: TL.tabular(12), color: TL.c(\.mutedForeground))
     private var text = ""
 
@@ -975,12 +985,29 @@ final class AssistantMetaContent: DSView {
         replyButton.action = { [weak self] in self?.reply?() }
         replyButton.isHidden = true
         addSubview(replyButton)
+        readButton.iconSize = 12
+        readButton.isHidden = true
+        readButton.action = { [weak self] in
+            guard let self else { return }
+            self.readAloud.toggle(id: self.messageId, markdown: self.text)
+        }
+        addSubview(readButton)
         time.lineHeight = 16
         addSubview(time)
         copyButton.action = { [weak self] in
             guard let self else { return }
             Features.copy(self.text, from: self.copyButton)
         }
+    }
+
+    func readAloudChanged() {
+        let controller = readAloud
+        let hidden = !readable || !controller.settings.speaks
+        let reading = controller.readingId == messageId
+        readButton.variant = reading ? .ghost : .ghostMuted
+        readButton.setAccessibilityLabel(reading ? "Stop reading" : "Read aloud")
+        readButton.setTooltip(reading ? "Stop reading" : "Read aloud")
+        if readButton.isHidden != hidden { readButton.isHidden = hidden; needsLayout = true }
     }
 
     func configure(_ m: ChatMessage, projected: ProjectedTurnItem?, showCopy: Bool, streaming: Bool, now: Date, fork: (() -> Void)? = nil, reply: (() -> Void)? = nil) {
@@ -994,6 +1021,10 @@ final class AssistantMetaContent: DSView {
         pill.isHidden = status == nil || status == "completed"
         pillLabel.text = status ?? ""
         copyButton.isHidden = !TimelineRows.copyState(text: m.text, showCopyButton: showCopy, streaming: streaming).visible
+        messageId = m.id.rawValue
+        readable = !streaming && !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if readable { readAloud.add(self) }
+        readAloudChanged()
         time.isHidden = m.streaming
         time.text = TL.dayAwareTimestamp(m.updatedAt, now: now)
         needsLayout = true
@@ -1021,6 +1052,11 @@ final class AssistantMetaContent: DSView {
         if !replyButton.isHidden {
             let size = replyButton.intrinsicContentSize
             replyButton.frame = NSRect(x: x, y: 0, width: size.width, height: 24)
+            x += size.width + 8
+        }
+        if !readButton.isHidden {
+            let size = readButton.intrinsicContentSize
+            readButton.frame = NSRect(x: x, y: 0, width: size.width, height: 24)
             x += size.width + 8
         }
         time.frame = NSRect(x: x, y: 4, width: ceil(time.textWidth) + 1, height: 16)

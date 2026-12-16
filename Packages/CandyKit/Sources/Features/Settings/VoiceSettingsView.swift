@@ -15,6 +15,7 @@ public final class VoiceSettingsView: SettingsPageBase {
         } else {
             items = [SettingsNoticeView("Voice dictation isn't available in CandyWrapper yet.")]
         }
+        items.append(readAloudSection()) // ReadAloudSettingsSection.swift
     }
     required init?(coder: NSCoder) { fatalError() }
 }
