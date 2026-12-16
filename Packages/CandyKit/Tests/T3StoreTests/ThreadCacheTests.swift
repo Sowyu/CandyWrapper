@@ -44,6 +44,32 @@ import Testing
         }
     }
 
+    /// 6316 compact bodies (WireProjection.ts:116-215): the cache keeps a preview with its marker, so a thread
+    /// opened from disk still fetches the whole thought instead of passing the preview off as it.
+    @Test func previewsKeepTheirMarkersOnDisk() async throws {
+        let dir = Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = ThreadCache(directory: dir)
+        var p = try #require(try Self.settled().first { $0.projection!.turnItems.contains { $0.type == .reasoning } }?.projection)
+        let id = try #require(p.turnItems.first { $0.type == .reasoning }?.id)
+        func preview(_ item: TurnItem) throws -> TurnItem {
+            guard item.id == id, case .object(var fields) = item.raw else { return item }
+            fields["text"] = .string("Pre")
+            fields["textOmitted"] = .bool(true)
+            return try JSONValue.object(fields).decode(as: TurnItem.self)
+        }
+        p.turnItems = try p.turnItems.map(preview)
+        for i in p.visibleTurnItems.indices { p.visibleTurnItems[i].item = try preview(p.visibleTurnItems[i].item) }
+        let key = ThreadCache.Key(environmentId: "env-1", threadId: p.thread.id)
+        await cache.offer(key, sequence: 9, projection: p, history: ThreadHistoryMeta())
+        await cache.flush(key)
+        var loaded = ThreadReducer(threadId: p.thread.id)
+        loaded.applySnapshot(try #require(cache.load(key)))
+        let item = try #require(loaded.projection?.visibleTurnItems.first { $0.item.id == id }?.item)
+        #expect(item.string("text") == "Pre" && item.raw["textOmitted"] == .bool(true))
+        #expect(TurnItemDetail.needsFetch(item))
+    }
+
     @Test func badFilesAreMissesAndGoAway() throws {
         let dir = Self.tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

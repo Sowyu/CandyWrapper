@@ -9,11 +9,20 @@ public struct SubscribeThreadInput: Codable, Hashable, Sendable {
     public var acceptBoundedSnapshot: Bool?
     /// Folded work groups of settled runs arrive as one anchor row (`acceptDeferredWork`, orchestrationV2.ts:4094, #26240).
     public var acceptDeferredWork: Bool?
+    /// With `acceptDeferredWork`, a folded turn's replies, older settled subagents and checkpoints also hide behind
+    /// the anchor (orchestrationV2.ts:4714 at 6316, dd0f472a53 #48522).
+    public var acceptDeferredTurns: Bool?
     public var acceptCompactTurnItems: Bool?
     public var acceptDedupedBodies: Bool?
     public var acceptCompactIds: Bool?
     /// Streamed text arrives as `text-delta` items (orchestrationV2.ts:4720 at 6316, d7cdf038b0 #48441).
     public var acceptTextDeltas: Bool?
+    /// A bounded snapshot may leave out completed assistant messages outside its window; history pages bring them
+    /// back (orchestrationV2.ts:4725 at 6316, 282678e9c4 #48472).
+    public var acceptPrunedOffWindowMessages: Bool?
+    /// Settled reasoning, subagents and checkpoints may arrive as marked previews; an opened row fetches the whole
+    /// item with `getTurnItem` (orchestrationV2.ts:4722 at 6316, f2da69d4fd #48506).
+    public var acceptCompactItemBodies: Bool?
 
     public init(
         threadId: ThreadId, afterSequence: Int? = nil, requestCompletionMarker: Bool? = nil,
@@ -109,15 +118,25 @@ public struct ThreadHistoryPage: Codable, Hashable, Sendable {
     public var items: [ProjectedTurnItem]
     public var nextCursor: String?
     public var hasMoreHistory: Bool
+    /// Records of the page's subagent items, which a bounded snapshot can leave out (orchestrationV2.ts:4780-4783 at 6316).
+    public var subagents: [JSONValue]?
+    /// Records of the page's reply items, sent with a `view=work` page of a deferred turn.
+    public var messages: [ConversationMessage]?
+    /// The server honored a deferred-turn (`dt`) work cursor.
+    public var deferredTurn: Bool?
 
-    public init(snapshotSequence: Int, items: [ProjectedTurnItem], nextCursor: String?, hasMoreHistory: Bool) {
+    public init(snapshotSequence: Int, items: [ProjectedTurnItem], nextCursor: String?, hasMoreHistory: Bool,
+                subagents: [JSONValue]? = nil, messages: [ConversationMessage]? = nil, deferredTurn: Bool? = nil) {
         self.snapshotSequence = snapshotSequence
         self.items = items
         self.nextCursor = nextCursor
         self.hasMoreHistory = hasMoreHistory
+        self.subagents = subagents
+        self.messages = messages
+        self.deferredTurn = deferredTurn
     }
 
-    private enum CodingKeys: String, CodingKey { case snapshotSequence, items, nextCursor, hasMoreHistory }
+    private enum CodingKeys: String, CodingKey { case snapshotSequence, items, nextCursor, hasMoreHistory, subagents, messages, deferredTurn }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -128,6 +147,10 @@ public struct ThreadHistoryPage: Codable, Hashable, Sendable {
         for row in items { try ThreadPayloadRestoration.rejectOmittedBodies(row.item.raw) }
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
         hasMoreHistory = try c.decode(Bool.self, forKey: .hasMoreHistory)
+        subagents = raw["subagents"]?.arrayValue
+        for record in subagents ?? [] { try ThreadPayloadRestoration.rejectOmittedBodies(record) }
+        messages = try raw["messages"].map { try $0.decode(as: [ConversationMessage].self) }
+        deferredTurn = try c.decodeIfPresent(Bool.self, forKey: .deferredTurn)
     }
 }
 
@@ -140,12 +163,16 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
     public var cursor: String
     public var throughEntryId: String?
     public var view: View?
+    /// A plain page also folds turn replies, subagents and checkpoints (`deferTurns`, threadHistoryHttp.ts:40-42 at
+    /// 6316). Off once the server ignored a deferred-turn cursor.
+    public var deferTurns: Bool
 
-    public init(threadId: ThreadId, cursor: String, throughEntryId: String? = nil, view: View? = nil) {
+    public init(threadId: ThreadId, cursor: String, throughEntryId: String? = nil, view: View? = nil, deferTurns: Bool = true) {
         self.threadId = threadId
         self.cursor = cursor
         self.throughEntryId = throughEntryId
         self.view = view
+        self.deferTurns = deferTurns
     }
 
     /// `/api/orchestration/threads/<id>/history?cursor=...`, relative to the environment's base URL.
@@ -153,8 +180,10 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
         var components = URLComponents()
         components.path = "/api/orchestration/threads/\(threadId.rawValue)/history"
         // `deferWork` only on plain pages, as T3 asks (RT/threadHistoryHttp.ts:28-35 at 4928).
-        components.queryItems = [URLQueryItem(name: "cursor", value: cursor), URLQueryItem(name: "compactIds", value: "1")]
+        components.queryItems = [URLQueryItem(name: "cursor", value: cursor), URLQueryItem(name: "compactIds", value: "1"),
+                                 URLQueryItem(name: "compactItemBodies", value: "1")]
             + (throughEntryId == nil ? [URLQueryItem(name: "deferWork", value: "1")] : [])
+            + (throughEntryId == nil && deferTurns ? [URLQueryItem(name: "deferTurns", value: "1")] : [])
             + (throughEntryId.map { [URLQueryItem(name: "throughEntryId", value: $0)] } ?? [])
             + (view.map { [URLQueryItem(name: "view", value: $0.rawValue)] } ?? [])
         // URLComponents leaves `+` alone, and the server's query parser reads it as a space; the
@@ -165,15 +194,19 @@ public struct ThreadHistoryRequest: Hashable, Sendable {
 
     /// `/api/orchestration/threads/<id>/bounded?compactTurnItems=1...` with T3's opt-ins
     /// (RT/boundedThreadSnapshotHttp.ts:31-38 at 4928). 3824 servers already take `deferWork` (d2429f733c).
-    public static func boundedSnapshotPath(_ threadId: ThreadId) -> String {
+    /// `deferTurns` is off once the server ignored a deferred-turn cursor (threads.ts:1212-1216 at 6316).
+    public static func boundedSnapshotPath(_ threadId: ThreadId, deferTurns: Bool = true) -> String {
         var components = URLComponents()
         components.path = "/api/orchestration/threads/\(threadId.rawValue)/bounded"
         components.queryItems = [
             URLQueryItem(name: "compactTurnItems", value: "1"),
             URLQueryItem(name: "dedupeBodies", value: "1"),
             URLQueryItem(name: "compactIds", value: "1"),
+            URLQueryItem(name: "compactItemBodies", value: "1"),
             URLQueryItem(name: "deferWork", value: "1"),
-        ]
+            // 6316 (boundedThreadSnapshotHttp.ts:40); older servers ignore it and send every message.
+            URLQueryItem(name: "pruneOffWindowMessages", value: "1"),
+        ] + (deferTurns ? [URLQueryItem(name: "deferTurns", value: "1")] : [])
         return components.string ?? components.path
     }
 }

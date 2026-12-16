@@ -75,10 +75,13 @@ enum ThreadPayloadRestoration {
         return .object(root)
     }
 
+    /// A message body only a held record can restore. `compactItemBodies` (6316 WireProjection.ts:116-215) leaves
+    /// previews marked `textOmitted` on reasoning, `promptOmitted` and `resultOmitted` on subagents and `filesOmitted`
+    /// on checkpoints; those stay marked, and an opened row loads the whole item with `getTurnItem`, as T3's
+    /// `restoreTurnItemBodies` keeps them (packages/shared/src/orchestrationV2DedupedBodies.ts:58-140 at 6316).
     static func rejectOmittedBodies(_ value: JSONValue) throws {
-        for key in ["textOmitted", "filesOmitted", "promptOmitted", "resultOmitted"] where value[key] == .bool(true) {
-            throw invalid("Unrestored thread body: \(key)")
-        }
+        guard value["textOmitted"] == .bool(true), value["type"]?.stringValue != "reasoning" else { return }
+        throw invalid("Unrestored thread body: textOmitted")
     }
 
     static func invalid(_ message: String) -> DecodingError {
@@ -134,21 +137,24 @@ private struct ThreadBodySources: Sendable {
         }
     }
 
+    /// Port of `restoreSubagentBodies` (orchestrationV2DedupedBodies.ts:58-84 at 6316): a blanked body comes back from
+    /// the record. A record that is itself a marked preview gives its preview and keeps the marker; with no record
+    /// the item keeps its own preview and marker.
     func restoreSubagent(_ record: JSONValue, idKey: String) throws -> JSONValue {
-        guard case .object(var fields) = record else { return record }
-        let source = fields[idKey]?.stringValue.flatMap { subagents[$0] }
-        for key in ["prompt", "result"] where fields[key + "Omitted"] == .bool(true) {
-            guard let value = source?[key], source?[key + "Omitted"] != .bool(true) else {
-                throw ThreadPayloadRestoration.invalid("Missing subagent body: \(key)")
-            }
-            let valid = value.stringValue != nil || (key == "result" && value == .null)
-            guard valid else { throw ThreadPayloadRestoration.invalid("Invalid subagent body: \(key)") }
-            fields[key] = value
-            fields.removeValue(forKey: key + "Omitted")
+        guard case .object(var fields) = record, let source = fields[idKey]?.stringValue.flatMap({ subagents[$0] }) else { return record }
+        let restorePrompt = fields["promptOmitted"] == .bool(true) && fields["prompt"] == .string("")
+            && source["prompt"]?.stringValue.map { !$0.isEmpty } == true
+        let restoreResult = fields["resultOmitted"] == .bool(true) && (fields["result"] ?? .null) == .null
+            && source["result"]?.stringValue != nil
+        if restorePrompt {
+            fields["prompt"] = source["prompt"]
+            fields["promptOmitted"] = source["promptOmitted"] == .bool(true) ? .bool(true) : nil
         }
-        let restored = JSONValue.object(fields)
-        try ThreadPayloadRestoration.rejectOmittedBodies(restored)
-        return restored
+        if restoreResult {
+            fields["result"] = source["result"]
+            fields["resultOmitted"] = source["resultOmitted"] == .bool(true) ? .bool(true) : nil
+        }
+        return .object(fields)
     }
 
     func restoreItem(_ record: JSONValue) throws -> JSONValue {
@@ -164,13 +170,16 @@ private struct ThreadBodySources: Sendable {
                 fields.removeValue(forKey: "textOmitted")
             }
         case "checkpoint":
-            if fields["filesOmitted"] == .bool(true) {
-                guard let id = fields["checkpointId"]?.stringValue, let files = checkpoints[id] else {
-                    throw ThreadPayloadRestoration.invalid("Missing checkpoint body")
-                }
-                guard case .array = files else { throw ThreadPayloadRestoration.invalid("Invalid checkpoint body") }
-                fields["files"] = files
+            // `restoreTurnItemBodies` (orchestrationV2DedupedBodies.ts:117-127 at 6316): without the record, or with one
+            // shorter than `filesTotal` (the record caps at 200 files), the item stays marked.
+            if fields["filesOmitted"] == .bool(true), let id = fields["checkpointId"]?.stringValue,
+               case .array(let files)? = checkpoints[id] {
+                let total = fields["filesTotal"]?["count"]?.doubleValue.map(Int.init)
+                if files.isEmpty, (total ?? 0) > 0 { break }
+                fields["files"] = .array(files)
+                if let total, files.count < total { break }
                 fields.removeValue(forKey: "filesOmitted")
+                fields.removeValue(forKey: "filesTotal")
             }
         case "subagent": return try restoreSubagent(record, idKey: "subagentId")
         default: break

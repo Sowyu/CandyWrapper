@@ -429,8 +429,11 @@ public final class ThreadPanelView: DSView {
         timeline.threadFindMatch = match
         model.prepareThreadFind(match)
         if timeline.revealFindEntry(match.entryId) { pendingFindMatch = nil }
+        else if let onLoadThrough { onLoadThrough(match.entryId, match.runId) }
         else { onLoadEarlier?() }
     }
+    /// Loads rows until an entry shows: opens the folds of deferred turns that may hold it, then pages older history.
+    public var onLoadThrough: (@MainActor (_ entryId: String, _ runId: String?) -> Void)?
     private var pendingCitation: ThreadFindResult.Match?
     public func revealCitation(entryId: String, runId: String?) {
         let match = ThreadFindResult.Match(entryId: entryId, runId: runId)

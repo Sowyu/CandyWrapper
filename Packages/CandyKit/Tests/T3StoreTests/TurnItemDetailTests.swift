@@ -43,6 +43,19 @@ import Testing
         #expect(TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"dynamic_tool","toolName":"x","input":{"summary":"{…","truncated":true}}"#)))
         #expect(!TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"dynamic_tool","toolName":"x","input":{"a":1}}"#)))
         #expect(!TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"reasoning","text":"t","streaming":false,"outputOmitted":true}"#)))
+        // 6316 previews (itemDetail.ts:318-340). A 5258 server sends the whole thought unmarked, which never fetches.
+        #expect(TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"reasoning","text":"Pre","streaming":false,"textOmitted":true}"#)))
+        #expect(!TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"reasoning","text":"Whole thought","streaming":false}"#)))
+        // Subagent and checkpoint cards draw from the previews and `filesTotal`.
+        #expect(!TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"subagent","prompt":"","promptOmitted":true,"result":null}"#)))
+        #expect(!TurnItemDetail.needsFetch(turnItem(#"{"id":"i","type":"checkpoint","files":[],"filesOmitted":true,"filesTotal":{"count":3,"additions":1,"deletions":0}}"#)))
+    }
+
+    @Test func aPreviewedThoughtResolvesToItsWholeText() {
+        let full = GetTurnItemResult(item: turnItem(#"{"id":"i","type":"reasoning","text":"**Plan**\nthe whole thought","streaming":false}"#))
+        #expect(TurnItemDetail.resolve(full, wireType: .reasoning) == .text("**Plan**\nthe whole thought"))
+        #expect(TurnItemDetail.resolve(full, wireType: .commandExecution) == .mismatch)
+        #expect(TurnItemDetail.resolve(GetTurnItemResult(item: nil), wireType: .reasoning) == .gone)
     }
 
     @Test func resultsResolveToWhatTheRowShows() throws {

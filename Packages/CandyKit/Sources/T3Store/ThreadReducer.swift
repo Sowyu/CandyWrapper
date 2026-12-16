@@ -114,6 +114,13 @@ public enum ThreadReduction {
         return projection.turnItems.contains { $0.type == .runInterruptRequest && $0.runId == runId }
     }
 
+    /// `reasoningPreviewMatches` (orchestrationV2Projection.ts:74-79 at 6316): the streamed text starts with the preview,
+    /// whitespace collapsed and a trailing ellipsis dropped.
+    static func reasoningPreviewMatches(_ preview: String, _ text: String) -> Bool {
+        func collapse(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return collapse(text).hasPrefix(collapse(preview.hasSuffix("…") ? String(preview.dropLast()) : preview))
+    }
+
     static func renumbered(_ rows: [ProjectedTurnItem]) -> [ProjectedTurnItem] {
         var rows = rows
         for index in rows.indices where rows[index].position != index { rows[index].position = index }
@@ -229,6 +236,15 @@ public enum ThreadReduction {
             if let previous, previous.raw["deferredWork"] != nil, item.raw["deferredWork"] == nil {
                 item = item.settingDeferredWork(previous.deferredWork)
             }
+            // Settled reasoning that arrives as a preview keeps the text already streamed on screen, still marked, while an
+            // open row fetches the whole item (orchestrationV2Projection.ts:484-493 at 6316).
+            if item.type == .reasoning, item.raw["textOmitted"] == .bool(true), let previous, previous.type == .reasoning,
+               previous.raw["textOmitted"] != .bool(true), let streamed = previous.string("text"), let preview = item.string("text"),
+               streamed.utf16.count > preview.utf16.count, Self.reasoningPreviewMatches(preview, streamed),
+               case .object(var fields) = item.raw {
+                fields["text"] = .string(streamed)
+                item = (try? TurnItem(json: .object(fields))) ?? item
+            }
             upsert(&next.turnItems, item)
             // Only interrupt requests can change another item's visibility.
             if item.type == .runInterruptRequest || previous?.type == .runInterruptRequest {
@@ -285,7 +301,8 @@ public enum ThreadReduction {
     /// rows go between the anchor and the group's last ordinal, and the anchor keeps `deferredWork` with the
     /// next cursor until the group is complete (#26240).
     public static func mergeOlderHistory(
-        _ projection: ThreadProjection, _ olderItems: [ProjectedTurnItem], work: (anchorId: TurnItemId, nextCursor: String?)? = nil
+        _ projection: ThreadProjection, _ olderItems: [ProjectedTurnItem],
+        work: (anchorId: TurnItemId, nextCursor: String?, deferredTurn: Bool)? = nil
     ) -> ThreadProjection {
         if olderItems.isEmpty, work == nil { return projection }
         func key(_ row: ProjectedTurnItem) -> String { "\(row.sourceThreadId.rawValue):\(row.sourceItemId.rawValue)" }
@@ -294,6 +311,8 @@ public enum ThreadReduction {
         let anchor = start.map { projection.visibleTurnItems[$0] }
         let deferred = anchor?.item.deferredWork
         if work != nil, deferred == nil { return projection }
+        // A deferred-turn range needs a page that honored its cursor (threadHistoryMerge.ts:181-188 at 6316).
+        if let work, let deferred, deferred.requiresDeferredTurnPage, !work.deferredTurn { return projection }
         let currentByKey = Dictionary(projection.visibleTurnItems.map { (key($0), $0) }, uniquingKeysWith: { _, last in last })
         var turnItemOrder = projection.turnItems.map(\.id)
         var turnItemById = Dictionary(projection.turnItems.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -336,7 +355,7 @@ public enum ThreadReduction {
             }
             var updated = anchor
             updated.item = anchor.item.settingDeferredWork(work.nextCursor.map {
-                TurnItem.DeferredWork(cursor: $0, itemCount: deferred.itemCount, lastOrdinal: deferred.lastOrdinal)
+                TurnItem.DeferredWork(cursor: $0, itemCount: deferred.itemCount, lastOrdinal: deferred.lastOrdinal, deferredTurn: deferred.deferredTurn)
             })
             let section = (page + current[start..<end].filter { !pageKeys.contains(key($0)) })
                 .map { $0.sourceItemId == anchor.sourceItemId ? updated : $0 }
@@ -551,7 +570,7 @@ public struct ThreadReducer: Sendable {
             && !page.items.contains { Self.startsTurn($0.item) }
         // "History did not advance." (threads.ts:820-825): a page that repeats its cursor ends the load.
         let next = keepPaging && page.nextCursor != requestCursor ? page.nextCursor : nil
-        let merged = ThreadReduction.mergeOlderHistory(current, page.items)
+        let merged = ThreadReduction.mergePageRecords(ThreadReduction.mergeOlderHistory(current, page.items), page)
         changes.projectionChanged = merged != current
         projection = merged
         // `applyHistoryPageMeta` keeps the partial-window watermark.
@@ -572,8 +591,10 @@ public struct ThreadReducer: Sendable {
         return ThreadHistoryRequest(threadId: threadId, cursor: cursor, throughEntryId: anchorId.rawValue, view: .work)
     }
 
-    func deferredWorkCursor(_ anchorId: TurnItemId) -> String? {
-        projection?.visibleTurnItems.first { $0.sourceItemId == anchorId }?.item.deferredWork?.cursor
+    func deferredWorkCursor(_ anchorId: TurnItemId) -> String? { deferredWork(anchorId)?.cursor }
+
+    func deferredWork(_ anchorId: TurnItemId) -> TurnItem.DeferredWork? {
+        projection?.visibleTurnItems.first { $0.sourceItemId == anchorId }?.item.deferredWork
     }
 
     public enum DeferredWorkResult: Equatable, Sendable {
@@ -582,6 +603,8 @@ public struct ThreadReducer: Sendable {
         /// The anchor is gone or already complete.
         case noop
         case failed(String)
+        /// The server ignored the deferred-turn cursor. Nothing merged; the thread needs a snapshot without `deferTurns`.
+        case reloadWithoutDeferredTurns
     }
 
     /// Merges one page of a deferred group at its anchor. A page for a cursor the anchor no longer holds is
@@ -597,7 +620,13 @@ public struct ThreadReducer: Sendable {
             return (changes, cursor == nil ? .noop : .failed("Work history changed. Try again."))
         }
         if let next = page.nextCursor, next == requestCursor { return (changes, .failed("Work history did not advance.")) }
-        let merged = ThreadReduction.mergeOlderHistory(current, page.items, work: (anchorId, page.nextCursor))
+        // A server that ignored the deferred-turn cursor (a downgrade) sent a page without the folded replies:
+        // reload without `deferTurns` (threads.ts:1212-1240 at 6316).
+        if page.deferredTurn != true, deferredWork(anchorId)?.requiresDeferredTurnPage == true {
+            return (changes, .reloadWithoutDeferredTurns)
+        }
+        let merged = ThreadReduction.mergePageRecords(
+            ThreadReduction.mergeOlderHistory(current, page.items, work: (anchorId, page.nextCursor, page.deferredTurn == true)), page)
         changes.projectionChanged = merged != current
         projection = merged
         history.expanded = true

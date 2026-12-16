@@ -198,7 +198,8 @@ struct WorkDetail: Hashable {
         // A read shows its excerpt before reaching here; another row shows the text.
         case .fetched(.fileRead(_, let text)):
             if let text, !text.isEmpty { mono(text, .output) } else { mono("No output.", .note) }
-        case .fetched(.mismatch), nil: break
+        // A thought's text shows in its trace (`ReasoningTraceView`).
+        case .fetched(.mismatch), .fetched(.text), nil: break
         }
     }
 
@@ -324,7 +325,8 @@ struct WorkDetail: Hashable {
         case .checkpoint:
             let id = item["checkpointId"]?.stringValue ?? ""
             let support = checkpointStatus?(id)
-            let files = item["files"]?.arrayValue?.count ?? 0
+            // A compacted checkpoint sends `files: []` with its total (6316 threadFeed.ts:811).
+            let files = item.filesTotal?.count ?? item["files"]?.arrayValue?.count ?? 0
             let action = support == "ready" ? Action.rollBack(checkpointId: id, scopeId: item["scopeId"]?.stringValue ?? "") : nil
             d.blocks.append(Block(text: "\(support ?? item.status.rawValue) · \(files) files", kind: .caption, action: action))
         case .fork:

@@ -84,6 +84,7 @@ final class ThreadSession {
         self.store = store
         relay.setStreaming { [weak self] streaming in Task { @MainActor in self?.requestPull(streaming: streaming) } }
         panel.onLoadEarlier = { [weak self] in self?.loadEarlier() }
+        panel.onLoadThrough = { [weak self] entryId, runId in self?.loadEarlier(opening: (entryId, runId.map { RunId($0) })) }
         panel.model.onLoadDeferredWork = { [weak self] anchors in await self?.loadDeferredWork(anchors) ?? false }
         shown = retained?.shown
         if retained != nil {
@@ -146,7 +147,8 @@ final class ThreadSession {
         }
         let store = self.store
         let wireSubscription = UUID()
-        let loader = ThreadSnapshotLoader(http: shell.http, token: shell.token, threadId: threadId.localId)
+        let loader = ThreadSnapshotLoader(http: shell.http, token: shell.token, threadId: threadId.localId,
+                                          deferTurns: { await store.deferTurns })
         let supervisor = shell.supervisor, configFeed = shell.configFeed
         subscription = supervisor.subscribe("orchestration.subscribeThread", resubscribesOnActivation: true, keepsRetryingServerFailures: true, payload: {
             if await store.subscribeInput(subscription: wireSubscription).afterSequence == nil {
@@ -331,7 +333,7 @@ final class ThreadSession {
         case .loadEarlier:
             guard historyLoad == nil, shell != nil else { return }
             self.citation?.pages += 1
-            loadEarlier(throughEntryId: citation.messageId)
+            loadEarlier(throughEntryId: citation.messageId, opening: (citation.messageId, nil))
         case .found(let entryId, let runId):
             self.citation = nil
             panel.revealCitation(entryId: entryId, runId: runId)
@@ -341,7 +343,8 @@ final class ThreadSession {
         }
     }
 
-    private func loadEarlier(throughEntryId: String? = nil) {
+    /// `opening` is an entry a jump wants on screen, with its run when known (a find match has it, a citation doesn't).
+    private func loadEarlier(throughEntryId: String? = nil, opening: (entryId: String, runId: RunId?)? = nil) {
         guard historyLoad == nil, let shell else { return }
         if let linked { return loadEarlierLinked(shell, linked, throughEntryId: throughEntryId) }
         var http = shell.http
@@ -350,6 +353,26 @@ final class ThreadSession {
         http.timeout = 60
         let store = self.store, token = shell.token
         historyLoad = Task { [weak self] in
+            // A jump opens the folds of deferred turns first, newest first, since the target may sit inside one
+            // (threads.ts:1058-1170 at 6316): every fold of the target's run, or two at a time when the run is unknown.
+            if let (target, runId) = opening, await !store.reaches(target) {
+                let anchors = await store.deferredTurnAnchors(runId: runId)
+                var expanded = false
+                for anchor in runId == nil ? Array(anchors.prefix(2)) : anchors {
+                    if await store.reaches(target) { break }
+                    let (ok, reload) = await Self.loadDeferredWork([anchor.rawValue], store: store, http: http, token: token)
+                    if reload {
+                        self?.historyLoad = nil
+                        self?.reloadWithoutDeferredTurns()
+                        return
+                    }
+                    expanded = expanded || ok
+                }
+                if await store.reaches(target) || (expanded && runId == nil && anchors.count > 2) {
+                    self?.historyLoad = nil
+                    return
+                }
+            }
             guard var request = await store.beginLoadEarlier(throughEntryId: throughEntryId) else {
                 if self?.store === store { self?.historyLoad = nil }; return
             }
@@ -463,34 +486,46 @@ final class ThreadSession {
         guard let shell, linked == nil else { return false }
         var http = shell.http
         http.timeout = 60 // the same history endpoint, threadHistoryHttp.ts:16
-        return await Self.loadDeferredWork(anchors, store: store, http: http, token: shell.token)
+        let (ok, reload) = await Self.loadDeferredWork(anchors, store: store, http: http, token: shell.token)
+        if reload { reloadWithoutDeferredTurns() }
+        return ok
+    }
+
+    /// The server ignored a deferred-turn cursor and the store dropped its sequence, so this subscription opens again
+    /// with a fresh snapshot asked without `deferTurns` (threads.ts:1212-1240 at 6316).
+    private func reloadWithoutDeferredTurns() {
+        guard linked == nil, let shell else { return }
+        subscription?.cancel()
+        subscription = nil
+        attach(shell)
     }
 
     /// Nonisolated so the task group's children run off the main actor and capture only Sendable values.
     /// The pages merge in the store actor; session state stays on the main actor in the caller.
     nonisolated private static func loadDeferredWork(
         _ anchors: [String], store: ThreadStore, http: EnvironmentHTTP, token: String
-    ) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
+    ) async -> (ok: Bool, reload: Bool) {
+        await withTaskGroup(of: (Bool, Bool).self) { group in
             for anchor in anchors {
                 group.addTask {
                     let anchorId = TurnItemId(anchor)
                     var request = await store.deferredWorkRequest(anchorId: anchorId)
                     while let current = request {
-                        guard let page = try? await http.get(current.path, token: token, as: ThreadHistoryPage.self) else { return false }
+                        guard let page = try? await http.get(current.path, token: token, as: ThreadHistoryPage.self) else { return (false, false) }
                         switch await store.applyDeferredWorkPage(page, anchorId: anchorId, requestCursor: current.cursor) {
                         case .loaded(let next?):
                             request = ThreadHistoryRequest(threadId: current.threadId, cursor: next, throughEntryId: anchor, view: .work)
-                        case .loaded(nil), .noop: return true
-                        case .failed: return false
+                        case .loaded(nil), .noop: return (true, false)
+                        case .failed: return (false, false)
+                        case .reloadWithoutDeferredTurns: return (true, true)
                         }
                     }
-                    return true
+                    return (true, false)
                 }
             }
-            var ok = true
-            for await result in group { ok = ok && result }
-            return ok
+            var ok = true, reload = false
+            for await (each, reloads) in group { ok = ok && each; reload = reload || reloads }
+            return (ok, reload)
         }
     }
 

@@ -7,11 +7,14 @@ import T3Protocol
 /// (client-runtime/src/state/orchestration.ts:47-53).
 public enum TurnItemDetail {
     /// `turnItemNeedsDetailFetch` (itemDetail.ts:140-149): the server set `outputOmitted`, or cut a
-    /// dynamic tool's input down to `{summary, truncated: true}`.
+    /// dynamic tool's input down to `{summary, truncated: true}`, or sent a thought as a preview (6316 itemDetail.ts:318-340).
+    /// T3 also fetches subagents and checkpoints marked omitted, but its inspector draws nothing from them
+    /// (V2ItemInspector.tsx:384-590): their cards read the previews and `filesTotal`, so they fetch nothing here.
     public static func needsFetch(_ item: TurnItem) -> Bool {
         switch item.type {
         case .commandExecution: item.outputOmitted
         case .dynamicTool: item.outputOmitted || isSummarized(item.input)
+        case .reasoning: item.raw["textOmitted"] == .bool(true)
         default: false
         }
     }
@@ -36,6 +39,8 @@ public enum TurnItemDetail {
         /// A file read's returned lines (`fileReadExcerpt`, 6316 V2ItemInspector.tsx:268-272), with the output text
         /// for a row that isn't a read.
         case fileRead(FileReadExcerpt, text: String?)
+        /// A thought's whole text (`ReasoningTraceEntry`, 6316 TimelineWorkEntryRow.tsx:282-333).
+        case text(String)
         /// `item: null`: "Output is no longer available." (V2ItemInspector.tsx:131-132).
         case gone
         /// The fetched item has another type; T3 keeps the wire item and shows nothing more (:120).
@@ -52,6 +57,7 @@ public enum TurnItemDetail {
     public static func resolve(_ result: GetTurnItemResult, wireType: TurnItemType) -> Fetched {
         guard let item = result.item else { return .gone }
         guard item.type == wireType else { return .mismatch }
+        if item.type == .reasoning { return .text(item.string("text") ?? "") }
         if outputImageCount(item) == 0, let excerpt = FileReadExcerpt.of(item) {
             return .fileRead(excerpt, text: outputText(item).map(prefix))
         }

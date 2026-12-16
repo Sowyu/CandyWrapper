@@ -256,10 +256,24 @@ public struct TurnItem: Codable, Hashable, Sendable, Identifiable {
         public var itemCount: Int
         /// The group's last ordinal: rows after it are not part of the fold.
         public var lastOrdinal: Int
-        public init(cursor: String, itemCount: Int, lastOrdinal: Int) {
+        /// The range leaves out replies or subagents (`deferTurns=1`, orchestrationV2.ts:2009-2016 at 6316).
+        public var deferredTurn: Bool?
+        public init(cursor: String, itemCount: Int, lastOrdinal: Int, deferredTurn: Bool? = nil) {
             self.cursor = cursor
             self.itemCount = itemCount
             self.lastOrdinal = lastOrdinal
+            self.deferredTurn = deferredTurn
+        }
+
+        /// Port of `deferredWorkRequiresDeferredTurnPage` (threadHistoryMerge.ts:138-156 at 6316): a checkpoint-only
+        /// fold sets `dt` in its base64url JSON cursor without setting `deferredTurn`.
+        public var requiresDeferredTurnPage: Bool {
+            if deferredTurn == true { return true }
+            var base64 = cursor.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+            guard let data = Data(base64Encoded: base64),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return object["dt"] as? Bool == true
         }
     }
 

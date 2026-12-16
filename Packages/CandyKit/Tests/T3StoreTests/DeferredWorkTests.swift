@@ -13,8 +13,9 @@ private let emptyProjection = """
      "visibleTurnItems":[],"updatedAt":"2026-01-01T00:00:00.000Z"}
     """
 
-private func command(_ id: String, ordinal: Int, deferred: (cursor: String, count: Int, last: Int)? = nil) -> TurnItem {
-    let work = deferred.map { #","deferredWork":{"cursor":"\#($0.cursor)","itemCount":\#($0.count),"lastOrdinal":\#($0.last)}"# } ?? ""
+private func command(_ id: String, ordinal: Int, deferred: (cursor: String, count: Int, last: Int)? = nil, turn: Bool = false) -> TurnItem {
+    let dt = turn ? #","deferredTurn":true"# : ""
+    let work = deferred.map { #","deferredWork":{"cursor":"\#($0.cursor)","itemCount":\#($0.count),"lastOrdinal":\#($0.last)\#(dt)}"# } ?? ""
     return turnItem(#"{"id":"\#(id)","type":"command_execution","runId":"r1","ordinal":\#(ordinal),"input":"ls"\#(work)}"#)
 }
 
@@ -37,13 +38,99 @@ private func ids(_ p: ThreadProjection?) -> [String] { p?.visibleTurnItems.map(\
 
 @Suite struct DeferredWorkTests {
     @Test func optsInOnTheSnapshotPagesAndSubscription() throws {
-        #expect(ThreadHistoryRequest.boundedSnapshotPath("t").hasSuffix("&deferWork=1"))
+        #expect(ThreadHistoryRequest.boundedSnapshotPath("t").contains("&deferWork=1"))
         #expect(ThreadHistoryRequest(threadId: "t", cursor: "c").path.contains("deferWork=1"))
         let work = ThreadHistoryRequest(threadId: "t", cursor: "c", throughEntryId: "a", view: .work).path
         #expect(work.contains("view=work") && work.contains("throughEntryId=a") && !work.contains("deferWork"))
         let input = ThreadReducer(threadId: "t").subscribeInput()
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any]
         #expect(object?["acceptDeferredWork"] as? Bool == true)
+    }
+
+    // MARK: Deferred turns (dd0f472a53 #48522)
+
+    @Test func optsInToDeferredTurnsUntilTheServerIgnoresThem() async throws {
+        #expect(ThreadHistoryRequest.boundedSnapshotPath("t").contains("deferTurns=1"))
+        #expect(!ThreadHistoryRequest.boundedSnapshotPath("t", deferTurns: false).contains("deferTurns"))
+        #expect(ThreadHistoryRequest(threadId: "t", cursor: "c").path.contains("deferTurns=1"))
+        #expect(!ThreadHistoryRequest(threadId: "t", cursor: "c", deferTurns: false).path.contains("deferTurns"))
+        #expect(!ThreadHistoryRequest(threadId: "t", cursor: "c", throughEntryId: "a", view: .work).path.contains("deferTurns"))
+
+        let store = ThreadStore(threadId: "thread-1", onChange: {})
+        #expect(await store.subscribeInput().acceptDeferredTurns == true)
+        await store.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 7, projection: projection(
+            [command("w1", ordinal: 1, deferred: ("k1", 3, 3), turn: true), answer("a", ordinal: 4)]), historyCursor: .value("h"), hasMoreHistory: true))
+        // A downgraded server answers the work cursor without `deferredTurn`: nothing merges, the store asks for a new snapshot.
+        let result = await store.applyDeferredWorkPage(page([command("w2", ordinal: 2), answer("r", ordinal: 3)], next: nil), anchorId: "w1", requestCursor: "k1")
+        #expect(result == .reloadWithoutDeferredTurns)
+        #expect(ids(await store.projection) == ["w1", "a"])
+        let input = await store.subscribeInput()
+        #expect(input.afterSequence == nil && input.acceptDeferredTurns == nil)
+        #expect(await store.beginLoadEarlier()?.path.contains("deferTurns") == false)
+    }
+
+    /// A jump opens the folds of the target's run, newest first; a plain work fold is not a deferred turn.
+    @Test func aJumpFindsTheDeferredTurnsThatMayHoldItsTarget() async {
+        let store = ThreadStore(threadId: "thread-1", onChange: {})
+        let other = turnItem(#"{"id":"o","type":"command_execution","runId":"r2","ordinal":9,"deferredWork":{"cursor":"k3","itemCount":3,"lastOrdinal":11,"deferredTurn":true}}"#)
+        await store.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 1, projection: projection([
+            command("w1", ordinal: 1, deferred: ("k1", 3, 3), turn: true), command("w5", ordinal: 5, deferred: ("k2", 3, 7), turn: true),
+            command("p", ordinal: 8, deferred: ("k4", 2, 8)), other, answer("a", ordinal: 12),
+        ])))
+        #expect(await store.deferredTurnAnchors() == ["o", "w5", "w1"])
+        #expect(await store.deferredTurnAnchors(runId: "r1") == ["w5", "w1"])
+        #expect(await store.reaches("m-a"))
+        #expect(await store.reaches("a"))
+        #expect(await !store.reaches("m-r"))
+    }
+
+    @Test func aCheckpointOnlyFoldNeedsADeferredTurnPageByItsCursor() {
+        let dt = Data(#"{"v":1,"seq":0,"st":"t","si":"x","p":3,"inclusive":true,"dt":true}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        #expect(TurnItem.DeferredWork(cursor: dt, itemCount: 3, lastOrdinal: 3).requiresDeferredTurnPage)
+        #expect(!TurnItem.DeferredWork(cursor: "k1", itemCount: 3, lastOrdinal: 3).requiresDeferredTurnPage)
+        #expect(TurnItem.DeferredWork(cursor: "k1", itemCount: 3, lastOrdinal: 3, deferredTurn: true).requiresDeferredTurnPage)
+    }
+
+    /// A folded turn's reply and subagent come back with their records: the opened fold equals the full thread.
+    @Test func anOpenedDeferredTurnMatchesTheFullThread() throws {
+        let reply = answer("r", ordinal: 3)
+        let agent = turnItem(#"{"id":"s","type":"subagent","runId":"r1","ordinal":4,"subagentId":"sa1","prompt":"look"}"#)
+        let group = [command("w1", ordinal: 1), command("w2", ordinal: 2), reply, agent]
+        let replyRecord = ConversationMessage(id: "m-r", threadId: "thread-1", runId: "r1", role: "assistant", text: "done", streaming: false,
+                                              createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z")
+        let final = ConversationMessage(id: "m-a", threadId: "thread-1", runId: "r1", role: "assistant", text: "done", streaming: false,
+                                        createdAt: "2026-01-01T00:00:09Z", updatedAt: "2026-01-01T00:00:09Z")
+        let subagent: JSONValue = .object(["id": .string("sa1"), "prompt": .string("look")])
+        var full = projection(group + [answer("a", ordinal: 5)])
+        full.messages = [replyRecord, final]
+        full.subagents = [subagent]
+
+        var folded = projection([command("w1", ordinal: 1, deferred: ("k1", 4, 4), turn: true), answer("a", ordinal: 5)])
+        folded.messages = [final]
+        var reducer = ThreadReducer(threadId: "thread-1")
+        reducer.applySnapshot(ThreadDetailSnapshot(snapshotSequence: 1, projection: folded))
+        let (_, result) = reducer.applyDeferredWorkPage(ThreadHistoryPage(
+            snapshotSequence: 1, items: group.map { ProjectedTurnItem(local: $0) }, nextCursor: nil, hasMoreHistory: false,
+            subagents: [subagent], messages: [replyRecord], deferredTurn: true), anchorId: "w1", requestCursor: "k1")
+        #expect(result == .loaded(next: nil))
+        #expect(reducer.projection?.visibleTurnItems == full.visibleTurnItems)
+        #expect(reducer.projection?.messages == full.messages)
+        #expect(reducer.projection?.subagents == full.subagents)
+    }
+
+    @Test func aWorkPageDecodesItsRecords() throws {
+        let json = #"""
+            {"snapshotSequence":1,"items":[],"nextCursor":null,"hasMoreHistory":false,"deferredTurn":true,
+             "subagents":[{"id":"sa1"}],
+             "messages":[{"id":"m1","threadId":"thread-1","runId":null,"nodeId":null,"role":"assistant","text":"hi","streaming":false,
+                          "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}
+            """#
+        let page = decode(ThreadHistoryPage.self, json)
+        #expect(page.deferredTurn == true && page.messages?.first?.text == "hi" && page.subagents?.count == 1)
+        // A 5258 page has none of them.
+        let old = decode(ThreadHistoryPage.self, #"{"snapshotSequence":1,"items":[],"nextCursor":null,"hasMoreHistory":false}"#)
+        #expect(old.deferredTurn == nil && old.messages == nil && old.subagents == nil)
     }
 
     @Test func pagesMergeAtTheAnchorUntilTheGroupIsComplete() {
