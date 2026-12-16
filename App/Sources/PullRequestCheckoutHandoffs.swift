@@ -19,10 +19,15 @@ final class PullRequestCheckoutHandoffs {
     /// Opens the draft for a project and shows the thread view.
     var openDraft: ((ProjectShell) -> Void)?
     /// The running handoff's kind (`handoff`), which disables the other buttons.
-    private(set) var running: String? { didSet { if running != oldValue { observers.forEach { $0() } } } }
-    private var observers: [() -> Void] = []
-    /// Runs on every start and end of a handoff, for each surface that shows its buttons.
-    func observe(_ observer: @escaping () -> Void) { observers.append(observer) }
+    private(set) var running: String? { didSet { if running != oldValue { observers.forEach { $0.run() } } } }
+    private struct Observer { weak var owner: AnyObject?; let run: () -> Void }
+    private var observers: [Observer] = []
+    /// Runs on every start and end of a handoff, for each surface that shows its buttons. A workflow run makes a
+    /// surface per item it opens, so the ones whose owner is gone leave here.
+    func observe(_ owner: AnyObject, _ run: @escaping () -> Void) {
+        observers.removeAll { $0.owner == nil || $0.owner === owner }
+        observers.append(Observer(owner: owner, run: run))
+    }
 
     init(environments: Environments, sidebar: SidebarContentView?, composer: @escaping () -> ComposerController?, toasts: @escaping () -> ToastViewport) {
         self.environments = environments

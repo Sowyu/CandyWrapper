@@ -18,6 +18,8 @@ final class IssuesPageController {
     private let capabilities: PullRequestCapabilities
     private let detail: IssueDetailBinding
     private let pullRequest: PullRequestDetailBinding
+    /// Check out and the tasks of a pull request opened here, each in a new thread.
+    weak var checkouts: PullRequestCheckoutHandoffs? { didSet { pullRequest.checkouts = checkouts } }
     /// The linked-threads count pressed: the palette searches for the issue's URL.
     var onSearchThreads: ((String) -> Void)?
     /// The unsupported state's server and its update (`SidebarCommands.updateRoute`).
@@ -76,6 +78,7 @@ final class IssuesPageController {
         }
         detail.toast = { [weak self] t, m, k in self?.toast(t, m, k) }
         pullRequest.toast = { [weak self] t, m, k in self?.toast(t, m, k) }
+        pullRequest.standAlone(snapshot: { [weak self] in self?.sidebar?.snapshot }, onSearchThreads: { [weak self] url in self?.onSearchThreads?(url) })
         detail.onStatus = { [weak self] id, s in self?.container.issueStatus[id] = s }
         pullRequest.onStatus = { [weak self] id, tone in self?.container.pullRequestStatus[id] = tone }
         detail.onChanged = { [weak self] in self?.reload(keepRows: true) }

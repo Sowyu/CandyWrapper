@@ -36,6 +36,7 @@ final class SidebarCommands {
     /// The Issues page, made on first open and kept for the session (`ISSUES_PANEL_REF`).
     private lazy var issuesPage: IssuesPageController = {
         let c = IssuesPageController(sidebar: sidebar!, environments: environments, capabilities: threads.pullRequests.capabilities)
+        c.checkouts = threads.checkouts
         c.container.onEscape = { [weak self] in self?.goBack() }
         c.onSearchThreads = { [weak self] url in self?.onSearchThreads?(url) }
         c.updateRoute = { [weak self] env in self?.updateRoute(env) ?? ServerUpdateRoute(environment: env, canUpdate: false) }
@@ -61,6 +62,9 @@ final class SidebarCommands {
         c.threadShell = { [weak self] id in self?.shell(id) }
         c.providers = { [weak self] env in self?.threads.composer.providers(env) ?? [] }
         c.capabilities = threads.pullRequests.capabilities
+        c.checkouts = threads.checkouts
+        c.snapshot = { [weak self] in self?.sidebar?.snapshot }
+        c.onSearchThreads = { [weak self] url in self?.onSearchThreads?(url) }
         c.makeThreadChat = { [weak self] id, chat in
             guard let self, let sidebar = self.sidebar else { return nil }
             return EmbeddedThreadChat(id: id, chat: chat, sidebar: sidebar, environments: self.environments, mainComposer: self.threads.composer)

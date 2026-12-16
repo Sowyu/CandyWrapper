@@ -17,10 +17,10 @@ final class WorkflowReferenceChipView: DSView {
     private let title: LabelView
     private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
 
-    /// `state` is nil for a run's subject, which says nothing of where it stands.
     /// What the chip opens, as the viewer names it.
     let item: WorkflowLinkedItem
 
+    /// `state` is nil for a run's subject, which says nothing of where it stands.
     init(_ reference: WorkflowRunSubject, state: String?, small: Bool = false) {
         self.small = small
         item = .reference(kind: reference.kind, key: reference.key)

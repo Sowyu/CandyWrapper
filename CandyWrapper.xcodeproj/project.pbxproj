@@ -45,6 +45,7 @@
 		7C70E3ADB96731F3DE5963C8 /* T3Store in Frameworks */ = {isa = PBXBuildFile; productRef = 8A26017E3FA14E25E7143DA8 /* T3Store */; };
 		7CE40A3B1A200272F887A4E6 /* PullRequestsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2926272AC3C094AAEFF9248C /* PullRequestsPage.swift */; };
 		7D18F1FD97C5760B0FCDD907 /* PullRequestsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A70434D88F7894F3A3F93A1 /* PullRequestsController.swift */; };
+		8007CDBE7CDE1345C1655CC4 /* PullRequestDetailBinding+Page.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D8D5F138404389929F2BC77 /* PullRequestDetailBinding+Page.swift */; };
 		802E4C125F992181DFE6DF21 /* SideChatController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37ABC6D9897B3BCC9B2AA0E2 /* SideChatController.swift */; };
 		80DAB922301CBC091192A970 /* DitherTabsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F9CF3EEFBA5031F1DD6EF6 /* DitherTabsController.swift */; };
 		844DD7E2AF76CFC5EED8FFED /* ScheduledTasksStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA354B9817B6D7ADE437AB8B /* ScheduledTasksStore.swift */; };
@@ -135,6 +136,7 @@
 		7FBAA6B0719E3E582513EAF9 /* TerminalController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalController.swift; sourceTree = "<group>"; };
 		86402F4497E4E0452986BF98 /* EmbeddedThreadChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedThreadChat.swift; sourceTree = "<group>"; };
 		8812D0A51D97E799EF04BF25 /* Environments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Environments.swift; sourceTree = "<group>"; };
+		8D8D5F138404389929F2BC77 /* PullRequestDetailBinding+Page.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PullRequestDetailBinding+Page.swift"; sourceTree = "<group>"; };
 		8DFD350D71DAD207A7E9B05B /* PeerLinkDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerLinkDialog.swift; sourceTree = "<group>"; };
 		9180310B966F99CABD99C1F5 /* UpdateController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateController.swift; sourceTree = "<group>"; };
 		918DCEC947F90301FC26C9DA /* SettingsLinkedEnvironments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLinkedEnvironments.swift; sourceTree = "<group>"; };
@@ -250,6 +252,7 @@
 				723E79B2CB5A86C35793AE37 /* ProjectCloneController.swift */,
 				C7519E2E8715758466B1D137 /* ProjectScriptsController.swift */,
 				97D08BDA122BC29AD958A671 /* PullRequestCheckoutHandoffs.swift */,
+				8D8D5F138404389929F2BC77 /* PullRequestDetailBinding+Page.swift */,
 				0A70434D88F7894F3A3F93A1 /* PullRequestsController.swift */,
 				2926272AC3C094AAEFF9248C /* PullRequestsPage.swift */,
 				F56CB84EE2B26832CA6F5CFE /* RecentThreadsController.swift */,
@@ -462,6 +465,7 @@
 				1047A050AEFA93C1A6FF1E13 /* ProjectCloneController.swift in Sources */,
 				617A34A7823AE2ED80FCA629 /* ProjectScriptsController.swift in Sources */,
 				EB553409D963038ED3B83B0E /* PullRequestCheckoutHandoffs.swift in Sources */,
+				8007CDBE7CDE1345C1655CC4 /* PullRequestDetailBinding+Page.swift in Sources */,
 				7D18F1FD97C5760B0FCDD907 /* PullRequestsController.swift in Sources */,
 				7CE40A3B1A200272F887A4E6 /* PullRequestsPage.swift in Sources */,
 				2E8FAAE5703A52D8855C7083 /* RecentThreadsController.swift in Sources */,

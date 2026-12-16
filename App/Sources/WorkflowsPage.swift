@@ -135,6 +135,12 @@ final class WorkflowsPageController {
     var openThread: (_ environmentId: String, _ threadId: String) -> Void = { _, _ in }
     /// The servers' pull request and issue features, for the item opened beside a run.
     var capabilities: PullRequestCapabilities?
+    /// A pull request over a run starts its tasks in a new thread, as on its own page.
+    weak var checkouts: PullRequestCheckoutHandoffs?
+    /// The threads and projects an item over a run can link to.
+    var snapshot: () -> ShellSnapshot? = { nil }
+    /// An item's linked threads count searches the palette for its link.
+    var onSearchThreads: (String) -> Void = { _ in }
     /// The binding behind the issue or pull request open over the run, or the agent's thread, released when it closes.
     private var linked: AnyObject?
     /// Builds an agent's thread for the viewer: its chat and composer on the main composer's drafts.
@@ -172,6 +178,12 @@ final class WorkflowsPageController {
         if let target = issueTarget(r, env: env) {
             let surface = LazyView { IssueDetailView() }
             let binding = IssueDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
+            binding.toast = { [weak self] t, m, k in self?.page.toasts.show(ToastView(title: t, message: m, kind: k)) }
+            binding.onSearchThreads = { [weak self] url in self?.onSearchThreads(url) }
+            binding.pickerSnapshot = { [weak self] in self?.snapshot() }
+            binding.cwd = { [weak self] env, projectId in
+                self?.snapshot()?.projects.first { $0.id.environmentId == env && $0.id.localId.rawValue == projectId }?.workspaceRoot
+            }
             binding.show(environmentId: env, target: target)
             linked = binding
             return surface.view
@@ -179,6 +191,9 @@ final class WorkflowsPageController {
         if let target = pullRequestTarget(r, env: env) {
             let surface = LazyView { PullRequestDetailView() }
             let binding = PullRequestDetailBinding(surface: surface, environments: environments, capabilities: capabilities)
+            binding.toast = { [weak self] t, m, k in self?.page.toasts.show(ToastView(title: t, message: m, kind: k)) }
+            binding.checkouts = checkouts
+            binding.standAlone(snapshot: { [weak self] in self?.snapshot() }, onSearchThreads: { [weak self] url in self?.onSearchThreads(url) })
             binding.show(environmentId: env, target: target)
             linked = binding
             return surface.view

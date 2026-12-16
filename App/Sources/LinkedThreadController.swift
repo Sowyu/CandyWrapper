@@ -190,10 +190,10 @@ final class LinkedThreadController {
                 // LinkedThreadPane.tsx:100-107.
                 self.panel.toasts.show(ToastView(title: "Connected to \(target.label)", message: "This device is paired with it and can use its threads.",
                                                  kind: .success))
-                // A pane closed or replaced since is not moved again.
                 // Over a workflow run the thread stays where it is, now through its own connection
                 // (useWorkflowThreadOpen.ts turns "direct").
                 if s === self.embedded { self.onEmbeddedConnected?(); return }
+                // A pane closed or replaced since is not moved again.
                 guard s === self.shown || s === self.page else { return }
                 if !fromPage { self.panel.mutatePanel { _ = $0.close(target.surfaceId); return [] } }
                 self.openConnected?(ThreadId(target.threadId).scoped(to: target.environmentId))

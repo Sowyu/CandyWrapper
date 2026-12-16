@@ -31,6 +31,26 @@ struct WorkflowLinkedViewerTests {
         return page
     }
 
+    /// WorkflowInbox.tsx:944-960: the list takes the keyboard when its runs arrive, but not from a field.
+    @Test func theListTakesTheKeyboardWhenItAppears() {
+        let page = WorkflowInboxLogicTests.page(needsYou: false)
+        let runs = page.content
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
+        let root = NSView(frame: window.contentLayoutRect)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        window.contentView = root
+        root.addSubview(page)
+        root.addSubview(field)
+        page.content = .loading
+        window.makeFirstResponder(page)
+        page.content = runs
+        #expect(window.firstResponder === page.inbox)
+        page.content = .loading
+        window.makeFirstResponder(field)
+        page.content = runs
+        #expect(window.firstResponder !== page.inbox)
+    }
+
     @Test func theShownStepListsWhatItTouched() {
         let page = Self.page()
         // Small chips draw the label alone; their accessibility label keeps the title.

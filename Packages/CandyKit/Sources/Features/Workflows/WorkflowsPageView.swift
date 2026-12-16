@@ -268,7 +268,14 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
             showList = false
         }
         definitionsView.isHidden = !files
+        let appeared = inbox.isHidden && showList
         inbox.isHidden = !showList
+        // The keys work in the list, so it takes focus when it appears and no field has it (WorkflowInbox.tsx:944-960).
+        if appeared, let window {
+            let first = window.firstResponder
+            let view = first as? NSView
+            if first == nil || first === window || (view?.isDescendant(of: self) == true && !(view is NSText)) { inbox.focusList() }
+        }
         crumbs.set(file: openFile, editing: editing)
         header.plainTitle = editing ? "" : "Workflows"
         bandTitle.set(project: editing ? (openFile == nil ? "Workflows" : "Definitions") : "", title: openFile ?? (editing ? "Definitions" : "Workflows"))

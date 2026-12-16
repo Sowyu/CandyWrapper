@@ -46,18 +46,20 @@ final class PullRequestCapabilities {
 final class PullRequestDetailBinding {
     let surface: LazyView<PullRequestDetailView>
     var view: PullRequestDetailView { surface.view }
-    private let environments: Environments
+    let environments: Environments
     private let capabilities: PullRequestCapabilities
     var toast: (String, String?, ToastQueue.Kind) -> Void = { _, _, _ in }
     /// Check out and the tasks that need a new thread.
     weak var checkouts: PullRequestCheckoutHandoffs? {
         didSet {
-            checkouts?.observe { [weak self] in
+            checkouts?.observe(self) { [weak self] in
                 guard let self, let view = self.surface.loaded else { return }
                 view.handoffRunning = self.checkouts?.running
             }
         }
     }
+    /// The thread picker while it shows (`standAlone`).
+    var pickerHost: ModalHost?
     /// Where the pull request's links go. A thread's panel follows "Open links in" (#39856, #39926, #42914).
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// The state the surface's tab glyph wears, by surface id.
@@ -987,7 +989,7 @@ final class ThreadPullRequestsController {
     weak var checkouts: PullRequestCheckoutHandoffs? {
         didSet {
             detail.checkouts = checkouts
-            checkouts?.observe { [weak self] in self?.cardKey = nil; self?.sync() }
+            checkouts?.observe(self) { [weak self] in self?.cardKey = nil; self?.sync() }
         }
     }
     private var modal: ModalHost?
