@@ -76,7 +76,7 @@ final class WorkflowRunFeedView: DSView {
         let card = WorkflowQuestionCardView()
         card.inline = inline
         let key = "\(q.runId):\(q.name):\(q.askedAt)"
-        card.set(q, reason: reasons[key], canAnswer: canOperate, nowMs: TimestampFormat.nowMs())
+        card.set(q, reason: reasons[key], canAnswer: canOperate, nowMs: clockMs ?? TimestampFormat.nowMs())
         card.onReason = { [weak self] in self?.reasons[key] = $0; self?.needsLayout = true; self?.superview?.needsLayout = true }
         card.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
         card.onAskAgent = q.thread.map { t in { [weak self] in self?.onOpenThread?(WorkflowThreadTarget(threadId: t.threadId, environmentId: t.environmentId)) } }
@@ -91,7 +91,11 @@ final class WorkflowRunFeedView: DSView {
 
     // MARK: Model
 
+    /// The time of the last `set`, so question cards built during it read the same clock as the rest of the feed.
+    private var clockMs: Int64?
+
     func set(node: WorkflowRunNode?, parent: WorkflowRun?, detail: WorkflowRunDetail?, error: String?, notHere missing: Bool, nowMs clock: Int64) {
+        clockMs = clock
         if node?.run.runId != self.node?.run.runId { picked = nil; expanded = []; busy = false; panelSignature = "" }
         self.node = node
         parentId = parent?.runId

@@ -3,20 +3,20 @@ import DesignSystem
 import T3Protocol
 import T3Store
 
-/// The Workflows page (5258 components/workflows/WorkflowsPage.tsx, WorkflowRunsView.tsx, WorkflowRunFeed.tsx;
-/// T3 commits 69c1d53826 #38884, 5ac27b4007 #42008, 7be3a767cc #42515, 3b5033a28c #42506, 462596a0f7 #42518).
-/// The 52pt header, then one environment's runs: a `w-72` list beside the picked run told as a feed. The app's
-/// controller owns the subscription and feeds `content`; the page holds only its picks.
+/// The Workflows page (6316 components/workflows/WorkflowsPage.tsx, WorkflowInbox.tsx; T3 #48616 b338d3de25 and its
+/// follow-ups). The 52pt header with `Needs you` / `All runs` and Definitions, then one environment's runs as one
+/// workspace: the list beside the picked row, a question decided in place. The app's controller owns the
+/// subscription and feeds `content`; the page holds only its picks.
 public final class WorkflowsPageView: DSView, DitherBandPage {
-    /// Redesign: the title and Definitions sit in the tab band as pills, as on Pull requests and Issues.
+    /// Redesign: the title, the scope and Definitions sit in the tab band as pills, as on Pull requests and Issues.
     public var bandLeading: DitherStripLeading? { bandTitle }
     public var bandTrailing: NSView? { bandControls }
     private let bandTitle = DitherThreadTitleView()
-    private let bandControls = DitherBandControls(button: ButtonView("Definitions", icon: .fileCode2, variant: .ghost, size: .xs))
+    private let bandControls = WorkflowsBandControls()
     public enum Content: Equatable {
         case loading
         case failed(String)
-        /// `turnedOff` (WorkflowsPage.tsx:68-71): connected servers have workflows off in Labs.
+        /// `turnedOff` (WorkflowsPage.tsx:74-78): connected servers have workflows off in Labs.
         case off
         /// The connected server has no Workflows switch in Labs at all: its version predates workflows. Redesign
         /// names it and offers its update; the default themes show `off` as T3 does.
@@ -26,15 +26,24 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     }
 
     /// The run picked by its address (`search.run`), or nil for the page's own choice.
-    public var selectedRunId: String? { didSet { if selectedRunId != oldValue { rebuild() } } }
+    public var selectedRunId: String? { didSet { if selectedRunId != oldValue { inbox.selectedRunId = selectedRunId } } }
     public var content: Content = .loading { didSet { if content != oldValue { rebuild() } } }
-    /// The picked run's steps (`workflows.get`), nil while they load.
-    public var detail: WorkflowRunDetail? { didSet { if detail != oldValue { rebuildFeed() } } }
-    public var detailError: String? { didSet { if detailError != oldValue { rebuildFeed() } } }
+    /// The detail run's steps (`workflows.get`), nil while they load.
+    public var detail: WorkflowRunDetail? { didSet { inbox.detail = detail } }
+    public var detailError: String? { didSet { inbox.detailError = detailError } }
     /// Answer, resume and cancel need `orchestration:operate` (clientRpcPermissions.ts:90-92).
-    public var canOperate = true { didSet { if canOperate != oldValue { rebuildFeed() } } }
+    public var canOperate = true { didSet { inbox.canAnswer = canOperate } }
     /// This client's auth session on the run's server, so its own answers read "You" (`isOwnWorkflowAnswer`).
-    public var ownSessionId: String?
+    public var ownSessionId: String? { didSet { inbox.ownSessionId = ownSessionId } }
+    /// `view=queue` (WorkflowsPage.tsx:102): Needs you; All runs otherwise, which is where the page opens.
+    public var needsYou = false {
+        didSet {
+            guard needsYou != oldValue else { return }
+            scope.selectedIndex = needsYou ? 0 : 1
+            bandControls.scope.selectedIndex = scope.selectedIndex
+            inbox.allRuns = !needsYou
+        }
+    }
 
     public var onSelect: ((String?) -> Void)?
     public var onOpenSettings: (() -> Void)?
@@ -48,101 +57,67 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     public var onResume: ((String, @escaping @MainActor (String?) -> Void) -> Void)?
     /// Opens an agent's or a question's thread.
     public var onOpenThread: ((WorkflowThreadTarget) -> Void)?
-    /// Opens the definition files (WorkflowsPage.tsx:243-248); the button shows only while it is set and the page
+    /// Opens the definition files (WorkflowsPage.tsx:335-347); the button shows only while it is set and the page
     /// has an environment.
     public var onOpenDefinitions: (() -> Void)? { didSet { needsLayout = true } }
     /// `<Button size="sm" variant="outline"><FileCode2Icon />Definitions</Button>`.
     private let definitions = ButtonView("Definitions", icon: .fileCode2, variant: .outline, size: .sm)
+    /// `<ToggleGroup aria-label="How to show workflows" size="sm">` (WorkflowsPage.tsx:316-334).
+    private let scope = ToggleGroupView(variant: .segmented, items: [("Needs you", nil), ("All runs", nil)], selected: 1)
 
     public let header = SettingsHeaderView()
     public let toasts = ToastViewport()
-    /// Escape (`useEscapeToGoBack`).
-    public var onEscape: (() -> Void)?
-    /// The run told beside the list changed, so its steps are read (`workflows.get`).
+    /// Escape with nothing of the inbox's own to close (`useEscapeToGoBack`).
+    public var onEscape: (() -> Void)? { didSet { inbox.onEscape = onEscape } }
+    /// The run whose steps the detail shows changed, so they are read (`workflows.get`).
     public var onShownRunChange: ((String?) -> Void)?
-    public private(set) var shownRunId: String?
-    private let listColumn = DSView()
-    private let tabs = ToggleGroupView(variant: .segmented, items: WorkflowListTab.allCases.map { ($0.label, nil) }, selected: 0)
-    private let workflowSelect = SelectView(options: [], size: .sm)
-    private let kindSelect = SelectView(options: [], size: .sm)
-    private let kindsLine = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let triggerLine = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let listDocument = WorkflowsDocument()
-    private let listScroll: ScrollAreaView
-    private let nothing = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let skippedButton = ButtonView("", variant: .ghost, size: .xs)
-    private var rowViews: [WorkflowRunRowView] = []
-    private let feedDocument = WorkflowsDocument()
-    private let feedScroll: ScrollAreaView
-    private let feed = WorkflowRunFeedView()
+    public var shownRunId: String? { inbox.detailRunId }
+    let inbox = WorkflowInboxView()
     private var empty: EmptyView?
     private let loadingLabel = LabelView("Loading workflow runs…", font: DSFont.ui(14), color: Themed.color(\.mutedForeground))
 
-    // The page's picks (WorkflowRunsView.tsx:107-112).
-    var pickedTab: WorkflowListTab?
-    var workflow = ""
-    private var showSkipped = false
-    private var listing: WorkflowsListing?
-    /// `t3code:workflows:question-kind` (WorkflowRunsView.tsx:47), `*` for all kinds.
-    static let kindKey = "t3code:workflows:question-kind"
-    private var pickedKind: String {
-        get { UserDefaults.standard.string(forKey: Self.kindKey) ?? WorkflowRuns.everyKind }
-        set { UserDefaults.standard.set(newValue, forKey: Self.kindKey) }
-    }
-
     public override init(frame frameRect: NSRect) {
-        listScroll = ScrollAreaView(documentView: listDocument)
-        feedScroll = ScrollAreaView(documentView: feedDocument)
         super.init(frame: frameRect)
         header.plainTitle = "Workflows"
         bandTitle.set(project: "", title: "Workflows")
-        bandControls.toggle.action = { [weak self] in self?.onOpenDefinitions?() }
-        bandControls.toggle.setAccessibilityLabel("Definitions")
-        tabs.setAccessibilityLabel("Which runs")
-        // `<ToggleGroup className="w-full *:flex-1">`, segmented by default (ui/toggle-group.tsx:16).
-        tabs.fillsWidth = true
-        workflowSelect.setAccessibilityLabel("Workflow")
-        kindSelect.setAccessibilityLabel("Kind of question")
-        nothing.alignment = .center
-        for l in [kindsLine, triggerLine, nothing] { l.lineHeight = 16 }
-        for v in [tabs, workflowSelect, kindSelect, kindsLine, triggerLine, listScroll] as [NSView] { listColumn.addSubview(v) }
-        for v in [nothing, skippedButton] as [NSView] { listDocument.addSubview(v) }
-        feedDocument.addSubview(feed)
+        bandControls.definitions.toggle.action = { [weak self] in self?.onOpenDefinitions?() }
+        bandControls.definitions.toggle.setAccessibilityLabel("Definitions")
+        for g in [scope, bandControls.scope] {
+            g.setAccessibilityLabel("How to show workflows")
+            // Clicking the pressed item keeps it: one of the two always shows.
+            g.onChange = { [weak self] i in
+                guard let self else { return }
+                if let i { self.needsYou = i == 0 } else { g.selectedIndex = self.needsYou ? 0 : 1 }
+            }
+        }
         loadingLabel.lineHeight = 20
-        for v in [listColumn, feedScroll, loadingLabel, header, toasts] as [NSView] { addSubview(v) }
+        inbox.isHidden = true
+        for v in [inbox, loadingLabel, header, toasts] as [NSView] { addSubview(v) }
+        header.addSubview(scope)
         header.addSubview(definitions)
         definitions.action = { [weak self] in self?.onOpenDefinitions?() }
         toasts.layer?.zPosition = 3
-        tabs.onChange = { [weak self] i in
-            // Clicking the pressed tab un-presses it; the list keeps its tab, as a Base UI group with one value does.
-            guard let self else { return }
-            guard let i else { self.rebuild(); return }
-            self.pickedTab = WorkflowListTab.allCases[i]
-            self.rebuild()
-        }
-        workflowSelect.onChange = { [weak self] i in
-            guard let self else { return }
-            self.workflow = i == 0 ? "" : self.listing?.workflows[safe: i - 1]?.name ?? ""
-            self.rebuild()
-        }
-        kindSelect.onChange = { [weak self] i in self?.pickKind(i) }
-        skippedButton.action = { [weak self] in self?.showSkipped.toggle(); self?.rebuild() }
-        feed.onSelect = { [weak self] in self?.onSelect?($0) }
-        feed.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
-        feed.onAnswer = { [weak self] a, b, c, d, e in self?.onAnswer?(a, b, c, d, e) }
-        feed.onCancelRun = { [weak self] in self?.onCancelRun?($0) }
-        feed.onResume = { [weak self] id, done in self?.onResume?(id, done) }
-        feed.onOpenThread = { [weak self] in self?.onOpenThread?($0) }
-        feed.onRepick = { [weak self] in self?.rebuildFeed() }
+        inbox.allRuns = true
+        inbox.onOpenRun = { [weak self] in self?.onSelect?($0) }
+        inbox.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
+        inbox.onAnswer = { [weak self] a, b, c, d, e in self?.onAnswer?(a, b, c, d, e) }
+        inbox.onCancelRun = { [weak self] in self?.onCancelRun?($0) }
+        inbox.onResume = { [weak self] id, done in self?.onResume?(id, done) }
+        inbox.onOpenThread = { [weak self] in self?.onOpenThread?($0) }
+        inbox.onOpenDefinitions = { [weak self] in self?.onOpenDefinitions?() }
+        inbox.onDetailRunChange = { [weak self] in self?.onShownRunChange?($0) }
         rebuild()
     }
 
     public override var acceptsFirstResponder: Bool { true }
+    /// The list takes the keys while it shows.
+    public override func becomeFirstResponder() -> Bool {
+        if !inbox.isHidden { DispatchQueue.main.async { [weak self] in self?.inbox.focusList() } }
+        return true
+    }
     public override func cancelOperation(_ sender: Any?) { onEscape?() }
 
     // MARK: Model
-
-    private var snapshot: WorkflowRunsSnapshot? { if case .runs(let s) = content { return s }; return nil }
 
     func rebuild() {
         empty?.removeFromSuperview()
@@ -168,105 +143,14 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
                               "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under Definitions, or ask an agent to.",
                               guide: true)
                 }
-            } else { showList = true }
-        }
-        listColumn.isHidden = !showList
-        feedScroll.isHidden = !showList
-        guard showList, let s = snapshot else { listing = nil; noteShown(nil); needsLayout = true; return }
-        let l = WorkflowsPageLogic.listing(s, selectedRunId: selectedRunId, pickedTab: pickedTab, workflow: workflow,
-                                           pickedKind: pickedKind, showSkipped: showSkipped)
-        listing = l
-        tabs.selectedIndex = WorkflowListTab.allCases.firstIndex(of: l.tab)
-        workflowSelect.isHidden = l.workflows.count < 2
-        // The trigger reads "All {count} workflows" over an "All workflows" item (WorkflowRunsView.tsx:316-326).
-        workflowSelect.options = ["All workflows"] + l.workflows.map(\.name)
-        workflowSelect.valueLabels = ["All \(l.workflows.count) workflows"] + l.workflows.map(\.name)
-        workflowSelect.selectedIndex = l.section.flatMap { sec in l.workflows.firstIndex { $0.name == sec.name }.map { $0 + 1 } } ?? 0
-        kindSelect.isHidden = l.kinds.isEmpty
-        // Items name the kind with its count at the end; the trigger reads "{kind} {count}" (:340-370).
-        kindSelect.options = ["All kinds"] + l.kinds.map(WorkflowsPageLogic.kindLabel)
-        kindSelect.optionTrailingDetails = [nil] + l.kinds.map { "\($0.count)" }
-        kindSelect.valueLabels = ["All kinds"] + l.kinds.map { "\(WorkflowsPageLogic.kindLabel($0)) \($0.count)" }
-        kindSelect.selectedIndex = l.kind == WorkflowRuns.everyKind ? 0 : l.kinds.firstIndex { $0.kind == l.kind }.map { $0 + 1 } ?? 0
-        kindsLine.isHidden = l.kinds.isEmpty || l.kind != WorkflowRuns.everyKind
-        kindsLine.text = WorkflowsPageLogic.kindsLine(l.kinds)
-        triggerLine.isHidden = l.section == nil
-        triggerLine.text = l.section.map(WorkflowRuns.triggerLine) ?? ""
-        nothing.isHidden = !l.rows.isEmpty
-        nothing.text = l.nothing
-        skippedButton.isHidden = !(l.tab == .all && l.skipped > 0 && !l.openedSkipped)
-        skippedButton.title = showSkipped ? "Hide skipped" : "Show \(l.skipped) skipped"
-        let now = TimestampFormat.nowMs()
-        while rowViews.count < l.rows.count {
-            let r = WorkflowRunRowView()
-            r.onClick = { [weak self, weak r] in
-                guard let self, let r, let id = r.runId, let s = self.snapshot, let row = self.listing?.rows.first(where: { $0.run.runId == id }) else { return }
-                let kind = self.listing?.kind ?? WorkflowRuns.everyKind
-                if kind != WorkflowRuns.everyKind { self.pickedTab = .needsYou }
-                self.onSelect?(WorkflowsPageLogic.runToOpen(s, row: row, kind: kind))
+            } else {
+                showList = true
+                inbox.snapshot = s
             }
-            listDocument.addSubview(r)
-            rowViews.append(r)
         }
-        while rowViews.count > l.rows.count { rowViews.removeLast().removeFromSuperview() }
-        for (r, node) in zip(rowViews, l.rows) { r.set(node, current: node.run.runId == l.currentRunId, nowMs: now) }
-        noteShown(l.shown?.run.runId)
-        rebuildFeed()
+        inbox.isHidden = !showList
         needsLayout = true
     }
-
-    private func noteShown(_ id: String?) {
-        guard id != shownRunId else { return }
-        shownRunId = id
-        onShownRunChange?(id)
-    }
-
-    private func pickKind(_ index: Int) {
-        guard let l = listing, let s = snapshot else { return }
-        let next = index == 0 ? WorkflowRuns.everyKind : l.kinds[safe: index - 1]?.kind ?? WorkflowRuns.everyKind
-        pickedKind = next
-        pickedTab = .needsYou
-        let ofWorkflow = WorkflowsPageLogic.listing(s, selectedRunId: nil, pickedTab: .needsYou, workflow: workflow,
-                                                    pickedKind: WorkflowRuns.everyKind, showSkipped: showSkipped).rows
-        if case .some(let move) = WorkflowsPageLogic.runAfterPicking(s, kind: next, selected: l.shown, ofWorkflow: ofWorkflow), selectedRunId != nil {
-            onSelect?(move)
-        }
-        rebuild()
-    }
-
-    private func rebuildFeed() {
-        guard let l = listing else { feed.isHidden = true; return }
-        feed.isHidden = l.shown == nil && !l.notHere
-        feed.canOperate = canOperate
-        feed.ownSessionId = ownSessionId
-        let matching = l.shown.flatMap { node in detail?.run.runId == node.run.runId ? detail : nil }
-        feed.set(node: l.shown, parent: l.parent, detail: matching, error: detailError, notHere: l.notHere, nowMs: TimestampFormat.nowMs())
-        needsLayout = true
-        syncTick()
-    }
-
-    // MARK: The clock
-
-    /// `useRunNowMs` (WorkflowRunFeed.tsx:122-131): a run under way is told to the second. The timer runs only while
-    /// the page is in a window and shows a run that has not ended; the feed then updates its times in place.
-    private var tick: Timer?
-
-    private func syncTick() {
-        let live = window != nil && !isHiddenOrHasHiddenAncestor && listing?.shown.map { $0.run.endedAt == nil } == true
-        if live, tick == nil {
-            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.rebuildFeed() } }
-            t.tolerance = 0.1
-            RunLoop.main.add(t, forMode: .common)
-            tick = t
-        } else if !live {
-            tick?.invalidate()
-            tick = nil
-        }
-    }
-
-    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); syncTick() }
-    public override func viewDidHide() { super.viewDidHide(); syncTick() }
-    public override func viewDidUnhide() { super.viewDidUnhide(); syncTick() }
 
     private func showEmpty(_ title: String, _ message: String, action: Bool = false, guide: Bool = false, update: ServerUpdateRoute? = nil) {
         let e = EmptyView(title: title, message: message, icon: .workflow)
@@ -296,17 +180,27 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     public override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        // Redesign: the title and Definitions sit in the tab band above the page, so the page starts at its top.
+        // Redesign: the title and the page's controls sit in the tab band above the page, so the page starts at its top.
         let band = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         header.isHidden = band
         header.frame = NSRect(x: 0, y: 0, width: w, height: 52)
         var unsupported = false
         if case .unsupported = content { unsupported = true }
-        definitions.isHidden = onOpenDefinitions == nil || content == .noEnvironment || content == .off || unsupported
-        let controlsHidden = !band || definitions.isHidden
+        let hasEnvironment = !(content == .noEnvironment || content == .off || unsupported)
+        definitions.isHidden = onOpenDefinitions == nil || !hasEnvironment
+        scope.isHidden = !hasEnvironment
+        let controlsHidden = !band || !hasEnvironment
+        bandControls.definitions.isHidden = definitions.isHidden
         if bandControls.isHidden != controlsHidden { bandControls.isHidden = controlsHidden; bandControls.superview?.needsLayout = true }
-        let dw = definitions.fittingSize.width
-        definitions.frame = NSRect(x: w - 20 - dw, y: (52 - 28) / 2, width: dw, height: 28)
+        // `WorkspacePageHeader` `gap-2`, its controls at the end.
+        var right = w - 20
+        if !definitions.isHidden {
+            let dw = definitions.fittingSize.width
+            definitions.frame = NSRect(x: right - dw, y: (52 - 28) / 2, width: dw, height: 28)
+            right -= dw + 8
+        }
+        let ss = scope.intrinsicContentSize
+        scope.frame = NSRect(x: right - ss.width, y: (52 - ss.height) / 2, width: ss.width, height: ss.height)
         toasts.frame = ToastViewport.frame(in: bounds, dither: band)
         // The header's `border-b` is its own last row (WorkspacePageHeader, border-box).
         let top: CGFloat = band ? 0 : 52
@@ -320,84 +214,58 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
             let size = empty.fittingSize
             empty.frame = NSRect(x: body.midX - min(size.width, w) / 2, y: body.midY - size.height / 2, width: min(size.width, w), height: size.height)
         }
-        // `md:w-72 md:border-e` (WorkflowRunsView.tsx:296-302).
-        let listW: CGFloat = 287
-        listColumn.frame = NSRect(x: 0, y: body.minY, width: listW, height: body.height)
-        feedScroll.frame = NSRect(x: listW + 1, y: body.minY, width: max(0, w - listW - 1), height: body.height)
-        layoutList()
-        layoutFeed()
+        inbox.frame = body
     }
 
     public override var wantsUpdateLayer: Bool { false }
     public override func draw(_ dirtyRect: NSRect) {
-        // Redesign lies on the art under the pages' scrim, as Pull Requests does, draws no rule under a page's header
-        // and parts the columns with its rim.
-        let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-        if !redesign {
-            Themed.color(\.background).setFill()
-            bounds.fill()
-        }
-        (redesign ? RedesignTokens.Card.border : Themed.color(\.border)).setFill()
-        if !redesign { NSRect(x: 0, y: 51, width: bounds.width, height: 1).fill() }
-        let top: CGFloat = redesign ? 0 : 52
-        if !listColumn.isHidden { NSRect(x: 287, y: top, width: 1, height: bounds.height - top).fill() }
+        // Redesign lies on the art under the pages' scrim, as Pull Requests does, and draws no rule under a header.
+        guard !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) else { return }
+        Themed.color(\.background).setFill()
+        bounds.fill()
+        Themed.color(\.border).setFill()
+        NSRect(x: 0, y: 51, width: bounds.width, height: 1).fill()
     }
     public override var isFlipped: Bool { true }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true; needsLayout = true }
+}
 
-    private func layoutList() {
-        let w = listColumn.bounds.width
-        // `space-y-2 p-2 pb-1`.
-        var y: CGFloat = 8
-        let th = tabs.intrinsicContentSize.height
-        tabs.frame = NSRect(x: 8, y: y, width: w - 16, height: th)
-        y += th
-        for v in [workflowSelect, kindSelect] where !v.isHidden {
-            y += 8
-            let sh = v.intrinsicContentSize.height
-            v.frame = NSRect(x: 8, y: y, width: w - 16, height: sh)
-            y += sh
-        }
-        for l in [kindsLine, triggerLine] where !l.isHidden {
-            y += 8
-            l.frame = NSRect(x: 12, y: y, width: w - 24, height: 16)
-            y += 16
-        }
-        y += 4
-        listScroll.frame = NSRect(x: 0, y: y, width: w, height: max(0, listColumn.bounds.height - y))
-        // `p-2 pt-1`, rows `space-y-0.5`.
-        var ry: CGFloat = 4
-        if !nothing.isHidden {
-            nothing.frame = NSRect(x: 16, y: ry + 24, width: w - 32, height: 16)
-            ry += 64
-        }
-        for r in rowViews {
-            r.frame = NSRect(x: 8, y: ry, width: w - 16, height: WorkflowRunRowView.height)
-            ry += WorkflowRunRowView.height + 2
-        }
-        if !skippedButton.isHidden {
-            ry += 6
-            let bw = skippedButton.fittingSize.width
-            skippedButton.frame = NSRect(x: (w - bw) / 2, y: ry, width: bw, height: 24)
-            ry += 24
-        }
-        listDocument.frame = NSRect(x: 0, y: 0, width: w, height: max(listScroll.bounds.height, ry + 8))
+/// Redesign's band controls: the scope as its segmented control, then the Definitions pill.
+final class WorkflowsBandControls: DSView {
+    let scope = ToggleGroupView(variant: .segmented, items: [("Needs you", nil), ("All runs", nil)], selected: 1)
+    let definitions = DitherBandControls(button: ButtonView("Definitions", icon: .fileCode2, variant: .ghost, size: .xs))
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        layer?.masksToBounds = false
+        addSubview(scope)
+        addSubview(definitions)
     }
 
-    private func layoutFeed() {
-        let w = feedScroll.bounds.width
-        // `mx-auto max-w-5xl px-5 pt-5 pb-10`.
-        let fw = min(w, 1024)
-        // `@container/feed` is the scroll area; `@2xl` is 42rem.
-        feed.wide = w >= 672
-        let fh = feed.height(forWidth: fw - 40)
-        feed.frame = NSRect(x: (w - fw) / 2 + 20, y: 20, width: fw - 40, height: fh)
-        feedDocument.frame = NSRect(x: 0, y: 0, width: w, height: max(feedScroll.bounds.height, fh + 60))
+    override var intrinsicContentSize: NSSize {
+        let s = scope.intrinsicContentSize, d = definitions.isHidden ? .zero : definitions.intrinsicContentSize
+        return NSSize(width: s.width + (definitions.isHidden ? 0 : RedesignTokens.Space.s + d.width), height: DitherTabStripView.tabHeight)
+    }
+
+    override func layout() {
+        super.layout()
+        let s = scope.intrinsicContentSize
+        scope.frame = NSRect(x: 0, y: ((bounds.height - s.height) / 2).rounded(), width: s.width, height: s.height)
+        let d = definitions.intrinsicContentSize
+        definitions.frame = NSRect(x: s.width + RedesignTokens.Space.s, y: 0, width: d.width, height: bounds.height)
     }
 }
 
 final class WorkflowsDocument: DSView {
     override var isFlipped: Bool { true }
+    /// A rule the document draws, such as the line over "What the run did".
+    var rule: NSRect? { didSet { if rule != oldValue { needsDisplay = true } } }
+    override var wantsUpdateLayer: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let rule else { return }
+        (ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? RedesignTokens.Card.border : Themed.color(\.border)).setFill()
+        rule.fill()
+    }
 }
 
 /// `WorkflowChip` (WorkflowRunFeed.tsx:138-161): a 16pt square, two letters at `text-4xs` bold, in one of five tones.
@@ -492,83 +360,4 @@ final class WorkflowStateWordView: DSView {
         default: break
         }
     }
-}
-
-/// `WorkflowRunListItem` (WorkflowRunsView.tsx:446-511): which workflow, its state in a word, the title, and what it
-/// is at with the last change.
-final class WorkflowRunRowView: DSView {
-    static let height: CGFloat = 68
-    private let chip = WorkflowChipView()
-    private let workflowLabel = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let state = WorkflowStateWordView()
-    private let title = LabelView("", font: DSFont.ui(14), color: Themed.color(\.foreground))
-    private let now = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private let time = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private(set) var runId: String?
-    private var current = false
-    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
-    var onClick: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        for l in [workflowLabel, now, time] { l.lineHeight = 16 }
-        time.alignment = .right
-        title.lineHeight = 20
-        for v in [chip, workflowLabel, state, title, now, time] as [NSView] { addSubview(v) }
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
-    }
-
-    func set(_ node: WorkflowRunNode, current: Bool, nowMs: Int64) {
-        runId = node.run.runId
-        self.current = current
-        chip.name = node.run.workflow
-        workflowLabel.text = node.run.workflow
-        state.set(node)
-        title.text = node.run.title
-        now.text = WorkflowRuns.now(node)
-        time.text = TimestampFormat.formatRelativeTimeLabel(node.run.updatedAt, nowMs: nowMs)
-        setAccessibilityLabel("\(node.run.title), \(node.run.workflow), \(WorkflowRuns.state(node).word)")
-        setAccessibilityValue(current ? "current" : nil)
-        needsLayout = true
-        needsDisplay = true
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        // `px-2 py-1.5`, lines `gap-0.5`.
-        let w = bounds.width - 16
-        chip.frame = NSRect(x: 8, y: 6, width: 16, height: 16)
-        let sw = state.width
-        state.frame = NSRect(x: 8 + w - sw, y: 6, width: sw, height: 16)
-        workflowLabel.frame = NSRect(x: 8 + 16 + 6, y: 6, width: max(0, w - 16 - 6 - sw - 6), height: 16)
-        title.frame = NSRect(x: 8, y: 24, width: w, height: 20)
-        let tw = ceil(time.textWidth) + 1
-        time.frame = NSRect(x: 8 + w - tw, y: 46, width: tw, height: 16)
-        now.frame = NSRect(x: 8, y: 46, width: max(0, w - tw - 6), height: 16)
-    }
-
-    override var wantsUpdateLayer: Bool { false }
-    override func draw(_ dirtyRect: NSRect) {
-        guard current || hovered else { return }
-        // `rounded-lg`, `bg-accent` or `hover:bg-accent/50`.
-        Themed.color(\.accent, current ? 1 : 0.5).setFill()
-        let r = DesignGeometry.radius(8, in: self)
-        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
-    }
-    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
-}
-
-private extension Array {
-    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

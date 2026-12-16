@@ -2,91 +2,9 @@ import Foundation
 import T3Protocol
 import T3Store
 
-/// What the Workflows page shows for one environment's list (5258 components/workflows/WorkflowRunsView.tsx:104-336):
-/// the tab, the filters, the rows and the run told beside them.
-public struct WorkflowsListing: Equatable, Sendable {
-    public var tab: WorkflowListTab
-    /// Registered and seen workflows, for the workflow select (shown when there are two or more).
-    public var workflows: [WorkflowSection]
-    public var section: WorkflowSection?
-    /// The Needs you tab's kinds (WorkflowRunsView.tsx:243-250); empty hides the select.
-    public var kinds: [WorkflowQuestionKind]
-    /// `EVERY_KIND`, or the kind the list is narrowed to.
-    public var kind: String
-    public var rows: [WorkflowRunNode]
-    /// The row drawn as current: the shown run, or the run it is part of.
-    public var currentRunId: String?
-    /// The run told beside the list; nil with `notHere` when the address names a run the list lacks.
-    public var shown: WorkflowRunNode?
-    public var parent: WorkflowRun?
-    public var notHere: Bool
-    public var skipped: Int
-    public var openedSkipped: Bool
-    /// The text of an empty list.
-    public var nothing: String
-}
-
+/// The feed's words (5258 WorkflowRunFeed.tsx, client-runtime workflows.ts). The 5258 list rules left with its
+/// two column page; the inbox's are in WorkflowInboxLogic.
 public enum WorkflowsPageLogic {
-    /// WorkflowRunsView.tsx:182-336, with `pickedTab`, the workflow filter, the stored kind and Show skipped.
-    public static func listing(_ snapshot: WorkflowRunsSnapshot, selectedRunId: String?, pickedTab: WorkflowListTab?,
-                               workflow: String, pickedKind: String, showSkipped: Bool) -> WorkflowsListing {
-        // A skipped run opened by its link is shown all the same (:182-185).
-        let openedSkipped = snapshot.runs.contains { $0.runId == selectedRunId && $0.status == "skipped" }
-        let visible = WorkflowRuns.listed(snapshot.runs, showSkipped: showSkipped || openedSkipped)
-        let groups = WorkflowRuns.group(snapshot.workflows, visible.runs, snapshot.questions)
-        let lists = WorkflowRuns.lists(groups)
-        let all = WorkflowRuns.all(groups)
-        let section = groups.workflows.first { $0.name == workflow }
-        // A run another invoked is listed as the one it is part of (:191-195).
-        func listedFor(_ node: WorkflowRunNode?) -> String? {
-            guard let node else { return nil }
-            guard let parent = all.first(where: { $0.run.runId == node.run.parentRunId }) else { return node.run.runId }
-            return listedFor(parent)
-        }
-        let selected = selectedRunId.flatMap { id in all.first { $0.run.runId == id } }
-        let opening = WorkflowRuns.defaultTab(groups)
-        func holds(_ t: WorkflowListTab) -> Bool { (lists[t] ?? []).contains { $0.run.runId == listedFor(selected) } }
-        let tab = pickedTab ?? (selectedRunId == nil || holds(opening) ? opening : holds(.running) ? .running : .all)
-        let ofWorkflow = (lists[tab] ?? []).filter { section == nil || WorkflowRuns.involves($0, section!.name) }
-        // The pick stays when its last question is answered (:212-214).
-        let kind = tab == .needsYou ? pickedKind : WorkflowRuns.everyKind
-        let kinds = tab == .needsYou
-            ? WorkflowRuns.questionKinds([(snapshot.workflows, ofWorkflow)], picked: kind == WorkflowRuns.everyKind ? nil : kind) : []
-        let openRunId = listedFor(selected)
-        let rows = kind == WorkflowRuns.everyKind ? ofWorkflow
-            : ofWorkflow.filter { WorkflowRuns.asksKind(snapshot.workflows, $0, kind) || $0.run.runId == openRunId }
-        let shown: WorkflowRunNode? = selectedRunId != nil ? selected
-            : kind == WorkflowRuns.everyKind ? all.first { $0.run.runId == WorkflowRuns.defaultRunId(groups) }
-            : WorkflowRuns.askingKind(snapshot.workflows, rows, kind)
-        let nothing = section?.neverRan == true ? "Has not run yet."
-            : kind == WorkflowRuns.everyKind ? tab.nothing : "No questions of this kind wait on you."
-        return .init(tab: tab, workflows: groups.workflows, section: section, kinds: kinds, kind: kind, rows: rows,
-                     currentRunId: listedFor(shown), shown: shown,
-                     parent: shown.flatMap { s in all.first { $0.run.runId == s.run.parentRunId }?.run },
-                     notHere: selectedRunId != nil && selected == nil, skipped: visible.skipped, openedSkipped: openedSkipped, nothing: nothing)
-    }
-
-    /// `kindLabel` (WorkflowRunsView.tsx:251-252).
-    public static func kindLabel(_ k: WorkflowQuestionKind) -> String { k.label ?? "Other" }
-
-    /// The kinds line under the select with All kinds picked (:357-361).
-    public static func kindsLine(_ kinds: [WorkflowQuestionKind]) -> String {
-        kinds.map { "\(kindLabel($0)) \($0.count)" }.joined(separator: " · ")
-    }
-
-    /// `pickKind` (:270-280): the run the address should move to, or nil to keep it.
-    public static func runAfterPicking(_ snapshot: WorkflowRunsSnapshot, kind: String, selected: WorkflowRunNode?, ofWorkflow: [WorkflowRunNode]) -> String?? {
-        guard let selected, kind != WorkflowRuns.everyKind else { return .none }
-        if WorkflowRuns.askingKind(snapshot.workflows, [selected], kind)?.run.runId == selected.run.runId { return .none }
-        return .some(WorkflowRuns.askingKind(snapshot.workflows, ofWorkflow, kind)?.run.runId)
-    }
-
-    /// `openListed` (:281-289): a row listed for a question a run it invoked asks opens on that run.
-    public static func runToOpen(_ snapshot: WorkflowRunsSnapshot, row: WorkflowRunNode, kind: String) -> String {
-        guard kind != WorkflowRuns.everyKind else { return row.run.runId }
-        return WorkflowRuns.askingKind(snapshot.workflows, [row], kind)?.run.runId ?? row.run.runId
-    }
-
     /// The meta line under a run's title (WorkflowRunFeed.tsx:487-520): "started 5m ago · took 2m 3s".
     public static func metaLine(_ run: WorkflowRun, nowMs: Int64) -> [String] {
         var parts = ["started \(TimestampFormat.formatRelativeTimeLabel(run.startedAt, nowMs: nowMs))"]

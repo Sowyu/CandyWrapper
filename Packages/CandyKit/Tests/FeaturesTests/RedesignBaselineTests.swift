@@ -423,6 +423,12 @@ struct RedesignBaselineTests {
             questionCard.frame.origin = NSPoint(x: 8, y: 8)
             question.addSubview(questionCard)
             try capture("workflows-question", question, NSSize(width: 576, height: questionCard.frame.height + 16))
+            // Workflows as one workspace (6316 #48616): a question decided in place with a choice armed, its run over
+            // the question, and All runs with a working run's progress.
+            try capture("workflows-inbox-armed", WorkflowInboxLogicTests.page(needsYou: true, armed: true), NSSize(width: 960, height: 520))
+            try capture("workflows-inbox-run-open", WorkflowInboxLogicTests.page(needsYou: true, runOpen: true), NSSize(width: 960, height: 520))
+            try capture("workflows-inbox-all-runs", WorkflowInboxLogicTests.page(needsYou: false), NSSize(width: 960, height: 520))
+            try capture("workflows-inbox-narrow", WorkflowInboxLogicTests.page(needsYou: true, armed: true, size: NSSize(width: 560, height: 480)), NSSize(width: 560, height: 480))
             // A model needs a newer Claude Code: the notice is the list card's bottom row, with Provider settings.
             for stacked in [false, true] {
                 try RedesignPickerSettings.$stackedOverride.withValue(stacked) {
@@ -492,7 +498,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 206)
+        #expect(count == 210)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
