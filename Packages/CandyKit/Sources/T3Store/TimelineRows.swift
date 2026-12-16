@@ -937,11 +937,36 @@ public enum TimelineRows {
         return ids
     }
 
-    /// `settleSupersededReasoning`: a later entry ends thinking even without a completion.
-    ///
-    /// Skipped: `withoutSubagentDelegationRows`, which hides `delegate_task` tool rows whose child
-    /// card exists. It needs `compactDynamicToolOutput`; add it when delegate threads matter.
+    /// `withoutSubagentDelegationRows` (6316 MessagesTimeline.logic.ts:1652-1683, #52489): a running or completed
+    /// `delegate_task` call whose output names a task id that an app-owned subagent card of the same run carries
+    /// draws no row of its own, so the card stands alone and "Waiting on N subagents" counts it. A failed call, one
+    /// with an error result and one with no task id still show. Ids only: prompts can repeat.
+    static func withoutSubagentDelegationRows(_ entries: [TimelineEntry]) -> [TimelineEntry] {
+        var childrenByRun: [RunId: Set<String>] = [:]
+        for entry in entries {
+            guard case .event(let row) = entry.kind, row.item.type == .subagent, row.item.string("origin") == "app_owned",
+                  let run = row.item.runId, let child = row.item.subagentId else { continue }
+            childrenByRun[run, default: []].insert(child)
+        }
+        guard !childrenByRun.isEmpty else { return entries }
+        return entries.filter { entry in
+            guard let work = entry.work, !WorkLog.displayIndicatesFailure(work),
+                  let item = work.projectedItem?.item ?? work.structuredPayload, item.type == .dynamicTool,
+                  let run = item.runId, item.status == .running || item.status == .completed,
+                  T3McpTools.definition(item.toolName)?.summaryAction == "delegate" else { return true }
+            let output = ThreadWebContent.compactOutput(item.output)
+            guard !output.failed, let task = output.data?["taskId"]?.stringValue else { return true }
+            return childrenByRun[run]?.contains(task) != true
+        }
+    }
+
+    /// `settleSupersededReasoning`: a later entry ends thinking even without a completion, then
+    /// `withoutSubagentDelegationRows`.
     static func rowEntries(_ entries: [TimelineEntry], settleLast: Bool = false) -> [TimelineEntry] {
+        withoutSubagentDelegationRows(settledReasoning(entries, settleLast: settleLast))
+    }
+
+    static func settledReasoning(_ entries: [TimelineEntry], settleLast: Bool) -> [TimelineEntry] {
         entries.enumerated().map { index, entry in
             guard index < entries.count - 1 || settleLast, var work = entry.work, work.itemType == .reasoning, work.toolLifecycleStatus == .inProgress
             else { return entry }
