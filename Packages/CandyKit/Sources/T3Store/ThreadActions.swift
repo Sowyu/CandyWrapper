@@ -54,6 +54,14 @@ public enum ThreadCommands {
         command("thread.auto-settle.set", threadId, commandId, ["enabled": .bool(enabled)])
     }
 
+    /// `thread.group.set` (6316 contracts/orchestrationV2.ts:3662-3669): join `group`, or leave with nil. `expected` is
+    /// the group this client read; the server compares its id and name and refuses a stale change
+    /// (Orchestrator.ts:5057-5086).
+    public static func setGroup(_ threadId: ThreadId, _ group: ThreadGroup?, expected: ThreadGroup?,
+                                commandId: String = newCommandId()) -> JSONValue {
+        command("thread.group.set", threadId, commandId, ["group": ThreadGroup.json(group), "expectedGroup": ThreadGroup.json(expected)])
+    }
+
     public static func markUnread(_ threadId: ThreadId, commandId: String = newCommandId()) -> JSONValue {
         command("thread.mark-unread", threadId, commandId)
     }
@@ -643,12 +651,125 @@ public enum ThreadActionMenu {
         public var canShareWithGuest = false
         /// A No project thread with its own folder, on a server that can promote it (threadActionMenu.logic.ts:229-238).
         public var canTurnIntoProject = false
+        /// Thread groups are on for the thread's machine: whether it is in a group. Nil leaves the group items out
+        /// (6316 threadActionMenu.logic.ts `grouped !== undefined`).
+        public var grouped: Bool?
+        /// The groups the header menu offers to join (`listedThreadGroups` minus the thread's own).
+        public var groups: [ThreadGroup] = []
+        /// `canMoveWorkspace` (6316 web/state/threadWorkspace.ts): Move to project…, off while a turn runs.
+        public var canMoveWorkspace = false
+        /// Delete asks first (`confirmThreadDelete`), so its label takes an ellipsis in the row menu.
+        public var confirmsDelete = true
         public init() {}
+    }
+
+    /// `canMarkLatestRunUnread` (6316 threadActionMenu.logic.ts:186-190, #44026): the server marks unread against the
+    /// latest run's completion, and a stopped run never reads as unread, so only a run that finished on its own counts.
+    public static func canMarkLatestRunUnread(_ thread: ThreadShell) -> Bool {
+        guard thread.latestRunCompletedAt.value != nil else { return false }
+        let status = SidebarModel.presentLatestRun(thread)?.status
+        return status != .interrupted && status != .cancelled
+    }
+
+    /// `buildGroupMenuItems` (6316 threadActionMenu.logic.ts:202-245): a submenu of the groups to join then New group…,
+    /// or with none a single item that opens the dialog; then Remove from group.
+    public static func groupItems(grouped: Bool, groups: [ThreadGroup], disabled: Bool = false) -> [ThreadMenuItem] {
+        var items: [ThreadMenuItem] = []
+        if groups.isEmpty {
+            items.append(.init("group", grouped ? "Move to group…" : "Add to group…", disabled: disabled))
+        } else {
+            items.append(.init("groups", grouped ? "Move to group" : "Add to group", disabled: disabled,
+                               children: groups.map { .init("group:\($0.id)", $0.name, disabled: disabled) }
+                                   + [.init("group", "New group…", disabled: disabled, separatorBefore: true)]))
+        }
+        if grouped { items.append(.init("ungroup", "Remove from group", disabled: disabled)) }
+        return items
+    }
+
+    /// `copyChildren` (6316 threadActionMenu.logic.ts:290-310): the thread's id first, then the workspace.
+    static func copyChildren(branch: String?) -> [ThreadMenuItem] {
+        var items: [ThreadMenuItem] = [.init("copy-thread-id", "Thread ID")]
+        if branch != nil { items.append(.init("copy-branch", "Branch", separatorBefore: true)) }
+        items.append(.init("copy-path", "Path", separatorBefore: branch == nil))
+        return items
+    }
+
+    /// `joinMenuGroups`: a separator before the first item of each non-empty block after the first.
+    static func join(_ blocks: [[ThreadMenuItem]]) -> [ThreadMenuItem] {
+        blocks.filter { !$0.isEmpty }.enumerated().flatMap { index, block in
+            block.enumerated().map { i, item in
+                var item = item
+                if index > 0, i == 0 { item.separatorBefore = true }
+                return item
+            }
+        }
+    }
+
+    /// `submenuOrSingle`: a submenu, or its only entry shown directly.
+    static func submenuOrSingle(_ id: String, _ label: String, _ children: [ThreadMenuItem]) -> [ThreadMenuItem] {
+        children.count <= 1 ? children : [.init(id, label, children: children)]
+    }
+
+    /// The sidebar row's menu (6316 `buildSidebarThreadMenuItems`, threadActionMenu.logic.ts:360-524, #53110, #53166,
+    /// #54976): text only, in four blocks: status, edit and organize, hand off and copy, remove. New thread on branch,
+    /// Auto-settle and Project settings stay in the header menu and the palette. Rewrite title takes Regenerate
+    /// title's place (docs/decisions.md, 2026-11-21).
+    public static func sidebarItems(_ s: State) -> [ThreadMenuItem] {
+        var status: [ThreadMenuItem] = []
+        if s.supportsPinning { status.append(s.isPinned ? .init("unpin", "Unpin") : .init("pin", "Pin")) }
+        if s.supportsSnooze {
+            status.append(s.isSnoozed ? .init("unsnooze", "Wake")
+                          : .init("snooze", "Snooze", disabled: !s.canSnoozeNow, children: snoozeChildren(s.snoozePresets)))
+        }
+        if s.supportsSettlement { status.append(s.isSettled ? .init("unsettle", "Un-settle") : .init("settle", "Settle")) }
+        if s.hasCompletedRun, !s.isRunning { status.append(.init("mark-unread", "Mark unread")) }
+        var organize: [ThreadMenuItem] = []
+        if let grouped = s.grouped {
+            organize.append(.init("group", grouped ? "Move to group…" : "Add to group…"))
+            if grouped { organize.append(.init("ungroup", "Remove from group")) }
+        }
+        if s.canMoveWorkspace { organize.append(.init("move-workspace", "Move to project…", disabled: s.isRunning)) }
+        if s.canTurnIntoProject { organize.append(.init("turn-into-project", "Turn into project", disabled: s.isRunning)) }
+        var edit: [ThreadMenuItem] = [.init("rename", "Rename…", disabled: !s.canRename)]
+        if s.supportsTitleRegeneration, s.canRewriteTitle {
+            var item = ThreadMenuItem("rewrite-title", s.isRegeneratingTitle ? "Rewriting title…" : "Rewrite title", disabled: s.isRegeneratingTitle)
+            item.tooltip = rewriteTitleTooltip
+            edit.append(item)
+        }
+        edit += submenuOrSingle("organize", "Organize", organize)
+        var transfer = submenuOrSingle("hand-off", "Hand off", s.canShareWithGuest ? [.init("share-guest", "Share with guest…")] : [])
+        transfer.append(.init("copy-thread", "Copy link"))
+        transfer.append(.init("copy", "Copy other", children: copyChildren(branch: s.branch)))
+        let remove: [ThreadMenuItem] = [.init("archive", "Archive", disabled: s.isRunning),
+                                         .init("delete", s.confirmsDelete ? "Delete…" : "Delete", destructive: true)]
+        return locked(join([status, edit, transfer, remove]), canOperate: s.canOperate)
+    }
+
+    static func snoozeChildren(_ presets: [SnoozePreset]) -> [ThreadMenuItem] {
+        presets.map { .init("snooze:\($0.id)", $0.label, detail: $0.whenLabel) }
+            + [.init("snooze:custom", "Custom…", separatorBefore: !presets.isEmpty)]
+    }
+
+    /// `lockForReadOnly`: without the operate scope, what needs it is disabled; a submenu whose entries all are, too.
+    static func locked(_ items: [ThreadMenuItem], canOperate: Bool) -> [ThreadMenuItem] {
+        guard !canOperate else { return items }
+        return items.map { item in
+            var item = item
+            if requiresOperate(item.id) {
+                item.disabled = true
+                item.children = item.children.map { var c = $0; c.disabled = true; return c }
+            } else if !item.children.isEmpty {
+                item.children = locked(item.children, canOperate: false)
+                if item.children.allSatisfy(\.disabled) { item.disabled = true }
+            }
+            return item
+        }
     }
 
     /// Actions that change the thread; the rest stay open to read-only connections.
     public static func requiresOperate(_ id: String) -> Bool {
-        !["new-thread-on-branch", "project-settings", "mark-unread", "share-guest", "copy", "copy-path", "copy-branch", "copy-thread", "copy-thread-id"].contains(id)
+        !["new-thread-on-branch", "project-settings", "mark-unread", "share-guest", "copy", "copy-path", "copy-branch", "copy-thread", "copy-thread-id",
+          "organize", "hand-off"].contains(id)
     }
 
     public static func items(_ s: State) -> [ThreadMenuItem] {
@@ -665,6 +786,8 @@ public enum ThreadActionMenu {
                                        + [.init("snooze:custom", "Custom…", separatorBefore: true)]))
             }
         }
+        // 6316 threadActionMenu.logic.ts:597: the group submenu after the status items.
+        if let grouped = s.grouped { items += groupItems(grouped: grouped, groups: s.groups) }
         items.append(.init("rename", "Rename thread", disabled: !s.canRename, separatorBefore: true))
         // CandyWrapper's Rewrite title in place of T3's Regenerate title, which often kept the same title (the user,
         // 2026-11-21; docs/decisions.md). The server's regenerate command stays supported, only the item is gone.
@@ -678,6 +801,7 @@ public enum ThreadActionMenu {
         if let filter = s.projectFilter {
             items.append(.init("filter-by-project", filter.isActive ? "Show all projects" : "Filter by \(filter.label)"))
         }
+        if s.canMoveWorkspace { items.append(.init("move-workspace", "Move to project…", disabled: s.isRunning)) }
         if s.canTurnIntoProject { items.append(.init("turn-into-project", "Turn into project", disabled: s.isRunning)) }
         if s.supportsAutoSettleOptOut {
             items.append(.init("auto-settle", "Auto-settle behavior", children: [
@@ -686,11 +810,9 @@ public enum ThreadActionMenu {
                 .init("auto-settle:disabled", "Never", checked: !s.autoSettleEnabled),
             ]))
         }
-        var copy: [ThreadMenuItem] = [.init("copy-path", "Path")]
-        if s.branch != nil { copy.append(.init("copy-branch", "Branch")) }
-        copy.append(.init("copy-thread", "Thread"))
-        copy.append(.init("copy-thread-id", "Thread ID"))
-        items.append(.init("copy", "Copy", separatorBefore: true, children: copy))
+        // 6316 threadActionMenu.logic.ts:676-688 (#53110): Copy link, then the rest under Copy other.
+        items.append(.init("copy-thread", "Copy link", separatorBefore: true))
+        items.append(.init("copy", "Copy other", children: copyChildren(branch: s.branch)))
         items.append(.init("project-settings", "Project settings"))
         items.append(.init("archive", "Archive thread", disabled: s.isRunning, separatorBefore: true))
         items.append(.init("delete", "Delete", destructive: true))
@@ -708,7 +830,8 @@ public enum ThreadActionMenu {
     /// `count` is every selected thread with a row; `canSnooze` is true when all of them can snooze now.
     public static func bulkItems(count: Int, pinnedCount: Int, settlingCount: Int, canSnooze: Bool,
                                  titleSupportedCount: Int, titleActionableCount: Int, canOperate: Bool = true,
-                                 archivableCount: Int = 0, snoozePresets: [SnoozePreset]) -> [ThreadMenuItem] {
+                                 archivableCount: Int = 0, snoozePresets: [SnoozePreset],
+                                 groups: (anyGrouped: Bool, joinable: [ThreadGroup])? = nil) -> [ThreadMenuItem] {
         var items: [ThreadMenuItem] = []
         // `buildBulkUnpinContextMenuItem`: only when something selected is pinned.
         if pinnedCount > 0 { items.append(.init("unpin", "Unpin (\(pinnedCount))", disabled: !canOperate)) }
@@ -728,6 +851,8 @@ public enum ThreadActionMenu {
             item.tooltip = rewriteTitleTooltip
             items.append(item)
         }
+        // 6316 Sidebar.tsx:2978-3095: the group submenu when every selected thread's machine has groups on.
+        if let groups { items += groupItems(grouped: groups.anyGrouped, groups: groups.joinable, disabled: !canOperate) }
         items.append(.init("mark-unread", "Mark unread (\(count))"))
         // T3 has no bulk Archive (Sidebar.tsx:2236-2286); the user asked for one. Running threads can't archive, so the
         // count is only the ones that can.

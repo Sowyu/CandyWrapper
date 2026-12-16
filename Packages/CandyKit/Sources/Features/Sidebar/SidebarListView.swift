@@ -36,6 +36,9 @@ public final class SidebarListView: DSView {
     var onNewProjectThread: ((String) -> Void)?
     var onProjectMenu: ((String, NSEvent, NSView) -> Void)?
     var onToggleProject: (@MainActor (String) -> Void)?
+    /// A thread group heading's click (collapse) and menu (right click passes the event, the ⋯ button nil).
+    var onToggleGroup: (@MainActor (SidebarGroupHeaderModel) -> Void)?
+    var onGroupMenu: (@MainActor (SidebarGroupHeaderModel, NSEvent?, NSView) -> Void)?
     var onShowMore: (@MainActor () -> Void)?
     var onOpenDraft: (@MainActor (String) -> Void)?
     var onDiscardDraft: (@MainActor (String) -> Void)?
@@ -372,6 +375,10 @@ public final class SidebarListView: DSView {
         case .showMore: view = SidebarShowMoreRowView()
         // A click reaches `open`, which folds the section.
         case .projectHeader: view = SidebarProjectHeaderRowView()
+        case .groupHeader:
+            let header = SidebarGroupHeaderRowView()
+            header.onMenu = { [weak self] h, event, view in self?.onGroupMenu?(h, event, view) }
+            view = header
         case .draft:
             let draft = SidebarDraftRowView()
             draft.onDiscard = { [weak self] id in self?.onDiscardDraft?(id) }
@@ -747,6 +754,10 @@ public final class SidebarListView: DSView {
             // A fold tucks its rows up into the header rather than dropping them like removed rows.
             foldingUp = true
             onToggleProject?(h.key)
+            foldingUp = false
+        case .groupHeader(let h):
+            foldingUp = !h.collapsed
+            onToggleGroup?(h)
             foldingUp = false
         case .showMore: onShowMore?()
         case .draft(let d): onOpenDraft?(d.id)

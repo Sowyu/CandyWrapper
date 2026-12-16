@@ -88,6 +88,9 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     /// The outcome of the last title regeneration (4928 orchestrationV2.ts:2289).
     public var lastTitleRegeneration: LastTitleRegeneration?
     public var deletedAt: T3Timestamp?
+    /// The thread group it belongs to (6316 orchestrationV2.ts:654, 2773). Absent before 6316, and only meaningful
+    /// while its environment has `threadGroupsEnabled` on (cr/state/threadShell.ts:522 drops it otherwise).
+    public var group: ThreadGroup?
     /// Guest messages waiting for the owner to send or dismiss (orchestrationV2.ts:1930-1931). Absent before Nightly 3655.
     public var pendingGuestMessageCount: Int?
     /// Whether this shell's server marks the background work the agent waits on (`awaited`), as servers do
@@ -356,6 +359,55 @@ public struct PendingBackgroundTask: Codable, Hashable, Sendable {
         try c.encodeIfPresent(childThreadId, forKey: .childThreadId)
         if awaited { try c.encode(true, forKey: .awaited) }
     }
+}
+
+/// `ThreadGroup` (6316 contracts/orchestrationV2.ts:575-588): an id of 1-64 `[a-zA-Z0-9_-]`, a name of 1-80 characters
+/// without control characters, and an optional icon in the project icon union (`ProjectIconOverride`), kept as JSON
+/// so the sidebar reads it with the project icon reader.
+public struct ThreadGroup: Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var icon: JSONValue?
+
+    public init(id: String, name: String, icon: JSONValue? = nil) {
+        self.id = id; self.name = name; self.icon = icon
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, icon }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        let icon = try c.decodeIfPresent(JSONValue.self, forKey: .icon)
+        self.icon = icon == .null ? nil : icon
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(icon, forKey: .icon)
+    }
+
+    /// The wire value: the group, or `null` to leave one.
+    public static func json(_ group: ThreadGroup?) -> JSONValue {
+        guard let group else { return .null }
+        var o: [String: JSONValue] = ["id": .string(group.id), "name": .string(group.name)]
+        if let icon = group.icon { o["icon"] = icon }
+        return .object(o)
+    }
+
+    /// `threadGroupName` (cr/state/threadGroups.ts:282-289): control characters become spaces, then trim, cap at 80
+    /// and trim again. Nil when nothing is left.
+    public static func name(_ raw: String) -> String? {
+        let cleaned = String(String.UnicodeScalarView(raw.unicodeScalars.map { $0.properties.generalCategory == .control ? " " : $0 }))
+        let name = String(cleaned.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    /// A new group's id: a UUID, as ThreadGroupDialog.tsx makes one.
+    public static func newId() -> String { UUID().uuidString.lowercased() }
 }
 
 /// `OrchestrationV2ProviderGoal` (orchestrationV2.ts:858-868).

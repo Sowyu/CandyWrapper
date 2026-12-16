@@ -24,6 +24,7 @@ public final class SidebarListCache {
         var olderCuts: [String: OlderSettledThreads]
         var olderCut: OlderSettledThreads?
         var launching: Set<ThreadId>
+        var groupEnvironments: Set<String> = []
     }
 
     /// A thread's place: its shelf, the part of it that shelf sorts by (the id tiebreak never changes) and its
@@ -98,6 +99,10 @@ public final class SidebarListCache {
         var validUntil: [Int64]
         /// Dither's project section keys in list order, without Pinned.
         var projectSections: [String] = []
+        /// The list shows a thread group heading. A member's change can change its heading (count, status, wake), so
+        /// such a list builds again instead of patching.
+        // ponytail: a list with groups never patches one row, patch the member and its heading if grouped lists profile slow
+        var hasGroups = false
     }
     private var layout: Layout?
     /// Bumped by every full list, so a holder of an older list knows a patch doesn't fit it.
@@ -118,7 +123,7 @@ public final class SidebarListCache {
                             settlement: state.capabilities.threadSettlement, snooze: state.capabilities.threadSnooze,
                             environments: state.environments, scratchRoots: state.scratchRoots, folders: state.usesProjectFolders, dither: state.dither,
                             olderCuts: snapshot.olderSettledByEnvironment, olderCut: snapshot.olderSettled,
-                            launching: state.launchingThreadIds)
+                            launching: state.launchingThreadIds, groupEnvironments: state.threadGroupEnvironments)
         // ponytail: the Working beta shelf orders by this client's return times, which move on their own; it rebuilds the shelves every time, make it incremental if the beta ships on by default
         guard shared == self.shared, var ctx = context, !state.workingShelfEnabled || state.usesProjectFolders else {
             structural = true
@@ -156,6 +161,8 @@ public final class SidebarListCache {
                     if let hint, hint.isEmpty || !hint.contains(new[i].id) { continue }
                     if shells[i] == new[i] { continue }
                 }
+                // Joining, leaving or renaming a group moves rows under headings.
+                if shells[i].group != new[i].group { moved = true }
                 (entries[i], threads[i]) = derive(i, new[i], previous: entries[i]?.placement)
             }
             shells = new
@@ -328,6 +335,7 @@ public final class SidebarListCache {
         layout.validUntil.reserveCapacity(items.count)
         for (i, item) in items.enumerated() {
             if case .projectHeader(let h) = item, !h.isPinned { layout.projectSections.append(h.key) }
+            if case .groupHeader = item { layout.hasGroups = true }
             guard case .row(let r) = item, let row = rows[r.id] else {
                 layout.ids.append(nil); layout.sections.append(nil); layout.inProjectSection.append(false)
                 layout.validUntil.append(.max); continue
@@ -347,7 +355,7 @@ public final class SidebarListCache {
     func patch(snapshot: ShellSnapshot, state: SidebarListState, nowMs: Int64) -> [(index: Int, item: SidebarItem)]? {
         guard !state.usesProjectFolders, var layout, nowMs >= layout.nowMs, state == layout.state else { return nil }
         let ctx = context(snapshot: snapshot, state: state, nowMs: nowMs)
-        guard !structural else { self.layout = nil; return nil }
+        guard !structural, !layout.hasGroups else { self.layout = nil; return nil }
         // Dither's sections sorted by activity can reorder when a thread changes in place. Manual order reads no thread.
         if state.dither, state.projectSortOrder != .manual {
             let shown = Set(layout.projectSections)
