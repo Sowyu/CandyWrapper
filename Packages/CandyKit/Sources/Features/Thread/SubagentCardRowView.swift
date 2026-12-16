@@ -193,38 +193,274 @@ extension SubagentCardPresentation {
     }
 }
 
-/// A pooled row can contain adjacent subagents. Each link retains its own child target.
-final class SubagentCardRowView: TimelineRowView {
-    private(set) var links: [SubagentCardLinkView] = []
+/// The turn's subagents as lines of its work log (`V2EventTimelineRow`, TimelineV2EventRow.tsx:23-50 at 6316, #54172): one
+/// line each, then "Show N more" or "Show less" when the turn has more than three.
+final class SubagentCardRowView: WorkRowBase {
+    private(set) var links: [SubagentLineView] = []
+    private var disclosure: SubagentDisclosureView?
     override func configure(_ item: TimelineItem) {
         super.configure(item)
         guard case .event(let p, let group, _) = item.row.kind else { return }
         let agents = group ?? [p]
         while links.count > agents.count { let gone = links.removeLast(); gone.stop(); gone.removeFromSuperview() }
-        while links.count < agents.count { let link = SubagentCardLinkView(); links.append(link); addSubview(link) }
+        while links.count < agents.count { let link = SubagentLineView(); links.append(link); addSubview(link) }
         for (link, agent) in zip(links, agents) {
             let live = item.ui.subagentRecords.first { $0["id"]?.stringValue == agent.string("subagentId") }
-            let model = context.model
-            link.badge = model?.providerBadge(instanceId: live?["providerInstanceId"]?.stringValue ?? agent.string("providerInstanceId"), ring: TL.c(\.muted))
-            link.dotOnTop = model?.anyInstanceBadge ?? false
-            link.configure(SubagentCardPresentation(agent, live: live))
+            let presentation = SubagentCardPresentation(agent, live: live)
+            link.configure(presentation, attention: context.model?.subagentAttention(presentation.child))
             link.action = { [weak self, weak link] in
                 guard let child = link?.presentation?.child else { return }
                 self?.context.model?.onOpenThread?(child)
             }
         }
+        if let d = item.row.agentDisclosure {
+            if disclosure == nil { let v = SubagentDisclosureView(); disclosure = v; addSubview(v) }
+            disclosure?.isHidden = false
+            disclosure?.configure(count: d.count, expanded: d.expanded)
+            disclosure?.action = { [weak self] in self?.context.model?.toggleGroup(d.groupId) }
+        } else {
+            disclosure?.isHidden = true
+        }
         needsLayout = true
     }
-    override func height(forWidth width: CGFloat) -> CGFloat { CGFloat(links.count) * SubagentCardLinkView.height + 8 }
+    private var disclosureShown: Bool { disclosure.map { !$0.isHidden } ?? false }
+    override func height(forWidth width: CGFloat) -> CGFloat {
+        CGFloat(links.count + (disclosureShown ? 1 : 0)) * SubagentLineView.height + blockPadding
+    }
     override func layout() {
         super.layout()
-        for (i, link) in links.enumerated() { link.frame = NSRect(x: 0, y: CGFloat(i) * SubagentCardLinkView.height, width: bounds.width, height: SubagentCardLinkView.height) }
+        for (i, link) in links.enumerated() {
+            link.frame = NSRect(x: 0, y: CGFloat(i) * SubagentLineView.height, width: bounds.width, height: SubagentLineView.height)
+        }
+        // `ms-7`: under the line's text, past the icon cell.
+        if let d = disclosure, !d.isHidden {
+            d.frame = NSRect(x: 28, y: CGFloat(links.count) * SubagentLineView.height, width: ceil(d.fittingWidth), height: SubagentLineView.height)
+        }
     }
     override func setContentVisible(_ visible: Bool) { links.forEach { $0.contentVisible = visible } }
     override func prepareForReuse() {
         super.prepareForReuse()
         links.forEach { $0.stop(); $0.removeFromSuperview() }
         links.removeAll()
+        disclosure?.isHidden = true
+    }
+}
+
+/// One subagent as a work log line (`SubagentTimelineLink` without `background`, V2LifecycleRow.tsx:631-724 at 6316): the
+/// provider glyph in the icon cell, the title and a one-line detail, then the elapsed time and a status mark. Clicking
+/// opens the child. Redesign keeps it quieter: the provider's mono glyph, the title, a status word only while it says
+/// something (Working, Failed, Needs input) and the time in tabular figures, with no marks or detail.
+final class SubagentLineView: ControlView {
+    /// `WorkLogLine`'s 24pt line.
+    static let height: CGFloat = 24
+    private(set) var presentation: SubagentCardPresentation?
+    private var attention: String?
+    private var glyph: NSView?
+    private var glyphKey = ""
+    private let title = LabelView("", font: TL.font(14, .medium))
+    private let detail = LabelView("", font: TL.font(14))
+    private let pathDetail = MiddleTruncateView("", font: TL.font(14))
+    private let status = LabelView("", font: TL.font(12))
+    private let elapsed = LabelView("", font: TL.tabular(12))
+    private var mark: IconView?
+    private var spinner: SpinnerView?
+    private var tooltip: TooltipController?
+    var contentVisible = true { didSet { if contentVisible { tick() } else { stop() } } }
+    private var redesign: Bool { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scalesWhenPressed = false
+        wantsLayer = true
+        for l in [title, detail, status, elapsed] { l.lineHeight = 24 }
+        pathDetail.lineHeight = 24; pathDetail.showsTitle = false
+        for v in [title, detail, pathDetail, status, elapsed] { addSubview(v) }
+        tooltip = TooltipController.attach(to: self, text: "", delay: 0.2)
+        tooltip?.content = { [weak self] in SubagentCardHoverView(self?.presentation) }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// `attention`: "Needs approval" or "Needs input" while the child waits on the user.
+    func configure(_ p: SubagentCardPresentation, attention: String?) {
+        presentation = p
+        self.attention = attention
+        title.text = p.title
+        let text = p.detail.flatMap { $0 == p.title || $0 == p.statusLabel ? nil : $0 }
+        let path = text.map { $0.contains("/") && !$0.contains(" ") } ?? false
+        detail.text = path ? "" : text ?? ""
+        pathDetail.value = path ? text ?? "" : ""
+        setAccessibilityRole(p.child == nil ? .group : .button)
+        setAccessibilityLabel(p.child == nil ? p.title : "Open \(p.title)")
+        setAccessibilityHelp(attention ?? p.statusLabel)
+        restyle(); tick(); needsLayout = true
+    }
+
+    /// Redesign's status word: only while it says something.
+    static func redesignStatus(_ p: SubagentCardPresentation, attention: String?) -> String? {
+        if attention != nil { return "Needs input" }
+        if p.event != nil { return p.event?.status == "failed" ? "Failed" : nil }
+        switch p.liveStatus {
+        case "pending", "running", "waiting": return "Working"
+        case "failed": return "Failed"
+        default: return nil
+        }
+    }
+
+    func stop() { LabelClock.shared.cancel(self); tooltip?.hide() }
+    /// The elapsed time, then a `LabelClock` tick when that text next changes, only for a live line in view.
+    private func tick() {
+        let now = TimestampFormat.nowMs()
+        let text = presentation?.trailing(now: now) ?? ""
+        if elapsed.text != text { elapsed.text = text; needsLayout = true }
+        guard let p = presentation, p.ticks, contentVisible,
+              let ms = ThreadRelationships.subagentElapsedMs(status: p.liveStatus, startedAt: p.startedAt, completedAt: p.completedAt, nowMs: now)
+        else { LabelClock.shared.cancel(self); return }
+        LabelClock.shared.schedule(self, in: Double(ThreadRelationships.msUntilElapsedChanges(ms, compact: false)) / 1000) { [weak self] in self?.tick() }
+    }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); LabelClock.shared.visibilityChanged() }
+    override func viewDidHide() { super.viewDidHide(); tooltip?.hide() }
+    override func viewDidUnhide() { super.viewDidUnhide(); LabelClock.shared.visibilityChanged() }
+    override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyleHover() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    override func performAction() { if presentation?.child != nil { super.performAction() } }
+
+    private func restyle() {
+        guard let p = presentation else { return }
+        let redesign = redesign
+        let failed = p.status == "failed"
+        // The glyph: the provider's own colors in the default themes, its mono glyph in the work icons' color in Redesign.
+        let key = "\(p.driver)|\(redesign)"
+        if key != glyphKey {
+            glyph?.removeFromSuperview()
+            let v: NSView = p.driver.isEmpty ? IconView(name: .bot, size: 16, strokeColor: WorkIcons.muted)
+                : redesign ? ProviderIcon.make(driver: p.driver, displayName: p.driver, size: 16, color: WorkIcons.muted, model: true)
+                : ProviderIcon.make(driver: p.driver, displayName: p.driver, size: 16)
+            glyph = v; glyphKey = key; addSubview(v)
+        }
+        title.font = TL.font(14, redesign ? .regular : .medium)
+        title.color = TL.c(\.foreground)
+        detail.color = failed ? TL.c(\.destructiveForeground) : TL.c(\.mutedForeground)
+        pathDetail.color = detail.color
+        detail.isHidden = redesign && attention == nil
+        pathDetail.isHidden = redesign
+        elapsed.color = TL.c(\.mutedForeground)
+        if redesign {
+            // No detail and no marks: the word says what needs saying.
+            detail.isHidden = true
+            let word = Self.redesignStatus(p, attention: attention)
+            status.text = word ?? ""
+            status.color = word == "Failed" ? TL.c(\.destructiveForeground) : word == "Needs input" ? TL.c(\.warningForeground) : TL.c(\.mutedForeground)
+            setMark(nil); setSpinner(false)
+        } else if let event = p.event {
+            // A notification shows its outcome and the event's time.
+            status.text = event.label
+            status.color = failed ? TL.c(\.destructiveForeground) : TL.c(\.mutedForeground)
+            setMark(nil); setSpinner(false)
+        } else {
+            // `attention` takes the detail's place in `text-warning-foreground` (V2LifecycleRow.tsx:656-657).
+            status.text = ""
+            if let attention { detail.text = attention; detail.color = TL.c(\.warningForeground); pathDetail.value = "" }
+            switch p.liveStatus {
+            case "failed": setMark(.x, TL.c(\.destructive)); setSpinner(false)
+            case "completed": setMark(.check, TL.c(\.success)); setSpinner(false)
+            case "pending", "running", "waiting": setMark(nil); setSpinner(true)
+            default: setMark(.circleStop, TL.c(\.mutedForeground)); setSpinner(false)
+            }
+        }
+        restyleHover()
+        needsLayout = true
+    }
+
+    private func setMark(_ name: IconName?, _ color: NSColor = .clear) {
+        guard let name else { mark?.removeFromSuperview(); mark = nil; return }
+        if mark?.name != name { mark?.removeFromSuperview(); let m = IconView(name: name, size: 14); mark = m; addSubview(m) }
+        mark?.strokeColor = color
+    }
+
+    private func setSpinner(_ on: Bool) {
+        if on, spinner == nil { let s = SpinnerView(size: .sm, tone: .muted); spinner = s; addSubview(s) }
+        if !on { spinner?.removeFromSuperview(); spinner = nil }
+    }
+
+    private func restyleHover() {
+        let lit = state.hovered && presentation?.child != nil
+        if redesign {
+            layer?.cornerRadius = RedesignTokens.Radius.control
+            layer?.backgroundColor = lit ? RedesignTokens.State.fill(RedesignTokens.State.hover, dark: effectiveAppearance.isDark).cgColor : nil
+        } else {
+            // `WorkLogButton`'s hover: the row lifts to `bg-accent/40` on a 6pt corner.
+            layer?.cornerRadius = 6
+            layer?.backgroundColor = lit ? TL.c(\.accent, 0.4).cgColor(in: self) : nil
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let h = Self.height
+        glyph?.frame = NSRect(x: 4, y: 4, width: 16, height: 16)
+        // Trailing, right to left: the mark or spinner, then the elapsed time, `gap-2`.
+        var right = bounds.width - 4
+        if let mark { mark.frame = NSRect(x: right - 14, y: 5, width: 14, height: 14); right -= 14 + 8 }
+        if let spinner { spinner.frame = NSRect(x: right - 14, y: 5, width: 14, height: 14); right -= 14 + 8 }
+        let ew = ceil(elapsed.textWidth)
+        elapsed.frame = NSRect(x: right - ew, y: 0, width: ew, height: h)
+        if ew > 0 { right -= ew + 8 }
+        if !status.text.isEmpty {
+            let sw = ceil(status.textWidth)
+            status.frame = NSRect(x: right - sw, y: 0, width: sw, height: h); right -= sw + 8
+        } else {
+            status.frame = .zero
+        }
+        // The label: `ms-1.5` after the 24pt icon cell, the title then `gap-2` and the detail in what is left.
+        let left: CGFloat = 30
+        let available = max(0, right - left)
+        let tw = min(ceil(title.textWidth), available)
+        title.frame = NSRect(x: left, y: 0, width: tw, height: h)
+        let dx = left + tw + 8
+        let dw = max(0, right - dx)
+        detail.frame = NSRect(x: dx, y: 0, width: dw, height: h)
+        pathDetail.frame = detail.frame
+    }
+}
+
+/// "Show N more" or "Show less" under a turn's last subagent line (TimelineV2EventRow.tsx:36-47): `text-xs font-medium`,
+/// muted, the foreground on hover, with a chevron.
+final class SubagentDisclosureView: ControlView {
+    private let label = LabelView("", font: TL.font(12, .medium))
+    private var chevron = IconView(name: .chevronDown, size: 14)
+    private var expanded = false
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scalesWhenPressed = false
+        label.lineHeight = 24
+        addSubview(label); addSubview(chevron)
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    func configure(count: Int, expanded: Bool) {
+        self.expanded = expanded
+        label.text = expanded ? "Show less" : "Show \(count) more"
+        chevron.removeFromSuperview()
+        chevron = IconView(name: expanded ? .chevronUp : .chevronDown, size: 14)
+        addSubview(chevron)
+        setAccessibilityLabel(label.text)
+        setAccessibilityExpanded(expanded)
+        restyle(); needsLayout = true
+    }
+    /// `px-1`, the label, `gap-1`, the 14pt chevron, `px-1`.
+    var fittingWidth: CGFloat { 4 + ceil(label.textWidth) + 4 + 14 + 4 }
+    override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    private func restyle() {
+        let color = state.hovered ? TL.c(\.foreground) : TL.c(\.mutedForeground)
+        label.color = color
+        chevron.strokeColor = color
+    }
+    override func layout() {
+        super.layout()
+        let w = ceil(label.textWidth)
+        label.frame = NSRect(x: 4, y: 0, width: w, height: 24)
+        chevron.frame = NSRect(x: 4 + w + 4, y: 5, width: 14, height: 14)
     }
 }
 

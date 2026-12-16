@@ -162,6 +162,8 @@ public struct TimelineRow: Sendable, Hashable, Identifiable {
     var isWorkLog: Bool {
         switch kind {
         case .work, .workToggle, .workLive, .thinking: true
+        // Subagent rows are lines of the work log (`timelineRowIsWorkLog`, MessagesTimeline.logic.ts:2892-2903 at 6316).
+        case .event(let p, _, _): p.item.type == .subagent
         default: false
         }
     }

@@ -533,6 +533,14 @@ public final class ThreadViewModel {
     public var subagentRequests: [ThreadId: PendingSubagentRequest] = [:] {
         didSet { if subagentRequests != oldValue { derive() } }
     }
+    /// What a child thread waits on the user for, as its line says it (V2LifecycleRow.tsx:547-549 at 6316).
+    func subagentAttention(_ child: ThreadId?) -> String? {
+        switch child.flatMap({ subagentRequests[$0] }) {
+        case .approval?: "Needs approval"
+        case .userInput?: "Needs input"
+        case nil: nil
+        }
+    }
     /// The subagent lists the user opened, per thread, for this session.
     private var agentListsByThread: [ThreadId: Set<String>] = [:]
     func toggleEntry(_ id: String) {
