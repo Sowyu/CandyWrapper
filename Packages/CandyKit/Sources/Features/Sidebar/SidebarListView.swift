@@ -425,6 +425,7 @@ public final class SidebarListView: DSView {
         if kind == .card || kind == .slim {
             view.onHoverChange = { [weak self] row, hovered in self?.rowHoverChanged(row, hovered) }
             view.onBeginDrag = { [weak self] row, id, event, press in self?.beginThreadDrag(row, id, event: event, press: press) }
+            view.onActionSweep = { [weak self] row, event in self?.beginActionSweep(row, event: event) }
         }
         if let header = view as? SidebarProjectHeaderRowView {
             header.onNewThread = { [weak self] in self?.onNewProjectThread?($0) }
