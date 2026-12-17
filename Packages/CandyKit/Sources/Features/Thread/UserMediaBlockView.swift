@@ -267,7 +267,7 @@ final class UserFileCardView: DSView {
         let sending = file["downloadable"]?.boolValue == false
         let pasted = file["source"]?["_tag"]?.stringValue == "pasted-text"
         let ext = fileName.firstMatch(of: /\.([A-Za-z0-9]{1,8})$/).map { String($0.1).uppercased() } ?? "File"
-        let size = StorageCleanupReport.formatBytes(file["sizeBytes"]?.doubleValue ?? 0)
+        let size = StorageCleanupReport.formatBytes((file["fullSizeBytes"] ?? file["sizeBytes"])?.doubleValue ?? 0)
         detail = LabelView(sending ? "Sending…" : pasted ? size : "\(ext) · \(size)", font: TL.tabular(12), color: TL.c(\.mutedForeground))
         detail.lineHeight = 16
         super.init(frame: .zero)

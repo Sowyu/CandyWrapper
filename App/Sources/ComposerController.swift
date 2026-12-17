@@ -381,7 +381,21 @@ final class ComposerController {
     /// `fileStagingLimit !== null` (ChatComposer.tsx:2285), for dictation's Raw audio.
     var fileStagingKnown: Bool {
         guard let env = targetEnvironmentId else { return false }
-        return ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit) != nil
+        return fileStagingLimit(env) != nil
+    }
+    /// `fileAttachmentStagingLimit` over `environmentFileAttachmentBytes` (6347 composerAttachmentFiles.ts:34-45).
+    fileprivate func fileStagingLimit(_ env: String) -> Int? {
+        ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit,
+                                             directBytes: directUploadBytes(env))
+    }
+    /// `isDirectUploadConnection` (6347 routes.ts:160-179): the server's larger offer counts only on a bearer route to
+    /// this machine or over Tailscale, never through T3 Connect or an SSH forward. The server makes that offer only
+    /// in `server.getConfig` for a socket it sees arrive directly, so an older server never lifts the cap.
+    private func directUploadBytes(_ env: String) -> Int? {
+        guard let config = serverConfigs[env], let offered = config.fileUploadBytes, let session = environments.session(env), !session.isRelay,
+              environments.saved.first(where: { $0.environmentId == env })?.sshTarget == nil else { return nil }
+        let kind = EnvironmentRoute.kind(session.http.baseURL)
+        return kind == .loopback || kind == .tailnet || config.tailscalePeer ? offered : nil
     }
     var questionIsOpen: Bool { questionRequestId != nil }
     var toasts: ToastViewport { panel.toasts }
@@ -5702,7 +5716,7 @@ extension ComposerController {
         }
         let imagesGetChips = !ComposerContext.stripReferences(composer.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var reserved = attachmentCount(key) + (preparingImages[key] ?? 0)
-        let limit = ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit)
+        let limit = fileStagingLimit(env)
         var images: [ComposerIncomingFile] = [], accepted: [ComposerAttachment] = []
         var reattached: [String] = []
         var error: String?
@@ -5738,7 +5752,14 @@ extension ComposerController {
                 // A file that can't upload goes in as its path when the agent can read this Mac's disk
                 // (`canFallbackLocalFileToPath`, folderDrop.ts:72-85 and useComposerAttachmentIntake.ts:270-292 at 6316).
                 // ponytail: no runtime-mode ceiling or limits are ported, add their checks when they are.
-                if size > 0, limit == nil || size > limit!, env == environments.primaryId, pickers.current.runtimeMode == .fullAccess {
+                // A file past the usual cap goes in as its path even when a direct route could upload it, which saves the
+                // copy, unless it restores an attach-again marker (6347 useComposerAttachmentIntake.ts:266-288).
+                let restoresMarker = draftAttachments[key]?.contains(where: {
+                    $0.needsReattach && !reattached.contains($0.id)
+                        && ComposerAttachmentRules.matchesReattachMarker($0, name: file.name, mimeType: file.mimeType, sizeBytes: size)
+                }) == true
+                let pathInstead = limit == nil || size > limit! || (size > ComposerAttachmentRules.maxFileBytes && !restoresMarker)
+                if size > 0, pathInstead, env == environments.primaryId, pickers.current.runtimeMode == .fullAccess {
                     composer.insertAtCaret(ComposerInlineTokens.fileLink(file.url.path) + " ")
                     continue
                 }
@@ -5845,7 +5866,7 @@ extension ComposerController {
         let wouldExceed = ComposerAttachmentRules.pasteWouldExceedLimit(promptLength: composer.text.utf16.count,
                                                                         selectedLength: composer.selectedPromptLength, textLength: text.utf16.count)
         guard ComposerAttachmentRules.foldsPastedText(text, bypass: bypass, wouldExceedLimit: wouldExceed) else { return false }
-        let limit = ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit)
+        let limit = fileStagingLimit(env)
         let hasSlot = attachmentCount(key) + (preparingImages[key] ?? 0) < ComposerAttachmentRules.maxAttachments
         guard hasSlot, let limit else {
             if !wouldExceed { return false }
@@ -6101,7 +6122,7 @@ extension ComposerController {
             guard let q = queuedAttachment(contextId: contextId), let name = q["name"]?.stringValue else { return nil }
             return ComposerChipLook(kind: q["type"]?.stringValue == "image" ? .image : .file(name: name),
                                     label: ComposerAttachmentRules.middleTruncate(name),
-                                    detail: ComposerFileRow.formatSize(q["sizeBytes"]?.intValue ?? 0), state: nil, previewSource: nil)
+                                    detail: ComposerFileRow.formatSize((q["fullSizeBytes"] ?? q["sizeBytes"])?.intValue ?? 0), state: nil, previewSource: nil)
         }
         var detail = ComposerFileRow.formatSize(a.sizeBytes)
         // FileContextChip (composerContextPresentation.tsx:217-247): "attach again" on a dashed chip, a failed
@@ -6128,7 +6149,7 @@ extension ComposerController {
         let name = file["name"]?.stringValue ?? "Attachment"
         if !download {
             let surface = SentAttachmentSurface(id: id, name: name, mimeType: file["mimeType"]?.stringValue ?? "",
-                                                sizeBytes: file["sizeBytes"]?.intValue ?? 0, htmlRender: file["htmlRender"]?.boolValue == true)
+                                                sizeBytes: (file["fullSizeBytes"] ?? file["sizeBytes"])?.intValue ?? 0, htmlRender: file["htmlRender"]?.boolValue == true)
             panel.mutatePanel { $0.openAttachment(surface); return [] }
             return
         }
