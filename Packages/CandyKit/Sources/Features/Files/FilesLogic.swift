@@ -32,6 +32,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case rtf
     /// A read-only SQLite table browser (`binaryPreviewKind` "sqlite").
     case sqlite
+    /// Word, Excel, PowerPoint and OpenDocument, drawn by Quick Look (`officePreviewKind` docx to odp).
+    case office
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -56,11 +58,12 @@ public enum FilePreviewKind: Equatable, Sendable {
         if Archive.handles(lower) { return .archive }
         if lower.hasSuffix(".rtf") { return .rtf }
         if SQLitePreview.handles(lower) { return .sqlite }
+        if NativeFilePreviewView.isOffice(lower) { return .office }
         return .text
     }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {

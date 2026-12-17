@@ -16,6 +16,8 @@ struct FilesLogicTests {
         #expect(FilePreviewKind.of("README.md") == .markdown)
         #expect(FilePreviewKind.of("data.tsv") == .table(delimiter: "\t"))
         #expect(FilePreviewKind.of("main.swift") == .text)
+        #expect(["a.docx", "a.xlsx", "a.pptx", "a.odt", "a.ods", "a.odp"].allSatisfy { FilePreviewKind.of($0) == .office && FilePreviewKind.of($0).isAsset })
+        #expect(FilePreviewKind.of("a.doc") == .text)
     }
 
     /// delimitedPreview.test.ts at 6347, "detects semicolon-separated CSV".
