@@ -2982,7 +2982,10 @@ final class ComposerController {
                             threadId: threadId, messageId: MessageId(UUID().uuidString.lowercased()), text: "/compact",
                             selection: selection, queue: false, idleCompaction: "onReturn"))
                     }
-                    _ = try await supervisor.dispatchMessage(.object(command), hostLabel: hostLabel)
+                    let message = command
+                    _ = try await supervisor.resendAfterSocketLoss {
+                        try await supervisor.dispatchMessage(.object(message), hostLabel: hostLabel)
+                    }
                     // The turn is under way: the chip's off state for this thread is spent (ChatView.tsx:9984-9986).
                     if let picksKey { self?.fullHistoryThreadKeys.remove(picksKey) }
                     if let picksKey, let freshArm { self?.disarmFreshSession(picksKey, arm: freshArm) }
@@ -3623,7 +3626,9 @@ final class ComposerController {
         Task { [weak self] in
             do {
                 if let continuation { _ = try await supervisor.request("orchestration.dispatchCommand", payload: continuation) }
-                if let release { _ = try await supervisor.request("orchestration.dispatchCommand", payload: release) }
+                if let release {
+                    _ = try await supervisor.resendAfterSocketLoss { try await supervisor.request("orchestration.dispatchCommand", payload: release) }
+                }
                 // Only held runs: nothing starts until the queue drains, so don't wait for a run.
                 if continuation == nil { self?.resuming = false; self?.refresh() }
             } catch {
@@ -3648,9 +3653,15 @@ final class ComposerController {
         queueBusy = true
         refresh()
         let supervisor = shell.supervisor
-        Task { [weak self] in
+        // Send now and steer survive a dropped socket (`resumeThreadQueue`, `promoteQueuedRun`, commands.ts at 6347).
+        let resends = ["queued-run.start", "queued-message.promote-to-steer"].contains(type) ? 2 : 0
+        Task { [weak self, command] in
             defer { self?.queueBusy = false; self?.refresh() }
-            do { _ = try await supervisor.request("orchestration.dispatchCommand", payload: .object(command)) } catch {
+            do {
+                _ = try await supervisor.resendAfterSocketLoss(maxResends: resends) {
+                    try await supervisor.request("orchestration.dispatchCommand", payload: .object(command))
+                }
+            } catch {
                 // T3 only logs these (QueuedRunsControl.tsx:168-245 through useAtomCommand), except Send now.
                 self?.report(failure(error), key: nil)
             }

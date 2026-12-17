@@ -800,6 +800,16 @@ final class Environments {
         if let env = threadId.environmentId { reapplyOptimistic(env) }
     }
 
+    /// `orchestration.dispatchCommand` sent again with the same command id on each new socket after a lost one, so a
+    /// command the server accepted is neither lost nor doubled (`resendAfterSocketLoss`, commands.ts at 6347).
+    @discardableResult
+    func dispatchResending(_ threadId: ThreadId, _ payload: JSONValue, maxResends: Int = 2) async throws -> JSONValue {
+        guard let env = threadId.environmentId, let supervisor = session(env)?.supervisor else { throw CommandError.notConnected }
+        return try await supervisor.resendAfterSocketLoss(maxResends: maxResends) {
+            try await supervisor.request("orchestration.dispatchCommand", payload: payload)
+        }
+    }
+
     @discardableResult
     func dispatch(_ threadId: ThreadId, _ payload: JSONValue, begun token: Int?) async throws -> JSONValue {
         guard let env = threadId.environmentId else {

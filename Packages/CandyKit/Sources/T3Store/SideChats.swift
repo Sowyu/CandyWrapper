@@ -21,6 +21,12 @@ public enum SideChats {
                  "sideChat": .bool(true), "title": .string(title)])
     }
 
+    /// `sideChatHasStarted` (client-runtime unconfirmedSideChatFork.ts at 6347): a side chat with a run or a message
+    /// belongs to someone, so a start whose fork went unconfirmed makes a new one instead of reusing it.
+    public static func hasStarted(_ shell: ThreadShell) -> Bool {
+        shell.latestRunId != nil || shell.latestUserMessageAt != nil
+    }
+
     /// `deleteThread` with `onlyIfUnused` (commands.ts:508-517): drops the empty side chat a failed start
     /// leaves; one that got its message stays.
     public static func discard(_ threadId: ThreadId, commandId: String = ThreadCommands.newCommandId()) -> JSONValue {

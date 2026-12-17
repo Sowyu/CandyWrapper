@@ -334,7 +334,7 @@ public actor ConnectionSupervisor {
     private var transportSuspect = false
     private var pingTask: Task<Void, Never>?
     private var observers: [UUID: AsyncStream<ConnectionState>.Continuation] = [:]
-    private var connectionWaiters: [UUID: (after: Int, continuation: CheckedContinuation<(RPCConnection, Int)?, Never>)] = [:]
+    private var connectionWaiters: [UUID: (after: Int, untilIdle: Bool, continuation: CheckedContinuation<(RPCConnection, Int)?, Never>)] = [:]
     private var platform: PlatformSignals?
 
     public init(dependencies: Dependencies, keepalive: KeepalivePolicy = .none) {
@@ -582,17 +582,45 @@ public actor ConnectionSupervisor {
         }
     }
 
-    /// Waits for a session newer than `generation`. Returns nil if the waiting task is cancelled.
-    public func waitForConnection(after generation: Int) async -> (RPCConnection, Int)? {
+    /// Waits for a session newer than `generation`. Returns nil if the waiting task is cancelled, or with `untilIdle`
+    /// once the supervisor stops trying (available or blocked).
+    public func waitForConnection(after generation: Int, untilIdle: Bool = false) async -> (RPCConnection, Int)? {
         if let connection, state.generation > generation { return (connection, state.generation) }
+        if untilIdle, Self.stopsTrying(state.phase) { return nil }
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 if Task.isCancelled { return c.resume(returning: nil) }
-                connectionWaiters[id] = (generation, c)
+                connectionWaiters[id] = (generation, untilIdle, c)
             }
         } onCancel: {
             Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    private static func stopsTrying(_ phase: ConnectionState.Phase) -> Bool {
+        if case .blocked = phase { return true }
+        return phase == .available
+    }
+
+    /// The socket can close after the server accepted a command but before it answered. The server replays an
+    /// accepted `commandId` from its receipt (CommandReceiptStore, on every server since 2026-02), so `attempt`
+    /// runs again with the same command on the next session until the supervisor stops trying. The cap stops a
+    /// frame that kills the socket from looping (`resendAfterSocketLoss`, client-runtime operations/commands.ts
+    /// at 6347). A call made with no session was never sent, so it fails as before.
+    public func resendAfterSocketLoss<T: Sendable>(maxResends: Int = 2, _ attempt: @Sendable () async throws -> T) async throws -> T {
+        var resends = 0
+        while true {
+            let sent = connection != nil
+            let generation = state.generation
+            do {
+                return try await attempt()
+            } catch RPCClientError.transport(let lost) where sent && resends < maxResends && !Task.isCancelled {
+                guard await waitForConnection(after: generation, untilIdle: true) != nil else {
+                    throw RPCClientError.transport(lost)
+                }
+                resends += 1
+            }
         }
     }
 
@@ -882,6 +910,11 @@ public actor ConnectionSupervisor {
 
     private func setPhase(_ phase: ConnectionState.Phase) {
         state.phase = phase
+        guard Self.stopsTrying(phase) else { return }
+        for (id, waiter) in connectionWaiters where waiter.untilIdle {
+            connectionWaiters[id] = nil
+            waiter.continuation.resume(returning: nil)
+        }
     }
 
     private func publish() {
