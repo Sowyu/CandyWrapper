@@ -186,6 +186,9 @@ final class PullRequestDetailBinding {
 
     private var shell: ShellSession? { environments.session(environmentId) }
 
+    /// A tab restored at launch shows before its environment has a session; the next `sync` reads it.
+    private var missedConnection = false
+
     var reference: PullRequestRef? {
         target.map { PullRequestRef(projectId: $0.projectId, host: capabilities.has(environmentId, "threadPullRequests") ? $0.host : nil,
                                     repository: $0.repository, number: $0.number) }
@@ -199,6 +202,7 @@ final class PullRequestDetailBinding {
                 self.target = target
                 if detail != nil { follow(url) } else { pendingReveal = url }
             }
+            if missedConnection, shell != nil { reload(invalidate: false) }
             return
         }
         pendingReveal = target.url.flatMap { PullRequestAnchor.parse($0) == nil ? nil : $0 }
@@ -295,6 +299,7 @@ final class PullRequestDetailBinding {
     /// `refreshDetail`, or the header's Refresh (`refreshFromHost`, which invalidates the server's
     /// cache first with `pullRequests.invalidate`).
     func reload(invalidate: Bool) {
+        missedConnection = shell == nil
         guard let shell, let ref = reference, let target else { return }
         generation += 1
         let gen = generation
