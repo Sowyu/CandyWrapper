@@ -1455,6 +1455,51 @@ public final class MarkdownView: DSView {
         return out + String(repeating: "\n", count: newlines)
     }
 
+    /// The selection as ⌘C copies it, as Markdown (`chatMarkdownClipboardPayload`): inside one box its inline Markdown,
+    /// or a code block's text as written; across boxes each block with its marker, a blank line between blocks and one
+    /// line break between list items. A heading stays one line and a quote marks every line.
+    func copiedMarkdown(_ range: NSRange) -> String {
+        var pieces: [(text: String, box: MarkdownTextBox)] = []
+        for (box, _, offset) in selectionBoxes {
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: (box.text as NSString).length))
+            guard overlap.length > 0 else { continue }
+            pieces.append((box.copyMarkdown(NSRange(location: overlap.location - offset, length: overlap.length)), box))
+        }
+        guard pieces.count > 1 else {
+            guard let only = pieces.first else { return "" }
+            return only.box.copyFence == nil ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+        }
+        var out = ""
+        var previousQuote: String?
+        var previousList = false
+        for (index, (text, box)) in pieces.enumerated() {
+            let marker = box.copyMarker ?? ""
+            let quote = String(marker.prefix { $0 == ">" || $0 == " " })
+            let block: String
+            if box.copyFence != nil {
+                // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
+                block = text
+            } else if marker.hasPrefix("#") {
+                // A trailing `#` run would close the ATX heading.
+                block = marker + text.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/[ \t]*\n[ \t]*/#, with: " ")
+                    .replacing(#/(^|[ \t])(#+)$/#) { $0.1 + "\\" + $0.2 }
+            } else {
+                let body = MarkdownSelectionCopy.escapeBlockStarts(text.trimmingCharacters(in: .whitespaces))
+                block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
+            }
+            if index > 0 {
+                if previousList, box.copyListItem { out += "\n" }
+                else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
+                    out += "\n" + String(quote.reversed().drop { $0 == " " }.reversed()) + "\n"
+                } else { out += "\n\n" }
+            }
+            out += block
+            previousQuote = quote
+            previousList = box.copyListItem
+        }
+        return out
+    }
+
     /// Every line box the selection covers (`range.getClientRects()`).
     private func selectedLineRects(_ range: NSRange) -> [NSRect] {
         var rects: [NSRect] = []
@@ -1488,7 +1533,7 @@ public final class MarkdownView: DSView {
         if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c", let range = assistantRange {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(copiedText(range), forType: .string)
+            NSPasteboard.general.setString(copiedMarkdown(range), forType: .string)
             return
         }
         super.keyDown(with: event)

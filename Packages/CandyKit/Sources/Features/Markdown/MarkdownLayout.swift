@@ -13,6 +13,10 @@ extension NSAttributedString.Key {
     static let markdownAnchor = NSAttributedString.Key("CandyMarkdownAnchor")
     /// Marks the text of one quote card, its title and comment included: a selection across them copies the card once.
     static let markdownCopyCard = NSAttributedString.Key("CandyMarkdownCopyCard")
+    /// The run's inline Markdown for a copied selection: `MarkdownSelectionCopy` bits for bold, italic, strikethrough, code.
+    static let markdownCopyStyle = NSAttributedString.Key("CandyMarkdownCopyStyle")
+    /// The run's link, for a copied selection.
+    static let markdownCopyLink = NSAttributedString.Key("CandyMarkdownCopyLink")
 }
 
 /// Runs the few main-actor lookups a layout needs (chips, image sizes, diagrams) from any thread. A layout off the main
@@ -259,7 +263,7 @@ enum MarkdownStyle {
                 // wraps away from (`whitespace-nowrap`, ChatMarkdown.tsx:1880-1930). A kerned no-break space reserves it.
                 let linkFont = run.code ? DSFont.mono(chipFontSize) : font(size, weight: run.bold ? bolder(weight) : weight, italic: run.italic)
                 let space = noBreakSpaceWidth(linkFont)
-                out.append(NSAttributedString(string: "\u{00A0}", attributes: [.font: linkFont, .kern: 0.45 * size + 14 - space, .markdownFindText: ""]))
+                out.append(NSAttributedString(string: "\u{00A0}", attributes: [.font: linkFont, .kern: 0.45 * size + 14 - space, .markdownFindText: "", .markdownCopyText: ""]))
                 favicons.append((NSRange(location: start, length: 1), host))
             }
             let previousCharacter = out.length > 0 ? out.mutableString.character(at: out.length - 1) : nil
@@ -287,7 +291,12 @@ enum MarkdownStyle {
             }
             if run.link?.scheme == "https" || run.link?.scheme == "http" { attributes[.markdownExternalLink] = true }
             if run.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            let copyStyle = MarkdownSelectionCopy.style(run)
+            if copyStyle != 0 { attributes[.markdownCopyStyle] = copyStyle }
+            if let url = run.link { attributes[.markdownCopyLink] = url }
             if let extras = run.extras {
+                // A back link copies as nothing (`serializeAnchor`, markdown-clipboard.ts:440).
+                if extras.footnote, !extras.sup { attributes[.markdownCopyText] = "" }
                 // Preflight: `kbd, samp` in the mono font at 1em; `sub, sup` at 75% with `line-height: 0`, sup 0.5em up and sub
                 // 0.25em down (in their own em); `ins` underlined. A footnote call is `text-[0.6875rem] font-semibold` (index.css:2360-2370).
                 if extras.kbd, !run.code { attributes[.font] = DSFont.mono(size) }
@@ -900,6 +909,7 @@ private struct Builder {
                            color: level == 6 ? MarkdownStyle.muted : MarkdownStyle.strong, alignment: context.alignment)
             box.top = MarkdownStyle.headingMargin.top
             box.bottom = MarkdownStyle.headingMargin.bottom
+            for case .text(let t, _) in box.items { t.copyMarker = String(repeating: "#", count: min(max(level, 1), 6)) + " " }
             return box
         case .list(let list):
             return self.list(list, width: width, context: context)
@@ -908,6 +918,7 @@ private struct Builder {
             // `color-mix(in srgb, currentcolor 35%, transparent)` (index.css:1982-1990, 1df9c32943).
             let indent: CGFloat = 2 + 12.8
             let content = flow(children, width: width - indent, context: context)
+            for case .text(let t, _) in content.items { t.copyMarker = "> " + (t.copyMarker ?? "") }
             var box = Box(top: max(MarkdownStyle.blockMargin, content.top), bottom: max(MarkdownStyle.blockMargin, content.bottom), height: content.height)
             box.items.append(.box(CGRect(x: 0, y: 0, width: 2, height: content.height), fill: OKLab.mix(context.color, 0.35, .clear), border: nil, radius: 0))
             box.add(content, at: CGPoint(x: indent, y: 0))
@@ -1088,6 +1099,13 @@ private struct Builder {
         body = MarkdownBody(size: 12, lineHeight: 12 * 1.625 * FontRuntime.interfaceScale)
         let content = flow(blocks, width: width, context: inner)
         body = saved
+        // Each note copies as its definition (markdown-clipboard.ts:611-619).
+        for case .text(let t, _) in content.items {
+            guard let id = t.anchors().first?.id, id.hasPrefix("user-content-user-content-fn-") else { continue }
+            let label = id.dropFirst("user-content-user-content-fn-".count)
+            t.copyMarker = "[^\(label.removingPercentEncoding ?? String(label))]: "
+            t.copyListItem = false
+        }
         var box = Box(top: 20, bottom: 0)
         box.items.append(.box(CGRect(x: 0, y: 0, width: width, height: 1), fill: Themed.color(\.contrastBorder), border: nil, radius: 0))
         // `ol { margin: 0 }`: the list's own margin is gone, so the content starts right under the padding.
@@ -1263,6 +1281,7 @@ private struct Builder {
             let bullet = list.ordered ? "\(item.number ?? list.start + index). " : "- "
             var first = true
             for case .text(let box, _) in content.items {
+                box.copyListItem = true
                 if first {
                     box.copyMarker = bullet + (item.task.map { $0 ? "[x] " : "[ ] " } ?? "")
                     first = false
@@ -1791,6 +1810,7 @@ private struct Builder {
         }
         let body = CGRect(x: 1, y: 1 + MarkdownStyle.codeHeader, width: width - 2, height: height - 2 - MarkdownStyle.codeHeader)
         if !wraps { box.items.append(.scroll(codeIndex: codeIndex - 1, viewport: body, contentWidth: overflows ? contentWidth : body.width)) }
+        textBox.copyFence = language
         box.items.append(.text(textBox, CGPoint(x: 1 + p.x, y: 1 + MarkdownStyle.codeHeader + padTop)))
         if !wraps { box.items.append(.endClip) }
         return box
