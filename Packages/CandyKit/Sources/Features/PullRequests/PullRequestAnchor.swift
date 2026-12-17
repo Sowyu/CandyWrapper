@@ -95,7 +95,8 @@ public enum PullRequestAnchor: Equatable, Sendable {
         let file = match(#"/-/merge_requests/\d+/diffs/?$"#, path) != nil ? c.queryItems?.first { $0.name == "file" }?.value : nil
         if let g = gitLab(anchor, file: file) { return g }
         if anchor.isEmpty { return fallback }
-        if let m = match(#"^diff-([a-f0-9]+)(?:([LR])(\d+)(?:-([LR])(\d+))?)?$"#, anchor) {
+        // Only digest lengths `pathMatches` can match name a file; `#diff-a` is a heading (#48017).
+        if let m = match(#"^diff-([a-f0-9]{9}|[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})(?:([LR])(\d+)(?:-([LR])(\d+))?)?$"#, anchor) {
             guard let side = m[2] else { return .diff(digest: (m[1] ?? "").lowercased(), range: nil) }
             guard let start = Int(m[3] ?? ""), let end = Int(m[5] ?? m[3] ?? ""), isLine(start), isLine(end) else { return fallback }
             let endSide = m[4] ?? side

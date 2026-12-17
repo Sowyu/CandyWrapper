@@ -91,11 +91,16 @@ final class ComposerCustomModelEditor: DSView {
         let field = InputView(placeholder: placeholder, text: value, size: .sm)
         field.setAccessibilityLabel(placeholder)
         field.onChange = change
+        // Enter in a text input saves the edit (CustomModelEditor.tsx at 6347, #45539).
+        field.onSubmit = { [weak self] in self?.save() }
         field.onCommand = { [weak self] command in
             guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
             self?.onCancel?(); return true
         }
         return field
+    }
+    private func save() {
+        if let error = draft.error { self.error = error; rebuild() } else { onSave?(draft.definition) }
     }
     private func button(_ title: String, _ action: @escaping @MainActor @Sendable () -> Void) -> ButtonView {
         let b = ButtonView(title, variant: .ghostMuted, size: .xs); b.action = action; return b
@@ -162,10 +167,7 @@ final class ComposerCustomModelEditor: DSView {
         }
         rows.append([button("Custom option") { [weak self] in self?.draft.descriptors.append(["id": .string(""), "label": .string(""), "type": .string("select"), "options": .array([])]); self?.rebuild() }])
         if let error { rows.append([label(error)]) }
-        rows.append([button("Save") { [weak self] in
-            guard let self else { return }
-            if let error = self.draft.error { self.error = error; self.rebuild() } else { self.onSave?(self.draft.definition) }
-        }, button("Cancel") { [weak self] in self?.onCancel?() }])
+        rows.append([button("Save") { [weak self] in self?.save() }, button("Cancel") { [weak self] in self?.onCancel?() }])
         rows.flatMap { $0 }.forEach(addSubview)
         needsLayout = true; invalidateIntrinsicContentSize(); onHeightChange?()
     }

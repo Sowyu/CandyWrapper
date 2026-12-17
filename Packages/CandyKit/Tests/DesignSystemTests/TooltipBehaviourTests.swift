@@ -72,7 +72,6 @@ import Testing
         clock.t += 0.2
         c[1].pointerEntered()
         #expect(c[1].isShown, "warm: opens without the delay")
-        #expect(c[1].popup?.motion == PopupMotion.none, "warm: opens without motion")
         c[1].pointerLeft()
         clock.t += Tooltips.warmWindow + 0.1
         c[0].pointerEntered()
@@ -89,6 +88,36 @@ import Testing
         #expect(!c[0].isShown && c[1].isShown)
     }
 
+    /// T3 draws every tooltip with one popup, which slides from button to button (shared-tooltip.tsx at 6347).
+    @Test func aLikeTooltipSlidesOverFromTheLastOne() throws {
+        let (_, c, clock, restore) = fixture()
+        defer { restore(); Motion.reducedOverride = nil }
+        Motion.reducedOverride = false
+        c[0].pointerEntered()
+        clock.fire()
+        let start = try #require(c[0].popup?.container.layer).position
+        c[0].pointerLeft()
+        c[1].pointerEntered()
+        let layer = try #require(c[1].popup?.container.layer)
+        let slide = try #require(layer.animation(forKey: "position") as? CABasicAnimation)
+        #expect((slide.fromValue as? NSValue)?.pointValue == start)
+        #expect((slide.toValue as? NSValue)?.pointValue == layer.position && layer.position != start)
+        #expect(slide.duration == 0.15)
+        #expect(layer.animation(forKey: "popup.transform") == nil, "it's already up, so it doesn't open again")
+
+        // Another side, so it moves at once.
+        c[1].pointerLeft()
+        c[0].placement = PopupPlacement(side: .right, align: .start, sideOffset: 4)
+        c[0].pointerEntered()
+        #expect(c[0].popup?.container.layer?.animation(forKey: "position") == nil)
+
+        c[0].pointerLeft()
+        Motion.reducedOverride = true
+        c[0].pointerEntered()
+        c[1].pointerEntered()
+        #expect(c[1].popup?.container.layer?.animation(forKey: "position") == nil, "Reduce Motion")
+    }
+
     @Test func delayedAndOffModes() {
         do {
             let (_, c, clock, restore) = fixture(mode: .delayed)
@@ -102,8 +131,8 @@ import Testing
             #expect(clock.pending.isEmpty && !c[0].isShown && !Tooltips.isMonitoring)
             restore()
         }
-        #expect(Tooltips.wait(delay: 0.2, mode: .delayed, now: 0)?.wait == 1.2)
-        #expect(Tooltips.wait(delay: 0.6, mode: .on, now: 0)?.wait == 0.6)
+        #expect(Tooltips.wait(delay: 0.2, mode: .delayed, now: 0) == 1.2)
+        #expect(Tooltips.wait(delay: 0.6, mode: .on, now: 0) == 0.6)
     }
 
     private func event(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = [], window: NSWindow) -> NSEvent {

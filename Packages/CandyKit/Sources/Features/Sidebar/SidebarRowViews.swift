@@ -326,6 +326,35 @@ final class RowActionButton: ControlView {
     }
     override func updateLayer() { restyle() }
 
+    /// A press that moves `dragDistance` sweeps the button's action over the rows it crosses
+    /// (`handleActionPointerDown`, SidebarThreadRow.tsx:1238-1242 at 6347). The row sets it on its settle, un-settle
+    /// and wake buttons; the handler runs the sweep to the release.
+    var onSweep: ((NSEvent) -> Void)?
+    private var sweepPress: NSPoint?
+
+    override func mouseDown(with event: NSEvent) {
+        sweepPress = onSweep == nil ? nil : event.locationInWindow
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let p = sweepPress, let onSweep,
+           hypot(event.locationInWindow.x - p.x, event.locationInWindow.y - p.y) >= SidebarListView.dragDistance {
+            sweepPress = nil
+            var released = state
+            released.active = false
+            previewState(released)
+            onSweep(event)
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        sweepPress = nil
+        super.mouseUp(with: event)
+    }
+
     /// The Snooze button on a Woke row (6316 SidebarThreadRow.tsx:505-531, #55660): a filled alarm in info blue,
     /// "Woke from snooze", whose menu leads with Dismiss.
     var wokeAlarm = false {
@@ -414,6 +443,14 @@ class SidebarRowBase: ControlView {
         var verb: SidebarDropVerb?
         /// The lifted row is over the pinned block (`dragOverPinned`).
         var overPinned: Bool
+        /// A row an action sweep covers (`sweepAction`): the selected fill and the verb, flat in the list.
+        var sweep = false
+    }
+    /// A settle, un-settle or wake button was pressed and dragged: the list sweeps its action from this row.
+    final var onActionSweep: (@MainActor (SidebarRowBase, NSEvent) -> Void)?
+    /// Hands `button`'s press-drag to the list's sweep.
+    func sweeps(_ button: RowActionButton) {
+        button.onSweep = { [weak self] event in if let self { self.onActionSweep?(self, event) } }
     }
     var lift: Lift? {
         didSet {
@@ -441,7 +478,13 @@ class SidebarRowBase: ControlView {
     /// The lifted row is an opaque card so the rows beneath never show through: `bg-sidebar` under the
     /// active row tint, with `shadow-lg`.
     func applyLift(_ surface: CALayer) {
-        guard lift != nil else { surface.shadowOpacity = 0; return }
+        guard let lift else { surface.shadowOpacity = 0; return }
+        if lift.sweep {
+            // `bg-sidebar-row-selected` (SidebarThreadRow.tsx:1314 at 6347).
+            surface.shadowOpacity = 0
+            surface.backgroundColor = SidebarRowBase.composite(SB.c(\.sidebarRowSelected), over: SB.c(\.sidebar)).cgColor(in: self)
+            return
+        }
         surface.backgroundColor = SidebarRowBase.composite(SB.c(\.sidebarRowActive), over: SB.c(\.sidebar)).cgColor(in: self)
         // ponytail: one shadow layer for Tailwind's two (0 10 15 -3, 0 4 6 -4 at 10%); add the second if it reads flat
         surface.shadowColor = NSColor.black.cgColor
@@ -800,6 +843,7 @@ final class SidebarCardRowView: SidebarRowBase {
         wokeButton.action = { [weak self] in if case .row(let r)? = self?.item { self?.actions.acknowledgeWake(r.id) } }
         HoverReveal.snap([snoozeButton, settleButton], visible: false, hides: true)
         settleButton.action = { [weak self] in if case .row(let r)? = self?.item { self?.actions.settle(r.id) } }
+        sweeps(settleButton)
         snoozeButton.action = { [weak self] in
             guard let self, case .row(let r)? = self.item else { return }
             self.actions.snooze(r.id, self.snoozeButton)
@@ -1242,6 +1286,8 @@ final class SidebarCardRowView: SidebarRowBase {
             let id: () -> ThreadId? = { [weak self] in self?.row?.id }
             g.settle.action = { [weak self] in if let i = id() { self?.actions.settle(i) } }
             g.unsettle.action = { [weak self] in if let i = id() { self?.actions.unsettle(i) } }
+            sweeps(g.settle)
+            sweeps(g.unsettle)
             g.snooze.action = { [weak self, weak g] in if let i = id(), let g { self?.actions.snooze(i, g.snooze) } }
             g.more.action = { [weak self, weak g] in if let i = id(), let g { self?.actions.moreMenu(i, g.more) } }
             capyGroup = g
@@ -1768,6 +1814,7 @@ final class SidebarSlimRowView: SidebarRowBase {
                 case .settle: self.actions.settle(r.id)
                 }
             }
+            sweeps(b)
             addSubview(b)
             HoverReveal.snap([b], visible: false, hides: true)
             actionButton = b

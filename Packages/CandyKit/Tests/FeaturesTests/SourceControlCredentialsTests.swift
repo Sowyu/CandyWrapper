@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import T3Protocol
+import DesignSystem
 @testable import Features
 
 /// GitHub accounts and Bitbucket credentials, against GitHubAccountSettings.logic.test.ts and
@@ -54,5 +55,13 @@ struct SourceControlCredentialsTests {
         #expect(L.patch(method: .apiToken, saved: saved, accessToken: "", email: "x@b.c", apiToken: "") == L.Saved(email: "x@b.c", apiToken: "••••"))
         // Access token wins when both are somehow saved.
         #expect(L.Saved(accessToken: "x", email: "a", apiToken: "b").method == .accessToken)
+    }
+
+    /// GitCafe's mark and name where T3 draws its definition (source-control-gitcafe icon.ts at 6347).
+    @Test func gitCafeHasItsMark() {
+        #expect(SourceControlMarks.mark("gitcafe") == SourceControlMarks.gitCafe)
+        #expect(SourceControlMarks.mark("forgejo") == IconName.brandForgejo.definition)
+        #expect(SourceControlMarks.mark("bitbucket") == nil)
+        #expect(PullRequestListLogic.providerName("gitcafe") == "GitCafe")
     }
 }

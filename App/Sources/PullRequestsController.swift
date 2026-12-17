@@ -108,7 +108,10 @@ final class PullRequestDetailBinding {
             self?.environmentId = nil
             self?.target = nil
             view.preferredMergeMethod = UserDefaults.standard.string(forKey: Self.mergeMethodKey) ?? "merge"
-            view.onTab = { [weak self] tab in if tab == .code { self?.loadCode() } }
+            view.onTab = { [weak self] tab in
+                if let key = self?.tabKey { self?.tabByPullRequest[key] = tab }
+                if tab == .code { self?.loadCode() }
+            }
             view.onRetry = { [weak self] in self?.reload(invalidate: false) }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
@@ -212,7 +215,8 @@ final class PullRequestDetailBinding {
         view.titleSaving = false
         view.bodySaving = false
         view.commentSaving = false
-        view.tab = .summary
+        // Each pull request keeps the tab it was left on (#46121).
+        view.tab = tabKey.flatMap { tabByPullRequest[$0] } ?? .summary
         view.currentMergeMethod = nil
         view.linkedThreadCount = nil
         view.linkedThreadsFailed = false
@@ -241,6 +245,10 @@ final class PullRequestDetailBinding {
 
     /// A link waiting for the detail before it jumps.
     private var pendingReveal: String?
+    /// The detail tab per shown pull request, for this session (`pageDetailTabs`, guideRunStore.ts).
+    // ponytail: grows by one small entry per pull request opened, cap it if sessions open thousands
+    private var tabByPullRequest: [String: PullRequestDetailView.Tab] = [:]
+    private var tabKey: String? { environmentId.flatMap { env in target.map { "\(env)\n\($0.surfaceId)" } } }
 
     /// `followLink` (4928 PullRequestDetailPanel.tsx:501-512): the tab and place a link names, and a
     /// diff permalink's commit scope.
@@ -619,7 +627,7 @@ final class PullRequestDetailBinding {
     private func review(_ verdict: String, body: String, comments: [PullRequestReviewCommentDraft],
                         done: (@MainActor (Bool) -> Void)? = nil) {
         guard let shell, let ref = reference else { done?(false); return }
-        let provider = view.detail?.provider, shown = showing, composer = view.composer, head = view.shownHeadSha
+        let shown = showing, composer = view.composer, head = view.shownHeadSha
         Task { [weak self] in
             do {
                 _ = try await shell.supervisor.request("pullRequests.submitReview", payload: PullRequestPayloads.submitReview(ref, verdict: verdict, body: body, comments: comments,
@@ -628,7 +636,7 @@ final class PullRequestDetailBinding {
                 done?(true)
                 guard let self else { return }
                 if let composer, self.view.composer === composer { self.view.closeComposer() }
-                self.toast(PullRequestWriteLogic.reviewSent(verdict, provider: provider), nil, .success)
+                self.toast(PullRequestWriteLogic.reviewSent(verdict), nil, .success)
                 if self.stillShows(shown) { self.reload(invalidate: false) }
             } catch {
                 // The draft is kept.
@@ -1355,16 +1363,17 @@ final class ThreadPullRequestsController {
             rows.append(row(number: current.number, title: current.snapshot?.title, state: current.snapshot?.state, isDraft: current.snapshot?.isDraft ?? false, link: current) { [weak self] in self?.open(current) })
             let rest = ThreadPullRequests.lines(links).map(\.link).filter { $0.key.id != current.key.id }
             if !rest.isEmpty {
-                if expanded {
-                    for link in rest {
-                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
-                    }
-                }
+                // The toggle stays above the rows it reveals, so it folds them without a scroll (f0378d9fbf).
                 rows.append(moreToggle(expanded: expanded, remaining: rest.count) { [weak self] in
                     guard let self else { return }
                     if self.expandedCards.contains(thread.id) { self.expandedCards.remove(thread.id) } else { self.expandedCards.insert(thread.id) }
                     self.sync()
                 })
+                if expanded {
+                    for link in rest {
+                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
+                    }
+                }
             }
         } else if let legacy = thread.linkedPullRequest {
             rows.append(row(number: legacy.number, title: nil, state: nil, isDraft: false) { [weak self] in self?.openCurrentPullRequest() })
@@ -1402,7 +1411,7 @@ final class ThreadPullRequestsController {
             r.set(displayKey: link.displayKey, title: d?.title ?? link.title,
                   trackerIcon: IssueListLogic.trackerIcon(link.tracker), trackerName: IssueListLogic.providerName(link.tracker),
                   stateIcon: state.map(IssueListLogic.icon), stateColor: state.map(IssueListLogic.color), stateName: state?.name,
-                  commentCount: d?.commentCount ?? 0)
+                  commentCount: d?.commentCount ?? 0, assignees: d?.assignees ?? [])
             r.open.action = { [weak self] in self?.openIssue(link) }
             return r
         }

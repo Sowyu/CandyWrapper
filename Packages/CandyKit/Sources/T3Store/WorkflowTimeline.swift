@@ -177,7 +177,9 @@ public enum WorkflowTimeline {
 
     /// `nthTry` (:191-196).
     public static func nthTry(_ n: Int) -> String {
-        switch n { case 1: "1st try"; case 2: "2nd try"; case 3: "3rd try"; default: "\(n)th try" }
+        // English selectordinal (6347 WorkflowRunFeed.tsx nthTry): 21st, 22nd, 23rd, but 11th to 13th.
+        let suffix = n % 100 / 10 == 1 ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th"
+        return "\(n)\(suffix) try"
     }
 
     /// `workflowAgentSummary` (:839-871): an agent's words and the short facts of its result.

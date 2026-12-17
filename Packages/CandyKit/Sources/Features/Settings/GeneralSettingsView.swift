@@ -886,6 +886,10 @@ final class SettingsModelPickerControl: DSView {
     private var catalog: ProviderCatalog {
         let target = context.scope.target
         let settings = target.flatMap { t in context.scope.environments.first { $0.id == t.environmentId }?.settings }
+        // Review guides read the checkout, so their picker offers only agents that can (#55470).
+        if key == "reviewGuideModelSelection" {
+            return ProviderCatalog(context.providers.filter { $0.investigatesCheckout != false }, settings: settings, projectId: target?.projectId)
+        }
         guard Self.textKeys.contains(key) else { return ProviderCatalog(context.providers, settings: settings, projectId: target?.projectId) }
         // The text pickers also offer the environment's text generators (useTextGenerationTargets, textGenerators.ts:294-349).
         let env = target?.environmentId ?? context.scope.primaryId
@@ -930,6 +934,15 @@ final class SettingsModelPickerControl: DSView {
             if let model = entry.defaultModel ?? entry.models.first?.slug { return (entry, model) }
         }
         return nil
+    }
+
+    /// Whether the picker offers this agent as a choice now.
+    func offers(_ instanceId: String?) -> Bool {
+        catalog.entries.contains { $0.isSelectable && $0.id.rawValue == instanceId }
+    }
+    /// The selection the trigger shows, as the setting stores it.
+    var shownSelection: JSONValue? {
+        selection.map { entry, model in .object(["instanceId": .string(entry.id.rawValue), "model": .string(model)]) }
     }
 
     func refresh() {

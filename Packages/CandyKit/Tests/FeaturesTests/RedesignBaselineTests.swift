@@ -502,7 +502,7 @@ struct RedesignBaselineTests {
             let readStore = ClientSettingsStore(ephemeral: true)
             readStore.update(["readAloud": readAloudOn])
             let reader = ReadAloudController(store: readStore)
-            reader.makeSpeaker = { ReadAloudTests.FakeSpeaker() }
+            reader.makeSpeaker = { _ in ReadAloudTests.FakeSpeaker() }
             let replyMeta = AssistantMetaContent(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
             replyMeta.readAloud = reader
             let reply = ChatMessage(id: "baseline-read", role: .assistant, text: "Done.", createdAt: "2026-10-28T11:00:00Z")

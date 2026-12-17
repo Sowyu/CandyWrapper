@@ -7,7 +7,14 @@ import T3Store
 /// A file search's results grouped by file, the matched lines under each one with the pattern's matches marked
 /// (`FileSearchResults`, components/chat/FileSearchResults.tsx at 5258, dfa73216cc #42429).
 struct FileSearchResults: Hashable {
-    struct Line: Hashable { var number: Int; var column: Int?; var text: String }
+    /// `text` is the preview without its surrounding whitespace; `raw` is the line as the provider sent it.
+    struct Line: Hashable {
+        var number: Int; var column: Int?; var text: String; var raw: String
+        init(number: Int, column: Int?, raw: String) {
+            self.number = number; self.column = column; self.raw = raw
+            text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
     struct Group: Hashable {
         var path: String
         var lines: [Line]
@@ -30,7 +37,7 @@ struct FileSearchResults: Hashable {
         groups = order.map { file in
             let results = byFile[file] ?? []
             let lines = results.compactMap { r in
-                r["line"]?.intValue.map { Line(number: $0, column: r["column"]?.intValue, text: (r["preview"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) }
+                r["line"]?.intValue.map { Line(number: $0, column: r["column"]?.intValue, raw: r["preview"]?.stringValue ?? "") }
             }
             let notes = results.compactMap { r -> String? in
                 guard r["line"]?.intValue == nil, let preview = r["preview"]?.stringValue, !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -39,7 +46,11 @@ struct FileSearchResults: Hashable {
             return Group(path: formatWorkspaceRelativePath(file, workspaceRoot: workspaceRoot), lines: lines, notes: notes)
         }
         self.pattern = pattern
+        matcher = Self.matcher(pattern, lines: groups.flatMap { $0.lines.map(\.raw) })
     }
+
+    /// The pattern as one matcher for every row, made once.
+    let matcher: NSRegularExpression?
 
     static let maxHighlightsPerLine = 20
     static let maxHighlightedLineChars = 1_000
@@ -53,25 +64,35 @@ struct FileSearchResults: Hashable {
         return quantifiers <= 1 && alternations <= 3 && unescaped.range(of: #"\)[*+{]"#, options: .regularExpression) == nil
     }
 
-    /// `patternMatchers` (:25-33): the case-sensitive form first; a line it misses was matched without case.
-    var matchers: [NSRegularExpression] {
-        guard let pattern, !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.backtracksSafely(pattern) else { return [] }
-        return [[], [.caseInsensitive]].compactMap { try? NSRegularExpression(pattern: pattern, options: $0) }
+    /// `patternMatcher` (6347 FileSearchResults.tsx): every listed line matched, so when the case-sensitive form misses
+    /// one the search ignored case, and then every row marks every case (#52936). ICU reads patterns by code point
+    /// with `\p{…}` as ripgrep does (#53242).
+    static func matcher(_ pattern: String?, lines: [String]) -> NSRegularExpression? {
+        guard let pattern, !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, backtracksSafely(pattern),
+              let caseSensitive = try? NSRegularExpression(pattern: pattern),
+              let ignoreCase = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+        let ignoredCase = lines.contains { ranges($0, caseSensitive).isEmpty && !ranges($0, ignoreCase).isEmpty }
+        return ignoredCase ? ignoreCase : caseSensitive
     }
 
-    /// `matchRanges` (:35-47).
-    static func ranges(_ text: String, _ matchers: [NSRegularExpression]) -> [NSRange] {
-        let ns = text as NSString
-        guard ns.length <= maxHighlightedLineChars else { return [] }
-        for matcher in matchers {
-            var ranges: [NSRange] = []
-            for match in matcher.matches(in: text, range: NSRange(location: 0, length: ns.length)) where match.range.length > 0 {
-                ranges.append(match.range)
-                if ranges.count == maxHighlightsPerLine { break }
-            }
-            if !ranges.isEmpty { return ranges }
+    /// `matchRanges`: ranges in the trimmed line's coordinates. Matching the original line keeps anchors like `^ {2}`
+    /// working; a line over the limit only because of its indentation matches its visible text (#55549).
+    static func ranges(_ line: String, _ matcher: NSRegularExpression?) -> [NSRange] {
+        guard let matcher else { return [] }
+        let raw = line as NSString
+        let leading = (line.prefix { $0.isWhitespace } as Substring).utf16.count
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        guard text.length <= maxHighlightedLineChars else { return [] }
+        let (source, shift) = raw.length > maxHighlightedLineChars ? (text, 0) : (raw, leading)
+        var ranges: [NSRange] = []
+        for match in matcher.matches(in: source as String, range: NSRange(location: 0, length: source.length)) {
+            let start = max(0, match.range.location - shift)
+            let end = min(text.length, match.range.location + match.range.length - shift)
+            guard start < end else { continue }
+            ranges.append(NSRange(location: start, length: end - start))
+            if ranges.count == maxHighlightsPerLine { break }
         }
-        return []
+        return ranges
     }
 }
 
@@ -169,7 +190,7 @@ final class FileSearchResultsView: DSView {
         override func draw(_ dirtyRect: NSRect) {
             guard let results, let ctx = NSGraphicsContext.current?.cgContext else { return }
             ctx.setShouldSmoothFonts(FontRuntime.smoothing)
-            let width = bounds.width, matchers = results.matchers
+            let width = bounds.width, matcher = results.matcher
             let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
             var y: CGFloat = 0
             for (index, group) in results.groups.enumerated() {
@@ -188,7 +209,7 @@ final class FileSearchResultsView: DSView {
                     for line in group.lines {
                         let number = TextBlockLayout(Self.attr("\(line.number)", TL.c(\.mutedForeground, 0.45)), width: numberW + 1, lineHeight: Self.lineHeight)
                         number.draw(in: ctx, origin: CGPoint(x: Self.padX, y: lineY), width: numberW, alignment: .right)
-                        let marks = FileSearchResults.ranges(line.text, matchers)
+                        let marks = FileSearchResults.ranges(line.raw, matcher)
                         let layout = Self.lineLayout(line.text, width: textW, marks: marks)
                         drawMarks(marks, layout: layout, ctx: ctx, origin: CGPoint(x: textX, y: lineY))
                         layout.draw(in: ctx, origin: CGPoint(x: textX, y: lineY), width: textW, alignment: .left)

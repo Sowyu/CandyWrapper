@@ -103,6 +103,14 @@ struct MarkdownTests {
             #expect(vhdl["ENTITY"] == .keyword && vhdl["-- clock"] == .comment, "\(hint)")
         }
         #expect(UnifiedDiff.language(forPath: "src/top.vhdl") == "vhdl")
+        // highlightingExtensions.ts at 6347 (#56903, #56873).
+        for (path, language) in [("a/icon.svg", "xml"), ("App.csproj", "xml"), ("Info.plist", "xml"), ("Main.storyboard", "xml"),
+                                 ("track.GPX", "xml"), ("x.hxx", "cpp"), ("x.inl", "cpp"), ("build.gradle", "groovy"),
+                                 ("deps.edn", "clojure"), ("page.mustache", "handlebars"), ("run.csx", "csharp"),
+                                 ("k.cu", "cuda"), ("k.cuh", "cuda")] {
+            #expect(UnifiedDiff.language(forPath: path) == language, "\(path)")
+        }
+        #expect(CodeHighlighter.supports("groovy") && CodeHighlighter.supports("handlebars") && CodeHighlighter.supports("cuda"))
     }
 
     /// Token classes Shiki gives these snippets with pierre-light (dumped from T3's bundled highlighter).

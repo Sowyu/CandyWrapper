@@ -308,9 +308,13 @@ final class ThreadSession {
     }
 
     /// The header's project crumb: a scratch thread reads "No project" (43076b57cb, ChatHeader.tsx:80).
+    /// A later checkout of a renamed project shows the rename (`resolveProjectDisplayTitle`, ChatHeader.tsx at 6347, #49026).
     static func crumbTitle(_ project: ProjectShell, sidebar: SidebarContentView?) -> String {
-        guard let state = sidebar?.state, SidebarListBuilder.isScratch(project, state: state) else { return project.title }
-        return "No project"
+        guard let state = sidebar?.state else { return project.title }
+        if SidebarListBuilder.isScratch(project, state: state) { return "No project" }
+        guard let projects = sidebar?.snapshot?.projects else { return project.title }
+        return SidebarModel.resolveProjectDisplayTitle(project, projects: projects, grouping: state.grouping,
+                                                       preferredEnvironmentId: state.environments.primaryId)
     }
 
     private func project(_ projection: ThreadProjection?) -> ProjectShell? {
@@ -1319,6 +1323,8 @@ final class ThreadController {
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }
         files = FilesController(panel: panel, sidebar: sidebar, environments: environments)
         files.openThread = { [weak self] id in self?.open(id) }
+        git.onHeadChange = { [weak files] head in files?.gitHeadChanged(head) }
+        files.sideChatDeleted = { [weak self] id in self?.sideChats.wasDeleted(id) ?? false }
         let prCapabilities = PullRequestCapabilities(environments: environments)
         issueStates = SidebarIssueStates(sidebar: sidebar, environments: environments, capabilities: prCapabilities)
         pullRequests = ThreadPullRequestsController(panel: panel, sidebar: sidebar, environments: environments, capabilities: prCapabilities)
@@ -1386,6 +1392,10 @@ final class ThreadController {
         panel.lazyDiffPanel.configure { [weak self] diff in
             diff.onDeleteReviewComment = { [weak self] id in self?.composer.deleteReviewComment(id) }
             diff.onReviewComment = { [weak self] record in self?.composer.addReviewComment(record) }
+            // A file name opens the file in the right panel (openDiffFilePrimaryAction, DiffPanel.tsx:1201 at 6347).
+            // ponytail: paths are taken as workspace-relative; a nested repository's files open wrong until we track repositoryPath.
+            diff.onOpenFile = { [weak self] path in self?.files.openFile(path, line: nil) }
+            diff.onFileMenu = { [weak self] path, view, event in self?.files.showFileMenu(path, from: view, event: event, hostOnly: true) }
         }
         panel.lazyFileSurface.configure { [weak self] file in
             file.onReviewComment = { [weak self] record in self?.composer.addReviewComment(record) }
@@ -1674,7 +1684,9 @@ final class ThreadController {
         // `diff.toggle` (`toggle(ref, "diff")`) and `rightPanel.toggle` (`toggleRightPanel`).
         shortcuts.on(["diff.toggle", "rightPanel.toggle"]) { [weak self] call in
             guard let self, self.panel.window != nil else { return false }
-            if call.command == "diff.toggle" { self.panel.toggleDiff() } else { self.panel.toggleRightPanel() }
+            // Without a diff to show, the key is left to the next handler.
+            if call.command == "diff.toggle" { return self.panel.toggleDiff() }
+            self.panel.toggleRightPanel()
             return true
         }
         // `rightPanel.toggleMaximized` (ChatView.tsx:8079-8084): no default key, ignored on repeat.
@@ -1819,6 +1831,7 @@ final class ThreadController {
         if let shell = environments.session(id.environmentId) { session.attach(shell) }
         self.session = session
         session.paintRetained()
+        if keepRows, let shell { limitHeldRows(shell, session: session) }
         // composer.showThread fired onTargetChange before the session was set, so sync now. files.show restored the right
         // panel just as early, and a side chat or subagent tab in it waits for the thread it belongs to.
         automations.sync()
@@ -1834,6 +1847,22 @@ final class ThreadController {
         }
         // The thread left behind may still run: it streams on in the background.
         keepAlive?.update()
+    }
+
+    /// How long a switch may show the old thread's rows. A cached thread paints sooner, in one pass; one that waits
+    /// for the network goes to its loading state, so the click doesn't look ignored.
+    private static let heldRowsLimit: TimeInterval = 0.2
+
+    private func limitHeldRows(_ shell: ThreadShell, session: ThreadSession) {
+        guard panel.switchingThread else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.heldRowsLimit) { [weak self, weak session] in
+            MainActor.assumeIsolated {
+                guard let self, let session, self.session === session, self.panel.switchingThread, !self.panel.isDraft else { return }
+                self.panel.beginThreadSwitch(projectTitle: self.panel.header.projectTitle, threadTitle: shell.title, keepRows: false)
+                self.lineage.update(threadId: session.threadId, projection: nil)
+                self.repositories?.update(threadId: session.threadId, projection: nil)
+            }
+        }
     }
 
     /// `shell.openInEditor` with T3's error toast (ChatMarkdown.tsx:1950-1990, 2038-2075).
@@ -2249,7 +2278,9 @@ final class ThreadController {
         }
         let show: Bool
         switch state {
-        case .idle: show = mismatch != nil && !serverUpdates.isDismissed(id)
+        // Only a server older than the T3 version this app speaks interrupts a thread. Newer releases come out several
+        // times a day, and the sidebar button and the server's row offer those.
+        case .idle: show = mismatch.map { ServerVersionSkewLogic.serverIsBehind($0.server) } == true && !serverUpdates.isDismissed(id)
         case .running: show = true
         case .failed: show = !serverUpdates.isFailureDismissed(id)
         }

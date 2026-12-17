@@ -377,7 +377,7 @@ final class SettingsController {
             }
             // The same rule as the sidebar's server update notice, so the button lights only for a row that offers this.
             if UpdateEverythingLogic.rowOffersUpdate(enabled: r.enabled, connected: state?.status == .connected, serverVersion: mismatch?.server,
-                                                     target: ServerVersionSkewLogic.clientVersion),
+                                                     target: mismatch?.client ?? ServerVersionSkewLogic.clientVersion),
                !update.isRunning, let updates = serverUpdates {
                 switch updates.offer(id, serverLabel: "\(r.label) server") {
                 case .update?: updateAction = .update(update.isFailed ? "Retry update" : "Update", enabled: updates.canUpdate(id))

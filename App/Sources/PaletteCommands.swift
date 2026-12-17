@@ -947,7 +947,10 @@ final class PaletteCommands {
         let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let ms = nowMs
         let several = environments.environmentIds.count > 1
-        var all = snapshot.threads.filter { $0.archivedAt == nil && !SidebarModel.isSidebarSubagentThread($0) }
+        // `filterSearchableThreads` (threadSearch.ts at 6347, #47191): no departed threads or delegated tasks either.
+        var all = snapshot.threads.filter {
+            $0.archivedAt == nil && !SidebarModel.isSidebarSubagentThread($0) && $0.handoff?.state != .departed && $0.delegatedFrom == nil
+        }
         var subjects = all.map { thread in
             PaletteScoring.threadSearchSubject(thread, projectTitle: projects[thread.projectId]?.title,
                                                environmentLabel: several ? locationLabel(thread.id.environmentId) : nil)
@@ -977,7 +980,7 @@ final class PaletteCommands {
             // Last in its group: picking the thread already open does nothing.
             entry.secondary = thread.id == open
             if let query {
-                entry.pullRequestBadge = SidebarPullRequestBadge.search(thread, query: query)
+                entry.pullRequestBadge = PalettePullRequestNumber.make(thread, query: query)
                 entry.pullRequestBadgeSettled = thread.settledOverride == .settled
             }
             return entry
@@ -1338,7 +1341,7 @@ extension PaletteCommands {
 
     /// "You don't have owner/name" (NewThreadLinkView.tsx:286-300), as a toast: clone it, or start without a project.
     private func offerClone(_ repository: PromptLinks.Repository, link: PromptLinks.NewThread) {
-        let name = "\(repository.owner)/\(repository.name)"
+        let name = repository.displayName
         let toast = ToastView(title: "You don't have \(name)", message: "Clone it to work on it here, or start without a project.", kind: .info,
                               actionTitle: "Clone \(name)", action: { [weak self] in
                                   self?.dismissLinkToast()
@@ -1358,19 +1361,26 @@ extension PaletteCommands {
 
     /// `cloneRepository`: `projectClone.start` into the machine's new-projects folder, then the draft, which waits for the clone.
     private func cloneLinkRepository(_ repository: PromptLinks.Repository, link: PromptLinks.NewThread) {
-        guard let env = lastActiveEnvironmentId, let config = threads.composer.config(env), let root = config.newProjectsRoot,
+        // The last active machine when it can clone; without thread history or a local server, the only machine that
+        // can is the clear choice (NewThreadLinkView.tsx at 6347, #51814).
+        let canClone = { (id: String) in self.environments.state(id)?.status == .connected && self.threads.composer.config(id)?.newProjectsRoot != nil }
+        let cloneable = environments.environmentIds.filter(canClone)
+        let chosen = lastActiveEnvironmentId.flatMap { canClone($0) ? $0 : nil } ?? (cloneable.count == 1 ? cloneable[0] : nil)
+        guard let env = chosen, let config = threads.composer.config(env), let root = config.newProjectsRoot,
               config.capabilities.contains("projectCloneTracking") else {
             linkError("Could not open the link", "This machine cannot clone from a link. Update it, or clone the repository from the command palette.")
             return
         }
         let projectId = UUID().uuidString.lowercased()
+        // The repository's browser URL clones it on every host (NewThreadLinkView.tsx:235-248 at 6347).
+        let folder = PaletteAddProjectPaths.cloneDirectoryName(repository.url)
         Task { [weak self] in
             guard let self else { return }
             do {
                 _ = try await self.environments.request(env, "projectClone.start", .object([
-                    "projectId": .string(projectId), "title": .string(repository.name), "createdAt": .string(T3Timestamp(Date()).raw),
-                    "remoteUrl": .string("https://github.com/\(repository.owner)/\(repository.name).git"),
-                    "destinationPath": .string(PaletteAddProjectPaths.cloneDestinationPath(root, repository.name)),
+                    "projectId": .string(projectId), "title": .string(folder), "createdAt": .string(T3Timestamp(Date()).raw),
+                    "remoteUrl": .string(repository.url),
+                    "destinationPath": .string(PaletteAddProjectPaths.cloneDestinationPath(root, folder)),
                 ]))
             } catch {
                 let message = (error as? RPCClientError)?.typedError?.message ?? (error as? LocalizedError)?.errorDescription
@@ -1382,7 +1392,7 @@ extension PaletteCommands {
                 if let project = self.snapshot?.projects.first(where: { $0.id == id }) {
                     // A pull request checks out from the cloned repository, which is not there yet.
                     if case .pullRequest = link {
-                        self.linkError("Cloning \(repository.owner)/\(repository.name)", "Open this link again when the clone finishes.", kind: .info)
+                        self.linkError("Cloning \(repository.displayName)", "Open this link again when the clone finishes.", kind: .info)
                         return
                     }
                     self.newThread(in: project)

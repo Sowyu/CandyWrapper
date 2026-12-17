@@ -288,6 +288,7 @@ public final class DiffPanelView: DSView {
     /// T3 shows refresh only for git sources; turn diffs never change.
     public var showsRefresh = false { didSet { refreshButton.isHidden = !showsRefresh; needsLayout = true } }
     public var onOpenFile: (@MainActor (String) -> Void)? { didSet { list.onOpenFile = onOpenFile } }
+    public var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)? { didSet { list.onFileMenu = onFileMenu } }
 
     public var onReviewComment: ((JSONValue) -> Void)?
     public var onDeleteReviewComment: ((String) -> Void)?
@@ -367,7 +368,11 @@ public final class DiffPanelView: DSView {
                 text: text, section: section.id, title: section.title, id: id) else { return }
             self.onReviewComment?(record); self.handleReviewEscape()
         }
-        reviewDraftAnchor = DiffAnnotation(path: target.path, right: target.right, line: target.right ? target.newLine : target.oldLine, id: id)
+        // An upward drag anchors the draft below its bottom line, not the line the drag ended on (84ac0eb2d2).
+        let bottom = list.diff.lines[max(start, index)]
+        let number = Int(target.right ? bottom.newNumber : bottom.oldNumber)
+        let bottomLine = number > 0 ? number : (target.right ? target.newLine : target.oldLine)
+        reviewDraftAnchor = DiffAnnotation(path: target.path, right: target.right, line: bottomLine, id: id)
         rebuildReviewAnnotations()
         window?.makeFirstResponder(draft.editor)
     }

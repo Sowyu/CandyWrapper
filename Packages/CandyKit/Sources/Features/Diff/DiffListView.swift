@@ -53,6 +53,8 @@ public final class DiffListView: DSView {
     /// Called with a file path when its name is clicked (T3 opens it in the editor). Unset: the
     /// name toggles the file like the rest of the header.
     public var onOpenFile: (@MainActor (String) -> Void)?
+    /// A right click on a file name, for the file menu (DiffPanel.tsx `onContextMenuCapture` at 6347).
+    public var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)?
     var onCollapsedChange: (@MainActor () -> Void)?
     /// The pull request Code tab's viewed marks by path; nil hides the tick.
     public var viewedState: (@MainActor (String) -> (viewed: Bool, stale: Bool)?)? { didSet { updateViewedHeaders() } }
@@ -524,6 +526,7 @@ public final class DiffListView: DSView {
                 self.onUserToggle?(file, self.collapsed.contains(file))
             }
             header.onOpenFile = { [weak self] path in self?.onOpenFile?(path) ?? self?.togglePath(path) }
+            header.onFileMenu = { [weak self] path, view, event in self?.onFileMenu?(path, view, event) }
             header.onViewed = { [weak self] path, viewed in
                 guard let self else { return }
                 self.onSetViewed?(path, viewed)

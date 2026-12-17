@@ -48,16 +48,37 @@ public enum IssueListLogic {
         public var key: String { IssueListLogic.entryKey(entry) }
     }
 
-    /// One environment's rows with continuation pages laid over them (`HeldIssuePage`, issueList.ts:22-35).
+    /// One read of an environment's first page. T3 tells reads apart by object identity, so a refresh
+    /// that answers the same rows still counts as a new read here.
+    public struct Answer: Equatable, Sendable {
+        public var id: Int
+        public var result: IssueListResult
+        public init(id: Int, result: IssueListResult) { self.id = id; self.result = result }
+    }
+
+    /// One environment's rows with continuation pages laid over them (`HeldIssuePage`, issueList.ts:24-47 at 6347).
     public struct HeldPage: Equatable, Sendable {
+        /// Which listing (its filters) the pages belong to; another listing starts over.
+        public var list: String
+        public var answerID: Int
         public var answer: IssueListResult
         public var entries: [IssueListEntry]
         public var errors: [IssueListProjectError]
         public var moreErrors: [(asked: [String], errors: [IssueListProjectError])]
         public var nextCursors: [String: String]
         public var moreFailure: String?
+        /// Why "Load more" last failed for each cursor it asked for, so only that tracker says so (#45741).
+        public var moreFailures: [String: String] = [:]
+        /// The last "Load more" failed, whole or for a scope that keeps its cursor.
+        public var moreFailed = false
+        /// How many pages "Load more" laid over the first page, per cursor.
+        public var depth: [String: Int] = [:]
+        /// A newer first page these rows are being read again under.
+        public var rereading: Answer?
 
-        public init(answer: IssueListResult) {
+        public init(answer: IssueListResult, id: Int = 0, list: String = "") {
+            self.list = list
+            answerID = id
             self.answer = answer
             entries = answer.entries
             errors = answer.errors
@@ -67,10 +88,61 @@ public enum IssueListLogic {
         }
 
         public static func == (a: HeldPage, b: HeldPage) -> Bool {
-            a.answer == b.answer && a.entries == b.entries && a.errors == b.errors && a.nextCursors == b.nextCursors
+            a.list == b.list && a.answerID == b.answerID && a.answer == b.answer && a.entries == b.entries
+                && a.errors == b.errors && a.nextCursors == b.nextCursors
                 && a.moreFailure == b.moreFailure && a.moreErrors.map(\.asked) == b.moreErrors.map(\.asked)
-                && a.moreErrors.map(\.errors) == b.moreErrors.map(\.errors)
+                && a.moreErrors.map(\.errors) == b.moreErrors.map(\.errors) && a.moreFailures == b.moreFailures
+                && a.moreFailed == b.moreFailed && a.depth == b.depth && a.rereading == b.rereading
         }
+    }
+
+    /// `holdIssuePages` (issueList.ts:74-94 at 6347, #45084 #46199): a new first page of the same list keeps
+    /// the pages "Load more" reached, marked `rereading`, until `reread` has read as deep again under it.
+    public static func hold(_ answers: [String: Answer], _ pages: [String: HeldPage], list: String = "") -> [String: HeldPage] {
+        var next: [String: HeldPage] = [:]
+        for (env, answer) in answers {
+            let fresh = HeldPage(answer: answer.result, id: answer.id, list: list)
+            guard let previous = pages[env], previous.list == list else { next[env] = fresh; continue }
+            if previous.answerID == answer.id { next[env] = previous }
+            else if !previous.depth.isEmpty { var p = previous; p.rereading = answer; next[env] = p }
+            else { next[env] = fresh }
+        }
+        return next
+    }
+
+    /// `applyIssueContinuations` (issueList.ts:96-133 at 6347, #50585): lays a settled "Load more" over the
+    /// first page shown now. One that answers after a refresh replaced its first page stays under the page it
+    /// continued, so `hold` reads as deep again under the new one.
+    public static func applyContinuation(_ pages: [String: HeldPage], answers: [String: Answer], list: String,
+                                         environmentId env: String, page: HeldPage, result: PageResult,
+                                         asked: [String: String]) -> [String: HeldPage] {
+        let held = hold(answers, pages, list: list)
+        guard let current = held[env], current.list == page.list, current.rereading == nil else { return pages }
+        var out = pages
+        if current.answerID == page.answerID, current.nextCursors == page.nextCursors {
+            out[env] = continuePage(current, result, asked: asked)
+        } else if current.answerID != page.answerID, case .page = result {
+            out[env] = continuePage(page, result, asked: asked)
+        } else { return pages }
+        return out
+    }
+
+    /// `rereadIssuePage` (issueList.ts:135-151 at 6347): reads the pages "Load more" had reached again under
+    /// the newer first page, so they show what changed.
+    public static func reread(_ page: HeldPage, load: @Sendable ([String: String]) async -> PageResult) async -> HeldPage {
+        guard let rereading = page.rereading else { return page }
+        var next = HeldPage(answer: rereading.result, id: rereading.id, list: page.list)
+        while true {
+            let asked = next.nextCursors.filter { (next.depth[$0.key] ?? 0) < (page.depth[$0.key] ?? 0) }
+            if asked.isEmpty { return next }
+            next = continuePage(next, await load(asked), asked: asked)
+            if next.moreFailure != nil { return next }
+        }
+    }
+
+    /// `issueMoreFailureForHost` (issueList.ts:186-188 at 6347, #45741).
+    public static func moreFailure(_ page: HeldPage, host: String) -> String? {
+        cursors(page.moreFailures, host: host).sorted { $0.key < $1.key }.first?.value
     }
 
     /// One tracker account's section (`groupIssues`, issueList.ts:118-178).
@@ -93,6 +165,15 @@ public enum IssueListLogic {
     /// `issueEntryKey` (state/issues.ts:35-39).
     public static func entryKey(_ e: IssueListEntry) -> String {
         "\(e.projectId)\u{0}\(e.host.lowercased())\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
+    }
+
+    /// `isSelectedIssueRow` (issueParams.ts at 6347, #46261): `selectedKey` is the environment and `entryKey`, and a
+    /// selection with no host names the issue on its public host.
+    public static func isSelected(_ selectedKey: String?, environmentId: String, entry e: IssueListEntry) -> Bool {
+        guard let selectedKey else { return false }
+        return [e.host.lowercased(), ""].contains { host in
+            selectedKey == "\(environmentId)\u{0}\(e.projectId)\u{0}\(host)\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
+        }
     }
 
     /// `issueTrackerKey` (issueList.ts:37-39).
@@ -125,6 +206,8 @@ public enum IssueListLogic {
         switch next {
         case .failure(let message):
             out.moreFailure = message
+            for key in asked.keys { out.moreFailures[key] = message }
+            out.moreFailed = true
             return out
         case .page(let result):
             var moreErrors = page.moreErrors.filter { more in !more.asked.contains { asked[$0] != nil } }
@@ -134,14 +217,21 @@ public enum IssueListLogic {
             out.moreErrors = moreErrors
             out.nextCursors = page.nextCursors.filter { asked[$0.key] == nil }.merging(result.nextCursors) { $1 }
             out.moreFailure = nil
+            out.moreFailures = page.moreFailures.filter { asked[$0.key] == nil }
+            // A scope that failed keeps its cursor, so the page failed even though the request answered.
+            out.moreFailed = !result.errors.isEmpty
+            for key in asked.keys { out.depth[key, default: 0] += 1 }
             return out
         }
     }
 
     /// `groupIssues` (issueList.ts:118-178). `errorTracker` names the tracker key a project's
     /// repository is on, so its error lands in that section.
+    /// `repository` names a project's repository, so one repository's error shows once across environments (#48873).
     public static func group(_ held: [(String, HeldPage)], query: String, sort: String,
+                             repository: (_ environmentId: String, _ projectId: String) -> String? = { _, _ in nil },
                              errorTracker: (_ environmentId: String, _ projectId: String) -> String? = { _, _ in nil }) -> [Group] {
+        var reported: [String: String] = [:]
         var groups: [String: Group] = [:]
         var order: [String] = []
         var listed = Set<String>()
@@ -165,7 +255,12 @@ public enum IssueListLogic {
             }
             for error in page.errors {
                 let key = errorTracker(env, error.projectId).flatMap { groups[$0] == nil ? nil : $0 } ?? order.first
-                if let key { groups[key]!.errors.append((error.projectTitle, error.message, env)) }
+                // One environment can fail a repository's scopes separately (a fork and its upstream), so only
+                // another environment's copy drops.
+                let reportedKey = "\(repository(env, error.projectId) ?? error.projectTitle)\n\(error.message)"
+                guard let key, (reported[reportedKey] ?? env) == env else { continue }
+                reported[reportedKey] = env
+                groups[key]!.errors.append((error.projectTitle, error.message, env))
             }
         }
         return order.compactMap { groups[$0] }.map { g in

@@ -150,14 +150,33 @@ final class SideChatController {
         }
         starting = true
         defer { starting = false }
+        return await start(parent: parent, env: env, message: message, draft: draft, reuseUnconfirmed: true)
+    }
+
+    /// Per parent thread, the fork a start sent without learning whether it landed. The next start resends the same
+    /// command, so a fork the server made is reused instead of doubled (unconfirmedSideChatFork.ts at 6347). T3 keeps
+    /// it in sessionStorage to outlive a reload; this app has no reload, so memory is enough.
+    private var unconfirmedForks: [ThreadId: (target: ThreadId, commandId: String)] = [:]
+
+    private func start(parent: ThreadId, env: String, message: SideChatMessage?, draft: String?, reuseUnconfirmed: Bool) async -> Bool {
         let runtimeMode = composer?.pickers.current.runtimeMode
         let selection = composer?.pickers.current.modelSelection
-        let target = ThreadId(UUID().uuidString.lowercased())
+        var reused = reuseUnconfirmed ? unconfirmedForks[parent] : nil
+        if let r = reused, let known = shell(r.target.scoped(to: env)), SideChats.hasStarted(known) {
+            unconfirmedForks[parent] = nil
+            reused = nil
+        }
+        let (target, commandId) = reused ?? (ThreadId(UUID().uuidString.lowercased()), ThreadCommands.newCommandId())
         let scoped = target.scoped(to: env)
+        unconfirmedForks[parent] = (target, commandId)
         do {
-            _ = try await environments.dispatch(parent, SideChats.fork(source: parent.localId, target: target))
+            _ = try await environments.dispatchResending(parent, SideChats.fork(source: parent.localId, target: target, commandId: commandId))
+            unconfirmedForks[parent] = nil
         } catch {
-            toast("Could not start a side chat.", error)
+            // A lost reply may hide a fork the server made; the next start resends it.
+            let outcomeUnknown = (error as? RPCClientError)?.isTransport == true || error is CancellationError
+            if !outcomeUnknown { unconfirmedForks[parent] = nil }
+            if !(error is CancellationError) { toast("Could not start a side chat.", error) }
             return false
         }
         let discard = { [environments] in Task { _ = try? await environments.dispatch(scoped, SideChats.discard(target)) } }
@@ -168,9 +187,15 @@ final class SideChatController {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard let sideChat else {
-            toast("The side chat was created, but it did not reach this client.")
             discard()
+            // The resent fork's side chat was deleted since; start a new one instead.
+            if reused != nil { return await start(parent: parent, env: env, message: message, draft: draft, reuseUnconfirmed: false) }
+            toast("The side chat was created, but it did not reach this client.")
             return false
+        }
+        // A reused side chat not yet loaded at the retry may turn out to have its own run.
+        if reused != nil, SideChats.hasStarted(sideChat) {
+            return await start(parent: parent, env: env, message: message, draft: draft, reuseUnconfirmed: false)
         }
         if let runtimeMode, runtimeMode.rawValue != sideChat.runtimeMode {
             do { _ = try await environments.dispatch(scoped, SideChats.setRuntimeMode(target, runtimeMode.rawValue)) } catch {
@@ -184,7 +209,9 @@ final class SideChatController {
             let payload = OrchestrationCommands.message(threadId: target.rawValue, messageId: UUID().uuidString.lowercased(), text: message.text,
                                                         selection: selection ?? sideChat.modelSelection, queue: false,
                                                         attachments: message.attachments, context: message.context)
-            do { _ = try await environments.dispatch(scoped, payload) } catch {
+            // The server confirms a resent command id from its receipt, so a lost reply can't bring back a question it
+            // already accepted (`resendUntilAnswered`, useSideChat.ts at 6347).
+            do { _ = try await environments.dispatchResending(scoped, payload, maxResends: .max) } catch {
                 toast("Could not send the side chat message.", error)
                 discard()
                 return false
@@ -353,6 +380,8 @@ final class SideChatController {
             Task { [weak self] in
                 do {
                     _ = try await self?.environments.dispatch(id, ThreadCommands.delete(id.localId))
+                    // Reopen Closed Tab skips it like a tab-close delete (SideThreadPane.tsx at 6347, #48356).
+                    self?.discarded.insert(id.localId)
                     self?.panel.mutatePanel { $0.close("side-chat:" + id.localId.rawValue) }
                 } catch {
                     self?.toast("Could not delete the side chat", error)
@@ -371,8 +400,18 @@ final class SideChatController {
     private func closed(_ ids: [ThreadId]) {
         guard let env = parentId()?.environmentId, environments.canOperate(env) else { return }
         for local in ids where shell(local.scoped(to: env))?.lineage.sideChat == true {
-            Task { [environments] in _ = try? await environments.dispatch(local.scoped(to: env), SideChats.discard(local)) }
+            Task { [weak self, environments] in
+                if (try? await environments.dispatch(local.scoped(to: env), SideChats.discard(local))) != nil { self?.discarded.insert(local) }
+            }
         }
+    }
+
+    /// Side chats a tab close asked the server to delete. The server keeps one with a run or message, so only one
+    /// whose shell is gone counts as deleted, and reopen skips its tab (useRightPanelSurfaceClose.ts, 7d13649477).
+    private var discarded: Set<ThreadId> = []
+    func wasDeleted(_ local: ThreadId) -> Bool {
+        guard discarded.contains(local), let env = parentId()?.environmentId else { return false }
+        return shell(local.scoped(to: env)) == nil
     }
 
     private func toast(_ title: String, _ error: Error? = nil) {

@@ -5,6 +5,8 @@ import Foundation
 public struct ProjectShell: Codable, Hashable, Sendable, Identifiable {
     public var id: ProjectId
     public var title: String
+    /// The user renamed this project (orchestrationProject.ts:13). Absent on older servers, which counts as false.
+    public var hasCustomTitle: Bool?
     public var workspaceRoot: String
     public var repositoryIdentity: RepositoryIdentity?
     public var defaultModelSelection: ModelSelection?

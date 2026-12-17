@@ -325,13 +325,14 @@ public enum WorkflowRuns {
         if !node.questions.isEmpty { return ("Needs you", .input) }
         switch run.status {
         case "paused": return ("Paused", .failed)
-        case "running": return ("Working", .working)
-        case "waiting":
+        case "running", "waiting":
+            // A child that needs a person outranks what the run does meanwhile (6347 workflows.ts:475-479).
+            if node.children.contains(where: needsPerson) { return ("Needs you", .input) }
+            if run.status == "running" { return ("Working", .working) }
             let d = run.detail ?? ""
             if d.hasPrefix("agent ") { return ("Working", .working) }
             if d.hasPrefix("sleep ") { return ("Sleeping", .quiet) }
             if d.hasPrefix("queue ") { return ("Queued", .quiet) }
-            if node.children.contains(where: needsPerson) { return ("Needs you", .input) }
             return ("Waiting", .quiet)
         case "completed": return ("Done", .done)
         case "stopped": return ("Stopped", .quiet)
@@ -359,9 +360,9 @@ public enum WorkflowRuns {
         let holding = below.first { !$0.questions.isEmpty || $0.run.status == "paused" }
         switch run.status {
         case "paused": return detail.isEmpty ? "A step failed" : firstLine(detail)
-        case "running": return "Running its own steps"
-        case "waiting":
+        case "running", "waiting":
             if let holding { return "\(holding.run.title): \(now(holding))" }
+            if run.status == "running" { return "Running its own steps" }
             if detail.hasPrefix("agent ") { return "\(detail.dropFirst(6)) is working" }
             if detail.hasPrefix("sleep ") { return "Sleeping at \(detail.dropFirst(6))" }
             if detail.hasPrefix("queue ") { return "Queued for \(detail.dropFirst(6))" }

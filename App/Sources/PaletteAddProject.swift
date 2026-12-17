@@ -193,12 +193,7 @@ final class PaletteAddProjectFlow {
 
     // ponytail: no Bitbucket or Azure DevOps glyphs in the icon set; those rows show the link icon
     static func sourceGlyph(_ source: String) -> IconDefinition? {
-        switch source {
-        case "github": IconName.brandGitHub.definition
-        case "gitlab": IconName.brandGitLab.definition
-        case "forgejo": IconName.brandForgejo.definition
-        default: nil
-        }
+        source == "cursor-origin" ? nil : SourceControlMarks.mark(source)
     }
 
     /// `buildAddProjectRemoteSourceReadiness`.

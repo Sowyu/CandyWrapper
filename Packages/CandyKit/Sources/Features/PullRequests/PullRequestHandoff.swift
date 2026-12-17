@@ -90,10 +90,12 @@ public enum PullRequestHandoff {
     /// `buildFixFindingsHandoff` (line 1060): unresolved threads, line-less remarks and failing checks,
     /// at most 20 with checks kept first. `checks` is empty while the panel's checks are stale.
     public static func fixFindings(_ d: PullRequestDetail, checks: [PullRequestCheck], inThisThread: Bool) -> Task {
-        let threads = d.reviewThreads.filter { !$0.isResolved && $0.comments.contains { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+        // A thread whose comments hold only bot bookkeeping is empty, so it doesn't use up the limit (#44125).
+        let threads = d.reviewThreads.filter { !$0.isResolved && $0.comments.contains { C.readableBody($0.body) != nil } }
         let attached = Set(d.reviewThreads.flatMap { $0.comments.map(\.id) })
         let remarks = d.comments.filter { ($0.kind == "review" || $0.kind == "review-comment") && !attached.contains($0.id) }
-            .compactMap { c in PullRequestDetailLogic.visibleBody(c.body).map { remarkLine(c, body: $0) } }
+            // The remark as a reader sees it, without hidden HTML comments (#44088).
+            .compactMap { c in C.readableBody(c.body).map { remarkLine(c, body: $0) } }
         let failing = checks.filter { $0.status == "failure" || $0.status == "cancelled" }.map(checkLine)
         let inChecks = Array(failing.suffix(findingLimit))
         let inRemarks = Array(remarks.suffix(max(0, findingLimit - inChecks.count)))
@@ -133,7 +135,7 @@ public enum PullRequestHandoff {
             return Task(prompt: (["Fix the review finding attached to this message. It is attached on the line it was written against."] + pre).joined(separator: "\n"),
                         records: [C.pullRequestRecord(d), findingRecord(d, t)])
         case .comment(let c):
-            let body = PullRequestDetailLogic.visibleBody(c.body) ?? ""
+            let body = C.readableBody(c.body) ?? ""
             return Task(prompt: (["Fix the review remark quoted below. It names no line, so find what it refers to before changing anything."] + pre
                                  + ["> \(remarkLine(c, body: body))"]).joined(separator: "\n"),
                         records: [C.pullRequestRecord(d)])

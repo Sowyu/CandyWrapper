@@ -110,18 +110,18 @@ struct DesktopUpdateTests {
             #expect(offer.label == "Copy relaunch command")
         } else { Issue.record("The same server must offer the banner's manual relaunch action") }
         let notice = UpdateEverythingLogic.serverUpdateNotice([manual], target: target)
-        #expect(notice == "Server update available: Sandbox runs 0.1.1-nightly.20261017.3234, this app expects \(target)")
+        #expect(notice == "Server update available: Sandbox runs 0.1.1-nightly.20261017.3234, the newest is \(target)")
         let pill = SidebarUpdatePillView()
         pill.update = base
-        let pending = UpdateEverythingLogic.Pending(servers: plan.targets.count, providers: 2)
-        pill.setEverything(summary: "Update 2 providers", pending: pending, serverNotice: notice)
+        let pending = UpdateEverythingLogic.Pending(servers: plan.targets.count)
+        pill.setEverything(summary: "Update ", pending: pending, serverNotice: notice)
         var guidance = 0, automatic = 0, appDownloads = 0
         pill.onShowServerUpdates = { guidance += 1 }
         pill.onEverything = { automatic += 1 }
         pill.onDownload = { appDownloads += 1 }
-        #expect(!pill.isHidden && pill.iconStatus == .everything && pill.hasServerUpdates)
+        #expect(!pill.isHidden && pill.iconStatus == .everything && pill.hasRemoteUpdates)
         #expect(pill.tooltipText == notice && !pill.isInteractionDisabled)
-        #expect(pending.count == 2) // Manual servers do not become automatic Update all targets.
+        #expect(pending.count == 0) // Manual servers do not become automatic Update all targets.
         pill.performAction()
         #expect(guidance == 1 && automatic == 0)
         pill.update = base.onUpdateAvailable("0.1.3", at: at)
@@ -132,12 +132,17 @@ struct DesktopUpdateTests {
         pill.setEverything(summary: "Update a server", pending: .init(servers: 1), serverNotice: notice)
         pill.performAction()
         #expect(automatic == 1)
-        // A held automatic pass still offers the non-mutating guidance.
+        // While this app's own server downloads, the button holds no pass and still offers the guidance.
         pill.setEverything(summary: nil, pending: .init(servers: 1), serverNotice: notice)
         pill.performAction()
         #expect(guidance == 2 && automatic == 1)
-        pill.setEverything(summary: "Update 2 providers", pending: .init(providers: 2))
-        #expect(pill.iconStatus == .idle && !pill.hasServerUpdates)
+        // Waiting providers open the pass, whose dialog lists the manual server as skipped.
+        pill.setEverything(summary: "Update 2 providers", pending: .init(providers: 2), serverNotice: notice)
+        #expect(pill.iconStatus == .everything && pill.hasRemoteUpdates && pill.tooltipText == "Update 2 providers")
+        pill.performAction()
+        #expect(guidance == 2 && automatic == 2)
+        pill.setEverything(summary: "Update ", pending: .init())
+        #expect(pill.iconStatus == .idle && !pill.hasRemoteUpdates)
     }
 
     @Test func serverNoticeTracksVersionsSeparatelyFromUpdatePermission() {
@@ -173,14 +178,14 @@ struct DesktopUpdateTests {
         #expect(UpdateEverythingLogic.serverUpdateNotice([local, aniko, cloud], target: target) == nil)
         let pill = SidebarUpdatePillView()
         pill.setEverything(summary: nil, pending: .init(), serverNotice: UpdateEverythingLogic.serverUpdateNotice([local, aniko, cloud], target: target))
-        #expect(!pill.hasServerUpdates)
+        #expect(!pill.hasRemoteUpdates)
 
         // A remote that is behind is counted and named, the first one leads, and the click goes to its row.
         let behind = machine("studio", old), alsoBehind = machine("alvin", "0.1.12-nightly.20261120.5000")
         let shape = [local, aniko, behind, cloud, alsoBehind, machine("gone", old, connected: false), machine("off", old, off: true)]
         #expect(UpdateEverythingLogic.serverUpdateNoticeMachines(shape, target: target).map(\.environmentId) == ["studio", "alvin"])
         #expect(UpdateEverythingLogic.serverUpdateNotice(shape, target: target)
-            == "2 server updates available: studio runs \(old) and 1 more, this app expects \(target)")
+            == "2 server updates available: studio runs \(old) and 1 more, the newest is \(target)")
 
         // The notice counts exactly the rows in Environments > List that show an update: the saved environments
         // (every machine but the local one) whose row passes `rowOffersUpdate`, as SettingsController builds it.
@@ -205,7 +210,7 @@ struct DesktopUpdateTests {
                 let account = SidebarAccountRowView()
                 host.addSubview(account)
                 let cases: [(UpdateEverythingLogic.Pending, Bool, SidebarUpdatePillView.IconStatus)] = [
-                    (.init(providers: 1), false, .idle),
+                    (.init(providers: 1), false, .everything),
                     (.init(app: true), false, .available),
                     (.init(servers: 1), false, .everything),
                     (.init(app: true, servers: 1), false, .everything),

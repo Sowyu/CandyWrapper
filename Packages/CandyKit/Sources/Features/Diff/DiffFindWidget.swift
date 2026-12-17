@@ -50,7 +50,9 @@ final class DiffFindWidget: DSView {
         return max(80, min(Self.fieldWidth, availableWidth - fixed))
     }
     /// Below this the case, word and regex toggles leave the field too little room, so they hide.
-    private var showsToggles: Bool { fieldWidth >= 140 }
+    private var showsToggles: Bool { offersToggles && fieldWidth >= 140 }
+    /// False where the search has no case, word or regex options, like a PDF's.
+    var offersToggles = true { didSet { needsLayout = true } }
 
     /// `1 of 3`, or `No results` in the dimmer `[data-no-matches]` color.
     var countText = "" {

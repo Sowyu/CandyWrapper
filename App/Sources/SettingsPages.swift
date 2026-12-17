@@ -111,7 +111,15 @@ extension SettingsController {
             guard let session = self?.environments.session(env) else { throw EnvironmentHTTPError.network("offline") }
             return try await session.http.send(method, path, body: body?.utf8, contentType: body == nil ? nil : "application/json", token: session.token)
         }
+        c.voiceUpload = { [weak self] env, path, body in
+            guard let session = self?.environments.session(env) else { throw EnvironmentHTTPError.network("offline") }
+            var http = session.http
+            http.timeout = 130
+            return try await http.send("POST", path, body: body, contentType: "application/octet-stream", token: session.token)
+        }
         c.dictationSource = { DictationSession.shared.makeSource() }
+        c.appleSpeechAvailable = { AppleSpeech.isAvailable }
+        c.appleSpeechLocales = { await AppleSpeech.supportedLocales() }
         c.isClientHost = { [weak self] env in
             ["127.0.0.1", "localhost", "::1"].contains(self?.environments.routeInUse(env)?.host ?? "")
         }
@@ -233,6 +241,13 @@ extension SettingsController {
         let v: SettingsPageBase = section == .storage ? StorageSettingsView(context: pageContext) : GeneralSettingsView(context: pageContext)
         v.onHeightChange = { [weak self] in self?.page.pageChanged() }
         return v
+    }
+
+    /// Opens a page scrolled to one of its anchors, like the voice setup's "Other models" (`/settings/voice#speech-models`).
+    func open(_ section: SettingsSection, anchor: String) {
+        open(section)
+        page.pageChanged()
+        if let target = extraPages[section]?.anchor(anchor) { page.reveal(target) }
     }
 
     /// A search result: open its page, then scroll its anchor into view and pulse it.
@@ -540,6 +555,8 @@ extension SettingsController {
     /// `removeMembers` after the confirm: `project.delete {force: true}` per member; the whole project goes back
     /// to the thread view.
     private func deleteProjects(_ members: [SettingsScopeProject.Member], leave: Bool, done: (@MainActor (Bool) -> Void)? = nil) {
+        let removed = Set(members.map { ProjectId($0.projectId).scoped(to: $0.environmentId) })
+        let remaining = composer?.remainingCheckout(after: removed)
         Task {
             for m in members {
                 do {
@@ -554,6 +571,7 @@ extension SettingsController {
                     return
                 }
             }
+            if let remaining { composer?.moveDrafts(from: removed, to: remaining) }
             done?(true)
             if leave {
                 // `waitForProjectRemoval` (state/entities.ts, T3 3105 11fd54fcb): the delete returns before the shell

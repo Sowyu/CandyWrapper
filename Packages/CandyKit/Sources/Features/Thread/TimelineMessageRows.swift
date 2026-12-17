@@ -917,6 +917,7 @@ final class AssistantMessageRowView: TimelineRowView {
             model?.onAskSelectionInSideChat?(m.id.rawValue, selection)
         }
         markdown.canAskInSideChat = { [weak model = context.model] in model?.sideChatAvailable == true }
+        markdown.readAloudId = m.streaming ? nil : m.id.rawValue
         markdown.onReadFromHere = m.streaming ? nil : { selection, tail in
             ReadAloudController.shared.read(id: m.id.rawValue, markdown: m.text, from: selection.text, tail: tail)
         }
@@ -1018,10 +1019,18 @@ final class AssistantMetaContent: DSView, ReadAloudListener {
     func readAloudChanged() {
         let controller = readAloud
         let hidden = !readable || !controller.settings.speaks
-        let reading = controller.readingId == messageId
-        readButton.variant = reading ? .ghost : .ghostMuted
-        readButton.setAccessibilityLabel(reading ? "Stop reading" : "Read aloud")
-        readButton.setTooltip(reading ? "Stop reading" : "Read aloud")
+        // `ReadAloudButton` (ReadAloudButton.tsx:28-63 at 6347): the bar above the composer shows what plays; this marks
+        // the reply and says what a press does.
+        let action = controller.action(for: messageId)
+        readButton.variant = action != .read ? .ghost : .ghostMuted
+        let label = switch action {
+        case .stop, .cancel: "Stop reading"
+        case .resume: "Resume reading"
+        case .read: "Read aloud"
+        }
+        readButton.setAccessibilityLabel(label)
+        let failure = controller.failure.flatMap { $0.id == messageId ? $0.message : nil }
+        readButton.setTooltip(action == .cancel ? "Cancel speech generation" : failure ?? label)
         if readButton.isHidden != hidden { readButton.isHidden = hidden; needsLayout = true }
     }
 

@@ -374,7 +374,7 @@ final class WorkflowRunFeedView: DSView {
         let resumes = run.resumesAt.map(WorkflowTimeline.ms)
         let next = run.retired ? "cannot go on until its workflow version is registered again"
             : resumes == nil ? "waits for you to resume it"
-            : resumes! > nowMs ? "tries again by itself in \(formatDuration(resumes! - nowMs))" : "about to try again by itself"
+            : resumes! > nowMs ? "tries again by itself in \(formatDuration(WorkflowTimeline.wholeSeconds(resumes! - nowMs)))" : "about to try again by itself"
         let sub = (attempts > 0 ? "\(WorkflowTimeline.nthTry(attempts)) · " : "")
             + "\(TimestampFormat.formatRelativeTimeLabel(run.updatedAt, nowMs: Int64(nowMs))) · \(next)"
         let resume = ButtonView("Resume", variant: .default, size: .compact)
@@ -615,7 +615,8 @@ final class WorkflowRunFeedView: DSView {
         }
         // `mt-4 flex flex-col gap-4 @2xl/feed:flex-row`.
         y += 16
-        let tlW = wide ? 384 : w
+        // `@2xl/feed:w-[max(24rem,40%)]` (WorkflowRunFeed.tsx:1223 at 6347).
+        let tlW = wide ? max(384, (w * 0.4).rounded()) : w
         let th2 = timeline.height(forWidth: tlW)
         set(timeline, NSRect(x: 0, y: y, width: tlW, height: th2))
         var px: CGFloat, py: CGFloat, pw: CGFloat

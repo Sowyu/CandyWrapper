@@ -190,6 +190,8 @@ final class AddProjectToMachineForm: DSView {
         targetSelect.onChange = { [weak self] index in
             guard let self, self.targets.indices.contains(index) else { return }
             self.target = self.targets[index]
+            // A new machine, protocol or folder drops the last error (#45777).
+            self.error = nil
             self.syncTarget()
         }
         targetLabel.lineHeight = 20
@@ -200,6 +202,7 @@ final class AddProjectToMachineForm: DSView {
             // Pressing the pressed item clears Base UI's value; T3 ignores that and keeps the protocol.
             guard let index else { self.protocolToggle.selectedIndex = self.proto == .ssh ? 0 : 1; return }
             self.proto = index == 0 ? .ssh : .https
+            self.error = nil
             self.syncUrl()
         }
         urlLabel.lineHeight = 16

@@ -65,6 +65,11 @@ public struct SshEnvironmentTarget: Codable, Equatable, Sendable {
         if let port { merged.port = port }
         return merged
     }
+    /// Whether this resolved target is the one `requested` names: the same alias, and its user and port where it
+    /// names them. `ensure` hands back the requested port, so a saved target's state key can differ from the tunnel's.
+    public func isResolution(of requested: Self) -> Bool {
+        alias == requested.alias && (requested.username == nil || requested.username == username) && (requested.port == nil || requested.port == port)
+    }
     public var destination: String { username.map { "\($0)@\(alias)" } ?? alias }
     public var stateKey: String {
         let key = [alias, hostname, username ?? "", port.map(String.init) ?? ""].joined(separator: "\0")
@@ -92,22 +97,64 @@ public struct SshEnvironmentError: Error, Sendable, CustomStringConvertible {
 }
 
 public enum SshEnvironmentCommand {
+    // Timeouts from tunnel.ts:64-115 (6360), in seconds.
+    static let readyTimeout = 60.0, migrationGrace = 120.0, reuseReadyTimeout = 2.0, readyProbeTimeout = 1.0, pidExitWait = 2.0
+    static let runtimeRecordWait = 10.0, updateTTL = 60.0 // DESKTOP_UPDATE_IN_PROGRESS_TTL_MS (contracts desktopBootstrap.ts:46)
+    static let updateWait = updateTTL + 2 * (reuseReadyTimeout + readyProbeTimeout) + 1
+    static let ownerWait = readyTimeout + reuseReadyTimeout + readyProbeTimeout
+    /// `REMOTE_LAUNCH_LOCK_WAIT_SECONDS` (tunnel.ts:103-114), 335 s.
+    static let launchLockWait = Int((readyTimeout + migrationGrace + 2 * reuseReadyTimeout + 3 * pidExitWait + runtimeRecordWait + 5 * readyProbeTimeout + updateWait + ownerWait).rounded(.up))
+    /// The archive launch's ssh budget (tunnel.ts:1411-1413): 900 s for a cold install plus migration grace for the
+    /// lock holder and for this launch.
+    public static let archiveLaunchTimeout = 900 + 2 * migrationGrace
+    /// The pairing command may install the archive too (tunnel.ts:1474).
+    public static let archivePairingTimeout = 900.0
+    /// `DEFAULT_SSH_COMMAND_TIMEOUT_MS` (command.ts:17).
+    public static let defaultTimeout = 60.0
+
+    /// `baseSshArgs` (command.ts:110-129): an alias's own RemoteCommand or RequestTTY must not take over the session.
     public static func base(_ target: SshEnvironmentTarget, interactive: Bool = false) -> [String] {
-        ["-o", "BatchMode=\(interactive ? "no" : "yes")", "-o", "ConnectTimeout=10"] + (target.port.map { ["-p", String($0)] } ?? [])
+        ["-o", "BatchMode=\(interactive ? "no" : "yes")", "-o", "ConnectTimeout=10", "-o", "RemoteCommand=none", "-o", "RequestTTY=no"] + (target.port.map { ["-p", String($0)] } ?? [])
     }
+    /// `runSshCommand`'s arguments (command.ts:267-280): keepalives so a lost connection fails before a long
+    /// budget runs out, and `--` before the destination.
+    static func command(_ target: SshEnvironmentTarget, interactive: Bool, preHost: [String] = [], remote: [String] = []) -> [String] {
+        base(target, interactive: interactive) + ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"] + preHost + ["--", target.destination] + remote
+    }
+    /// `resolveSshTarget` (command.ts:420-454).
     public static func resolve(_ alias: String) throws -> [String] {
-        let target = try SshEnvironmentTarget(alias: alias)
-        return base(target) + ["-G", target.destination]
+        command(try SshEnvironmentTarget(alias: alias), interactive: false, preHost: ["-G"])
     }
-    public static func launch(_ target: SshEnvironmentTarget, interactive: Bool) -> [String] {
-        base(target, interactive: interactive) + [target.destination, "sh", "-l", "-s", "--", target.stateKey]
+    /// `launchOrReuseRemoteServer` (tunnel.ts:1405-1416): the state key and, when valid, this install's launcher id.
+    public static func launch(_ target: SshEnvironmentTarget, interactive: Bool, launcherId: String? = nil) -> [String] {
+        command(target, interactive: interactive, remote: loginShellArgs(validLauncherId(launcherId).map { "\(target.stateKey) \($0)" } ?? target.stateKey))
     }
+    /// `issueRemotePairingToken` (tunnel.ts:1471-1473).
     public static func pairing(_ target: SshEnvironmentTarget, interactive: Bool) -> [String] {
-        base(target, interactive: interactive) + [target.destination, "sh", "-s"]
+        command(target, interactive: interactive, remote: loginShellArgs())
     }
-    public static func tunnel(_ target: SshEnvironmentTarget, localPort: Int, remotePort: Int, interactive: Bool) throws -> [String] {
-        guard (1...65535).contains(localPort), (1...65535).contains(remotePort) else { throw SshEnvironmentError("Invalid SSH tunnel port.") }
-        return base(target, interactive: interactive) + ["-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-n", "-N", "-L", "\(localPort):127.0.0.1:\(remotePort)", target.destination]
+    /// `stopRemoteServer` (tunnel.ts:1524-1530): a plain `sh -s`, no login shell.
+    public static func stop(_ target: SshEnvironmentTarget, interactive: Bool) -> [String] {
+        command(target, interactive: interactive, remote: ["sh", "-s"])
+    }
+    /// `remoteLoginShellArgs` (tunnel.ts:1375-1383): shells known to take `-l -c` read their own login profiles,
+    /// any other shell keeps `sh -l`. `args` holds only the hex state key and launcher id.
+    static func loginShellArgs(_ args: String = "") -> [String] {
+        let rest = args.isEmpty ? "" : " -- \(args)"
+        return ["sh", "-c", shellSingleQuote(#"case "${SHELL##*/}" in bash|zsh|ksh|fish|nu) exec "$SHELL" -l -c "exec sh -s"# + rest + #"" ;; *) exec sh -l -s"# + rest + " ;; esac")]
+    }
+    /// `shellSingleQuote` (command.ts:178-180).
+    static func shellSingleQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+    /// `validLauncherId` (tunnel.ts:1357-1359): launcher ids reach remote shell commands, so only 32 lowercase hex pass.
+    public static func validLauncherId(_ id: String?) -> String? {
+        guard let id, id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return id
+    }
+    /// `startSshTunnel` (tunnel.ts:1706-1729): forwards to the loopback address the remote server bound.
+    public static func tunnel(_ target: SshEnvironmentTarget, localPort: Int, remotePort: Int, remoteHost: String = "127.0.0.1", interactive: Bool) throws -> [String] {
+        guard (1...65535).contains(localPort), (1...65535).contains(remotePort), remoteHost == "127.0.0.1" || remoteHost == "::1" else { throw SshEnvironmentError("Invalid SSH tunnel port.") }
+        let forward = "\(localPort):\(remoteHost == "::1" ? "[::1]" : remoteHost):\(remotePort)"
+        return base(target, interactive: interactive) + ["-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-n", "-N", "-L", forward, "--", target.destination]
     }
     /// `ASKPASS_POSIX_SCRIPT` (auth.ts:74-84). It holds no secret: ssh runs it with the password in its
     /// environment (`T3_SSH_AUTH_SECRET`), never on a command line or on disk.
@@ -134,14 +181,16 @@ exit 1
         }
         return env
     }
-    /// `EXACT_ARCHIVE_VERSION` (tunnel.ts:779-780): one SemVer segment, safe as a directory name and in quotes.
+    /// `EXACT_ARCHIVE_VERSION` (tunnel.ts:1273-1274): one SemVer segment, safe as a directory name and in quotes.
     static var exactVersion: Regex<Substring> { #/(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?/# }
-    /// The launch, pairing and stop scripts in archive mode (tunnel.ts:791-853): the remote downloads the
+    /// The launch, pairing and stop scripts in archive mode (tunnel.ts:1286-1370): the remote downloads the
     /// pinned release and uses the helpers inside it, so it needs no Node.
-    public static func scripts(version: String, stateKey: String) throws -> (launch: String, pairing: String, stop: String) {
+    public static func scripts(version: String, stateKey: String, launcherId: String? = nil) throws -> (launch: String, pairing: String, stop: String) {
         guard version.wholeMatch(of: exactVersion) != nil,
               stateKey.range(of: #"^[a-f0-9]{16}$"#, options: .regularExpression) != nil else { throw SshEnvironmentError("Invalid SSH runtime version or state key.") }
-        func replace(_ text: String, _ values: [String: String]) -> String {
+        // `applyScriptPlaceholders` (tunnel.ts:233-243) replaces in the listed order: a nested script brings
+        // placeholders that later entries fill.
+        func replace(_ text: String, _ values: KeyValuePairs<String, String>) -> String {
             values.reduce(text) { $0.replacingOccurrences(of: "@@\($1.key)@@", with: $1.value) }
         }
         // `stripTrailingNewlines` (tunnel.ts:229-231) on every nested script.
@@ -149,17 +198,36 @@ exit 1
         // ponytail: the archive runner leaves out T3's node-env prelude (only a dev-mode node runner calls it, and its
         // engine check is a serialized JS function), so the remote run-t3.sh differs from the official app's and a
         // managed server one app started restarts once when the other connects. Port the prelude if that matters.
+        let releaseBase = "'https://github.com/pingdotgg/t3code/releases/download'"
         let runner = strip(replace(SshRemoteScripts.REMOTE_RUNNER_SCRIPT, [
-            "T3_NODE_ENV_SCRIPT": "", "T3_NODE_SCRIPT_PATH": "''", "T3_ARCHIVE_VERSION": "'\(version)'",
-            "T3_RELEASE_BASE_URL": "'https://github.com/pingdotgg/t3code/releases/download'",
-            "T3_ARCHIVE_LOCK_WAIT_SECONDS": "360", "T3_ARCHIVE_DOWNLOAD_SECONDS": "240", "T3_ARCHIVE_CHECKSUMS_SECONDS": "30"]))
+            "T3_NODE_SCRIPT_PATH": "''", "T3_ARCHIVE_VERSION": "'\(version)'",
+            // `redactConfiguredUrl` leaves the default URL as it is: it has no query or credentials.
+            "T3_RELEASE_BASE_URL": releaseBase, "T3_RELEASE_BASE_URL_SHOWN": releaseBase,
+            "T3_ARCHIVE_LOCK_WAIT_SECONDS": "360", "T3_ARCHIVE_DOWNLOAD_SECONDS": "240", "T3_ARCHIVE_CHECKSUMS_SECONDS": "30",
+            "T3_NODE_ENV_SCRIPT": ""]))
+        let ms = { (seconds: Double) in String(Int(seconds * 1000)) }
+        // `buildRemoteLaunchScript` (tunnel.ts:1324-1348).
         let launch = replace(SshRemoteScripts.REMOTE_LAUNCH_SCRIPT, [
-            "T3_NODE_ENV_SCRIPT": "", "T3_ARCHIVE_MODE": "1", "T3_RUNNER_SCRIPT": runner,
+            "T3_UPDATE_MARKER_FILE": "desktop-update-in-progress", "T3_UPDATE_TTL_MS": ms(updateTTL), "T3_UPDATE_TTL_SECONDS": String(Int(updateTTL)),
+            "T3_ARCHIVE_MODE": "1", "T3_NODE_ENV_SCRIPT": "", "T3_RUNNER_SCRIPT": runner,
             "T3_PICK_PORT_SCRIPT": strip(SshRemoteScripts.REMOTE_PICK_PORT_SCRIPT), "T3_WAIT_READY_SCRIPT": strip(SshRemoteScripts.REMOTE_WAIT_READY_SCRIPT),
-            "T3_DEFAULT_REMOTE_PORT": "3773", "T3_REMOTE_PORT_SCAN_WINDOW": "200", "T3_READY_TIMEOUT_MS": "60000",
-            "T3_REUSE_READY_TIMEOUT_MS": "2000", "T3_READY_PROBE_TIMEOUT_MS": "1000"])
-        return (launch, replace(SshRemoteScripts.REMOTE_PAIRING_SCRIPT, ["T3_STATE_KEY": stateKey, "T3_RUNNER_SCRIPT": runner]),
-                replace(SshRemoteScripts.REMOTE_STOP_SCRIPT, ["T3_STATE_KEY": stateKey]))
+            "T3_MANAGED_SERVER_RUNNING_SCRIPT": SshRemoteScripts.REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+            "T3_ENSURE_T3_HOME_SCRIPT": SshRemoteScripts.REMOTE_ENSURE_T3_HOME_SCRIPT,
+            "T3_DEFAULT_REMOTE_PORT": "3773", "T3_REMOTE_PORT_SCAN_WINDOW": "200", "T3_READY_TIMEOUT_MS": ms(readyTimeout),
+            "T3_MIGRATION_GRACE_MS": ms(migrationGrace), "T3_READY_TIMEOUT_SECONDS": String(Int(readyTimeout)),
+            "T3_REUSE_READY_TIMEOUT_MS": ms(reuseReadyTimeout), "T3_READY_PROBE_TIMEOUT_MS": ms(readyProbeTimeout),
+            "T3_PID_EXIT_WAIT_TICKS": String(Int(pidExitWait * 10)), "T3_LAUNCH_LOCK_WAIT_SECONDS": String(launchLockWait),
+            "T3_RUNTIME_RECORD_WAIT_SECONDS": String(Int(runtimeRecordWait))])
+        let pairing = replace(SshRemoteScripts.REMOTE_PAIRING_SCRIPT, [
+            "T3_STATE_KEY": stateKey, "T3_ENSURE_T3_HOME_SCRIPT": SshRemoteScripts.REMOTE_ENSURE_T3_HOME_SCRIPT, "T3_RUNNER_SCRIPT": runner])
+        let stop = replace(SshRemoteScripts.REMOTE_STOP_SCRIPT, [
+            "T3_STATE_KEY": stateKey, "T3_LAUNCHER_ID": validLauncherId(launcherId) ?? "",
+            "T3_MANAGED_SERVER_RUNNING_SCRIPT": SshRemoteScripts.REMOTE_MANAGED_SERVER_RUNNING_SCRIPT])
+        return (launch, pairing, stop)
+    }
+    /// `isSshAgentSigningFailure` (auth.ts:290-296): a password can't fix a local agent that refused to sign.
+    static func isAgentSigningFailure(_ message: String) -> Bool {
+        message.range(of: #"sign_and_send_pubkey: signing failed(?: for [^\n]* from agent:|: (?:agent refused operation|communication with agent failed))"#, options: .regularExpression) != nil
     }
     /// The last non-empty stdout line as JSON (`getLastNonEmptyOutputLine`, command.ts:117-125); login banners come first.
     public static func lastJSON<T: Decodable>(_ output: String, as: T.Type) throws -> T {
@@ -173,8 +241,18 @@ exit 1
         return redacted.count > 4000 ? redacted.prefix(4000) + "\n[truncated]" : redacted
     }
     /// `normalizeSshErrorMessage` (command.ts:149-160): stderr, else redacted stdout, else a fallback.
-    public static func failureMessage(stdout: String, stderr: String, destination: String, status: Int32) -> String {
+    public static func failureMessage(stdout: String, stderr: String, destination: String, status: Int32, port: Int? = nil) -> String {
         let err = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        // `hostKeyVerificationMessage` (command.ts:190-211): the app never answers host key prompts, so it tells the
+        // user the command to check the fingerprint with.
+        if stderr.contains("Host key verification failed") {
+            let command = (["ssh"] + (port.map { ["-p", String($0)] } ?? []) + (destination.hasPrefix("-") ? ["--"] : []) + [destination])
+                .map { $0.range(of: #"^[A-Za-z0-9_@%+=:,./-]+$"#, options: .regularExpression) != nil ? $0 : shellSingleQuote($0) }.joined(separator: " ")
+            let guidance = stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+                ? "The host key for \(destination) has changed since it was trusted. Only if you expect this change, remove the old key with the `ssh-keygen -R` command in the output below, run `\(command)` in a terminal, check that the new host key fingerprint is the one you expect, then try again."
+                : "SSH could not verify the host key for \(destination). Run `\(command)` in a terminal, check that the host key fingerprint is the one you expect, then try again."
+            return guidance + "\n\n" + err
+        }
         if !err.isEmpty { return err }
         let out = diagnostic(stdout).trimmingCharacters(in: .whitespacesAndNewlines)
         return out.isEmpty ? "SSH command failed for \(destination) (exit \(status))." : out

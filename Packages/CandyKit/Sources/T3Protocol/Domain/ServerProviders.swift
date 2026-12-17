@@ -291,6 +291,9 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
     public var setup: JSONValue?
     public var nativeSessions: JSONValue?
     public var configurableProviders: Bool?
+    /// Its text generation can read a checkout, which review guides need; older servers omit it
+    /// (`isProviderCheckoutInvestigationCapable`, contracts/server.ts at 6347, #55470).
+    public var investigatesCheckout: Bool?
     /// `runtimePaths` (`{homePath, shadowHomePath}`, contracts server.ts:278-283): a managed Codex instance's homes.
     public var runtimePaths: JSONValue?
     /// `mcpStartupFailures` (6316 contracts server.ts:272-285): MCP servers that failed to start in this provider.
@@ -330,7 +333,7 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         case supportsConversationRollback, reportsContextWindow, supportedRuntimeModes, requiresNewThreadForModelChange, enabled, installed
         case status, message, availability, unavailableReason, models, subProviders, updateRequiredModels, modelsRetained, slashCommands, skills, workspaceSnapshots, version, auth, checkedAt, usageLimits
         case updateState, versionAdvisory, compatibilityAdvisory, setup, nativeSessions, configurableProviders, runtimePaths
-        case mcpStartupFailures
+        case mcpStartupFailures, investigatesCheckout
     }
     private enum ContinuationKeys: String, CodingKey { case groupKey }
 
@@ -377,6 +380,7 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         compatibilityAdvisory = (try? c.decodeIfPresent(JSONValue.self, forKey: .compatibilityAdvisory)) ?? nil
         nativeSessions = try? c.decodeIfPresent(JSONValue.self, forKey: .nativeSessions)
         configurableProviders = try? c.decodeIfPresent(Bool.self, forKey: .configurableProviders)
+        investigatesCheckout = try? c.decodeIfPresent(Bool.self, forKey: .investigatesCheckout)
         setup = (try? c.decodeIfPresent(JSONValue.self, forKey: .setup)) ?? nil
         runtimePaths = (try? c.decodeIfPresent(JSONValue.self, forKey: .runtimePaths)) ?? nil
         mcpStartupFailures = ((try? c.decodeIfPresent(JSONValue.self, forKey: .mcpStartupFailures)) ?? nil)?.arrayValue?
@@ -442,6 +446,10 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     public var keybindings: [ResolvedKeybindingRule]
     /// `environment.capabilities` booleans (threadAutoSettlement, threadRestartContinuation, ...).
     public var capabilities: Set<String> = []
+    /// `environment.capabilities.fileAttachments` for this socket: a 6347 server offers 2 GiB here to a socket from its
+    /// own machine or over Tailscale, and sets `tailscalePeer` when the peer has a Tailscale address (ws.ts at 6347).
+    public var fileUploadBytes: Int?
+    public var tailscalePeer = false
     /// `keybindingsConfigPath`: the server's keybindings.json.
     public var keybindingsConfigPath: String?
     /// `usageLimitSources`: never in a snapshot; `usageLimitSourcesUpdated` fills it and it survives snapshots.
@@ -526,6 +534,9 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         serverTime = try? c.decodeIfPresent(T3Timestamp.self, forKey: .serverTime)
         managedPolicy = try? c.decodeIfPresent(JSONValue.self, forKey: .managedPolicy)
         capabilities = Set((environment?["capabilities"]?.objectValue ?? [:]).compactMap { $0.value.boolValue == true ? $0.key : nil })
+        let fileAttachments = environment?["capabilities"]?["fileAttachments"]
+        fileUploadBytes = fileAttachments?["maxUploadBytes"]?.intValue
+        tailscalePeer = fileAttachments?["tailscalePeer"]?.boolValue == true
         // These flags live at ServerConfig's top level (server.ts:687-688).
         if try c.decodeIfPresent(Bool.self, forKey: .threadFind) == true { capabilities.insert("threadFind") }
         if try c.decodeIfPresent(Bool.self, forKey: .threadFindProgressive) == true { capabilities.insert("threadFindProgressive") }
@@ -565,7 +576,7 @@ public struct ServerEventLoopStall: Decodable, Hashable, Sendable {
     public func notice(hostLabel: String) -> (title: String, description: String) {
         let seconds = Int((Double(durationMs) / 1000).rounded())
         let description = if let loadAverage, loadAverage > Double(cpuCount) {
-            "Its CPU is overloaded (load \(Int(loadAverage.rounded())) on \(cpuCount) cores)."
+            "Its CPU is overloaded (load \(Int(loadAverage.rounded())) on \(cpuCount) \(cpuCount == 1 ? "core" : "cores"))."
         } else {
             "T3 Code on \(hostLabel) was too busy to answer."
         }

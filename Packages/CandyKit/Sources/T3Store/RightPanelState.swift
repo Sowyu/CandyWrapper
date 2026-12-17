@@ -288,6 +288,15 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     /// The subagents the Subagents panel has been offered for, comma joined (`proactiveSubagentsKey`, 6316
     /// rightPanelStore.ts:175, 1070-1097). Once the user closes the panel it stays closed for them. Nil in older saves.
     public var proactiveSubagentsKey: String?
+    /// The file tab opened as a preview (`tabMode: "preview"`, 6347 rightPanelStore.ts, #49834): browsing the Files
+    /// tree reuses it until the user keeps it. Nil in older saves and while every file tab is kept.
+    public var previewFileId: String?
+
+    /// `isPreviewFileSurface`.
+    public func isPreviewFile(_ id: String) -> Bool { id == previewFileId && surfaces.contains { $0.id == id } }
+
+    /// `keepFile`: the preview tab becomes an ordinary one.
+    public mutating func keepFile(_ id: String) { if previewFileId == id { previewFileId = nil } }
 
     /// `openProactive` for subagents (rightPanelStore.ts:1070-1097 at 6316) with Redesign's rules: subagents the panel
     /// was offered for never reopen it, a panel already showing the tab keeps what the user has, and the tab comes to
@@ -446,8 +455,9 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     }
 
     /// `openFile` (rightPanelStore.ts:690-723): "." is the explorer; a file tab replaces the
-    /// standalone explorer, keeps its place when already open and counts one more reveal.
-    public mutating func openFile(_ requestedPath: String, line: Int? = nil) {
+    /// standalone explorer, keeps its place when already open and counts one more reveal. With `preview` (6347
+    /// `tabMode: "preview"`, #49834) a new file takes the preview tab's place, and a kept tab stays kept.
+    public mutating func openFile(_ requestedPath: String, line: Int? = nil, preview: Bool = false) {
         if requestedPath == "." { upsert(.files); return }
         var path = requestedPath
         let isDriveRoot = path.range(of: #"^[A-Za-z]:/+$"#, options: .regularExpression) != nil
@@ -460,7 +470,17 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         var previous = 0
         if let existing = kept.first(where: { $0.id == id }), case .file(_, _, let count) = existing { previous = count }
         let surface = RightPanelSurface.file(path: path, revealLine: line.map { max(1, $0) }, revealRequestId: previous + 1)
-        surfaces = kept.contains(where: { $0.id == id }) ? kept.map { $0.id == id ? surface : $0 } : kept + [surface]
+        let existing = kept.contains(where: { $0.id == id })
+        let asPreview = preview && (!existing || isPreviewFile(id))
+        if existing {
+            surfaces = kept.map { $0.id == id ? surface : $0 }
+        } else if asPreview, let slot = kept.firstIndex(where: { isPreviewFile($0.id) }) {
+            surfaces = kept
+            surfaces[slot] = surface
+        } else {
+            surfaces = kept + [surface]
+        }
+        if asPreview { previewFileId = id } else if previewFileId == id { previewFileId = nil }
         isOpen = true
         activeSurfaceId = id
     }
@@ -504,6 +524,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     /// the last remaining terminal takes over when the active one closed.
     public mutating func closeTerminal(_ surfaceId: String, terminalId: String) {
         guard let index = surfaces.firstIndex(where: { $0.id == surfaceId }), var t = surfaces[index].terminal else { return }
+        let closedAt = t.terminalIds.firstIndex(of: terminalId) ?? t.terminalIds.count
         t.terminalIds.removeAll { $0 == terminalId }
         if t.terminalIds.isEmpty {
             surfaces.remove(at: index)
@@ -511,8 +532,22 @@ public struct RightPanelState: Codable, Sendable, Equatable {
             if activeSurfaceId == surfaceId { activeSurfaceId = surfaces.isEmpty ? nil : surfaces[min(index, surfaces.count - 1)].id }
             return
         }
-        if t.activeTerminalId == terminalId { t.activeTerminalId = t.terminalIds.last ?? t.terminalIds[0] }
+        // The split beside the closed one takes focus, not the last (50464c16e0).
+        if t.activeTerminalId == terminalId { t.activeTerminalId = t.terminalIds[min(closedAt, t.terminalIds.count - 1)] }
         surfaces[index] = .terminal(t)
+    }
+
+    /// `reconcileTerminalSurfaces` (rightPanelStore.ts:1620-1660 at 6347, #48802): a terminal the server listed last
+    /// time (`previous`, from the same terminal manager) and no longer lists closed elsewhere, so its tab goes even
+    /// behind another tab, which has no viewport to see the session end. Returns what to remember for next time: the
+    /// panel's terminals the server lists, sorted.
+    public mutating func reconcileTerminals(listed: Set<String>, previous: [String]) -> [String] {
+        for id in previous where !listed.contains(id) {
+            for surface in surfaces where surface.terminal?.terminalIds.contains(id) == true {
+                closeTerminal(surface.id, terminalId: id)
+            }
+        }
+        return surfaces.flatMap { $0.terminal?.terminalIds ?? [] }.filter(listed.contains).sorted()
     }
 
     /// Every terminal id the panel's tabs show (the drawer leaves them out, ChatView.tsx:1013-1022).
@@ -522,6 +557,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     public mutating func move(_ id: String, to index: Int) {
         guard let from = surfaces.firstIndex(where: { $0.id == id }), from != index, surfaces.indices.contains(index) else { return }
         surfaces.insert(surfaces.remove(at: from), at: index)
+        keepFile(id) // A moved preview tab is kept (6347 moveSurfaces).
     }
 
     /// `activateSurface`.
@@ -572,6 +608,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         let insert = rest.firstIndex(where: { $0.id == targetId })! + (first < target ? 1 : 0)
         rest.insert(contentsOf: block, at: insert)
         surfaces = rest
+        if let preview = previewFileId, moving.contains(preview) { previewFileId = nil }
     }
 
     /// `closeOtherSurfaces`.
@@ -661,10 +698,12 @@ public struct ClosedPanelTabs: Codable, Sendable, Equatable {
     /// `planNextReopen` (reopenClosedView.ts:28-56), simplified to known threads: entries whose
     /// thread is gone are dropped, entries already open are dropped, the first other one restores.
     /// Returns it after removing it and everything dropped on the way.
-    public mutating func popNext(threadExists: (String) -> Bool, panel: (String) -> RightPanelState) -> Entry? {
+    /// `gone` drops an entry whose own view no longer exists, like a side chat that closing deleted (7d13649477).
+    public mutating func popNext(threadExists: (String) -> Bool, gone: (Entry) -> Bool = { _ in false },
+                                 panel: (String) -> RightPanelState) -> Entry? {
         while let entry = entries.first {
             entries.removeFirst()
-            guard threadExists(entry.threadKey) else { continue }
+            guard threadExists(entry.threadKey), !gone(entry) else { continue }
             let state = panel(entry.threadKey)
             if state.isOpen, state.surfaces.contains(where: { $0.id == entry.surface.id }) { continue }
             return entry

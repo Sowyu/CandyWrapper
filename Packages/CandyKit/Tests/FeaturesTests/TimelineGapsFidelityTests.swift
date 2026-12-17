@@ -173,7 +173,7 @@ struct TimelineGapsFidelityTests {
     @Test func inspectorBlocks() {
         let change = Self.detail("file-change")
         #expect(change.blocks.map(\.text) == ["demo-repo/Sources/Login.swift", "update demo-repo/Sources/Login.swift",
-                                              "rename Sources/Old.swift → demo-repo/Sources/Session.swift (swift, text/x-swift)"])
+                                              "rename demo-repo/Sources/Old.swift → demo-repo/Sources/Session.swift (swift, text/x-swift)"])
         guard case .openDiff(let target) = change.blocks[0].action else { Issue.record("Missing tool diff action"); return }
         #expect(target.runId == RunId("run-1"))
         #expect(target.filePath == "/tmp/demo-repo/Sources/Login.swift")

@@ -18,10 +18,24 @@ public enum RouteCheck {
 
     /// Checks every route at once and returns the first, in preference order, whose check passes: a dead LAN address
     /// ahead of a working tunnel costs one check timeout, not one per route. Within `headStart` a route waits for every
-    /// route ahead of it; after it, a route still being checked is passed over and the first that passed wins.
-    public static func check(_ routes: [URL], headStart: Duration = RouteCheck.headStart,
+    /// tier ahead of it; after it, a route still being checked is passed over and the first that passed wins.
+    ///
+    /// A tier is a run of routes of one `kind`, such as a work and a home LAN address, and they race: the first of
+    /// them to answer wins without waiting on a silent peer. `prioritized`, the remembered or switch-target route,
+    /// is a tier of its own (driver.ts `connectOverRoutes` at 6347, #57086).
+    public static func check(_ routes: [URL], kind: ((URL) -> Int)? = nil, prioritized: URL? = nil,
+                             headStart: Duration = RouteCheck.headStart,
                              check: @escaping @Sendable (URL) async -> Bool) async -> Outcome {
         guard !routes.isEmpty else { return Outcome(first: nil, silent: []) }
+        var tiers: [Range<Int>] = []
+        for i in routes.indices {
+            if let kind, let last = tiers.last, kind(routes[i]) == kind(routes[i - 1]),
+               routes[i] != prioritized, routes[i - 1] != prioritized {
+                tiers[tiers.count - 1] = last.lowerBound..<(i + 1)
+            } else {
+                tiers.append(i..<(i + 1))
+            }
+        }
         return await withTaskGroup(of: (Int, Bool)?.self) { group in
             for (index, route) in routes.enumerated() { group.addTask { (index, await check(route)) } }
             // nil marks the end of the head start.
@@ -31,10 +45,11 @@ public enum RouteCheck {
             func silent() -> [URL] { results.enumerated().compactMap { $0.element == false ? routes[$0.offset] : nil } }
             func winner() -> Int? {
                 if headStartOver { return results.firstIndex(of: true) }
-                // The earliest route whose earlier routes all failed.
-                for (i, result) in results.enumerated() {
-                    guard let result else { return nil }
-                    if result { return i }
+                // A route that passed in the earliest tier whose earlier tiers all failed. It runs after every
+                // answer, so the first route of a tier to pass is the only one that has.
+                for tier in tiers {
+                    if let i = tier.first(where: { results[$0] == true }) { return i }
+                    if tier.contains(where: { results[$0] == nil }) { return nil }
                 }
                 return nil
             }
@@ -88,4 +103,23 @@ public struct RouteBackoff: Sendable {
 
     /// Another network: a silent route may answer now (supervisor.ts:1340, `forgetSilentRoutes`).
     public mutating func networkChanged() { silent = [:] }
+}
+
+/// The route an environment connected on last, tried first on the next cold start (supervisor.ts `startupRouteId`
+/// at 6347, #57086). It is kept with the route list it came from, so a reordered or edited list forgets it.
+public enum LastConnectedRoute {
+    static func key(_ environmentId: String) -> String { "lastConnectedRoute." + environmentId }
+    static func signature(_ routes: [URL]) -> String { routes.map(EnvironmentRoute.origin).joined(separator: " ") }
+
+    public static func recall(_ registration: EnvironmentRegistration, defaults: UserDefaults = .standard) -> URL? {
+        guard let saved = defaults.dictionary(forKey: key(registration.environmentId)) as? [String: String],
+              saved["routes"] == signature(registration.routes), let origin = saved["route"] else { return nil }
+        return registration.routes.first { EnvironmentRoute.origin($0) == origin }
+    }
+
+    public static func remember(_ route: URL, _ registration: EnvironmentRegistration, defaults: UserDefaults = .standard) {
+        let value = ["route": EnvironmentRoute.origin(route), "routes": signature(registration.routes)]
+        guard defaults.dictionary(forKey: key(registration.environmentId)) as? [String: String] != value else { return }
+        defaults.set(value, forKey: key(registration.environmentId))
+    }
 }

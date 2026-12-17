@@ -4,7 +4,7 @@ import T3Protocol
 /// "Update everything" from the sidebar update button (T3 3105 d83929ad0 and eeaac49a9,
 /// sidebar/updateEverything.logic.ts). One click updates every connected machine's outdated providers, then the
 /// servers behind this client's T3 version, then this app last. CandyWrapper installs no T3 server with its own
-/// update, so no machine counts as `hostedByThisApp`, and its target is always the T3 version it implements.
+/// update, so no machine counts as `hostedByThisApp`. Each server moves to the newest release on its own track (`newestTarget`).
 public enum UpdateEverythingLogic {
     /// `UpdateEverythingMachine`, with the server's update path already resolved.
     public struct Machine: Equatable, Sendable {
@@ -27,6 +27,8 @@ public enum UpdateEverythingLogic {
         public var connectionError: String?
         /// The local environment, T3's `PrimaryConnectionTarget`. It has no row in Environments > List.
         public var primary = false
+        /// The version this server should run (`newestTarget`), nil for the pass's own target.
+        public var target: String?
         public init(environmentId: String, label: String, serverVersion: String?, connected: Bool, canMaintain: Bool, updating: Bool,
                     capabilities: ServerUpdateCapabilities, ownServer: Bool = false, continuesThreads: Bool = false,
                     turnedOff: Bool = false, connectionError: String? = nil, primary: Bool = false) {
@@ -48,10 +50,23 @@ public enum UpdateEverythingLogic {
         return core[match].contains("-nightly.") ? "nightly" : "preview"
     }
 
-    /// `collectServerUpdateTargets`: the servers this pass moves to `target`, and the behind ones it leaves alone.
+    /// The version a server should run: the newest published release on its own track. T3's app updates itself hourly and
+    /// moves its servers to that version (`resolveFleetTargetVersion`, updateEverything.logic.ts:90-99 at 6360);
+    /// CandyWrapper's T3 version is fixed per release, so it only serves as the floor on its own track. A server never
+    /// crosses tracks here, and a track nobody has looked up yet offers nothing.
+    public static func newestTarget(for server: String, published: PublishedReleases?, client: String = ServerVersionSkewLogic.clientVersion) -> String {
+        let track = channel(server)
+        if track == "preview" { return client }
+        let newest = track == "nightly" ? published?.nightly : published?.latest
+        guard track == channel(client) else { return newest ?? server }
+        return newest.flatMap { ServerVersionSkewLogic.serverIsBehind(client, client: $0) ? $0 : nil } ?? client
+    }
+
+    /// `collectServerUpdateTargets`: the servers this pass moves to their `target`, and the behind ones it leaves alone.
     public static func serverTargets(_ machines: [Machine], target: String) -> (targets: [Machine], skipped: [Skipped]) {
         var targets: [Machine] = [], skipped: [Skipped] = []
         for m in machines {
+            let target = m.target ?? target
             if let v = m.serverVersion, !ServerVersionSkewLogic.serverIsBehind(v, client: target) { continue }
             let skip = { (reason: String) in skipped.append(Skipped(environmentId: m.environmentId, label: m.label, reason: reason)) }
             // `unavailableReason` (updateEverything.logic.ts:152-173 at 5258, #41672).
@@ -87,17 +102,17 @@ public enum UpdateEverythingLogic {
     /// no row there, and T3 never counts it (`hostedByThisApp`, useUpdateEverything.ts:41-48, updateEverything.logic.ts:96).
     public static func serverUpdateNoticeMachines(_ machines: [Machine], target: String) -> [Machine] {
         machines.filter { m in
-            !m.primary && !m.ownServer && rowOffersUpdate(enabled: !m.turnedOff, connected: m.connected, serverVersion: m.serverVersion, target: target)
+            !m.primary && !m.ownServer && rowOffersUpdate(enabled: !m.turnedOff, connected: m.connected, serverVersion: m.serverVersion, target: m.target ?? target)
         }
     }
 
-    /// The notice and the button's tooltip: "Server update available: studio runs 0.1.12, this app expects 0.1.13".
+    /// The notice and the button's tooltip: "Server update available: studio runs 0.1.12, the newest is 0.1.13".
     public static func serverUpdateNotice(_ machines: [Machine], target: String) -> String? {
         let counted = serverUpdateNoticeMachines(machines, target: target)
         guard let first = counted.first, let version = first.serverVersion else { return nil }
         let head = counted.count == 1 ? "Server update available" : "\(counted.count) server updates available"
         let more = counted.count == 1 ? "" : " and \(counted.count - 1) more"
-        return "\(head): \(first.label) runs \(version)\(more), this app expects \(target)"
+        return "\(head): \(first.label) runs \(version)\(more), the newest is \(first.target ?? target)"
     }
 
     public struct MachineRow: Equatable, Sendable {
@@ -131,7 +146,7 @@ public enum UpdateEverythingLogic {
         }
         for s in servers {
             // A desktop-managed server installs whatever its own app's feed offers: no version to show.
-            add(s.environmentId, s.label, [s.capabilities.selfUpdate == .desktopManaged && !s.ownServer ? "desktop app update" : "server to \(target)"])
+            add(s.environmentId, s.label, [s.capabilities.selfUpdate == .desktopManaged && !s.ownServer ? "desktop app update" : "server to \(s.target ?? target)"])
         }
         for m in providerMachines { add(m.environmentId, m.label, m.providers) }
         let lines = (localVersion.map { ["This app: \($0), restarts last"] } ?? [])
@@ -154,8 +169,14 @@ public enum UpdateEverythingLogic {
         }
         for machine in providerMachines { update(machine.environmentId, machine.label) { $0.providers = machine.providers } }
         for machine in skipped { update(machine.environmentId, machine.label) { $0.skipped = machine.reason } }
+        // Servers on two tracks move to two versions.
+        var versions: [String] = []
+        for s in servers where s.capabilities.selfUpdate != .desktopManaged || s.ownServer {
+            let version = s.target ?? target
+            if !versions.contains(version) { versions.append(version) }
+        }
         return Description(summary: summary, lines: lines,
-            version: localVersion ?? (servers.contains { $0.capabilities.selfUpdate != .desktopManaged || $0.ownServer } ? target : nil),
+            version: localVersion ?? (versions.isEmpty ? nil : versions.joined(separator: " and ")),
             providerCount: providerCount, rows: rows)
     }
 
@@ -300,7 +321,8 @@ public enum UpdateEverythingLogic {
     /// which includes a machine no longer among `current`.
     public static func restoredRetry(_ m: RunMachine, current: [Machine]) -> RestoredRetry? {
         guard m.failed == true, !m.updatesServer, let target = m.handedOffVersion,
-              let now = current.first(where: { $0.environmentId == m.environmentId }) else { return nil }
+              var now = current.first(where: { $0.environmentId == m.environmentId }) else { return nil }
+        now.target = nil // the version it was restarting into
         if now.connected, let v = now.serverVersion, !ServerVersionSkewLogic.serverIsBehind(v, client: target) { return .current }
         return serverTargets([now], target: target).targets.isEmpty ? nil : .update
     }
@@ -421,12 +443,6 @@ public enum UpdateEverythingLogic {
         }
         /// N in the account menu's "Update all (N)".
         public var count: Int { (app ? 1 : 0) + (runtime ? 1 : 0) + servers + providers }
-    }
-
-    /// Dither (the user's rule, 2026-10-22): this app's own update shows at once, but servers, the runtime and
-    /// providers wait until no thread runs on this Mac, so an update never cuts off local work. Remote turns don't hold them.
-    public static func offered(_ pending: Pending, runningOnThisMac: Bool) -> Pending {
-        runningOnThisMac ? Pending(app: pending.app) : pending
     }
 
     static func count(_ n: Int, _ noun: String) -> String? { n == 0 ? nil : "\(n) \(noun)\(n == 1 ? "" : "s")" }

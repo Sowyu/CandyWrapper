@@ -249,6 +249,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopManaged = DesktopManagedController(window: window, environments: environments)
         ScheduledTasksStore.shared.environments = environments
         DictationSession.shared.environments = environments
+        // Read aloud asks the chosen environment for speech and plays its token URL.
+        ReadAloudController.shared.environment = ReadAloudEnvironmentAccess(
+            request: { [weak environments] env, method, path, body, timeout in
+                guard let session = environments?.session(env) else { throw ReadAloudRequestError(reason: nil) }
+                var http = session.http
+                http.timeout = timeout
+                do {
+                    return try await http.send(method, path, body: body?.utf8, contentType: body == nil ? nil : "application/json", token: session.token)
+                } catch EnvironmentHTTPError.status(_, let body?) {
+                    throw ReadAloudRequestError(reason: body.reason ?? body.tag)
+                }
+            },
+            url: { [weak environments] env, path in
+                environments?.routeInUse(env).flatMap { URL(string: path, relativeTo: $0)?.absoluteURL }
+            })
         _ = environments.observe { ScheduledTasksStore.shared.environmentsChanged() }
         let t3Connect = T3ConnectController(environments: environments, fake: fakeConnect)
         self.t3Connect = t3Connect
@@ -307,6 +322,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.composer.openProviderSetup = { [weak settings] in settings?.open(.providers) }
         threads.composer.openVoiceSettings = { [weak settings] in settings?.open(.voice) }
         DictationSession.shared.openVoiceSettings = threads.composer.openVoiceSettings
+        DictationSession.shared.openVoiceSettingsAnchor = { [weak settings] anchor in settings?.open(.voice, anchor: anchor) }
+        DictationSession.shared.showToast = { [weak threads] title, message in
+            threads?.panel.toasts.show(ToastView(title: title, message: message, kind: .success))
+        }
+        // `toastReadAloudError` (ReadAloudButton.tsx at 6347).
+        ReadAloudController.shared.onFailure = { [weak threads] message in
+            threads?.panel.toasts.show(ToastView(title: "Could not read aloud", message: message, kind: .error))
+        }
         // The model picker's Add provider: Settings' wizard over the chat, writing through Settings' context.
         threads.composer.presentAddProvider = { [weak settings, weak threads] env, label, existing, window in
             guard let settings else { return }
@@ -407,10 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sidebar.updatePill.onShowServerUpdates = { [weak settings, weak everything] in
             settings?.revealEnvironment(everything?.firstServerNoticeId)
         }
-        updates?.holdsServerUpdates = { [weak everything] in everything?.holdsServerUpdates ?? false }
-        everything.onHoldChange = { [weak self] in self?.updates?.refresh() }
         threads.composer.configObservers.append { [weak everything] _ in everything?.providersChanged() }
-        if !Self.isPreview { updater.start(); runtime.start() }
+        if !Self.isPreview { updater.start(); runtime.start(); threads.serverUpdates.startReleaseChecks() }
         installShortcuts(window: window, layout: layout, sidebar: sidebar, environments: environments, threads: threads,
                          commands: commands, settings: settings)
         installNotifications(window: window, environments: environments, threads: threads, commands: commands, settings: settings)
@@ -865,8 +886,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onKey { event in
             guard event.charactersIgnoringModifiers?.lowercased() == "f", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
                   let responder = event.window?.firstResponder as? NSView,
-                  let code = sequence(first: responder, next: { $0.superview }).first(where: { $0 is CodeFileView }) as? CodeFileView else { return false }
-            code.showFind()
+                  let view = sequence(first: responder, next: { $0.superview })
+                    .first(where: { $0 is CodeFileView || $0 is PDFFileView || ($0 as? FileSurfaceView)?.pdfView != nil }) else { return false }
+            // A PDF's own Find in PDF (PdfViewer.tsx `preview.find` at 6347), also when its surface holds the keys.
+            if let pdf = view as? PDFFileView ?? (view as? FileSurfaceView)?.pdfView { pdf.showFind() } else { (view as? CodeFileView)?.showFind() }
             return true
         }
         // Cmd+F in a terminal opens "Find in terminal" over it; again, it refocuses the field

@@ -5,6 +5,30 @@ import Testing
 /// The right panel's tab store and the closed tab stack against rightPanelStore.ts and
 /// closedViewStore.ts behavior.
 struct RightPanelStateTests {
+    /// rightPanelStore.test.ts at 6347, "reuses a file preview while preserving files opened permanently" (#49834).
+    @Test func previewFileTabIsReusedUntilKept() throws {
+        var s = RightPanelState()
+        s.open(.files)
+        s.openFile("src/index.ts", preview: true)
+        s.openFile("README.md", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md"])
+        s.openFile("README.md")
+        s.openFile("src/app.ts", preview: true)
+        s.openFile("README.md", preview: true)
+        s.openFile("package.json", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md", "file:package.json"])
+        #expect(s.activeSurfaceId == "file:package.json" && s.isPreviewFile("file:package.json") && !s.isPreviewFile("file:README.md"))
+        s.keepFile("file:package.json")
+        #expect(!s.isPreviewFile("file:package.json"))
+        s.openFile("src/other.ts", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md", "file:package.json", "file:src/other.ts"])
+        let decoded = try JSONDecoder().decode(RightPanelState.self, from: JSONEncoder().encode(s))
+        #expect(decoded.isPreviewFile("file:src/other.ts"))
+        // A moved preview tab is kept.
+        s.move("file:src/other.ts", to: 0)
+        #expect(!s.isPreviewFile("file:src/other.ts"))
+    }
+
     @Test func openFileReplacesExplorerAndCountsReveals() {
         var s = RightPanelState()
         s.open(.files)
@@ -97,5 +121,25 @@ struct RightPanelStateTests {
         s.open(.diff); s.openFile("x/y.md", line: 4)
         let data = try JSONEncoder().encode(s)
         #expect(try JSONDecoder().decode(RightPanelState.self, from: data) == s)
+    }
+
+    /// 6347 rightPanelStore.test.ts "drops panel terminals the server stopped listing, even behind another tab" (#48802).
+    @Test func terminalsClosedElsewhereLeaveThePanel() {
+        var s = RightPanelState()
+        s.openTerminal("term-1")
+        s.splitTerminal("terminal:term-1", terminalId: "term-2", direction: .horizontal)
+        s.openTerminal("term-3")
+        s.openTerminal("term-4")
+        s.open(.diff)
+        // The first listing is a baseline; term-4 is not listed yet, as right after this client opens it.
+        var seen = s.reconcileTerminals(listed: ["term-1", "term-2", "term-3"], previous: [])
+        #expect(seen == ["term-1", "term-2", "term-3"])
+        #expect(s.surfaces.map(\.id) == ["terminal:term-1", "terminal:term-3", "terminal:term-4", "diff"])
+        // term-2 and term-3 closed elsewhere while Diff shows; term-4, never listed, stays.
+        seen = s.reconcileTerminals(listed: ["term-1", "term-4"], previous: seen)
+        #expect(seen == ["term-1", "term-4"])
+        #expect(s.surfaces.map(\.id) == ["terminal:term-1", "terminal:term-4", "diff"])
+        #expect(s.surfaces.first?.terminal?.terminalIds == ["term-1"])
+        #expect(s.activeSurfaceId == "diff")
     }
 }

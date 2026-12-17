@@ -46,6 +46,72 @@ struct MarkdownChunksTests {
         #expect(MarkdownChunks.split(text).definitions
             == "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment")
     }
+
+    /// markdownChunks.test.ts at 6347: definitions after quoted blocks, HTML one-liners and fences in
+    /// lists. T3 writes a quoted definition's destination in angle brackets; this keeps the source text.
+    @Test func collectsDefinitionsAroundQuotesListsAndHTML() {
+        for indent in ["", " "] {
+            let text = ["Intro", "", "> # Note", "[qh]: /after-a-quoted-heading", "", "> ```sh", "> npm i", "> ```",
+                        "[qf]: /after-a-quoted-fence", "", "> ```", "> $$", "> ```", "[qfm]: /after-a-quoted-fence-with-dollars", "",
+                        "> ***", "[qt]: /after-a-quoted-break", "", "> Quoted heading", "with a lazy line", "> ===",
+                        "[qs]: /after-a-quoted-setext-heading", "", "> - quoted item", "with a lazy line", "> continued", "> ===",
+                        "[ql]: /continues-the-quoted-list-item", "", "> [qd]: /a-quoted-definition", "> ===",
+                        "[qx]: /continues-the-quoted-paragraph", "", "> Quoted text", "[qp]: /continues-the-quoted-paragraph", "",
+                        "> Quoted text", ">\t  # not a heading", "[qtab]: /continues-the-quoted-paragraph", "",
+                        "> $$", "> > # Note", "[qdollar]: /continues-the-quoted-math-paragraph", "",
+                        "\(indent)```sh", "npm install", "\(indent)```", "[fence]: /after-fence", "",
+                        "\(indent)<!-- Links", "\(indent)[hidden]: /inside-a-comment", "\(indent)-->", "[html]: /after-an-html-block", "",
+                        "\(indent)<!-- Links -->", "[one-line]: /after-a-one-line-comment", "",
+                        "\(indent)<pre></pre>", "[pre]: /after-a-one-line-html-block", "",
+                        "- ```md", "  ~~~", "  ~~~", "  [list]: /inside-a-list-fence", "  ```"].joined(separator: "\n")
+            #expect(MarkdownChunks.split(text).definitions == """
+                [qh]: /after-a-quoted-heading
+                [qf]: /after-a-quoted-fence
+                [qfm]: /after-a-quoted-fence-with-dollars
+                [qt]: /after-a-quoted-break
+                [qs]: /after-a-quoted-setext-heading
+                [qd]: /a-quoted-definition
+                [fence]: /after-fence
+                [html]: /after-an-html-block
+                [one-line]: /after-a-one-line-comment
+                [pre]: /after-a-one-line-html-block
+                """, "indent \(indent.debugDescription)")
+        }
+        #expect(MarkdownChunks.split("---\ntitle: x\n...\n[fm]: /after-frontmatter\n\n# A").definitions == "[fm]: /after-frontmatter")
+        let unclosed = (["---"] + Array(repeating: "text", count: 1000) + ["[u]: /paragraph-text"]).joined(separator: "\n")
+        #expect(MarkdownChunks.split(unclosed).definitions == "")
+        #expect(MarkdownChunks.split("---\n[rule]: /after-leading-rule\n\n# A").definitions == "[rule]: /after-leading-rule")
+        #expect(MarkdownChunks.split("    [release notes]: /example\n[release notes]: /first").definitions == "[release notes]: /first")
+        #expect(MarkdownChunks.split("[a]: /u\n    bar\n[b]: /v").definitions == "[a]: /u")
+        #expect(MarkdownChunks.split("-\n[release notes]: /first").definitions == "[release notes]: /first")
+    }
+
+    /// "collects definitions after Setext underlines only when they end a paragraph" (#43673).
+    @Test func definitionsAfterSetextHeadings() {
+        let cases = ["Notes\n=\n[s1]: /single-eq", "Line 1\nLine 2\n   ===   \n[s2]: /multiline-eq", "Subheading\n--\n[s3]: /double-dash",
+                     "Heading\n--- | ---\n===\n[s4]: /mismatched-table-header", "- item\n\n Notes\n===\n[s5]: /after-list-blank",
+                     "Notes\n===\n===\n[n1]: /second-eq-is-paragraph", "Notes\n    ===\n[n2]: /indented-underline",
+                     "> quote\nlazy\n===\n[n3]: /in-blockquote", "- item\n===\n[n4]: /in-list", "- item\n\n  sub\n===\n[n5]: /in-loose-list",
+                     "    code\n===\n[n6]: /after-indented-code", "a | b\n--- | ---\n===\n[n7]: /in-table",
+                     "<!-- comment -->\n===\n[n8]: /after-html-comment"].joined(separator: "\n\n")
+        #expect(MarkdownChunks.split(cases).definitions
+            == "[s1]: /single-eq\n[s2]: /multiline-eq\n[s3]: /double-dash\n[s4]: /mismatched-table-header\n[s5]: /after-list-blank")
+    }
+
+    @Test func firstDocumentDefinitionWinsAndLineEndingsHold() {
+        let text = "[id]: /first\n\n" + String(repeating: "x", count: 4100) + "\n\n# Next\n[id]: /later\n\n[id]"
+        let (chunks, definitions) = MarkdownChunks.split(text)
+        #expect(chunks.count == 2)
+        #expect(MarkdownChunks.withDefinitions(chunks[1].text, definitions).hasPrefix("[id]: /first\n\n# Next"))
+        #expect(MarkdownChunks.withDefinitions("\u{FEFF}# A", "[a]: /b") == "\u{FEFF}[a]: /b\n\n# A")
+        // CR-only files split like LF (#43822); a nonbreaking space is content, not a blank line or fence suffix (#43702).
+        let cr = "first\r\r# " + String(repeating: "x\r\r# ", count: 3000) + "end"
+        let crChunks = MarkdownChunks.split(cr).chunks
+        #expect(crChunks.count == MarkdownChunks.split(cr.replacingOccurrences(of: "\r", with: "\n")).chunks.count && crChunks.count > 1)
+        #expect(crChunks.map(\.text).joined(separator: "\r") == cr)
+        #expect(MarkdownChunks.split(["```md", String(repeating: "x", count: 4100), "```\u{a0}", "# literal", "```"].joined(separator: "\n")).chunks.count == 1)
+        #expect(MarkdownChunks.split(["<div>", String(repeating: "x", count: 4100), "\u{a0}", "# literal", "</div>"].joined(separator: "\n")).chunks.count == 1)
+    }
 }
 
 /// Markdown past the 1 MB read renders only the pieces near the viewport (ChunkedMarkdown.tsx at 5258).

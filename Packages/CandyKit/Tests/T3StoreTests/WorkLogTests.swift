@@ -27,6 +27,13 @@ private func dynamicTool(_ name: String, input: String) -> TurnItem {
         for (ms, text) in pins { #expect(formatDuration(ms) == text, "\(ms)") }
     }
 
+    /// `formatLiveDuration` (#55607): floored tenths under ten seconds, then `formatDuration`.
+    @Test func formatLiveDurationShowsTenths() {
+        let pins: [(Double, String)] = [(0, "0.0s"), (99, "0.0s"), (1_000, "1.0s"), (1_550, "1.5s"), (9_999, "9.9s"),
+                                        (10_000, "10s"), (65_000, "1m 5s"), (-5, "0.0s"), (.nan, "0.0s")]
+        for (ms, text) in pins { #expect(formatLiveDuration(ms) == text, "\(ms)") }
+    }
+
     @Test func commandDisplayTextUnwrapsPlainShellWrappers() {
         #expect(commandDisplayText("/bin/zsh -lc 'git diff --stat'") == "git diff --stat")
         #expect(commandDisplayText(#"bash -c "printf \"%s\" hello; git status""#) == #"printf "%s" hello; git status"#)

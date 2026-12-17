@@ -41,6 +41,7 @@ final class DiffFileHeaderView: DiffRowView {
     private(set) var file = -1
     var onToggle: (@MainActor (Int) -> Void)?
     var onOpenFile: (@MainActor (String) -> Void)?
+    var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)?
     private(set) var path = ""
     /// The pull request Code tab's "Viewed" tick (PullRequestCodeTab.tsx:849-880): a checkbox and
     /// its word, "Changed" when the file moved since it was ticked. Hidden outside that tab.
@@ -162,6 +163,12 @@ final class DiffFileHeaderView: DiffRowView {
             return
         }
         if title.frame.contains(point), let onOpenFile { onOpenFile(path) } else { onToggle?(file) }
+    }
+    /// A right click on the name opens the file menu; elsewhere in the header it does nothing, as T3 looks for the
+    /// `data-title` element.
+    override func rightMouseDown(with event: NSEvent) {
+        guard let onFileMenu, title.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.rightMouseDown(with: event) }
+        onFileMenu(path, self, event)
     }
     /// The header is a button in T3, and Chromium focuses a pressed button, so focus lands in the diff
     /// and Mod+F opens the diff's find rather than the thread's.

@@ -422,6 +422,8 @@ public enum PreviewStream {
     public static let ack = #"{"type":"ack"}"#
     /// `PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE`.
     public static let hostSetupCloseCode = 4503
+    /// `PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE`: the browser cannot start (not installed, installing, unsupported).
+    public static let unavailableCloseCode = 4500
 
     public enum MouseButton: String, Sendable { case none, left, middle, right }
 
@@ -548,6 +550,10 @@ public enum PreviewStream {
         case popup(tabId: String)
         case pointer(phase: String, x: Double, y: Double, sequence: Int)
         case probe(x: Double, y: Double, editable: Bool)
+        /// The server takes `frameCap` on this connection (#52822).
+        case frameCapSupported
+        /// Why the server's browser cannot start; the 4500 close follows (#50651).
+        case unavailable(String)
 
         /// The checks of the reference client's message listener; anything else is ignored.
         public static func decode(_ text: String) -> Message? {
@@ -585,6 +591,8 @@ public enum PreviewStream {
             case "viewport":
                 guard let w = num("width"), let h = num("height") else { return nil }
                 return .viewport(width: w, height: h)
+            case "frameCapSupported": return .frameCapSupported
+            case "unavailable": return str("message").map { .unavailable($0) }
             case "probe":
                 guard let x = num("x"), let y = num("y"), let editable = bool("editable") else { return nil }
                 return .probe(x: x, y: y, editable: editable)
@@ -632,6 +640,8 @@ public enum PreviewStream {
         /// 4404: the tab closed on the server.
         case gone
         case hostSetup(HostSetup)
+        /// 4500: the browser cannot start, and why.
+        case unavailable(String)
         /// A refused upgrade (1008, 4401, or 1006 before open): fetch a new ticket.
         case unauthorized
         /// Anything else: reconnect after `min(500 * 2^failures, 10000)` ms.
@@ -641,6 +651,7 @@ public enum PreviewStream {
     public static func closeOutcome(code: Int, reason: String, opened: Bool) -> CloseOutcome {
         if code == 4404 { return .gone }
         if code == hostSetupCloseCode { return .hostSetup(HostSetup.decode(reason)) }
+        if code == unavailableCloseCode { return .unavailable(reason) }
         if code == 1008 || code == 4401 || (!opened && code == 1006) { return .unauthorized }
         return .retry
     }

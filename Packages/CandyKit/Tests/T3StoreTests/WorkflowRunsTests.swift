@@ -117,6 +117,21 @@ extension JSONValue: ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, E
         let parent = WorkflowRuns.all(g)[0]
         #expect(WorkflowRuns.state(parent).word == "Needs you")
         #expect(WorkflowRuns.now(parent) == "Check web: Asks: Ship?")
+        // #51497: a running, sleeping or queued parent still says its child needs you.
+        for (status, detail) in [("running", ""), ("waiting", "sleep night"), ("waiting", "queue gpu"), ("waiting", "agent x")] {
+            let g = WorkflowRuns.group([], [
+                Self.run("child", ["parentRunId": "parent", "status": "waiting", "title": "Check web"]),
+                Self.run("parent", ["status": .string(status), "detail": .string(detail)]),
+            ], [Self.question("child")])
+            let p = WorkflowRuns.all(g)[0]
+            #expect("\(WorkflowRuns.state(p).word): \(WorkflowRuns.now(p))" == "Needs you: Check web: Asks: Ship?")
+        }
+    }
+
+    @Test func retryLabelsUseEnglishOrdinals() {
+        let cases: [(Int, String)] = [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"), (13, "13th"),
+                                      (21, "21st"), (22, "22nd"), (23, "23rd"), (101, "101st"), (111, "111th")]
+        for (n, want) in cases { #expect(WorkflowTimeline.nthTry(n) == "\(want) try") }
     }
 
     @Test func sortsRunsIntoTheThreeLists() {

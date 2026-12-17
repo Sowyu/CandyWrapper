@@ -38,7 +38,8 @@ enum TrackedFolderBrowse {
             ?? (PaletteAddProjectPaths.hasTrailingSeparator(query) && listedDirectory != nil ? listedDirectory
                 : query.hasPrefix("/") ? query : nil)
         guard let candidate else { return nil }
-        let path = PaletteAddProjectPaths.normalizeForDispatch(candidate)
+        // Dot segments collapse, so `/srv/repos/tools/..` tracks `/srv/repos`, not a folder named `..` (#46756).
+        let path = PaletteAddProjectPaths.resolveForDispatch(candidate, cwd: nil)
         let base = (path as NSString).lastPathComponent.drop { $0 == " " }
         let name = String(base.prefix(128)).trimmingCharacters(in: .whitespaces)
         guard !path.isEmpty, !name.isEmpty, name != "/" else { return nil }

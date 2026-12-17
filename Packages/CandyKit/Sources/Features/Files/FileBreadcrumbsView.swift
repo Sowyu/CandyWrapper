@@ -172,14 +172,21 @@ final class DelimitedTableView: NSView {
     private var columnWidths: [CGFloat] = []
     private var rowHeights: [CGFloat] = []
     private var laidOutWidth: CGFloat = -1
+    /// The narrowest a column gets; the SQLite table's cells are `min-w-32` (BinaryViewer.tsx at 6347).
+    var minColumnWidth: CGFloat = 0
 
     static var font: NSFont { DSFont.ui(12) }
     static var headerFont: NSFont { DSFont.ui(12, weight: .medium) }
 
-    init(text: String, delimiter: Character) {
+    convenience init(text: String, delimiter: Character) {
         let parsed = DelimitedTable.parse(text, delimiter: delimiter)
-        rows = parsed.rows
-        truncated = parsed.truncated
+        self.init(rows: parsed.rows, truncated: parsed.truncated)
+    }
+
+    /// A header row followed by body rows.
+    init(rows: [[String]], truncated: Bool = false) {
+        self.rows = rows
+        self.truncated = truncated
         super.init(frame: .zero)
         scroll.documentView = document
         scroll.useT3Scrollbars(.native, vertical: true, horizontal: true) // `overflow-auto` (DelimitedTablePreview.tsx:25)
@@ -205,7 +212,7 @@ final class DelimitedTableView: NSView {
 
     private func measure(width: CGFloat) {
         let columns = rows.map(\.count).max() ?? 0
-        var widths = [CGFloat](repeating: 0, count: columns)
+        var widths = [CGFloat](repeating: minColumnWidth, count: columns)
         for (r, row) in rows.enumerated() {
             for (c, cell) in row.enumerated() {
                 let natural = Self.size(cell, font: r == 0 ? Self.headerFont : Self.font, maxWidth: 320 - 24).width + 24

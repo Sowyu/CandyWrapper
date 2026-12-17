@@ -7,7 +7,9 @@ public enum FileCommentContext {
     public static func record(path: String, contents: String, startLine: Int, endLine: Int, text: String, id: String = UUID().uuidString) -> JSONValue {
         let start = max(1, min(startLine, endLine))
         let end = max(start, max(startLine, endLine))
-        let lines = contents.components(separatedBy: "\n")
+        // Lines break where the editor breaks them: at "\n", "\r\n" and a lone "\r" (#50381).
+        let lines = contents.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
         let excerpt = start <= lines.count ? lines[(start - 1)..<min(end, lines.count)].joined(separator: "\n") : ""
         let base = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? path
         let range = start == end ? "L\(start)" : "L\(start) to L\(end)"
@@ -23,9 +25,11 @@ public enum FileCommentContext {
     public static func record(path: String, contents: String, selection: NSRange, text: String, id: String = UUID().uuidString) -> JSONValue? {
         let source = contents as NSString
         guard selection.location >= 0, selection.upperBound <= source.length else { return nil }
-        let start = source.substring(to: selection.location).filter { $0 == "\n" }.count + 1
-        let lastOffset = selection.length > 0 ? selection.upperBound - 1 : selection.location
-        let end = source.substring(to: lastOffset).filter { $0 == "\n" }.count + 1
+        func line(_ offset: Int) -> Int {
+            source.substring(to: offset).filter { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }.count + 1
+        }
+        let start = line(selection.location)
+        let end = line(selection.length > 0 ? selection.upperBound - 1 : selection.location)
         return record(path: path, contents: contents, startLine: start, endLine: end, text: text, id: id)
     }
 

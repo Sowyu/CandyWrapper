@@ -28,6 +28,15 @@ struct TrackedFolderBrowseTests {
         #expect(state.view(for: "/Users/me/other/").status == .loading)
     }
 
+    /// trackedFolders.logic.test.ts at 6347 (#46756): a typed path's dot segments collapse.
+    @Test func resolvesDotSegments() {
+        for (query, path, name) in [("/srv/repos/tools/..", "/srv/repos", "repos"), ("/srv/./repos/", "/srv/repos", "repos"),
+                                    ("/srv/repos/a/../b", "/srv/repos/b", "b")] {
+            let folder = TrackedFolderBrowse.resolve(query: query, listedDirectory: nil, exactEntry: nil)
+            #expect(folder?.path == path && folder?.name == name, "\(query)")
+        }
+    }
+
     /// Over 100 matches say how many more there are.
     @Test func capsTheListAtAHundred() {
         let state = FolderBrowseState(request: { _, _, _ in .null }, environmentId: "e", cwd: "/r")

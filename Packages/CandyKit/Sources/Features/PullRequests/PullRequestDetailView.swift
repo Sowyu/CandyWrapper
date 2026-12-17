@@ -666,8 +666,11 @@ public final class PullRequestDetailView: DSView {
             b.action = { [weak self] in self?.onAction?("ready", nil) }
             primary = b
         case "enable-auto-merge":
-            let normal = "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel(method).lowercased()))"
-            primary = confirmButton("enable-auto-merge", method: method, normal: normal, armed: "Confirm auto-merge?", pending: "Enabling...")
+            // The button reads "Auto-merge"; its tooltip and name keep the method (#57405).
+            let full = "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel(method).lowercased()))"
+            let b = confirmButton("enable-auto-merge", method: method, normal: "Auto-merge", armed: "Confirm auto-merge?", pending: "Enabling...")
+            if b.title == "Auto-merge" { b.setAccessibilityLabel(full); b.setTooltip(full) }
+            primary = b
         case "auto-merge-armed":
             let label = d.autoMergeMethod.map { "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel($0).lowercased()))" } ?? "Auto-merge"
             let badge = BadgeView(label, variant: .info, size: .control, icon: .gitMerge)
@@ -705,6 +708,7 @@ public final class PullRequestDetailView: DSView {
         let variant: ButtonView.Variant = primaryControl == "merge" || primaryControl == "enable-auto-merge" || stackLeadsWithAutoMerge
             ? .outline : .default
         let key = reviewKey ?? d.url
+        let advisory = d.viewerPermissions.approvalAdvisory == true
         let store = PullRequestReviewStore.shared
         if !store.comments(key).isEmpty || !store.summary(key).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // A started draft is finished in the composer, so one-click approve never leaves it behind.
@@ -716,6 +720,8 @@ public final class PullRequestDetailView: DSView {
         } else if review == "approved" || approvedHead != nil {
             let badge = BadgeView("You approved", variant: .outline, size: .control, icon: .check)
             badge.setAccessibilityLabel("You approved")
+            // Without write access the approval only advises, and the tooltip says so (fdb7477d59).
+            if advisory { badge.setTooltip("You approved\n" + PullRequestWriteLogic.approvalNote) }
             approveControl = badge
         } else {
             let isArmed = !approvePending && inlineConfirm.isArmed("approve-review", slot: "header")
@@ -725,7 +731,7 @@ public final class PullRequestDetailView: DSView {
             b.reservedTitles = ["Approve"]
             b.isEnabled = !approvePending
             b.setAccessibilityLabel(label)
-            b.setTooltip(label)
+            b.setTooltip(advisory ? label + "\n" + PullRequestWriteLogic.approvalNote : label)
             let head = d.headSha
             b.action = { [weak self, weak b] in
                 guard let self else { return }
@@ -1182,6 +1188,7 @@ public final class PullRequestDetailView: DSView {
                                                               condensedRowHeight: Self.condensedRowHeight)
         condensedByTab[tab] = next
         if tab == .summary { summary.rememberScroll(top); summary.rememberCondensed(next) }
+        if tab == .timeline { timeline.rememberScroll(top) }
         guard next != condensed else { return }
         let oldRule = tabRule.frame.minY
         condensed = next

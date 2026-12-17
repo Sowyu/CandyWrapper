@@ -164,12 +164,16 @@ public final class PullRequestSummaryView: DSView {
     private var commentFilter = PullRequestDetailLogic.CommentFilter.load()
     private var newestFirst = true
     private var detail: PullRequestDetail?
+    /// Sections set from `Memory` on arrival, which is not a reader's toggle to record.
+    private var restoring = false
 
     /// What a pull request's Summary looked like when it was left, for this session only
     /// (`summaryViewByScopeKey`, 5258 PullRequestSummaryTab.tsx:478-487, and
     /// `summaryCondensedByScopeKey`, PullRequestDetailPanel.tsx:342, #42179). Keyed by the pull
     /// request's URL, which names its host and repository.
-    struct Memory: Equatable { var newestFirst = true; var scrollTop: CGFloat = 0; var condensed = false }
+    /// `open` keeps each section's open state across tab switches (`openSections`, PullRequestSummaryTab.tsx at
+    /// 6347, #47985).
+    struct Memory: Equatable { var newestFirst = true; var scrollTop: CGFloat = 0; var condensed = false; var open: [String: Bool] = [:] }
     static var memory: [String: Memory] = [:]
     private func remember(_ change: (inout Memory) -> Void) {
         guard let url = detail?.url else { return }
@@ -223,7 +227,13 @@ public final class PullRequestSummaryView: DSView {
             self.remember { $0.newestFirst = order }
             self.stack.reload()
         }
-        for s in [descriptionSection, checks, comments] { s.onToggle = { [weak self] in self?.stack.reload() } }
+        for (name, s) in [("description", descriptionSection), ("checks", checks), ("comments", comments)] {
+            s.onToggle = { [weak self, weak s] in
+                guard let self, let s else { return }
+                if !self.restoring { self.remember { $0.open[name] = s.isOpen } }
+                self.stack.reload()
+            }
+        }
         checkRows.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         commentList.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         stack.document.items = [meta, workflowRuns, descriptionSection, checks, comments]
@@ -244,7 +254,15 @@ public final class PullRequestSummaryView: DSView {
         let arriving = detail?.url != d.url
         let saved = Self.memory[d.url] ?? Memory()
         detail = d
-        if arriving { applyOrder(newestFirst: saved.newestFirst) }
+        if arriving {
+            applyOrder(newestFirst: saved.newestFirst)
+            restoring = true
+            for (name, s, open) in [("description", descriptionSection, true), ("checks", checks, false), ("comments", comments, true)] {
+                let next = saved.open[name] ?? open
+                if s.isOpen != next { s.isOpen = next }
+            }
+            restoring = false
+        }
         meta.set(d)
         markdown.set(d)
         checkRows.checks = d.checks
@@ -558,8 +576,11 @@ final class CommentsItem: DSView, StackItem {
     private var detail: PullRequestDetail?
     /// The conversations the filter lets through.
     private var items: [PullRequestDetailLogic.ConversationItem] = []
-    /// Collapsed cards the reader opened.
-    private var openIds: Set<String> = []
+    /// Collapsed cards the reader opened, kept per pull request across tab switches (`openConversations`,
+    /// PullRequestSummaryTab.tsx at 6347, #47384).
+    private var openIds: Set<String> = [] { didSet { if let url = detail?.url { Self.openByURL[url] = openIds } } }
+    // ponytail: one small set per pull request opened this session, cap it like T3's 256-entry LRU if that grows
+    private static var openByURL: [String: Set<String>] = [:]
     private var nowMs: Int64 = 0
     var editingId: String? { didSet { if editingId != oldValue { rebuildCards() } } }
     var saving = false { didSet { cards.forEach { $0.editor?.saving = saving } } }
@@ -588,7 +609,7 @@ final class CommentsItem: DSView, StackItem {
 
     /// The filter changed, or the detail did: rebuild the cards from the conversations it lets through.
     func refilter(_ d: PullRequestDetail, filter: PullRequestDetailLogic.CommentFilter) {
-        if detail?.url != d.url { openIds = [] }
+        if detail?.url != d.url { detail = d; openIds = Self.openByURL[d.url] ?? [] }
         detail = d
         let (shown, hidden) = PullRequestDetailLogic.filterComments(d, filter)
         items = shown
@@ -1116,6 +1137,9 @@ public final class PullRequestTimelineView: DSView {
     /// The linked item stays marked and open until another link replaces it (PullRequestTimelineTab.tsx:852).
     private var linkedAnchor: String?
     private weak var linkedRow: NSView?
+    /// Open comment groups by their oldest comment's id: a new comment joins a group at its newest end, so the
+    /// oldest names the group across a rebuild (`rowKey`, PullRequestTimelineTab.tsx at 6347, #50036).
+    private var openGroups: Set<String> = []
     private var detail: PullRequestDetail?
     private var pending = true
     private var error: String?
@@ -1133,10 +1157,28 @@ public final class PullRequestTimelineView: DSView {
     }
 
     func set(_ d: PullRequestDetail, pending: Bool, error: String?, nowMs: Int64) {
+        if d.url != detail?.url {
+            // Another pull request comes back with the groups it had open and where it was left, once its
+            // activity is in (PullRequestTimelineTab.tsx at 6347, #50688).
+            openGroups = Self.memory[d.url]?.open ?? []
+            restoreTop = Self.memory[d.url]?.top
+        }
         detail = d; self.pending = pending; self.error = error; self.nowMs = nowMs
         rebuild()
         // Activity that arrives after the link holds the comment it named.
-        if scrollPending, !pending, let linkedRow { scrollPending = false; stack.scroll(to: linkedRow) }
+        if scrollPending, !pending, let linkedRow { scrollPending = false; restoreTop = nil; stack.scroll(to: linkedRow) }
+        if !pending, let top = restoreTop { restoreTop = nil; stack.scroll(toTop: top) }
+    }
+    private var restoreTop: CGFloat?
+    // ponytail: one entry per pull request opened this session, cap it like T3's LRU if sessions open thousands
+    private static var memory: [String: (open: Set<String>, top: CGFloat)] = [:]
+    func rememberScroll(_ top: CGFloat) {
+        guard let url = detail?.url, !pending, restoreTop == nil else { return }
+        Self.memory[url, default: ([], 0)].top = top
+    }
+    private func rememberOpen() {
+        guard let url = detail?.url else { return }
+        Self.memory[url, default: ([], 0)].open = openGroups
     }
     private var scrollPending = false
 
@@ -1161,6 +1203,13 @@ public final class PullRequestTimelineView: DSView {
                                         lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github")
                 r.onAddToChat = { [weak self] id in self?.onAddToChat?(id) }
                 if let anchor, events.contains(where: { PullRequestAnchor.matches(anchor, url: $0.url) }) { linkedRow = r }
+                if let oldest = (newestFirst ? events.last : events.first)?.id {
+                    if openGroups.contains(oldest) { r.restoreOpen() }
+                    r.onToggle = { [weak self] open in
+                        if open { self?.openGroups.insert(oldest) } else { self?.openGroups.remove(oldest) }
+                        self?.rememberOpen()
+                    }
+                }
                 return r
             case .event(let e):
                 if let thread = e.thread {
@@ -1175,8 +1224,10 @@ public final class PullRequestTimelineView: DSView {
                 }
                 if let outcome = PullRequestDetailLogic.reviewOutcome(e.reviewState) {
                     let stale = newestCommit.map { e.at < $0 } ?? false
-                    return TimelineEventRow(verdict: e, outcome: outcome, stale: stale, nowMs: nowMs, cwd: d.workspaceRoot,
-                                            lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github")
+                    let r = TimelineEventRow(verdict: e, outcome: outcome, stale: stale, nowMs: nowMs, cwd: d.workspaceRoot,
+                                             lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github")
+                    r.linked = anchor.map { PullRequestAnchor.matches($0, url: e.url) } ?? false
+                    return r
                 }
                 return TimelineEventRow(lifecycle: e, nowMs: nowMs, provider: d.provider)
             }
@@ -1339,30 +1390,60 @@ final class TimelineEventRow: DSView, StackItem {
         [marker, actorName, title, subtitle, stat].forEach(addSubview)
     }
 
+    /// The verdict a link named: `ml-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40`, and `pb-2` under
+    /// a body (PullRequestTimelineTab.tsx `ReviewVerdictEvent`, #45483).
+    var linked = false {
+        didSet {
+            guard linked != oldValue else { return }
+            if linked, ring == nil {
+                let r = CALayer()
+                r.borderWidth = 1
+                layer?.addSublayer(r)
+                ring = r
+            }
+            ring?.isHidden = !linked
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var ring: CALayer?
+    private var inset: CGFloat { linked ? 8 : 0 }
+
     func height(forWidth width: CGFloat) -> CGFloat {
         let base: CGFloat = 6 + 16 + 4 + 16 + 6
-        return base + (body.map { 8 + $0.height(forWidth: width - 48) } ?? 0) + 20
+        let bodyWidth = width - 48 - 2 * inset
+        return base + (body.map { 8 + $0.height(forWidth: bodyWidth) + (linked ? 8 : 0) } ?? 0) + 20
     }
 
     override func layout() {
         super.layout()
         let contentH = bounds.height - 20
+        let left = 48 + inset, right = bounds.width - inset
         marker.frame = NSRect(x: 0, y: pinTop ? 24 - 16 : (contentH - 32) / 2, width: 32, height: 32)
-        var x: CGFloat = 48
+        var x = left
         if !actorName.text.isEmpty {
             let aw = ceil(actorName.textWidth) + 1
             actorName.frame = NSRect(x: x, y: 6, width: aw, height: 16); x += aw + 6
         }
         if let verdictIcon { verdictIcon.frame = NSRect(x: x, y: 7, width: 14, height: 14); x += 14 + 6 }
         let sw = stat.isHidden ? 0 : stat.width
-        title.frame = NSRect(x: x, y: 6, width: max(0, bounds.width - x - (sw > 0 ? sw + 10 : 0)), height: 16)
-        heading?.frame = NSRect(x: 48, y: 6, width: max(0, title.frame.maxX - 48), height: 16)
-        subtitle.frame = NSRect(x: 48, y: 26, width: max(0, bounds.width - 48), height: 16)
-        if sw > 0 { stat.frame = NSRect(x: bounds.width - sw, y: (contentH - 16) / 2, width: sw, height: 16) }
-        if let body { body.frame = NSRect(x: 48, y: 50, width: bounds.width - 48, height: body.height(forWidth: bounds.width - 48)) }
+        title.frame = NSRect(x: x, y: 6, width: max(0, right - x - (sw > 0 ? sw + 10 : 0)), height: 16)
+        heading?.frame = NSRect(x: left, y: 6, width: max(0, title.frame.maxX - left), height: 16)
+        subtitle.frame = NSRect(x: left, y: 26, width: max(0, right - left), height: 16)
+        if sw > 0 { stat.frame = NSRect(x: right - sw, y: (contentH - 16) / 2, width: sw, height: 16) }
+        if let body { body.frame = NSRect(x: left, y: 50, width: right - left, height: body.height(forWidth: right - left)) }
+        if let ring {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            ring.frame = CGRect(x: 48, y: 0, width: max(0, bounds.width - 48), height: max(0, contentH))
+            CATransaction.commit()
+        }
     }
 
     override func updateLayer() {
+        if let ring {
+            ring.cornerRadius = DesignGeometry.radius(8, in: self)
+            ring.borderColor = Themed.color(\.primary, 0.4).cgColor(in: self)
+        }
         title.color = hover?.hovered == true ? Themed.color(\.primary) : Themed.color(\.foreground)
         actorName.color = Themed.color(\.foreground)
         subtitle.color = Themed.color(\.mutedForeground)
@@ -1447,8 +1528,13 @@ final class ConversationRow: DSView, StackItem {
         // over 200 ms and go at once on close while the gap closes.
         if p.y < 48 {
             CollapseMotion.run(in: self, showsClosingContent: false) { open.toggle(); needsDisplay = true; enclosingStack?.reload() }
+            onToggle?(open)
         }
     }
+    /// Told the new state, so a rebuild for a new comment keeps the group open (#50036).
+    var onToggle: ((Bool) -> Void)?
+    /// Opens the group without motion, for a rebuilt row.
+    func restoreOpen() { open = true }
 
     private var enclosingStack: StackScrollView? {
         var v = superview

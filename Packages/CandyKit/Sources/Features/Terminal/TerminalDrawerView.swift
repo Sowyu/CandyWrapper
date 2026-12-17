@@ -49,8 +49,18 @@ public final class TerminalDrawerView: DSView {
         border.isHidden = isPanel || isCard
         actions.isCard = isCard
         list.isCard = isCard
-        actions.isHidden = panes.isEmpty || (listShown && !isCard)
+        syncActions()
         needsLayout = true
+    }
+
+    /// The bottom drawer in the default themes offers Hide Terminal, alone while it has no terminals; the list's
+    /// header carries the actions when the list shows.
+    private func syncActions() {
+        let hides = !isPanel && !isCard
+        actions.showsHide = hides
+        list.showsHide = hides
+        actions.hideOnly = panes.isEmpty
+        actions.isHidden = (panes.isEmpty && !hides) || (listShown && !isCard)
     }
 
     /// The active terminal's name. Redesign's card shows it at the left of its top row, so the actions there sit in a
@@ -80,7 +90,7 @@ public final class TerminalDrawerView: DSView {
         listShown = !empty && model != nil
         if let model { list.apply(model) }
         list.isHidden = !listShown
-        actions.isHidden = empty || (listShown && !isCard)
+        syncActions()
         needsLayout = true
         needsDisplay = true // the card's ground depends on whether terminals show
     }
@@ -207,7 +217,9 @@ public final class TerminalDrawerView: DSView {
         let ground = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) && !panes.isEmpty
             ? RedesignTokens.Surface.groundFill(dark: effectiveAppearance.isDark) : Themed.color(\.background)
         layer?.backgroundColor = ground.cgColor(in: self)
-        border.backgroundColor = Themed.color(\.border, 0.8).cgColor(in: self)
+        // `border-foreground/17` (6347 ThreadTerminalDrawer.tsx:2095-2098, #57530). Redesign keeps its own rule.
+        let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        border.backgroundColor = (redesign ? Themed.color(\.border, 0.8) : Themed.color(\.foreground, 0.17)).cgColor(in: self)
         if let layer {
             layer.cornerRadius = isCard ? RedesignTokens.Radius.panel : 0
             layer.cornerCurve = .continuous
@@ -255,31 +267,57 @@ public final class TerminalDrawerView: DSView {
 /// `h-4 w-px bg-border/80` rules. Each button's label shows as a tooltip below it.
 @MainActor
 public final class TerminalActionCluster: DSView {
-    public enum Action: CaseIterable { case split, splitVertical, new, close }
+    /// `hide` is the drawer's Hide Terminal (`onHideTerminal`, 6347 ThreadTerminalDrawer.tsx:1954-1971, #57530).
+    public enum Action: CaseIterable { case split, splitVertical, new, close, hide }
+
+    static func icon(_ action: Action) -> IconName {
+        switch action {
+        case .split: .squareSplitHorizontal
+        case .splitVertical: .squareSplitVertical
+        case .new: .plus
+        case .close: .trash2
+        case .hide: .x
+        }
+    }
 
     private let box = BoxDecorationLayer()
     private var buttons: [Action: Button] = [:]
     private var tooltips: [Action: TooltipController] = [:]
-    private let rules = (0..<3).map { _ in CALayer() }
+    private let rules = (0..<4).map { _ in CALayer() }
     public var onAction: ((Action) -> Void)?
+    /// The bottom drawer offers Hide Terminal after its other actions; the right panel's terminal tab does not.
+    public var showsHide = false { didSet { if showsHide != oldValue { syncShown() } } }
+    /// No terminals: Hide Terminal stands alone.
+    public var hideOnly = false { didSet { if hideOnly != oldValue { syncShown() } } }
+    var shown: [Action] {
+        hideOnly ? [.hide] : Action.allCases.filter { $0 != .hide || showsHide }
+    }
     /// Redesign's card row: 24pt buttons at the control corner, 2pt apart, with no border, rules or shadow.
     var isCard = false {
         didSet {
             guard isCard != oldValue else { return }
-            for (action, button) in buttons {
-                button.isCard = isCard
-                let end = action == .split || action == .close
-                button.layer?.cornerRadius = isCard ? RedesignTokens.Radius.control : end ? 7 : 0
-                button.layer?.cornerCurve = .continuous
-                button.layer?.maskedCorners = isCard ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-                    : action == .split ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-                    : action == .close ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : button.layer?.maskedCorners ?? []
-            }
-            for rule in rules { rule.isHidden = isCard }
-            invalidateIntrinsicContentSize()
-            needsLayout = true
+            for button in buttons.values { button.isCard = isCard }
+            syncShown()
             needsDisplay = true
         }
+    }
+
+    private func syncShown() {
+        let shown = shown
+        for (action, button) in buttons {
+            button.isHidden = !shown.contains(action)
+            // The cluster is `overflow-hidden`: the end buttons' hover fill follows its inner corners.
+            let first = action == shown.first, last = action == shown.last
+            button.layer?.cornerRadius = isCard ? RedesignTokens.Radius.control : first || last ? 7 : 0
+            button.layer?.cornerCurve = .continuous
+            var corners: CACornerMask = []
+            if isCard || first { corners.formUnion([.layerMinXMinYCorner, .layerMinXMaxYCorner]) }
+            if isCard || last { corners.formUnion([.layerMaxXMinYCorner, .layerMaxXMaxYCorner]) }
+            button.layer?.maskedCorners = corners
+        }
+        for (i, rule) in rules.enumerated() { rule.isHidden = isCard || i >= shown.count - 1 }
+        invalidateIntrinsicContentSize()
+        needsLayout = true
     }
     static let cardButton: CGFloat = 24
     static let cardSpacing: CGFloat = 2
@@ -293,36 +331,28 @@ public final class TerminalActionCluster: DSView {
             layer?.addSublayer(rule)
         }
         for action in Action.allCases {
-            let icon: IconName = switch action {
-            case .split: .squareSplitHorizontal
-            case .splitVertical: .squareSplitVertical
-            case .new: .plus
-            case .close: .trash2
-            }
-            let button = Button(icon: icon)
+            let button = Button(icon: Self.icon(action))
             button.action = { [weak self] in self?.onAction?(action) }
-            // The cluster is `overflow-hidden`: the end buttons' hover fill follows its inner corners.
-            if action == .split { button.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner] }
-            if action == .close { button.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] }
-            if action == .split || action == .close { button.layer?.cornerRadius = 7 }
             buttons[action] = button
             addSubview(button)
         }
-        setLabels(split: "Split Terminal Horizontally", splitVertical: "Split Terminal Vertically", new: "New Terminal", close: "Close Terminal")
+        setLabels(split: "Split Terminal Horizontally", splitVertical: "Split Terminal Vertically", new: "New Terminal", close: "Close Terminal",
+                  hide: "Hide Terminal")
+        syncShown()
     }
 
-    /// `p-1` around `size-3.25`: 21pt square buttons, three 1pt rules, a 1pt border all round.
+    /// `p-1` around `size-3.25`: 21pt square buttons with 1pt rules between them, a 1pt border all round.
     public override var intrinsicContentSize: NSSize {
+        let n = CGFloat(shown.count)
         if isCard {
-            let n = CGFloat(Action.allCases.count)
             return NSSize(width: n * Self.cardButton + (n - 1) * Self.cardSpacing, height: Self.cardButton)
         }
-        return NSSize(width: 2 + 4 * 21 + 3, height: 2 + 21)
+        return NSSize(width: 2 + n * 21 + (n - 1), height: 2 + 21)
     }
 
     /// The tooltip texts (`splitTerminalActionLabel` and friends, with shortcut labels).
-    public func setLabels(split: String, splitVertical: String, new: String, close: String) {
-        for (action, text) in [(Action.split, split), (.splitVertical, splitVertical), (.new, new), (.close, close)] {
+    public func setLabels(split: String, splitVertical: String, new: String, close: String, hide: String) {
+        for (action, text) in [(Action.split, split), (.splitVertical, splitVertical), (.new, new), (.close, close), (.hide, hide)] {
             guard let button = buttons[action] else { continue }
             button.setAccessibilityLabel(text)
             tooltips[action] = TooltipController.attach(to: button, text: text,
@@ -340,7 +370,7 @@ public final class TerminalActionCluster: DSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         box.frame = bounds.insetBy(dx: -box.outset, dy: -box.outset)
         if isCard {
-            for (i, action) in Action.allCases.enumerated() {
+            for (i, action) in shown.enumerated() {
                 let x = CGFloat(i) * (Self.cardButton + Self.cardSpacing)
                 buttons[action]?.frame = NSRect(x: x, y: 0, width: Self.cardButton, height: Self.cardButton)
             }
@@ -348,10 +378,10 @@ public final class TerminalActionCluster: DSView {
             return
         }
         var x: CGFloat = 1
-        for (i, action) in Action.allCases.enumerated() {
+        for (i, action) in shown.enumerated() {
             buttons[action]?.frame = NSRect(x: x, y: 1, width: 21, height: 21)
             x += 21
-            if i < rules.count {
+            if i < shown.count - 1 {
                 rules[i].frame = CGRect(x: x, y: 1 + (21 - 16) / 2, width: 1, height: 16)
                 x += 1
             }

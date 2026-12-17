@@ -97,6 +97,13 @@ struct ComposerAttachmentsTests {
         #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: nil) == nil)
         #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: 100 * 1024 * 1024) == 50 * 1024 * 1024)
         #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: 2048) == 2048)
+        // A direct route takes the server's larger offer, up to 2 GiB (6347 attachments.ts:210-221).
+        let gib = 1024 * 1024 * 1024
+        #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: 50 * 1024 * 1024, directBytes: 2 * gib) == 2 * gib)
+        #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: 50 * 1024 * 1024, directBytes: 4 * gib) == 2 * gib)
+        #expect(R.stagingLimit(capabilityKnown: true, maxUploadBytes: nil, directBytes: 2 * gib) == nil)
+        #expect(R.sizeFields(10) == ["sizeBytes": .number(10)])
+        #expect(R.sizeFields(gib) == ["sizeBytes": .number(Double(50 * 1024 * 1024)), "fullSizeBytes": .number(Double(gib))])
         #expect(R.tooLargeMessage("a.zip", 50 * 1024 * 1024) == "'a.zip' exceeds the 50 MB attachment limit.")
         #expect(R.tooLargeMessage("a", 2048) == "'a' exceeds the 2 KB attachment limit.")
         #expect(R.tooLargeMessage("a", 1) == "'a' exceeds the 1 byte attachment limit.")

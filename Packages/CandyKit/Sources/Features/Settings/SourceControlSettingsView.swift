@@ -87,15 +87,8 @@ public struct SourceControlDiscoveryItem: Equatable, Sendable {
     var badge: String? { notReady ? "Coming Soon" : authStatus == "unauthenticated" ? "Not authenticated" : nil }
 
     var icon: IconDefinition? {
-        switch kind {
-        case "github": IconName.brandGitHub.definition
-        case "gitlab": IconName.brandGitLab.definition
-        case "forgejo": IconName.brandForgejo.definition
-        case "git": IconName.brandGit.definition
-        case "cursor-origin": SourceControlMarks.cursorOrigin
         // ponytail: Azure DevOps and Bitbucket glyphs are not in the icon set; their rows show the dot alone
-        default: nil
-        }
+        kind == "git" ? IconName.brandGit.definition : SourceControlMarks.mark(kind)
     }
 
     /// Rows with a mark beside the status dot: an icon, or Jujutsu's drawn tile (`JujutsuMarkView`).
@@ -652,11 +645,14 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
                            detail: "Model that reads a pull request to write its review guide. It reads the change itself over many steps, so a stronger model helps. Off uses the source control writer model.",
                            control: group)
         _ = bindServerRow(modelRow, keys: ["reviewGuideModelSelection"], reset: nil)
-        modelSwitch.onChange = { [weak self] on in
+        modelSwitch.onChange = { [weak self, weak picker] on in
             guard let self else { return }
-            // On starts from the writer model with its options (`activeSelection`).
-            let writer = self.server["sourceControlWriterModelSelection"]
-            self.context.patchServer(["reviewGuideModelSelection": on ? (writer != .null ? writer : self.server["textGenerationModelSelection"]) : .null])
+            // On starts from the writer model with its options (`activeSelection`) when the picker offers that agent,
+            // else from the agent the picker shows (SourceControlWritingSettings.tsx at 6347, #55468).
+            let stored = self.server["sourceControlWriterModelSelection"]
+            let writer = stored != .null ? stored : self.server["textGenerationModelSelection"]
+            let seed = picker?.offers(writer["instanceId"]?.stringValue) != false ? writer : picker?.shownSelection ?? writer
+            self.context.patchServer(["reviewGuideModelSelection": on ? seed : .null])
         }
 
         let instructions = TextareaView(placeholder: "", size: .default)

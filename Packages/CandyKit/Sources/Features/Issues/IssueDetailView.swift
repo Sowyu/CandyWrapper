@@ -92,8 +92,16 @@ public final class IssueDetailView: DSView {
         descriptionSection.body = descriptionItem
         linkedSection.body = linkedList
         activitySection.body = activity
-        for s in [descriptionSection, linkedSection, activitySection] { s.onToggle = { [weak self] in self?.stack.reload() } }
-        stack.document.items = [header, descriptionSection, linkedSection, activitySection]
+        for (name, s) in sections {
+            s.onToggle = { [weak self, weak s] in
+                guard let self, let s else { return }
+                self.remember { $0.open[name] = s.isOpen }
+                self.stack.reload()
+            }
+        }
+        stack.watcher.onScroll = { [weak self] top in self?.remember { $0.top = top } }
+        // Labels and assignees follow the description (IssueDetailPanel.tsx at 6347, #53312).
+        stack.document.items = [header, descriptionSection, IssueMetaRowsItem(header.labelsRow, header.assigneesRow), linkedSection, activitySection]
         descriptionItem.onResize = { [weak self] in self?.stack.reload() }
         header.onResize = { [weak self] in self?.stack.reload() }
         activity.onResize = { [weak self] in self?.stack.reload() }
@@ -166,6 +174,24 @@ public final class IssueDetailView: DSView {
         stack.document.insets = NSEdgeInsets(top: 0, left: 0, bottom: m.detail.capabilities.comment ? 128 : 16, right: 0)
         stack.reload()
         needsLayout = true
+        if issueChanged {
+            let saved = Self.memory[m.detail.url]
+            restoring = true
+            for (name, s) in sections where s.isOpen != (saved?.open[name] ?? true) { s.isOpen = saved?.open[name] ?? true }
+            restoring = false
+            stack.scroll(toTop: saved?.top ?? 0)
+        }
+    }
+
+    /// Each issue's scroll offset and section open state, kept across tab switches for this session
+    /// (`issueScrollPositions` and `openSections`, IssueDetailPanel.tsx at 6347, #43928 #47985).
+    // ponytail: one entry per issue opened this session, cap it like T3's 128-entry LRU if sessions open thousands
+    private static var memory: [String: (top: CGFloat, open: [String: Bool])] = [:]
+    private var restoring = false
+    private var sections: [(String, SectionItem)] { [("description", descriptionSection), ("linked", linkedSection), ("activity", activitySection)] }
+    private func remember(_ change: (inout (top: CGFloat, open: [String: Bool])) -> Void) {
+        guard !restoring, phase == .loaded, let url = model?.detail.url else { return }
+        change(&Self.memory[url, default: (0, [:])])
     }
 
     /// The comment posted: the box empties (IssueCommentComposer.tsx:57).
@@ -212,8 +238,9 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
     private(set) var editing = false
     private let authorAvatar = PullRequestAvatarView()
     private let meta = LabelView("", font: DSFont.ui(12))
-    private let labelsRow = IssueMetaRow(icon: .tag, label: "Labels")
-    private let assigneesRow = IssueMetaRow(icon: .users, label: "Assignees")
+    /// Set and wired here; `IssueMetaRowsItem` shows them below the description.
+    let labelsRow = IssueMetaRow(icon: .tag, label: "Labels")
+    let assigneesRow = IssueMetaRow(icon: .users, label: "Assignees")
     /// IssueDetailPanel.tsx:826-831: the workflow runs about the issue, under the meta line.
     let workflowRuns = WorkflowRunsAboutView()
     private var model: IssueDetailView.Model?
@@ -235,7 +262,7 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
         title.font = DSFont.ui(16, weight: .semibold)
         title.lineHeight = 22 // `text-base leading-snug`
         [scope, keyButton, stateButton, stateLabel, stateIcon, threadsButton, linkButton, refreshButton, title, editButton,
-         authorAvatar, meta, workflowRuns, labelsRow, assigneesRow].forEach(addSubview)
+         authorAvatar, meta, workflowRuns].forEach(addSubview)
         workflowRuns.isHidden = true
         for b in [linkButton, refreshButton] { b.iconSize = 14 }
         threadsButton.iconSize = 14
@@ -371,8 +398,8 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         let alertH = alert.map { 8 + $0.height(forWidth: width - 32) } ?? 0
-        // Row 28, alert, `mt-1` title, `mt-2 min-h-5` meta, `mt-4` rows of 24 with `space-y-2`, `pb-1`.
-        return 28 + alertH + 4 + titleHeight(width) + 8 + 20 + workflowRuns.height(forWidth: width - 32) + 16 + 24 + 8 + 24 + 4
+        // Row 28, alert, `mt-1` title, `mt-2 min-h-5` meta, then the workflow runs and `pb-1`.
+        return 28 + alertH + 4 + titleHeight(width) + 8 + 20 + workflowRuns.height(forWidth: width - 32) + 4
     }
 
     override func layout() {
@@ -422,10 +449,6 @@ final class IssueHeaderItem: DSView, StackItem, FocusWithinObserver {
         y += 20
         let wh = workflowRuns.height(forWidth: w - 32)
         workflowRuns.frame = NSRect(x: 16, y: y, width: w - 32, height: wh)
-        y += wh + 16
-        labelsRow.frame = NSRect(x: 16, y: y, width: w - 32, height: 24)
-        y += 24 + 8
-        assigneesRow.frame = NSRect(x: 16, y: y, width: w - 32, height: 24)
     }
 
     override func updateLayer() {
@@ -459,6 +482,24 @@ final class IssueKeyLinkView: ControlView {
         let lw = ceil(label.textWidth) + 1
         label.frame = NSRect(x: 0, y: 0, width: lw, height: 16)
         icon.frame = NSRect(x: lw + 2, y: 3, width: 10, height: 10)
+    }
+}
+
+/// The Labels and Assignees rows under the description: `space-y-2 px-4 pb-3` (IssueDetailPanel.tsx at 6347, #53312).
+final class IssueMetaRowsItem: DSView, StackItem {
+    private let rows: [IssueMetaRow]
+    init(_ rows: IssueMetaRow...) {
+        self.rows = rows
+        super.init(frame: .zero)
+        rows.forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func height(forWidth width: CGFloat) -> CGFloat { CGFloat(rows.count) * 24 + CGFloat(max(0, rows.count - 1)) * 8 + 12 }
+
+    override func layout() {
+        super.layout()
+        for (i, row) in rows.enumerated() { row.frame = NSRect(x: 16, y: CGFloat(i) * 32, width: max(0, bounds.width - 32), height: 24) }
     }
 }
 

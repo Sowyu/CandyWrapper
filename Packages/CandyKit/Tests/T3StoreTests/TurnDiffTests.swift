@@ -101,5 +101,11 @@ private func leaf(_ name: String, _ path: String, _ a: Int, _ d: Int) -> TurnDif
         #expect(TurnDiffs.workspaceMutationId(with([ran, running, message])) == first)
         let edited = turnItem(#"{"id":"c2","type":"file_change","ordinal":2}"#)
         #expect(TurnDiffs.workspaceMutationId(with([ran, edited, message])) != first)
+        // A background command before the latest settled tool changes the id when it finishes late (#49458).
+        let background = turnItem(#"{"id":"b1","type":"command_execution","ordinal":0,"status":"running"}"#)
+        let later = TurnDiffs.workspaceMutationId(with([background, ran]))
+        #expect(later != first)
+        let finished = turnItem(#"{"id":"b1","type":"command_execution","ordinal":0}"#)
+        #expect(TurnDiffs.workspaceMutationId(with([finished, ran])) == first)
     }
 }

@@ -247,7 +247,8 @@ final class IssueDetailBinding {
         let labels = kind == .issueLabels
         let fill = { [weak p, weak self] in
             guard let p, let self, let d = self.detail else { return }
-            let needle = query.lowercased()
+            // Leading and trailing spaces are not part of the search (#43327, #43583).
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if labels {
                 let applied = Set(d.labels.map(\.name))
                 p.rows = (candidates?.labels ?? []).filter { needle.isEmpty || $0.name.lowercased().contains(needle) || ($0.description ?? "").lowercased().contains(needle) }

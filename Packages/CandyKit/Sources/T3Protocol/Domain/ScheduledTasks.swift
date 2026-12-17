@@ -268,6 +268,11 @@ public struct ScheduledTaskDraft: Equatable, Sendable {
     public var replayKey = ""
     public var coalesceKey = ""
     public var coalesceWindowSeconds = ""
+    /// The dedupe fields the form opened with: unchanged ones stay out of the payload, so a rename keeps
+    /// dedupe settings saved elsewhere (6347 scheduledTaskWebhook.ts:33-55, #57717).
+    public var savedReplayKey = ""
+    public var savedCoalesceKey = ""
+    public var savedCoalesceWindowSeconds = ""
     public var filters: [WebhookFilterDraft] = []
     /// The filter rows the form opened with.
     public var savedFilters: [WebhookFilterDraft] = []
@@ -432,7 +437,9 @@ public enum ScheduledTaskLogic {
                 if !secret.isEmpty { s["secret"] = .string(secret) }
                 signature = .object(s)
             }
-            // Always a `dedupe`, empty when every field is, so clearing the fields clears the stored ones.
+            // A `dedupe` only when a field changed, empty when every field is, so clearing the fields clears the stored ones.
+            let dedupeChanged = d.replayKey != d.savedReplayKey || d.coalesceKey != d.savedCoalesceKey
+                || d.coalesceWindowSeconds != d.savedCoalesceWindowSeconds
             var dedupe: [String: JSONValue] = [:]
             let replayKey = d.replayKey.trimmingCharacters(in: .whitespacesAndNewlines)
             let coalesceKey = d.coalesceKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -442,7 +449,8 @@ public enum ScheduledTaskLogic {
                 dedupe["coalesceWindowSeconds"] = .number(Double(window))
             }
             var o: [String: JSONValue] = ["type": .string("webhook"), "signature": signature,
-                                          "maxDeliveryAgeMinutes": age.map { .number(Double($0)) } ?? .null, "dedupe": .object(dedupe)]
+                                          "maxDeliveryAgeMinutes": age.map { .number(Double($0)) } ?? .null]
+            if dedupeChanged { o["dedupe"] = .object(dedupe) }
             if filterDraftsChanged(d.savedFilters, d.filters) { o["filters"] = .array(filters.map(\.json)) }
             return .object(o)
         case .kept:
@@ -481,6 +489,9 @@ public enum ScheduledTaskLogic {
             d.replayKey = dedupe.replayKey ?? ""
             d.coalesceKey = dedupe.coalesceKey ?? ""
             d.coalesceWindowSeconds = dedupe.coalesceWindowSeconds.map(String.init) ?? ""
+            d.savedReplayKey = d.replayKey
+            d.savedCoalesceKey = d.coalesceKey
+            d.savedCoalesceWindowSeconds = d.coalesceWindowSeconds
             d.filters = filterDrafts(filters)
             d.savedFilters = d.filters
             d.weekdays = Set(0...6)
@@ -559,6 +570,7 @@ public enum ScheduledTaskLogic {
         }
         var d = unbind(d)
         d.projectId = projectId
+        // The old project's branch and checkout path mean nothing in the new one (#43973).
         d.baseRef = ""
         d.existingWorktreePath = ""
         return d
@@ -615,9 +627,22 @@ public enum ScheduledTaskLogic {
         return f.string(from: date)
     }
 
-    /// The next whole hour, `Once`'s first suggestion (ScheduledTasksSettings.tsx:1972-1985).
-    public static func suggestedRunAt(now: Date = Date()) -> Date {
-        Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 3600).rounded(.up) * 3600)
+    /// `nextLocalHour` (6347 scheduledTaskTimeZone.ts): the next whole local hour after now, `Once`'s first
+    /// suggestion. Half-hour zones get :00, a repeated hour never resolves to its past occurrence, and a DST gap
+    /// moves to the next hour that exists.
+    public static func suggestedRunAt(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        // `setHours(hours + 1, 0, 0, 0)` on the local wall clock.
+        var c = calendar.dateComponents([.era, .year, .month, .day, .hour], from: now)
+        c.hour = (c.hour ?? 0) + 1
+        c.minute = 0; c.second = 0; c.nanosecond = 0
+        var next = calendar.date(from: c) ?? now.addingTimeInterval(3600)
+        // A repeated local hour can resolve to its earlier, already past occurrence.
+        if next <= now { next.addTimeInterval(3600) }
+        // A partial-hour DST gap can move a nonexistent 02:00 to 02:30.
+        if calendar.component(.minute, from: next) != 0 {
+            next = calendar.nextDate(after: next, matching: DateComponents(minute: 0, second: 0), matchingPolicy: .nextTime) ?? next
+        }
+        return next
     }
 
     /// JS `String(number)` for the interval field: `15`, `1.5`.
@@ -738,10 +763,11 @@ public enum ScheduledTaskLogic {
             let minutes = ms / 60_000
             return minutes == minutes.rounded() ? "Every \(jsNumberString(minutes)) min" : "Every \(Int(UsageFormat.jsRound(ms / 1000))) sec"
         case .fixedTime(let time, let weekdays):
-            let days = weekdays ?? []
-            let label = days.isEmpty ? "Daily"
+            // Duplicates and out-of-range days drop out and the rest sort, so a label names the days a task runs (#44084).
+            let days = Set(weekdays ?? []).filter { (0...6).contains($0) }.sorted()
+            let label = days.isEmpty || days.count == 7 ? "Daily"
                 : days.count == 5 && days.allSatisfy({ (1...5).contains($0) }) ? "Weekdays"
-                : days.map { weekdayLabels[max(0, min(6, $0))] }.joined(separator: ", ")
+                : days.map { weekdayLabels[$0] }.joined(separator: ", ")
             return "\(label) at \(time)"
         }
     }

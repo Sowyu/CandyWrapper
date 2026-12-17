@@ -44,6 +44,11 @@ final class IssuesPageController {
     private var assignee: String?
 
     private var pages: [String: IssueListLogic.HeldPage] = [:]
+    /// The first pages last read, each a new `Answer.id`; `pages` is held over them.
+    private var answers: [String: IssueListLogic.Answer] = [:]
+    private var answerCount = 0
+    /// The reread running per environment, by the first page it reads under (`createIssuePageRereader`).
+    private var rereads: [String: Int] = [:]
     private var failures: [String: String] = [:]
     private var loading = false
     private var loadingMore: String?
@@ -293,7 +298,7 @@ final class IssuesPageController {
         guard visible else { return }
         generation += 1
         let gen = generation
-        if !keepRows { pages = [:]; failures = [:] }
+        if !keepRows { pages = [:]; answers = [:]; failures = [:] }
         for env in Set((sidebar?.snapshot?.projects ?? []).compactMap { $0.id.environmentId }) where !capabilities.known(env) { capabilities.load(env) }
         let envs = targets.map(\.environmentId)
         guard !envs.isEmpty else { loading = false; render(); return }
@@ -311,7 +316,12 @@ final class IssuesPageController {
                 catch { result = .failure(error) }
                 guard let self, self.generation == gen else { return }
                 switch result {
-                case .success(let r): self.pages[env] = IssueListLogic.HeldPage(answer: r); self.failures[env] = nil
+                case .success(let r):
+                    self.answerCount += 1
+                    self.answers[env] = IssueListLogic.Answer(id: self.answerCount, result: r)
+                    self.pages = IssueListLogic.hold(self.answers, self.pages, list: self.listKey)
+                    self.failures[env] = nil
+                    self.startRereads()
                 case .failure(let e): self.failures[env] = IssueDetailBinding.message(e)
                 }
                 self.pendingLoads -= 1
@@ -323,21 +333,52 @@ final class IssuesPageController {
 
     /// One tracker group's "Load more" carries on that host's scopes only (IssuesPage.tsx:244-277).
     private func loadMore(_ env: String, _ host: String) {
-        guard let page = pages[env], loadingMore == nil else { return }
+        guard let page = pages[env], page.rereading == nil, loadingMore == nil else { return }
         let asked = IssueListLogic.cursors(page.nextCursors, host: host)
         guard !asked.isEmpty else { return }
         loadingMore = "\(env) \(host)"
         render()
-        let gen = generation
-        let payload = input(env, cursors: asked).json
+        let list = listKey
         Task { [weak self] in
             guard let self else { return }
-            let next: IssueListLogic.PageResult
-            do { next = .page(try await self.environments.request(env, "issues.list", payload).decode(as: IssueListResult.self)) }
-            catch { next = .failure((error as? RPCClientError) == nil ? "The next page failed." : IssueDetailBinding.message(error)) }
+            let next = await self.nextPage(env, asked)
             self.loadingMore = nil
-            if self.generation == gen, let held = self.pages[env] { self.pages[env] = IssueListLogic.continuePage(held, next, asked: asked) }
+            // Another listing is showing now. A refresh of this one keeps the page (IssuesPage.tsx:301-318 at 6347).
+            if self.listKey == list {
+                self.pages = IssueListLogic.applyContinuation(self.pages, answers: self.answers, list: list, environmentId: env,
+                                                              page: page, result: next, asked: asked)
+                self.pages = IssueListLogic.hold(self.answers, self.pages, list: list)
+                self.startRereads()
+            }
             self.render()
+        }
+    }
+
+    private func nextPage(_ env: String, _ cursors: [String: String]) async -> IssueListLogic.PageResult {
+        do { return .page(try await environments.request(env, "issues.list", input(env, cursors: cursors).json).decode(as: IssueListResult.self)) }
+        catch { return .failure((error as? RPCClientError) == nil ? "The next page failed." : IssueDetailBinding.message(error)) }
+    }
+
+    /// The listing the held pages belong to (`listKey`, IssuesPage.tsx:271 at 6347).
+    private var listKey: String { String(describing: targets.map { input($0.environmentId) }) }
+
+    /// `createIssuePageRereader` (issueList.ts:153-179 at 6347, #46199): a refreshed first page reads the pages
+    /// "Load more" had reached again, and only the reread under the newest first page lands.
+    private func startRereads() {
+        for (env, page) in pages {
+            guard let rereading = page.rereading else { rereads[env] = nil; continue }
+            guard rereads[env] != rereading.id else { continue }
+            rereads[env] = rereading.id
+            let list = listKey
+            Task { [weak self] in
+                let next = await IssueListLogic.reread(page) { [weak self] cursors in
+                    await self?.nextPage(env, cursors) ?? .failure("The next page failed.")
+                }
+                guard let self, self.rereads[env] == rereading.id, self.listKey == list else { return }
+                self.pages[env] = next
+                self.rereads[env] = nil
+                self.render()
+            }
         }
     }
 
@@ -410,12 +451,16 @@ final class IssuesPageController {
             return (env, p)
         }
         let projectsById = Dictionary((sidebar?.snapshot?.projects ?? []).map { ("\($0.id.environmentId ?? "") \($0.id.localId.rawValue)", $0) }, uniquingKeysWith: { a, _ in a })
-        m.groups = IssueListLogic.group(shown, query: sentQuery, sort: sort) { env, projectId in
+        m.groups = IssueListLogic.group(shown, query: sentQuery, sort: sort,
+                                        repository: { env, projectId in projectsById["\(env) \(projectId)"]?.repositoryIdentity?.canonicalKey }) { env, projectId in
             guard let id = projectsById["\(env) \(projectId)"]?.repositoryIdentity, let kind = id.provider, let h = id.pullRequestHost else { return nil }
             return "\(kind) \(h.lowercased())"
         }
         m.hostOptions = IssueListLogic.hostOptions(held.flatMap(\.1.answer.trackers), chosen: host)
-        m.moreFailures = Dictionary(uniqueKeysWithValues: held.compactMap { env, p in p.moreFailure.map { (env, $0) } })
+        // A failed "Load more" shows only under the tracker it asked for (#45741).
+        m.moreFailures = Dictionary(held.flatMap { env, p in
+            p.answer.trackers.compactMap { t in IssueListLogic.moreFailure(p, host: t.host).map { ("\(env) \(t.host)", $0) } }
+        }, uniquingKeysWith: { a, _ in a })
         m.loadingMore = loadingMore
         if envs.count > 1 {
             m.environmentLabels = Dictionary(uniqueKeysWithValues: envs.map { ($0, environments.label($0) ?? $0) })

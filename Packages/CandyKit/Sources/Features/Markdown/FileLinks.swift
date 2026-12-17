@@ -118,12 +118,17 @@ public enum FileLinks {
         if normalized.hasPrefix("<"), normalized.hasSuffix(">") { normalized = String(normalized.dropFirst().dropLast()) }
         if normalized.isEmpty || normalized.hasPrefix("#") || normalized.hasPrefix("//") { return nil }
         var rawPath: String, rawHash: String
-        if normalized.lowercased().hasPrefix("file:"), let url = URL(string: normalized), url.scheme?.lowercased() == "file" {
+        var isFileURL = false
+        if normalized.lowercased().hasPrefix("file:"), let url = URL(string: normalized.replacingOccurrences(of: #"%(?![0-9A-Fa-f]{2})"#, with: "%25", options: .regularExpression)),
+           url.scheme?.lowercased() == "file" {
             let host = url.host ?? ""
-            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
+            var encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
+            // A path that still cannot decode (`%FF`) keeps its stray percents as written (`quoteStrayPercents`, #46262).
+            if encodedPath.removingPercentEncoding == nil { encodedPath = encodedPath.replacingOccurrences(of: "%25", with: "%") }
             rawPath = host.isEmpty || host.lowercased() == "localhost" ? encodedPath : "\\\\\(host)\(encodedPath.replacingOccurrences(of: "/", with: "\\"))"
             rawHash = url.fragment.map { "#\($0)" } ?? ""
             if rawPath.isEmpty { return nil }
+            isFileURL = true
         } else {
             let hashIndex = normalized.firstIndex(of: "#")
             let beforeHash = hashIndex.map { String(normalized[..<$0]) } ?? normalized
@@ -134,6 +139,8 @@ public enum FileLinks {
         let hash = rawHash.trimmingCharacters(in: .whitespaces).removingPercentEncoding ?? rawHash
         if path.isEmpty || hasExternalScheme(path) { return nil }
         // `src\a.ts` is Windows-relative: a path that doesn't parse as written tries again with `/` (markdownLinks.ts:342-360, #33643).
+        // An explicit file URL names a file even when it has no extension outside known roots (#45786).
+        if isFileURL, !matches(elidedSegment, path) { return splitPosition(path, hash: hash) }
         if let position = filePosition(path, hash: hash) { return position }
         if path.hasPrefix("/") || path.hasPrefix("\\") || isWindowsAbsolutePath(path) || !path.contains("\\") { return nil }
         if matches(escapedCurrency, path) { return nil }

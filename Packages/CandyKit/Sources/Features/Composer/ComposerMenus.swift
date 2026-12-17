@@ -1160,9 +1160,27 @@ public enum ComposerContext {
 
     /// `formatThreadLink` (packages/shared/src/threadLinks.ts:38-44).
     public static func threadLink(_ threadId: String, label: String) -> String {
-        let cleaned = label.replacingOccurrences(of: #"[\[\]\\\r\n]"#, with: " ", options: .regularExpression)
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return "[\(cleaned.isEmpty ? threadId : cleaned)](t3-thread://v1/\(threadId))"
+        let cleaned = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return "[\(cleaned.isEmpty ? threadId : linkLabel(cleaned))](t3-thread://v1/\(threadId))"
+    }
+
+    private static let unfinishedDrivePath = try! NSRegularExpression(pattern: #"(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$"#)
+
+    /// `linkLabel` (6347 threadLinks.ts:325-333): a title's Markdown, `|` and `$` show as written (#52333). Inside an
+    /// unfinished drive path, where renderers keep escapes literally, a character reference stands in.
+    static func linkLabel(_ label: String) -> String {
+        var out = ""
+        var word = ""
+        for ch in label {
+            if "[]\\*_`~<&|$".contains(ch) {
+                let drive = unfinishedDrivePath.firstMatch(in: word, range: NSRange(location: 0, length: (word as NSString).length)) != nil
+                out += drive ? "&#\(ch.asciiValue ?? 0);" : "\\\(ch)"
+            } else {
+                out.append(ch)
+            }
+            word = ch == " " ? "" : word + String(ch)
+        }
+        return out
     }
 
     /// The prompt without context links (`stripInlineContextReferences`): what "has content" reads.

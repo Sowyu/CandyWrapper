@@ -68,6 +68,30 @@ struct ConnectionDiagnosisTests {
     }
 
     /// Copy diagnostics carries no credentials, whatever an error quotes.
+    /// diagnosis.test.ts "explains expired, revoked, missing, proof-rejected, and forbidden access instead of generic
+    /// refusal" (6347 #49759): (cause, reason, route, headline, a phrase the steps hold, one they must not).
+    @Test(arguments: [
+        ("session_expired", "authentication", ConnectionFailureInfo.Via.direct, "This device's session on Mac mini expired", "session on Mac mini expired", "sign out"),
+        ("session_revoked", "authentication", .direct, "This device's access to Mac mini was revoked", "access to Mac mini was revoked", "sign out"),
+        ("missing_credential", "authentication", .direct, "T3 Code on Mac mini did not receive this device's sign-in", "Authorization header", "sign out"),
+        ("missing_credential", "authentication", .relay, "T3 Code on Mac mini did not receive this device's sign-in", "sign out of T3 Connect and sign in again", "pair"),
+        ("dpop_proof_rejected", "authentication", .direct, "T3 Code on Mac mini rejected this device's sign-in proof", "check any proxy", "sign out"),
+        ("", "permission", .direct, "This device does not have permission to access Mac mini", "does not grant the required access", "sign out"),
+        ("", "authentication", .direct, "T3 Code on Mac mini did not accept this device", "expired or was revoked", "sign out"),
+        ("", "authentication", .relay, "T3 Code on Mac mini did not accept this device", "Retry, or sign out of T3 Connect", "Pair"),
+    ])
+    func namesWhyTheHostRefusedTheSignIn(_ cause: String, _ reason: String, _ via: ConnectionFailureInfo.Via, _ headline: String,
+                                         _ step: String, _ notStep: String) {
+        let failure = ConnectionFailureInfo(reason: reason, blocked: true, detail: "refused", hop: .server, via: via,
+                                            cause: cause.isEmpty ? nil : cause, httpStatus: 401, traceId: "trace-1")
+        let d = Self.diagnose(failure, via: via)
+        #expect(d?.headline == headline)
+        let steps = d?.steps.joined(separator: " ") ?? ""
+        #expect(steps.contains(step))
+        #expect(!steps.contains(notStep))
+        if !cause.isEmpty { #expect(d?.facts.first?.value == cause) }
+    }
+
     @Test func copiedErrorDropsCredentials() {
         let leaky = ConnectionFailureInfo(reason: "network", blocked: false,
                                           detail: "echo Authorization: Bearer abc.def, DPoP xyz; https://me:pw@host/pair?token=s3cret#token=frag",

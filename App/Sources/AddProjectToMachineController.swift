@@ -106,14 +106,15 @@ final class AddProjectToMachineController {
             listFiles: canList ? list : nil,
             submit: { [weak self] submission in
                 guard let self else { return }
-                let projectId = try await self.add(project, submission: submission)
+                let (projectId, earlierStart) = try await self.add(project, submission: submission)
                 if attempt.dismissed {
                     self.clones.releaseToasts(EnvironmentScope.key(submission.target.environmentId, projectId))
                     return
                 }
                 if let onReady {
                     // `waitUntilReady`: the move needs the clone on disk (addProjectToMachine.ts:140).
-                    guard await self.clones.waitForClone(environmentId: submission.target.environmentId, projectId: projectId) != nil else {
+                    guard await self.clones.waitForClone(environmentId: submission.target.environmentId, projectId: projectId,
+                                                         earlierStart: earlierStart) != nil else {
                         throw AddProjectToMachineDialog.Failure("Could not start the clone.")
                     }
                     onReady(ProjectId(projectId))
@@ -131,7 +132,7 @@ final class AddProjectToMachineController {
     /// `addProjectToMachine` (addProjectToMachine.ts:142-227): reads the files first, so the copy reflects them as they
     /// were when the user asked, starts the clone, and copies once it finishes. Returns once the clone starts, with
     /// the new project's id.
-    private func add(_ project: ProjectShell, submission: AddProjectToMachineDialog.Submission) async throws -> String {
+    private func add(_ project: ProjectShell, submission: AddProjectToMachineDialog.Submission) async throws -> (String, String?) {
         guard let sourceEnv = project.id.environmentId else { throw AddProjectToMachineDialog.Failure("An error occurred.") }
         let environments = environments
         // ponytail: one read after another, where T3 reads them all at once; overlap them if many files make it slow
@@ -140,34 +141,46 @@ final class AddProjectToMachineController {
             do {
                 let reply = try await environments.request(sourceEnv, "projects.readFile",
                                                            AddProjectToMachine.readFilePayload(cwd: project.workspaceRoot, relativePath: path))
-                reads.append((path, reply["truncated"]?.boolValue == true ? .failure(.init("Too large to copy.")) : .success(reply["contents"]?.stringValue ?? "")))
+                reads.append((path, reply["truncated"]?.boolValue == true ? .failure(.init("Too large to copy."))
+                    : .success(AddProjectToMachine.withDecodedBom(reply["contents"]?.stringValue ?? "", byteLength: reply["byteLength"]))))
             } catch {
                 reads.append((path, .failure(.init(PaletteAddProjectFlow.message(error)))))
             }
         }
 
         let targetEnv = submission.target.environmentId
-        let projectId = UUID().uuidString.lowercased()
-        let scoped = EnvironmentScope.key(targetEnv, projectId)
+        let requestedId = UUID().uuidString.lowercased()
+        let requestedKey = EnvironmentScope.key(targetEnv, requestedId)
         // Marked before the start request, since the clone list can arrive before its reply.
-        clones.silenceToasts(scoped)
-        if !reads.isEmpty { clones.setFileCopy(scoped, .copying) }
+        clones.silenceToasts(requestedKey)
+        if !reads.isEmpty { clones.setFileCopy(requestedKey, .copying) }
+        // A reused project's earlier clone can still be listed when the start reply arrives (cb5a818c45).
+        let earlierStarts = clones.listedCloneStarts(targetEnv)
         let started: JSONValue
         do {
             started = try await environments.request(targetEnv, "projectClone.start", AddProjectToMachine.cloneStartPayload(
-                projectId: projectId, title: project.title, createdAt: T3Timestamp(Date()).raw,
+                projectId: requestedId, title: project.title, createdAt: T3Timestamp(Date()).raw,
                 remoteUrl: submission.remoteUrl, destinationPath: submission.destinationPath))
         } catch {
-            clones.setFileCopy(scoped, nil)
+            clones.setFileCopy(requestedKey, nil)
             throw AddProjectToMachineDialog.Failure(PaletteAddProjectFlow.message(error))
         }
-        guard !reads.isEmpty else { return projectId }
+        // The server clones for the existing project when one already owns the empty destination.
+        let projectId = started["projectId"]?.stringValue ?? requestedId
+        let earlierStart = earlierStarts[projectId]
+        let scoped = EnvironmentScope.key(targetEnv, projectId)
+        if projectId != requestedId {
+            clones.setFileCopy(requestedKey, nil)
+            clones.silenceToasts(scoped)
+            if !reads.isEmpty { clones.setFileCopy(scoped, .copying) }
+        }
+        guard !reads.isEmpty else { return (projectId, earlierStart) }
         let cwd = started["cwd"]?.stringValue ?? submission.destinationPath
         let subdirectory = AddProjectToMachine.projectSubdirectory(repositoryRoot: project.repositoryIdentity?.rootPath, workspaceRoot: project.workspaceRoot)
         let label = submission.target.label
         Task { [weak self] in
             guard let self else { return }
-            guard await self.clones.waitForClone(environmentId: targetEnv, projectId: projectId) != nil else {
+            guard await self.clones.waitForClone(environmentId: targetEnv, projectId: projectId, earlierStart: earlierStart) != nil else {
                 self.clones.setFileCopy(scoped, nil)
                 return
             }
@@ -188,7 +201,7 @@ final class AddProjectToMachineController {
             self.clones.setFileCopy(scoped, failed.isEmpty ? nil : .failed(title: AddProjectToMachine.copyFailureTitle(count: failed.count, machine: label),
                                                                         failures: failed))
         }
-        return projectId
+        return (projectId, earlierStart)
     }
 
     /// `openClonedProject` (AddProjectToMachineDialog.tsx:137-159): a draft open on the source project moves over,

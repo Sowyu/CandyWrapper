@@ -37,7 +37,7 @@ public enum RuntimeTrial {
             do {
                 try backup.restore(previous: previous)
                 if let previous { try store.activate(previous) } else { try store.deactivate() }
-                try backup.discard()
+                try backup.retain()
             } catch {
                 throw Failure("Could not restore the database after the server update. The backup is kept at \(backupDirectory.path): \(error.localizedDescription)")
             }

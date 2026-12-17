@@ -43,6 +43,8 @@
 	<string>NSApplication</string>
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<true/>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>CandyWrapper transcribes your dictation on this Mac when you choose Apple Speech.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<key>SUAllowsAutomaticUpdates</key>

@@ -98,7 +98,7 @@ file_change = inspector(
     '<span><span class="text-success">+12</span> <span class="text-destructive">-3</span></span>'
     + btn("outline", "xs", "Open diff") + '</div>'
     '<ul class="space-y-1 font-mono text-muted-foreground"><li>update demo-repo/Sources/Login.swift</li>'
-    '<li>rename Sources/Old.swift → demo-repo/Sources/Session.swift (swift, text/x-swift)</li></ul></div>')
+    '<li>rename demo-repo/Sources/Old.swift → demo-repo/Sources/Session.swift (swift, text/x-swift)</li></ul></div>')
 cases.append({"name": "inspector.file-change", "html": file_change, "wrapperStyle": INSPECTOR_WRAP, "native": {"kind": "inspector", "item": "file-change"}})
 
 web = inspector(

@@ -123,10 +123,15 @@ public final class SettingsPageContext {
     public var httpBaseURL: ((String) -> URL?)?
     /// An environment's `/api/voice/*` route: method, path and JSON body (nil sends none).
     public var voiceRequest: ((_ environmentId: String, _ method: String, _ path: String, _ body: JSONValue?) async throws -> JSONValue)?
+    /// A POST of raw audio (the framed `Speech.request` body) to an environment's voice route, like the model test.
+    public var voiceUpload: ((_ environmentId: String, _ path: String, _ body: Data) async throws -> JSONValue)?
     /// Where the microphone test records from: the preferred microphone in the app, a sound file in checks.
     public var dictationSource: (() -> DictationAudioSource)?
     /// The environment runs on this Mac (`useIsClientHostEnvironment`), so dictation audio stays here.
     public var isClientHost: ((String) -> Bool)?
+    /// Apple Speech runs on this Mac (macOS 26 and later), and the locales it transcribes.
+    public var appleSpeechAvailable: (() -> Bool)?
+    public var appleSpeechLocales: (() async -> [String])?
     /// `desktopBridge.receiveProviderAuthCallback` (apps/desktop/src/ipc/methods/providerAuth.ts:16-38): opens
     /// ChatGPT's sign-in page, catches its loopback callback on this computer and returns the callback URL.
     public var receiveProviderAuthCallback: ((String) async throws -> String)?

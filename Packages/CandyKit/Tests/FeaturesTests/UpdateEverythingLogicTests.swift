@@ -79,13 +79,34 @@ struct UpdateEverythingLogicTests {
         #expect(L.channel("0.0.46-nightly.20261014.3105") == "nightly" && L.channel("0.0.46") == "stable")
     }
 
-    /// Dither: a turn on this Mac holds every update but this app's own; nothing running offers them all.
-    @Test func localWorkHoldsServerUpdates() {
-        let all = L.Pending(app: true, runtime: true, servers: 2, providers: 3)
-        #expect(all.count == 7)
-        #expect(L.offered(all, runningOnThisMac: false) == all)
-        #expect(L.offered(all, runningOnThisMac: true) == L.Pending(app: true))
-        #expect(L.offered(L.Pending(servers: 1), runningOnThisMac: true).count == 0)
+    /// A server is behind when its own track has something newer, whatever T3 version this build was made for.
+    @Test func eachServerFollowsItsOwnTrack() {
+        #expect(L.Pending(app: true, runtime: true, servers: 2, providers: 3).count == 7)
+        let client = "0.1.13-nightly.20261125.5258"
+        let npm = PublishedReleases(latest: "0.1.16", nightly: "0.1.17-nightly.20261217.6360")
+        func target(_ server: String, _ published: PublishedReleases?) -> String { L.newestTarget(for: server, published: published, client: client) }
+        // The report: a server already on this build's T3 version never had an update.
+        #expect(target(client, npm) == npm.nightly)
+        #expect(target("0.1.15", npm) == "0.1.16" && target("0.1.16", npm) == "0.1.16")
+        // Nobody asked npm yet: this build's version is the floor on its track, and another track offers nothing.
+        #expect(target("0.1.12-nightly.20261120.5000", nil) == client)
+        #expect(target("0.1.15", nil) == "0.1.15" && target("0.1.15", PublishedReleases(nightly: npm.nightly)) == "0.1.15")
+        // npm can trail this build for a while.
+        #expect(target(client, PublishedReleases(nightly: "0.1.12-nightly.20261120.5000")) == client)
+
+        func machine(_ id: String, _ version: String) -> L.Machine {
+            var m = L.Machine(environmentId: id, label: id, serverVersion: version, connected: true, canMaintain: true, updating: false,
+                              capabilities: ServerUpdateCapabilities(["serverSelfUpdate": .string("boot-service")]))
+            m.target = target(version, npm)
+            return m
+        }
+        let all = [machine("stable", "0.1.15"), machine("nightly", client), machine("current", "0.1.16"), machine("newest", npm.nightly!)]
+        let (targets, skipped) = L.serverTargets(all, target: client)
+        #expect(targets.map(\.environmentId) == ["stable", "nightly"] && skipped.isEmpty)
+        let d = L.describe(localVersion: nil, servers: targets, target: client, providerMachines: [])
+        #expect(d.version == "0.1.16 and 0.1.17-nightly.20261217.6360")
+        #expect(d.lines == ["stable: server to 0.1.16", "nightly: server to 0.1.17-nightly.20261217.6360"])
+        #expect(L.serverUpdateNotice(all, target: client) == "2 server updates available: stable runs 0.1.15 and 1 more, the newest is 0.1.16")
     }
 }
 

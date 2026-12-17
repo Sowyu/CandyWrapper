@@ -91,6 +91,12 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
         case "offline": return "This device is offline"
         case "outdated": return "\(host) runs an older T3 Code"
         case "clock_skew": return "This device's clock is off"
+        // Why the host refused the sign-in (6347 #49759).
+        case "session_expired": return "This device's session on \(host) expired"
+        case "session_revoked": return "This device's access to \(host) was revoked"
+        case "missing_credential": return "T3 Code on \(host) did not receive this device's sign-in"
+        case "dpop_proof_rejected":
+            return located.hop == .relay ? "T3 Connect rejected this device's sign-in proof" : "T3 Code on \(host) rejected this device's sign-in proof"
         case "not_linked": return "\(host) is not linked to your T3 Connect account"
         case "relay_error": return "T3 Connect returned an error"
         case "tunnel_pending": return "\(host)'s tunnel is still being set up"
@@ -118,12 +124,23 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
     }
 
     /// `steps` (diagnosis.ts:141-209).
-    private static func steps(_ host: String, _ located: Located, _ failure: ConnectionFailureInfo?) -> [String] {
+    private static func steps(_ host: String, _ located: Located, _ failure: ConnectionFailureInfo?, relayPath: Bool) -> [String] {
         let checkHost = "On \(host), check Settings > Connections or run `t3 connect status`."
+        let pairAgain = "Pair it again with a new pairing link from \(host)."
         switch located.cause {
         case "offline": return ["Connect this device to the internet. CandyWrapper reconnects on its own."]
         case "outdated": return ["Update T3 Code on \(host)."]
         case "clock_skew": return ["Turn on automatic date and time on this device and on \(host), then retry."]
+        case "session_expired":
+            return ["This device's session on \(host) expired. " + (relayPath ? "Retry, or sign out of T3 Connect and sign in again." : pairAgain)]
+        case "session_revoked":
+            return ["This device's access to \(host) was revoked. " + (relayPath ? "Retry, or approve this device again on \(host)." : pairAgain)]
+        case "missing_credential":
+            return [relayPath ? "Retry. If it keeps failing, sign out of T3 Connect and sign in again."
+                : "Check whether a reverse proxy in front of \(host) is stripping the Authorization header, or pair this device again with a new pairing link from \(host)."]
+        case "dpop_proof_rejected":
+            return [relayPath ? "Retry. If it keeps failing, sign out of T3 Connect and sign in again."
+                : "Retry. If it keeps failing, check any proxy between this device and \(host), or pair this device again."]
         case "not_linked":
             return ["Check that this device is signed in to the same T3 Connect account as the host.",
                     "On \(host), open Settings > Connections and turn T3 Connect on."]
@@ -148,7 +165,17 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
                 ? ["A VPN, firewall, or DNS filter on this device can block the tunnel.",
                    "Try another network, or add a direct route such as a Tailscale address."]
                 : ["Make sure \(host) is awake and online.", checkHost]
-        case .server: return ["Make sure T3 Code is running on \(host).", "Retry. If it keeps failing, copy the diagnostics."]
+        case .server:
+            if failure?.reason == "permission" {
+                return ["This device's sign-in to \(host) does not grant the required access. "
+                        + (relayPath ? "Retry, or sign out of T3 Connect and sign in again."
+                           : "Pair it again with a pairing link from \(host) that grants the needed permissions.")]
+            }
+            if failure?.reason == "authentication" {
+                return [relayPath ? "T3 Code on \(host) did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+                        : "This device's sign-in to \(host) expired or was revoked. " + pairAgain]
+            }
+            return ["Make sure T3 Code is running on \(host).", "Retry. If it keeps failing, copy the diagnostics."]
         }
     }
 
@@ -158,7 +185,8 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
         case "offline": return "this-device-cant-reach-t3-connect"
         case "outdated": return "the-host-runs-an-older-t3-code"
         case "clock_skew": return "the-clock-is-off"
-        case "not_linked", "tunnel_not_enabled": return "sign-in-account-or-link-problems"
+        case "not_linked", "tunnel_not_enabled", "session_expired", "session_revoked", "missing_credential", "dpop_proof_rejected":
+            return "sign-in-account-or-link-problems"
         case "relay_error": return "t3-connect-returned-an-error"
         case "released", "tunnel_down", "tunnel_pending": return "the-hosts-tunnel-is-offline"
         case "origin_unreachable", "invalid_response": return "the-tunnel-works-but-t3-code-does-not-answer"
@@ -209,7 +237,7 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
         add("Host version", input.serverVersion)
         add("Error", failure.map { Self.redacted($0.detail) })
         add("Trace ID", failure?.traceId)
-        return ConnectionDiagnosis(headline: headline(host, located, failure), hops: hops, steps: steps(host, located, failure), facts: facts,
+        return ConnectionDiagnosis(headline: headline(host, located, failure), hops: hops, steps: steps(host, located, failure, relayPath: relayPath), facts: facts,
                                    moreInfoURL: relayPath ? t3ConnectTroubleshootingURL(helpSection(located, failure)) : nil)
     }
 

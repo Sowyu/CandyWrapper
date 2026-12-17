@@ -52,6 +52,13 @@ struct PullRequestHandoffTests {
         #expect(!here.contains("prepared"))
     }
 
+    /// #44125: a thread holding only an HTML comment is empty and attaches nothing.
+    @Test func fixFindingsSkipsBookkeepingOnlyThreads() throws {
+        var d = try Self.detail()
+        for i in d.reviewThreads[0].comments.indices { d.reviewThreads[0].comments[i].body = "<!-- bot state -->" }
+        #expect(H.fixFindings(d, checks: [], inThisThread: false).records.count == 1)
+    }
+
     @Test func fixFindingsWithNothingSaysSo() throws {
         var d = try Self.detail(unresolvedOnLeft: false)
         d.comments = []

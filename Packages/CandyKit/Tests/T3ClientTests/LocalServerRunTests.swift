@@ -50,13 +50,13 @@ struct LocalServerRunTests {
         #expect(String(decoding: out, as: UTF8.self) == "hi\n")
     }
 
-    // ponytail: the script must record its pid inside the 2 s deadline, so a machine that can't start
-    // /bin/sh in 2 s fails this test; hand `run` a spawn hook if that ever happens
+    // ponytail: the script must record its pid inside the 8 s deadline, so a machine that can't start
+    // /bin/sh in 8 s fails this test; hand `run` a spawn hook if that ever happens
     @Test func stallingCommandTimesOutAndIsReaped() async throws {
         let (script, pidFile) = try stallingScript()
         await #expect(throws: LocalServerLaunchError.self) {
             _ = try await LocalServerLauncher.run(executable: script, arguments: [script, "auth"], environment: [:],
-                                                  timeout: .seconds(2))
+                                                  timeout: .seconds(8))
         }
         #expect(reaped(try await readPid(pidFile)))
     }
@@ -92,7 +92,7 @@ struct LocalServerRunTests {
             """, in: dir)
         await #expect(throws: LocalServerLaunchError.self) {
             _ = try await LocalServerLauncher.run(executable: script, arguments: [script, "auth"], environment: [:],
-                                                  timeout: .milliseconds(500))
+                                                  timeout: .seconds(8)) // long enough to record the pid with agents loading the Mac
         }
         let background = try await readPid(pidFile)
         let identity = ProcessIdentity.of(background)

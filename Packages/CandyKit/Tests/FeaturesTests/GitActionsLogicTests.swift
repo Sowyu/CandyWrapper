@@ -251,6 +251,14 @@ struct BranchToolbarLogicTests {
                 == .object(["type": .string("worktree"), "baseRef": .string("main"), "startFromOrigin": .bool(true)]))
         #expect(B.workspaceStrategy(mode: .worktree, branch: "t3/1", worktreePath: "/wt", startFromOrigin: false)
                 == .object(["type": .string("existing_worktree"), "worktreePath": .string("/wt"), "branch": .string("t3/1")]))
+        // While Git status loads, a server with `worktreeLaunchWithoutBaseRef` picks the base itself (6347 #54929).
+        #expect(B.workspaceStrategy(mode: .worktree, branch: nil, worktreePath: nil, startFromOrigin: true, withoutBaseRef: true)
+                == .object(["type": .string("worktree"), "startFromOrigin": .bool(true)]))
+        #expect(B.workspaceStrategy(mode: .worktree, branch: nil, worktreePath: nil, startFromOrigin: false)
+                == .object(["type": .string("root")]))
+        // A known base still goes along.
+        #expect(B.workspaceStrategy(mode: .worktree, branch: "main", worktreePath: nil, startFromOrigin: false, withoutBaseRef: true)
+                == .object(["type": .string("worktree"), "baseRef": .string("main")]))
     }
 }
 

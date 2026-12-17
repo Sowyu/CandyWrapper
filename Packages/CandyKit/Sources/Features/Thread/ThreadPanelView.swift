@@ -586,6 +586,11 @@ public final class ThreadPanelView: DSView {
     }
     /// The notices behind the front banner: the peek, and the floating cards it opens on hover.
     public let bannerStack = ComposerBannerStackView()
+    lazy var readAloudBar: ReadAloudBarView = {
+        let bar = ReadAloudBarView()
+        bar.onShownChange = { [weak self] in self?.needsLayout = true }
+        return bar
+    }()
     static func usageLimitsId(_ banner: UsageLimitsBannerView) -> String { "usage-limits:\(ObjectIdentifier(banner).hashValue)" }
 
     /// `composerBannerItems` (ChatView.tsx:7776-7839) in T3's order: limit recovery, usage limits, the
@@ -644,6 +649,11 @@ public final class ThreadPanelView: DSView {
         if docked, let key = branchMismatchKey { items.append(notice("branch-mismatch:" + key, branchBanner)) }
         // The reply follows the thread's own banners (`[...props.bannerItems, ...replyBannerItems]`, ChatComposer.tsx at 4928).
         if docked, let key = replyKey { items.append(notice("reply-to:" + key, lazyReplyBanner.view)) }
+        // `ReadAloudBar` sits on the composer while a reply is read (ChatComposer.tsx:4677 at 6347).
+        if composerVisible, readAloudBar.shown {
+            items.append(ComposerBannerStackItem(id: "read-aloud", view: readAloudBar, priority: .activity,
+                                                 height: { _ in ReadAloudBarView.height }))
+        }
         return items
     }
 
@@ -698,18 +708,22 @@ public final class ThreadPanelView: DSView {
         if runStopState != .stopping, showsUserAction, let view = lazyUserActionBanner.loaded { lines.append(("user-action", view)) }
         if runStopState == .stopping, let runStop { lines.append(("work", runStop)) }
         else if showsBackgroundWork, let view = lazyBackgroundWorkBanner.loaded { lines.append(("work", view)) }
+        if showsGoal, let view = lazyGoalBanner.loaded { lines.append(("goal", view)) }
+        let tall = CGFloat(lines.count) * 28
+        // The sync line comes and goes within a second or two, so it sits last, in the timeline's end padding, and
+        // takes no height: the chat no longer moves by a line as it shows and hides (6347 MessagesTimeline.tsx,
+        // ThreadNow.tsx, #47022, #48344).
         if showsActivity {
             timelineStatus.sync.apply(.init(variant: .neutral, icon: .refreshCw,
                 title: activityRow.phase == .loading ? "Loading messages..." : "Syncing messages..."))
             lines.append(("sync", timelineStatus.sync))
         }
-        if showsGoal, let view = lazyGoalBanner.loaded { lines.append(("goal", view)) }
         timelineStatusIds = lines.map(\.0)
         // Background work's open details hang under its line (6360 ThreadNow.tsx, #57935).
         let details = runStopState != .stopping && timelineStatusIds.contains("work") ? backgroundWorkDetails : nil
         let detailsHeight = details.map { ceil($0.height(forWidth: timeline.laneFrame.width)) } ?? 0
         timelineStatus.update(lines, details: details, detailsHeight: detailsHeight)
-        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: CGFloat(lines.count) * 28 + detailsHeight)
+        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: tall + detailsHeight)
     }
     /// The default themes' inline background work details, open under the status line. Nil closes them.
     public var backgroundWorkDetails: BackgroundWorkDetailsBody? {
@@ -853,6 +867,10 @@ public final class ThreadPanelView: DSView {
         }
         if event.keyCode == 53 {
             if lazyDiffPanel.loaded?.handleReviewEscape() == true { return true }
+            // An editor in the sheet that takes Escape itself, like a title, comment or reply editor, cancels its edit
+            // and the sheet stays (#43220, #43133, #43118, #43147). The delegate runs the cancel when it claims it.
+            if let editor = window?.firstResponder as? NSTextView, editor.isDescendant(of: rightPanel),
+               editor.delegate?.textView?(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true { return true }
             // A held Esc that closed a nested menu leaves the sheet open (RightPanelSheet.tsx at 5258, #42262).
             if event.isARepeat { return false }
             hideRightPanel()
@@ -1152,9 +1170,12 @@ public final class ThreadPanelView: DSView {
             if kind == .sideChat { self?.onAddSideChat?(); return }
             self?.mutatePanel { $0.open(kind); return [] }
         }
-        rightPanel.onCopyPath = { path in
+        rightPanel.onKeepFile = { [weak self] id in self?.mutatePanel { $0.keepFile(id); return [] } }
+        // The full path under the workspace (`copyRightPanelFilePath`, T3 #52550).
+        rightPanel.onCopyPath = { [weak self] path in
+            let root = self?.model.workspaceRoot
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(path, forType: .string)
+            NSPasteboard.general.setString(FileLinks.isAbsolutePath(path) ? path : root.map { $0 + "/" + path } ?? path, forType: .string)
         }
         model.onOpenToolDiff = { [weak self] target in
             guard let self else { return }
@@ -1470,7 +1491,11 @@ public final class ThreadPanelView: DSView {
         rightPanel.apply(state)
         header.toggles[2].isPressed = open
         placePanelToggles()
-        if focusLeaves { window?.makeFirstResponder(header.toggles[2]) }
+        if focusLeaves {
+            // A click on the toggle hands focus to the chat input instead (PanelLayoutControls.tsx, df1448ed36, ed2e9d9a8f).
+            let byPointer = [.leftMouseDown, .leftMouseUp].contains(NSApp.currentEvent?.type)
+            if byPointer { composer.focus() } else { window?.makeFirstResponder(header.toggles[2]) }
+        }
         // The panel asks for a diff only while it shows. Generic openings show the scope picked last
         // (`selectDefaultScope`, 6316 useRightPanelActions.ts:173-178); a timeline click opens its own turn instead.
         if open, state.active?.kind == .diff {
@@ -1712,10 +1737,21 @@ public final class ThreadPanelView: DSView {
     }
 
     /// Cmd+D (`diff.toggle`, `toggle(ref, "diff")`): the panel on the diff, or closed.
-    public func toggleDiff() {
-        guard model.projection != nil else { return }
+    /// False when there is no diff to show: outside a Git repository with no tracked repositories, unless Diff is
+    /// open or keeps a tool call's diff (`onToggleDiff`, useRightPanelActions.ts:127-140 at 6347, #52359, #52915).
+    @discardableResult
+    public func toggleDiff() -> Bool {
+        guard let projection = model.projection else { return false }
+        let diffOpen = panelState.isOpen && panelState.active?.kind == .diff
+        let retainsToolCallDiff = panelState.surfaces.contains { $0.kind == .diff } && lazyDiffPanel.loaded?.toolCallTarget != nil
+        // `diffAvailable` (ChatView.tsx at 6347): a plain folder holding tracked repositories has turn diffs too.
+        let diffAvailable = proactiveRepositoryIsGit != false || projectTracksFolders || !ThreadRepositories.scopes(projection).isEmpty
+        guard diffAvailable || diffOpen || retainsToolCallDiff else { return false }
         mutatePanel { $0.toggle(.diff); return [] }
+        return true
     }
+    /// The open thread's project tracks folders, set by the Git controller.
+    public var projectTracksFolders = false
 
     /// `rightPanel.toggle` (`toggleRightPanel`, ChatView.tsx:6047-6054): hides an open panel, else
     /// shows what it had, or the launcher.
@@ -1934,10 +1970,39 @@ public final class ThreadPanelView: DSView {
         return (max(pad, ((clear - width) / 2).rounded(.down)), width)
     }
 
+    /// `resolveChatCanvasLayout` for the floating preview shown, the browser's before the device's, in canvas
+    /// coordinates. The inline details card narrows the chat; the find bar and a details popover only push the
+    /// preview down (chatCanvasLayout.ts at 6347, #46229 #51879 #52861).
+    private func previewCanvasLayout(canvas: NSRect, inlineDetails: CGRect?, details: CGRect?) -> (result: ChatCanvasLayout.Result, device: Bool)? {
+        typealias L = PreviewMiniPlayerLayout
+        guard miniPlayerShown || deviceMiniPlayerShown, canvas.width > 0, canvas.height > 0 else { return nil }
+        let device = !miniPlayerShown
+        let source = device ? deviceMiniPlayerSize : BrowserMiniPlayerView.size(source: miniPlayerSource)
+        // A width the reader chose keeps its size; the default one fits the canvas.
+        let width: CGFloat? = device ? (deviceMiniPlayerSize == CGSize(width: 148, height: 320) ? nil : deviceMiniPlayerSize.width) : miniPlayerSize?.width
+        let origin = device ? deviceMiniPlayerOrigin : miniPlayerOrigin
+        func card(_ r: CGRect) -> L.Card { L.Card(left: r.minX - canvas.minX, right: r.maxX - canvas.minX, bottom: r.maxY - canvas.minY) }
+        var floating: L.Card?
+        var over: [CGRect] = []
+        if findOpen, let find = lazyFindBar.loaded, !find.isHidden { over.append(find.frame) }
+        if inlineDetails == nil, let details { over.append(details) }
+        for c in over.map(card) {
+            floating = floating.map { L.Card(left: min($0.left, c.left), right: max($0.right, c.right), bottom: max($0.bottom, c.bottom)) } ?? c
+        }
+        let r = ChatCanvasLayout.resolve(
+            container: canvas.size,
+            preview: .init(width: width, position: origin.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) }, source: source),
+            padding: viewportWidth < 640 ? 12 : 48, maxChatWidth: ThreadChatWidth.current(dither: false),
+            composerHeight: composerShown && !isDraft ? composer.preferredHeight + 20 : 0,
+            detailsCard: inlineDetails == nil ? nil : details.map(card), findBar: floating)
+        return r.frame == nil ? nil : (r, device)
+    }
+
     /// `clear`: the room left of Redesign's sheet, `chat` without one.
     private func layoutComposer(chat: CGFloat, clear: CGFloat, height chatHeight: CGFloat) {
         let lane: CGFloat = viewportWidth < 640 ? 12 : 48
-        let placement = ThreadDetailsPlacement.lane(width: chat, maximum: ThreadChatWidth.current(dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark)), padding: lane, cardLeft: timeline.detailsCardLeft)
+        let placement = timeline.previewLane.map { (x: $0.minX, width: $0.width) }
+            ?? ThreadDetailsPlacement.lane(width: chat, maximum: ThreadChatWidth.current(dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark)), padding: lane, cardLeft: timeline.detailsCardLeft)
         let width = placement.width
         let height = composer.preferredHeight
         let x = placement.x.rounded()
@@ -2077,7 +2142,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded, readAloudBar]
         for case let view? in candidates where !ordered.contains(where: { $0.view === view }) { view.isHidden = true }
         // A draft's notices are cards the draft branch below places, so the stack adopts none of them (#26958).
         bannerStack.update(ordered, adopting: !isDraft)
@@ -2495,7 +2560,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded, readAloudBar]
         for case let view? in candidates + ditherDockViews where view !== commandMenu && view !== lazyStashMenu.loaded {
             view.placement = .floating
             view.joinsAbove = false
@@ -2812,7 +2877,6 @@ public final class ThreadPanelView: DSView {
         // Redesign's sheet covers the thread's text on purpose but never cuts a control: the composer, its pills and
         // notices and the row under it keep to the column left of the sheet, `Space.s` short of its edge.
         let clear = card && sheet && rightPanelOpen ? max(0, rightPanel.frame.minX - margin) : chat
-        layoutComposer(chat: chat, clear: clear, height: chatHeight)
         layoutThreadTitle(chat: clear, above: above)
         if let findBar = lazyFindBar.loaded {
             // `top-3 right-3 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]`: as wide as the
@@ -2852,21 +2916,27 @@ public final class ThreadPanelView: DSView {
             }
         }
         detailsSlideFrom = nil
-        // The floating browser keeps to the chat canvas, top right by default (previewMiniPlayerLayout.ts).
+        let canvas = NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop))
         let previewDetails = detailsOpen ? lazyDetailsCard.loaded.flatMap { $0.isHidden ? nil : $0.frame } : nil
+        // The chat column moves beside a floating preview where the canvas has room, and the preview keeps clear of
+        // the details card, the find bar and the composer (chatCanvasLayout.ts at 6347). Redesign keeps its own column.
+        let canvasLayout = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? nil
+            : previewCanvasLayout(canvas: canvas, inlineDetails: inlineDetails, details: previewDetails)
+        timeline.previewLane = canvasLayout.map { CGRect(x: $0.result.chat.left, y: 0, width: $0.result.chat.width, height: 0) }
+        layoutComposer(chat: chat, clear: clear, height: chatHeight)
         let previewComposer: CGRect? = composer.isHidden ? nil : composer.frame
         if deviceMiniPlayerShown {
-            deviceMiniPlayer.frame = BrowserMiniPlayerView.frame(size: deviceMiniPlayerSize, origin: deviceMiniPlayerOrigin,
-                container: NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop)),
-                composer: previewComposer, details: previewDetails)
+            deviceMiniPlayer.frame = canvasLayout?.device == true ? canvasLayout!.result.frame!.offsetBy(dx: canvas.minX, dy: canvas.minY)
+                : BrowserMiniPlayerView.frame(size: deviceMiniPlayerSize, origin: deviceMiniPlayerOrigin, container: canvas,
+                                              composer: previewComposer, details: previewDetails)
             deviceMiniPlayer.layer?.zPosition = 2
         }
         if miniPlayerShown {
-            let canvas = NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop))
             let size = miniPlayerSize ?? BrowserMiniPlayerView.size(source: miniPlayerSource)
-            miniPlayer.frame = BrowserMiniPlayerView.frame(size: size, origin: miniPlayerOrigin, container: canvas,
-                composer: previewComposer, details: previewDetails)
-            miniPlayer.isHidden = chat < size.width + 24
+            miniPlayer.frame = canvasLayout?.device == false ? canvasLayout!.result.frame!.offsetBy(dx: canvas.minX, dy: canvas.minY)
+                : BrowserMiniPlayerView.frame(size: size, origin: miniPlayerOrigin, container: canvas,
+                                              composer: previewComposer, details: previewDetails)
+            miniPlayer.isHidden = chat < PreviewMiniPlayerLayout.minSize.width + 24
             miniPlayer.layer?.zPosition = 2
         }
         // `mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3` in the chat column.

@@ -188,7 +188,7 @@ public enum TooltipMode: String, Sendable, CaseIterable {
 ///
 /// A tooltip opens after the pointer rests `delay` on its control (base-ui's 600ms, docs/research/recovered/
 /// ui-components-a.md 15). Moving to another control within `warmWindow` of the last one closing opens the next at
-/// once and without motion (base-ui's Provider `timeout`, 400ms). A mouse down, key down, scroll, pinch, drag, the
+/// once (`REOPEN_WINDOW_MS`, 400ms), and it slides over from the last one while that still shows (`PopupHost.takeOver`). A mouse down, key down, scroll, pinch, drag, the
 /// window losing key or ⌘⇧ held (a screenshot) closes it and keeps that control quiet until the pointer leaves it.
 ///
 /// Idle cost is zero: the timer runs only while the pointer rests on a control that has a tooltip, and the event
@@ -220,34 +220,34 @@ public enum Tooltips {
     static var isMonitoring: Bool { monitor != nil }
     static var isTimerArmed: Bool { timer != nil }
 
-    /// The wait before a tooltip with `delay` opens and whether it opens without motion; nil when it never opens.
-    static func wait(delay: TimeInterval, mode: TooltipMode, now: TimeInterval) -> (wait: TimeInterval, instant: Bool)? {
+    /// The wait before a tooltip with `delay` opens; nil when it never opens.
+    static func wait(delay: TimeInterval, mode: TooltipMode, now: TimeInterval) -> TimeInterval? {
         if mode == .off { return nil }
-        if now - lastClosed < warmWindow { return (0, true) }
-        return (mode == .delayed ? max(delay, delayedDelay) : delay, false)
+        if now - lastClosed < warmWindow { return 0 }
+        return mode == .delayed ? max(delay, delayedDelay) : delay
     }
 
     /// The pointer came to rest on `c`'s control.
     static func arm(_ c: TooltipController) {
         cancelTimer()
         if let shown, shown !== c { shown.hide() }
-        guard let w = wait(delay: c.delay, mode: c.interactive ? .on : mode(), now: now()) else { return sync() }
+        guard let wait = wait(delay: c.delay, mode: c.interactive ? .on : mode(), now: now()) else { return sync() }
         armed = c
-        if w.wait == 0 {
-            fire(instant: w.instant)
+        if wait == 0 {
+            fire()
         } else {
-            let work = DispatchWorkItem { MainActor.assumeIsolated { fire(instant: w.instant) } }
+            let work = DispatchWorkItem { MainActor.assumeIsolated { fire() } }
             timer = work
-            schedule(w.wait, work)
+            schedule(wait, work)
         }
         sync()
     }
 
-    static func fire(instant: Bool) {
+    static func fire() {
         timer = nil
         guard let c = armed else { return }
         armed = nil
-        if c.mayOpen() { c.show(instant: instant) }
+        if c.mayOpen() { c.show() }
         sync()
     }
 
