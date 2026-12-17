@@ -35,8 +35,7 @@ enum ModelSwitchPresentation {
     static func effort(_ selection: ModelSelection, _ model: ServerProviderModel?) -> (value: String, label: String)? {
         let stated = ((try? selection.options?.decode(as: [ProviderOptionSelection].self)) ?? nil) ?? []
         guard let model else {
-            // Pi states its effort as `thinking`.
-            for id in ModelTraits.reasoningEffortIds + ["thinking"] {
+            for id in ModelTraits.reasoningEffortIds {
                 if let value = stated.first(where: { $0.id == id })?.value.string, !value.isEmpty {
                     return (value, statedLabel(value))
                 }

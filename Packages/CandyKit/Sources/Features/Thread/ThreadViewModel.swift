@@ -91,6 +91,10 @@ public final class ThreadViewModel {
     public var workspaceRoot: String?
     /// The host's `windowsDrivePaths` capability: false means `C:\x` names a file on another machine (6360, #55930).
     public var windowsDrivePaths: Bool?
+    /// The thread's server runs Windows, so command labels read a bare `a\b` as a path (MessagesTimeline.tsx:503 at 6360).
+    public var windowsHost = false
+    /// The thread server's address: thread routes on it open inside the app (ChatMarkdown.tsx at 6360, e67464b51d).
+    public var serverOrigin: String?
     /// The host's home folder, which `~/` file links name (6360, #56165).
     public var homeDirectory: String?
     /// File chip clicks in messages (`MarkdownView.onOpenFile`); nil shows the chip's copy menu.

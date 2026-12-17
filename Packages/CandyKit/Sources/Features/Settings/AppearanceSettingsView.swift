@@ -456,12 +456,17 @@ public final class AppearanceSettingsView: SettingsPageBase {
                                                      write: { [weak self] patch in self?.context.writeClient?(patch) })
             MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
         }
-        binder.add(read: { [weak self] () -> [String: Bool] in self.map { ThreadDetailsItems.visibility($0.client) } ?? [:] },
+        // The reset shows for a moved block too (ThreadDetailsItemsRow.tsx at 6360); the order rides along under a key no item has.
+        binder.add(read: { [weak self] () -> [String: Bool] in
+            guard let self else { return [:] }
+            return ThreadDetailsItems.visibility(self.client)
+                .merging(["\u{0}order": ThreadDetailsItems.Order.isDefault(ThreadDetailsItems.Order.resolve(self.client))]) { $1 }
+        },
                    update: { [weak trigger, weak slot, weak r] shown in
             let enabled = offered.filter { shown[$0.id] == true }.count
             trigger?.title = "\(enabled) of \(total) on"
             trigger?.setAccessibilityLabel("Thread details: \(enabled) of \(total) on")
-            slot?.isShown = !ThreadDetailsItems.isDefault(shown, redesign: redesign)
+            slot?.isShown = !ThreadDetailsItems.isDefault(shown, redesign: redesign) || shown["\u{0}order"] == false
             r?.needsLayout = true
         })
         return r

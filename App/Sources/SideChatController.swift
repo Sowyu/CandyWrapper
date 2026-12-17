@@ -26,7 +26,10 @@ final class SideChatController {
     var parentId: () -> ThreadId? = { nil }
     /// A start is in flight (`pendingRef`, useSideChat.ts:41): a second one waits for it.
     private var starting = false
-    private var shown: Shown?
+    private var shown: Shown? { didSet { if shown?.id != oldValue?.id { onShownChange() } } }
+    /// The side chat in the panel, for the browser to float its agent's tabs over the parent's chat.
+    var shownThread: ThreadId? { shown?.id }
+    var onShownChange: () -> Void = {}
     /// The side chat the right panel shows. At launch the panel restores its tab before the parent thread is known,
     /// and asks only once, so `sync` builds the pane when it can.
     private var requested: ThreadId?

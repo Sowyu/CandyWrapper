@@ -526,7 +526,7 @@ public enum ModelTraits {
     /// `DEFAULT_VARIANT_CHOICE_ID` (shared model.ts:288 at 5258, #27333): the variant choice that sends no variant, which
     /// the server offers custom OpenCode models with no inferable default.
     public static let defaultVariantChoiceId = "t3:default"
-    public static let reasoningEffortIds = ["reasoningEffort", "effort", "reasoning", "variant", "reasoning_effort", "thinking_level", "thought_level"]
+    public static let reasoningEffortIds = ["reasoningEffort", "effort", "reasoning", "variant", "reasoning_effort", "thinking_level", "thought_level", "thinking"]
 
     /// `buildTraitsTriggerDisplay`: labels joined by " · ", Fast merged into the reasoning label.
     /// `ultrathink` is true when the prompt carries the Ultrathink prefix or word.

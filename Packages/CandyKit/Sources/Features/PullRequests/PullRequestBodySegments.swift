@@ -135,7 +135,11 @@ public enum PullRequestBodySegments {
             let markerChar = markerRange.map { (line as NSString).character(at: $0.location) }
             let info = fm.flatMap { group($0, 2, line) } ?? ""
             // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text.
-            let isText = openFence == nil && markerChar == Self.backtick && info.contains("`")
+            // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` right under prose is text too (#45776).
+            let number = match(listItem, line).flatMap { group($0, 1, line) }.flatMap { Int($0) }
+            let previous = index > 0 ? lines[index - 1] : ""
+            let underProse = !previous.trimmingCharacters(in: .whitespaces).isEmpty && !test(listItem, previous) && !test(fence, previous)
+            let isText = openFence == nil && (markerChar == Self.backtick && info.contains("`") || (number ?? 1) != 1 && underProse)
             if let markerRange, let markerChar, !isText {
                 if let f = openFence {
                     let closes = markerChar == f.char && markerRange.length >= f.length

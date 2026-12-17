@@ -910,6 +910,7 @@ final class AssistantMessageRowView: TimelineRowView {
         let document = isEmpty ? MarkdownDocument(blocks: []) : context.document(item.id, m.sentToUser ? m.text : MarkdownDocument.rewritingInsights(m.text), lineBreaks: TL.preservesAssistantLineBreaks(m.text), streaming: m.streaming,
                                                                                                          background: true)
         markdown.contextChips = MarkdownContextChips.links(in: document, environmentId: model?.environmentId,
+                                                           appOrigins: model?.serverOrigin.map { [$0] } ?? [],
                                                            linkedLabel: { model?.linkedEnvironmentLabel?($0) }, thread: { model?.linkedThread?(ThreadId($0)) })
         markdown.onContextChip = { action, _ in
             switch action {

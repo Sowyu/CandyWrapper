@@ -134,6 +134,8 @@ public struct ClientSettings: Equatable, Sendable {
         // the default, and the retired Labs flag that still defaults Usage and Context.
         "threadDetailsItems": SettingSpec(.any, .object([:])),
         "threadDetailsUsageEnabled": SettingSpec(.bool, .bool(false)),
+        // 6360 contracts/settings.ts:596-598 (314b013673): the card's block ids, top first; [] is the default order.
+        "threadDetailsOrder": SettingSpec(.any, .array([])),
         // 6316 contracts/settings.ts:599-605 (#42576): sidebar thread row items per line, {} for the default, and when
         // it last changed here or by an agent (T3Store SidebarRowLayouts).
         "sidebarRowLayout": SettingSpec(.any, .object([:])),

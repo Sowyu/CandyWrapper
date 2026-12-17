@@ -54,6 +54,34 @@ struct PullRequestBodySegmentsTests {
         #expect(s.count == 2)
     }
 
+    /// A video after a tab-indented example lifts, in short and long bodies (1fb3b52090, #45776).
+    static let long = String(repeating: "a", count: 17_000)
+    static let indentedExamples: [String] = [
+        "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~",
+        "\u{FEFF}\t~~~\n\t\(long)",
+        "<!--\n\(long)\n-->\n\t~~~",
+        String(repeating: "Release notes.\n\n", count: 1100) + "\t~~~",
+        "```\n\(long)\n```\n\t~~~",
+        String(repeating: "100. Item\n", count: 1700) + "\n\t~~~",
+    ]
+
+    @Test(arguments: indentedExamples)
+    func videoAfterAnIndentedExampleLifts(code: String) {
+        let s = PullRequestBodySegments.split(code + "\n\nhttps://example.com/demo.mp4")
+        #expect(s.count == 2)
+        #expect(s.last == .attachment(url: "https://example.com/demo.mp4", media: .video, label: nil))
+    }
+
+    @Test func onlyAListStartingAtOneOpensAFenceInsideProse() {
+        let body = "Intro\n2. ~~~\n   https://example.com/demo.mp4"
+        for b in [body, String(repeating: "Release notes.\n\n", count: 1100) + body] {
+            #expect(PullRequestBodySegments.split(b).last == .attachment(url: "https://example.com/demo.mp4", media: .video, label: nil))
+        }
+        for code in [body.replacingOccurrences(of: "2.", with: "1."), body.replacingOccurrences(of: "Intro\n", with: "Intro\n\n")] {
+            #expect(PullRequestBodySegments.split(code) == [.markdown(code)])
+        }
+    }
+
     /// `<video "` repeated over a 64 KB line, and a 1 MB run of spaces, split in one quick pass.
     @Test func longLinesSplitQuickly() {
         let video = "<video " + String(repeating: "<video \"", count: 8 * 1024) + "></video>"
