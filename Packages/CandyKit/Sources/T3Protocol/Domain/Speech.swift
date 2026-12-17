@@ -273,16 +273,45 @@ public enum Speech {
         min(99, Int((downloaded * 100 / max(1, size)).rounded(.down)))
     }
 
-    /// `SpeechTranscriptionOptions` from the client settings (contracts speech.ts:345-358), which travel with every recording.
-    public static func options(_ client: ClientSettings, hints: [String] = []) -> JSONValue {
+    /// `resolveSpeechVocabulary` (shared/speech.ts:165-200): the project's spellings win over personal ones, and a term or
+    /// alias counts once. Hints only steer recognition, so they travel apart, without the ones the dictionary already has.
+    public static func vocabulary(personal: JSONValue, project: JSONValue, hints: [String]) -> (words: JSONValue, hints: [String]) {
+        func key(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping.lowercased() }
+        var seen = Set<String>()
+        var words: [JSONValue] = []
+        for word in (project.arrayValue ?? []) + (personal.arrayValue ?? []) {
+            guard let term = word["term"]?.stringValue, seen.insert(key(term)).inserted else { continue }
+            let aliases = (word["aliases"]?.arrayValue ?? []).filter { $0.stringValue.map { seen.insert(key($0)).inserted } ?? false }
+            words.append(.object(["term": .string(term), "aliases": .array(aliases)]))
+        }
+        words = Array(words.prefix(100))
+        var known = Set(words.flatMap { [$0["term"]?.stringValue].compactMap { $0 } + ($0["aliases"]?.arrayValue ?? []).compactMap(\.stringValue) }.map(key))
+        let kept = hints.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty && $0.utf16.count <= 50 && known.insert(key($0)).inserted }
+        return (.array(words), kept)
+    }
+
+    /// The word that flags a spoken correction, only while transcripts get cleaned up (voiceInputSession.ts:172-175).
+    public static func correctionCue(_ client: ClientSettings) -> String {
+        guard client["voiceCleanupGrant"] != .null else { return "" }
+        let cue = client.string("speechCorrectionWord")
+        return cue.allSatisfy(\.isWhitespace) ? "" : cue
+    }
+
+    /// `SpeechTranscriptionOptions` from the client settings (contracts speech.ts:345-358), which travel with every recording,
+    /// with the draft's project words and name (voiceInputSession.ts:167-200).
+    public static func options(_ client: ClientSettings, projectWords: JSONValue = .array([]), projectName: String? = nil) -> JSONValue {
+        let cue = correctionCue(client)
+        let (words, hints) = vocabulary(personal: client["speechCustomWords"], project: projectWords, hints: [cue, projectName ?? ""])
         var o: [String: JSONValue] = [
             "speechLanguage": client["speechLanguage"],
             "speechTranslateToEnglish": client["speechTranslateToEnglish"],
-            "speechCustomWords": client["speechCustomWords"],
+            "speechCustomWords": words,
             "speechRemoveFillerWords": client["speechRemoveFillerWords"],
             "speechSilenceFiltering": client["speechSilenceFiltering"],
         ]
-        if !hints.isEmpty { o["speechHints"] = .array(hints.prefix(8).map { .string(String($0.prefix(50))) }) }
+        if !hints.isEmpty { o["speechHints"] = .array(hints.map { .string($0) }) }
+        if !cue.isEmpty { o["speechCorrectionWord"] = .string(cue) }
         return .object(o)
     }
 

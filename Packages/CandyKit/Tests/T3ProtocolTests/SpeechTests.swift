@@ -29,6 +29,23 @@ struct SpeechTests {
         #expect(options["speechCustomWords"] == .array([]))
     }
 
+    /// `resolveSpeechVocabulary` (shared/speech.test.ts): project words first, each spelling once, hints apart.
+    @Test func projectWordsTravelWithEveryRecording() {
+        func word(_ term: String, _ aliases: String...) -> JSONValue { .object(["term": .string(term), "aliases": .array(aliases.map { .string($0) })]) }
+        var client = ClientSettings.defaults
+        client.apply(["speechCustomWords": .array([word("candy wrapper", "candy rapper"), word("Nitro", "night row", "T three")]), "speechCorrectionWord": .string("sorry")])
+        let project: JSONValue = .array([word("CandyWrapper", "candy wrapper"), word("T3", "t three")])
+        let options = Speech.options(client, projectWords: project, projectName: "  my   app ")
+        #expect(options["speechCustomWords"] == .array([word("CandyWrapper", "candy wrapper"), word("T3", "t three"), word("Nitro", "night row")]))
+        // No cue without the cleanup, which is off.
+        #expect(options["speechHints"] == .array([.string("my app")]) && options["speechCorrectionWord"] == nil)
+        // A name the dictionary already spells is no hint.
+        #expect(Speech.options(client, projectWords: project, projectName: "candywrapper")["speechHints"] == nil)
+        client.apply(["voiceCleanupGrant": .string("env")])
+        let cued = Speech.options(client, projectName: "app")
+        #expect(cued["speechHints"] == .array([.string("sorry"), .string("app")]) && cued["speechCorrectionWord"] == .string("sorry"))
+    }
+
     @Test func transcriptGetsSpacesFromTheWordsBesideIt() {
         // After a word: a space before. Before a word: a space after.
         #expect(Speech.commit(text: "hello", selection: NSRange(location: 5, length: 0), transcript: " there ")! == ("hello there", 11))

@@ -47,6 +47,9 @@ final class DictationSession {
     /// Apple Speech on this Mac: the locale it prepared, so the recording never leaves the Mac.
     private var device = false
     private var appleLocale: Locale?
+    /// The draft's project: its shared dictionary and its name, which help recognition. Read when a recording starts.
+    var project: (words: JSONValue, name: String?) = (.array([]), nil)
+    private var options: JSONValue { Speech.options(ClientSettingsStore.shared.current, projectWords: project.words, projectName: project.name) }
     private var attach: ((URL) -> Void)?
     private var stream: SpeechStream?
     private var locale = "auto"
@@ -199,7 +202,7 @@ final class DictationSession {
                 let streamingOn = client["speechStreaming"].boolValue != false
                 self.locale = Speech.locale(status, client: client, nativeStream: status.supportsStreaming && streamingOn)
                 if status.streams(enabled: streamingOn) {
-                    self.stream = await self.openStream(options: Speech.options(client), pcm16: status.supportsStreamPcm16)
+                    self.stream = await self.openStream(options: self.options, pcm16: status.supportsStreamPcm16)
                     guard !Task.isCancelled, self.ownerKey == owner else { self.stream?.cancel(); self.stream = nil; return }
                 }
             }
@@ -536,7 +539,7 @@ final class DictationSession {
         set(.transcribing)
         // Kept in `self.stream` too, so Escape while it transcribes closes the socket.
         let stream = self.stream
-        let body = Speech.request(samples: samples, options: Speech.options(ClientSettingsStore.shared.current))
+        let body = Speech.request(samples: samples, options: options)
         work = Task { [weak self] in
             guard let self else { return }
             do {
@@ -596,12 +599,14 @@ final class DictationSession {
         guard let composer else { return transcript }
         let draft = composer.dictationDraft
         let context = Speech.cleanupContext(text: draft.text, selection: NSRange(location: draft.caret, length: 0))
+        var options: [String: JSONValue] = [
+            "speechCustomWords": Speech.vocabulary(personal: client["speechCustomWords"], project: project.words, hints: []).words,
+            "speechPostProcessingPrompt": client["speechPostProcessingPrompt"],
+        ]
+        let cue = Speech.correctionCue(client)
+        if !cue.isEmpty { options["speechCorrectionWord"] = .string(cue) }
         let payload: JSONValue = .object([
-            "options": .object([
-                "speechCustomWords": client["speechCustomWords"],
-                "speechPostProcessingPrompt": client["speechPostProcessingPrompt"],
-                "speechCorrectionWord": client["speechCorrectionWord"],
-            ]),
+            "options": .object(options),
             "transcript": .string(String(transcript.prefix(100_000))),
             "draft": .object(["text": .string(context.text),
                               "selection": .object(["start": .number(Double(context.selection.location)),
@@ -682,6 +687,14 @@ extension ComposerController {
         return (id, d.firstUse, nil)
     }
 
+    /// The open draft's shared dictionary, with the project's own override, and its name (useEnvironmentSpeechInput.ts:222-225).
+    var dictationProject: (words: JSONValue, name: String?) {
+        guard let id = activeProjectId, let env = id.environmentId else { return (.array([]), nil) }
+        let settings = config(env).map { ServerSettingsValues($0.settings.raw) }
+        return (settings.map { ProjectSettings.resolve($0, projectId: id.localId.rawValue).settings["speechProjectCustomWords"] } ?? .array([]),
+                sidebar?.snapshot?.projects.first { $0.id == id }?.title)
+    }
+
     /// The selected model takes recorded audio (`acceptsAudio`, ChatComposer.tsx:2283-2290): no open question, a known
     /// upload limit, one model, and the provider lists it with `supportsAudioInput`.
     var dictationAcceptsAudio: Bool {
@@ -727,6 +740,7 @@ extension ComposerController {
         guard let owner = dictationOwnerKey else { return }
         if session.ownerKey == owner, session.phase == .recording { return session.stop() }
         guard !composer.dictation.isDisabled else { return }
+        session.project = dictationProject
         if dictationRawAudio {
             return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false,
                                  attach: { [weak self] url in self?.attachDroppedFiles([url]) })
@@ -824,6 +838,7 @@ extension ComposerController {
         let session = DictationSession.shared
         if session.ownerKey == field.ownerKey, session.phase == .recording { return session.stop() }
         if session.ownerKey != field.ownerKey, session.phase != .idle { return }
+        session.project = dictationProject
         if dictationOnDevice { return session.start(owner: field.ownerKey, composer: field, environmentId: nil, grantFirstUse: false, device: true) }
         guard let destination = dictationDestination else { return }
         session.start(owner: field.ownerKey, composer: field, environmentId: destination.environmentId,
