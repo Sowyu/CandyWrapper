@@ -5497,18 +5497,15 @@ extension ComposerController {
         return attachment.id
     }
 
-    /// Sidebar threads dropped on the composer (ChatComposer.tsx:6245-6267): threads from another
-    /// environment are refused; the rest become thread context references at the caret, once each.
+    /// Sidebar threads dropped on the composer (ChatComposer.tsx:4039-4053 at 6360): a thread from a machine the agent
+    /// can't read comes in as its transcript file; the rest become thread context references at the caret, once each.
     func dropThreads(_ ids: [ThreadId]) -> Bool {
         guard let env = targetEnvironmentId, !ids.isEmpty else { return false }
-        if ids.contains(where: { $0.environmentId != env && composerLinkedNames[$0.environmentId ?? ""] == nil }) {
-            _ = panel.toasts.show(ToastView(title: "Use threads from this environment",
-                                            message: "The agent can read threads on its own server and linked machines.", kind: .error))
-            return true
-        }
+        let readable = { (id: ThreadId) in id.environmentId == env || composerLinkedNames[id.environmentId ?? ""] != nil }
+        for id in ids where !readable(id) { importDroppedThread(id) }
         var known = Set(ComposerContext.referencedIds(composer.text))
         var references: [String] = []
-        for id in ids {
+        for id in ids where readable(id) {
             guard let shell = sidebar?.snapshot?.threads.first(where: { $0.id == id }) else { continue }
             let local = id.localId.rawValue
             let record = ComposerContext.threadRecord(threadId: local, title: shell.title, environmentId: id.environmentId ?? env)
@@ -5525,6 +5522,53 @@ extension ComposerController {
         composer.insertAtCaret(references.joined(separator: " ") + " ")
         composer.focus()
         return true
+    }
+
+    /// `importDroppedThread` (ChatComposer.tsx:3977-4036 and composerThreadImport.ts at 6360): the transcript loads
+    /// from the thread's own machine under a reserved attachment slot, then attaches like a dropped file, unless
+    /// the composer moved to another draft meanwhile.
+    private func importDroppedThread(_ id: ThreadId) {
+        guard let key = attachmentKey, let source = id.environmentId, let session = environments.session(source) else {
+            toast(.error, "Unable to read the dropped thread", "Check that its environment is connected and up to date, then try again.")
+            return
+        }
+        guard attachmentCount(key) + (preparingImages[key] ?? 0) < ComposerAttachmentRules.maxAttachments else {
+            toast(.error, ComposerAttachmentRules.countMessage, nil)
+            return
+        }
+        preparingImages[key, default: 0] += 1
+        let loading = panel.toasts.show(ToastView(title: "Loading thread context\u{2026}", kind: .loading), timeout: 0)
+        let http = session.http, token = session.token
+        Task { [weak self] in
+            var reply: Result<JSONValue, Error>
+            do { reply = .success(try await http.get(ThreadTranscriptAttachment.path(threadId: id.localId.rawValue), token: token, as: JSONValue.self)) }
+            catch { reply = .failure(error) }
+            guard let self else { return }
+            preparingImages[key, default: 1] -= 1
+            defer { resumeSendAfterPreparing(key) }
+            panel.toasts.dismiss(loading)
+            let active = attachmentKey == key
+            switch reply {
+            case .success(let json):
+                guard active else { return }
+                let dir = Self.attachmentWorkDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                do {
+                    guard let file = ThreadTranscriptAttachment.file(environmentId: source, transcript: json) else { throw CocoaError(.fileReadCorruptFile) }
+                    let url = dir.appendingPathComponent(file.name)
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try file.data.write(to: url)
+                    // addFiles applies the size limit and the attachment count, as `stageComposerAttachments` does.
+                    addFiles([ComposerIncomingFile(url: url, name: file.name, mimeType: ThreadTranscriptAttachment.mimeType)])
+                } catch {
+                    toast(.error, "Unable to read the dropped thread", "Check that its environment is connected and up to date, then try again.")
+                }
+            case .failure(let error):
+                guard active else { return }
+                let tooLarge = if case EnvironmentHTTPError.status(_, let body?) = error { body.reason == "thread_transcript_too_large" } else { false }
+                toast(.error, "Unable to read the dropped thread", tooLarge ? "This thread exceeds the attachment size limit. Try a shorter thread."
+                      : "Check that its environment is connected and up to date, then try again.")
+            }
+        }
     }
 
     /// A side chat's "Add to chat" (SideThreadPane.tsx:99-108 at 5258, #38323): the side chat's thread record joins
