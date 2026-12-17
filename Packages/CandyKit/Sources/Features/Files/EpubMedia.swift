@@ -117,7 +117,8 @@ enum EpubMedia {
             if node.name == "ttml:p" {
                 let lines = captionText(node, depth: 0).split(separator: "\n", omittingEmptySubsequences: false)
                     .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                if finish.isFinite, finish > begin, !lines.isEmpty {
+                // Past 1,000,000 seconds no video follows, and a 20-digit time would overflow `vttTime`.
+                if finish.isFinite, finish <= 1_000_000, finish > begin, !lines.isEmpty {
                     let payload = lines.joined(separator: "\n").replacingOccurrences(of: "&", with: "&amp;")
                         .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
                     cues.append("\(vttTime(begin)) --> \(vttTime(finish))\n\(payload)")

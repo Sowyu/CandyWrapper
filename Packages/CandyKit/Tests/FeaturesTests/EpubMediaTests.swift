@@ -17,6 +17,15 @@ import Testing
         #expect(vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nDoor closes\n")
     }
 
+    /// A 20-digit time is a finite Double that no Int holds.
+    @Test func anAbsurdTimeIsSkipped() throws {
+        let vtt = try Self.captions("""
+        <tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1s" end="99999999999999999999s">Far</p
+          ><p begin="99999999999999999999s" end="999999999999999999999s">Farther</p><p begin="1s" end="2s">Near</p></div></body></tt>
+        """)
+        #expect(vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nNear\n")
+    }
+
     @Test func october2006Namespace() throws {
         let vtt = try Self.captions("""
         <tt xmlns="http://www.w3.org/2006/10/ttaf1" xmlns:ttp="http://www.w3.org/2006/10/ttaf1#parameter" ttp:frameRate="25">
