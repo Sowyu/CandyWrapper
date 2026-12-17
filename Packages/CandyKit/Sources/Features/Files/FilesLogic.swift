@@ -24,6 +24,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case image, video, audio, pdf, html
     case markdown
     case table(delimiter: Character)
+    /// A Jupyter notebook, always rendered (`binaryPreviewKind` "ipynb", packages/shared/src/filePreview.ts at 6347).
+    case notebook
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -44,6 +46,7 @@ public enum FilePreviewKind: Equatable, Sendable {
         if lower.hasSuffix(".md") || lower.hasSuffix(".mdx") { return .markdown }
         if lower.hasSuffix(".csv") { return .table(delimiter: ",") }
         if lower.hasSuffix(".tsv") { return .table(delimiter: "\t") }
+        if lower.hasSuffix(".ipynb") { return .notebook }
         return .text
     }
 

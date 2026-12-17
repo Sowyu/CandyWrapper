@@ -380,7 +380,7 @@ public final class FileSurfaceView: DSView {
         case .failure(let message, let attempted, let cwd):
             view = FileFailureView(message: message, attemptedPath: attempted, cwd: cwd)
         case .text(let text, let truncated, let bytes, let editable):
-            if truncated {
+            if truncated, kind != .notebook {
                 if let attachment {
                     // AttachmentFilePreview.tsx:342-348.
                     notice.text = "Preview limited to the first 1 MB"
@@ -390,7 +390,14 @@ public final class FileSurfaceView: DSView {
                 }
                 notice.isHidden = false
             }
-            if kind == .markdown, rendered {
+            if kind == .notebook {
+                // T3 reads a notebook whole, up to 8 MB (officePreviewProtocol.ts:8 at 6347); a truncated read
+                // waits for the full text the controller fetches next.
+                view = bytes > Notebook.maxBytes
+                    ? FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil)
+                    : truncated ? Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
+                    : NotebookFileView(text: text, sizeBytes: bytes)
+            } else if kind == .markdown, rendered {
                 // Past the 1 MB read, T3 renders Markdown in pieces (LargeFilePreview.tsx:71-87 at 5258).
                 view = truncated || bytes > Self.largeFileBytes
                     ? ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd))
