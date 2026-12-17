@@ -270,4 +270,21 @@ struct SidebarThreadGroupTests {
         let header = items.first { if case .groupHeader = $0 { true } else { false } }!
         #expect(header.height == 36)
     }
+
+    /// An `outline` row dims its project icon only when settled (6316 SidebarThreadRow.tsx:1552-1562); a slim row
+    /// dims it whenever the thread isn't open.
+    @Test func aReadMemberKeepsItsProjectIconInColor() throws {
+        let items = SidebarListBuilder.items(snapshot: Self.snapshot(), state: Self.state(active: "b2"), nowMs: TimestampFormat.nowMs(P.referenceNow))
+        let member = try #require(items.first { if case .row(let r) = $0 { r.id == "a1" } else { false } })
+        guard case .row(let model) = member else { return }
+        #expect(model.action != .unsettle && !model.isActive && model.groupOutline != nil)
+        let row = SidebarSlimRowView(frame: NSRect(x: 0, y: 0, width: 240, height: member.height))
+        row.configure(member)
+        #expect(!row.monogram.dimmed)
+        var loose = model
+        loose.groupOutline = nil
+        let slim = SidebarSlimRowView(frame: NSRect(x: 0, y: 0, width: 240, height: member.height))
+        slim.configure(.row(loose))
+        #expect(slim.monogram.dimmed)
+    }
 }

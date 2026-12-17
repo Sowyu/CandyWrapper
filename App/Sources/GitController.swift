@@ -127,6 +127,7 @@ final class GitController {
         composer.onRunOnUpdate = { [weak self] in self?.renderDeviceRow() }
         panel.lazyDetailsCard.configure { [weak self] card in
             card.runContext.action = { [weak self] in self?.openRunContextMenu(inPanel: true) }
+            card.workspace.action = { [weak self] in self?.openRunContextMenu(inPanel: true, workspaceRow: true) }
             card.branch.onContextMenu = branchMenu
             card.branch.action = { [weak self] in self?.openBranchPicker(inPanel: true) }
             card.gitActions.primary.action = { [weak self] in self?.runQuickAction() }
@@ -146,7 +147,9 @@ final class GitController {
             self?.renderPill()
         }
         composer.onRefresh = { [weak self] in self?.syncBranchMismatch() }
-        panel.setDetailsInlineOpen(UserDefaults.standard.bool(forKey: Self.detailsOpenKey))
+        // The inline card starts open (`DEFAULT_THREAD_PANEL_VISIBILITY`, rightPanelStore.ts:335-338 at 6316).
+        // ponytail: one remembered state for every thread, T3 keeps one per thread; add if someone misses that
+        panel.setDetailsInlineOpen(UserDefaults.standard.object(forKey: Self.detailsOpenKey) as? Bool ?? true)
         keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
             let window = ObjectIdentifier(note.object as AnyObject)
             MainActor.assumeIsolated {
@@ -471,19 +474,28 @@ final class GitController {
         card.offersGit = !isScratchTarget
         let label = BranchToolbarLogic.workspaceLabel(mode: target.envMode, worktreePath: target.worktreePath, modeLocked: !target.isDraft)
         let env = environmentOption
-        // With an environment, the workspace icon trails the label so every row's label starts on the same edge
-        // (BranchToolbar.tsx:262-272 at 4928, "Trailing in the panel").
-        card.runContext.icons = env != nil ? [EnvironmentMachineIcon.definition(env!.machine)] : [folderIcon(target)]
-        if env == nil {
+        let path = (target.envMode == .worktree && target.worktreePath == nil) ? label : target.cwd
+        // 6316 splits the run context into a machine row and a workspace row (BranchToolbar.tsx:285-357, 857-880).
+        // The machine row keeps the folder at its end only where the folder offers no workspace modes, and opens
+        // only "Run on"; the workspace row opens the workspace choices.
+        let offersModes = BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo)
+        card.showsMachineRow = env != nil
+        card.showsWorkspaceRow = offersModes
+        card.runContext.icons = env.map { [EnvironmentMachineIcon.definition($0.machine)] } ?? []
+        if env == nil || offersModes {
             card.runContext.trailing = nil
         } else if trailingFolder?.0 != folderIcon(target) || card.runContext.trailing !== trailingFolder?.1 {
             let view = IconView(definition: folderIcon(target), size: 16, color: Themed.color(\.contrastMutedForeground))
             trailingFolder = (folderIcon(target), view)
             card.runContext.trailing = view
         }
-        card.runContext.text = env?.label ?? label
-        card.runContext.kind = target.isDraft && runOnChoices || target.isDraft ? .select : .locked
-        card.runContext.tooltipText = (target.envMode == .worktree && target.worktreePath == nil) ? label : target.cwd
+        card.runContext.text = env?.label ?? "Run on"
+        card.runContext.kind = target.isDraft && !runOnItems().isEmpty ? .select : .locked
+        card.runContext.tooltipText = env?.label
+        card.workspace.icons = [folderIcon(target)]
+        card.workspace.text = label
+        card.workspace.kind = target.isDraft && offersModes ? .select : .locked
+        card.workspace.tooltipText = path
         card.branch.text = branchLabel
         card.branch.isEnabled = refsLoaded && !branchActionPending
         card.showsVersionControl = true
@@ -582,13 +594,17 @@ final class GitController {
 
     /// `RunContextSelector`'s menu: "Run on" (with a choice of machines) and "Workspace": the checkout, a new
     /// worktree, and the previous worktree when there is one.
-    private func openRunContextMenu(inPanel: Bool) {
+    /// In thread details the machine row lists the machines and the workspace row the workspaces (6316).
+    private func openRunContextMenu(inPanel: Bool, workspaceRow: Bool = false) {
         guard let target, target.isDraft, composer.currentDraft != nil else { return }
-        let anchor: NSView = inPanel ? panel.detailsCard.runContext : panel.contextStrip.runContext
+        let anchor: NSView = !inPanel ? panel.contextStrip.runContext
+            : workspaceRow ? panel.detailsCard.workspace : panel.detailsCard.runContext
         // The wide strip's workspace control lists the workspaces only (`BranchToolbarEnvModeSelector`).
-        var items = !inPanel && panel.contextStrip.wideGit ? [] : runOnItems()
-        if !items.isEmpty { items.append(.separator) }
-        items += workspaceItems(target)
+        var items = (!inPanel && panel.contextStrip.wideGit) || workspaceRow ? [] : runOnItems()
+        if !inPanel || workspaceRow {
+            if !items.isEmpty { items.append(.separator) }
+            items += workspaceItems(target)
+        }
         let width: CGFloat = inPanel ? anchor.bounds.width : previousWorktree != nil ? 336 : 0
         let placement = inPanel ? PopupPlacement(side: .bottom, align: .start, sideOffset: 4, fallbackAxisSide: .none)
             : PopupPlacement(side: .top, align: .start, sideOffset: 4, fallbackAxisSide: .none)

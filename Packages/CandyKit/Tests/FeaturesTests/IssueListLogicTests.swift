@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import T3Protocol
 import T3Store
+import DesignSystem
 @testable import Features
 
 /// The Issues page's list rules against fixtures/issues (4928 client-runtime issueList.ts,
@@ -186,5 +187,14 @@ extension IssueListLogicTests {
         c.posted()
         #expect(IssueCommentComposerView.drafts["https://github.com/o/r/issues/1"] == "third, edited")
         IssueCommentComposerView.drafts = [:]
+    }
+
+    /// The Views trigger's chevron is `size-3` (SavedViewsMenu.tsx:170 at 6316), so it takes 4pt less than a
+    /// default 16pt icon and sits 2pt inside the button's trailing padding.
+    @Test func viewsChevronIsTwelvePoints() {
+        let views = SavedViewsMenuController(kind: .issues)
+        let wide = ButtonView("Views", icon: .bookmark, variant: .outline)
+        wide.trailingIcon = .chevronDown
+        #expect(views.button.intrinsicContentSize.width == wide.intrinsicContentSize.width - 4)
     }
 }
