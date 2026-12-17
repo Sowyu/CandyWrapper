@@ -130,7 +130,8 @@ public final class PullRequestsPageView: DSView {
     public override init(frame frameRect: NSRect) {
         scroll = ScrollAreaView(documentView: document, scrollbars: .native) // `scrollbar-gutter-both overflow-y-auto` (_chat.pull-requests.tsx:2671)
         super.init(frame: frameRect)
-        header.plainTitle = "Pull Requests"
+        // 6316 PullRequestsColumn.tsx:195.
+        header.plainTitle = "Pull requests"
         // Only Redesign draws the band, in the sidebar's sentence case.
         bandTitle.set(project: "", title: "Pull requests")
         addSubview(scroll)
