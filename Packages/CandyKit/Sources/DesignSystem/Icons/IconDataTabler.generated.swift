@@ -169,6 +169,15 @@ extension IconName {
                 IconElement(.path(d: "M14 16l1 0")),
                 IconElement(.path(d: "M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16")),
             ])
+        case .cable: // plug-connected
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M7 12l5 5l-1.5 1.5a3.536 3.536 0 1 1 -5 -5l1.5 -1.5")),
+                IconElement(.path(d: "M17 12l-5 -5l1.5 -1.5a3.536 3.536 0 1 1 5 5l-1.5 1.5")),
+                IconElement(.path(d: "M3 21l2.5 -2.5")),
+                IconElement(.path(d: "M18.5 5.5l2.5 -2.5")),
+                IconElement(.path(d: "M10 11l-2 2")),
+                IconElement(.path(d: "M13 14l-2 2")),
+            ])
         case .calendar: // calendar
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12")),
@@ -316,6 +325,12 @@ extension IconName {
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0")),
                 IconElement(.path(d: "M10 10l4 4m0 -4l-4 4")),
+            ])
+        case .clipboardCopy: // clipboard-copy
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h3m9 -9v-5a2 2 0 0 0 -2 -2h-2")),
+                IconElement(.path(d: "M13 17v-1a1 1 0 0 1 1 -1h1m3 0h1a1 1 0 0 1 1 1v1m0 3v1a1 1 0 0 1 -1 1h-1m-3 0h-1a1 1 0 0 1 -1 -1v-1")),
+                IconElement(.path(d: "M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2")),
             ])
         case .clock: // clock
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

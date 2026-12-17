@@ -42,6 +42,7 @@ LUCIDE_TO_TABLER = {
     "at-sign": "at",
     "book-open": "book",
     "bot": "robot",
+    "cable": "plug-connected",
     "calendar-arrow-down": "calendar-down",
     "calendar-arrow-up": "calendar-up",
     "chart-no-axes-column": "chart-bar",
