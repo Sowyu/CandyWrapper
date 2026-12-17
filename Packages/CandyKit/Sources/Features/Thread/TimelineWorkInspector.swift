@@ -472,6 +472,8 @@ final class WorkDetailView: DSView {
             let s = NSMutableAttributedString(string: text, attributes: [.font: tone == .note ? italic : mono, .foregroundColor: color])
             if tone == .json || tone == .command {
                 for token in CodeHighlighter.tokens(text, language: tone == .json ? "json" : "bash") { s.addAttribute(.foregroundColor, value: token.kind.color, range: token.range) }
+                // Scripts inside the command take their own language's colors (ShellCommandBlock.tsx at 6360).
+                if tone == .command { EmbeddedScripts.color(s, plain: color) }
             }
             return (s, lineHeight)
         case .args(let pairs):
@@ -860,6 +862,7 @@ final class ShellCommandBoxView: DSView {
     let body = WorkDetailView()
     private let more = WorkflowTextButton("Show more")
     private var command = WorkDetail.CommandBox(command: "")
+    private var colored: (text: String, string: NSAttributedString)?
     private var expanded = false
     var onResize: (() -> Void)?
 
@@ -902,7 +905,11 @@ final class ShellCommandBoxView: DSView {
     /// The command's layout, clamped unless open, and whether the clamp cut it.
     private func commandLayout(_ width: CGFloat) -> (layout: TextBlockLayout, clipped: Bool)? {
         guard !command.command.isEmpty else { return nil }
-        let s = WorkDetailView.attributed(WorkDetail.Block(text: command.command, kind: .mono(.command))).0
+        // Height, layout and draw each ask; color the command once (its colors are dynamic, so a theme change keeps it right).
+        if colored?.text != command.command {
+            colored = (command.command, WorkDetailView.attributed(WorkDetail.Block(text: command.command, kind: .mono(.command))).0)
+        }
+        let s = colored!.string
         let full = TextBlockLayout(s, width: max(1, width), lineHeight: Self.lineHeight)
         let clipped = full.lines.count > 4
         return (expanded || !clipped ? full : TextBlockLayout(s, width: max(1, width), lineHeight: Self.lineHeight, maxLines: 4), clipped)

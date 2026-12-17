@@ -43,7 +43,8 @@ public struct ThreadMinimapItem: Equatable, Sendable {
             return c.isEmpty ? nil : c
         }
         func plain(_ markdown: String) -> String {
-            MarkdownDocument(parsing: String(markdown.prefix(1_500)), preservesLineBreaks: false).blocks.map { Self.text($0, threadTitle: threadTitle) }.joined(separator: " ")
+            // Codex directives read as the chat shows them, a template as its name and kind (6360 timelineMinimapItems.ts, #53407).
+            MarkdownDocument(parsing: CodexDirectives.forCopy(String(markdown.prefix(1_500))), preservesLineBreaks: false).blocks.map { Self.text($0, threadTitle: threadTitle) }.joined(separator: " ")
         }
         // A prompt's citations and context links read as their text before parsing, which would turn a citation
         // into "Assistant quote" (`markdownMinimapPreview`, timelineMinimapItems.ts:101-125 at 4928, #38250).

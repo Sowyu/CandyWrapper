@@ -84,6 +84,72 @@ public enum ThemeVSCodeImport {
         }.first { !$0.isEmpty }.map { String($0.prefix(48)) } ?? "VS Code theme"
         var id = ThemePalette.themeId(fromName: name)
         if ThemePalette.reservedIds.contains(id) { id += "-vscode" }
-        return try ThemePalette.parseFile(["version": 1, "id": id, "name": name, "appearance": appearance.rawValue, "colors": Dictionary(uniqueKeysWithValues: result.map { ($0.key.rawValue, $0.value) })])
+        var theme = try ThemePalette.parseFile(["version": 1, "id": id, "name": name, "appearance": appearance.rawValue, "colors": Dictionary(uniqueKeysWithValues: result.map { ($0.key.rawValue, $0.value) })])
+        let foreground = solid(canvas, ["editor.foreground", "foreground"])
+        if let syntax = syntax(object["tokenColors"], over: canvas, foreground: foreground) { theme.syntax = [appearance: syntax] }
+        return theme
+    }
+
+    /// Highlights token types and the TextMate scopes that stand for them, tried in order (6360 vscodeThemeImport.ts, #46111).
+    /// An unmatched subtype such as `keyword.import` takes its parent's style.
+    static let syntaxScopes: [(type: String, scopes: [String])] = [
+        ("comment", ["comment"]), ("string", ["string"]), ("string.escape", ["constant.character.escape"]), ("string.regex", ["string.regexp"]),
+        ("number", ["constant.numeric"]), ("boolean", ["constant.language.boolean", "constant.language"]),
+        ("constant", ["variable.other.constant", "constant"]), ("keyword", ["keyword.control", "keyword", "storage"]),
+        ("keyword.declaration", ["storage.type", "storage"]), ("keyword.import", ["keyword.control.import"]), ("operator", ["keyword.operator"]),
+        ("function", ["entity.name.function", "support.function"]), ("type", ["entity.name.type", "entity.name.class", "support.type"]),
+        ("variable", ["variable.other.readwrite", "variable"]), ("variable.parameter", ["variable.parameter"]),
+        ("variable.special", ["variable.language"]), ("property", ["variable.other.property", "support.type.property-name"]),
+        ("punctuation", ["punctuation"]), ("tag", ["entity.name.tag"]), ("attribute", ["entity.other.attribute-name"]),
+        ("namespace", ["entity.name.namespace"]), ("title", ["markup.heading"]), ("emphasis", ["markup.italic"]),
+        ("emphasis.strong", ["markup.bold"]), ("link_uri", ["markup.underline.link"]), ("text.literal", ["markup.inline.raw"]), // redesign-weight-exempt: TextMate scope names, not a font
+        ("diff.plus", ["markup.inserted"]), ("diff.minus", ["markup.deleted"]),
+    ]
+
+    /// `parseTokenColors`: TextMate precedence, the longest matching selector, then the later rule. Colors with alpha
+    /// flatten over the editor background.
+    static func syntax(_ tokenColors: Any?, over canvas: SIMD3<Double>, foreground: String?) -> ThemeSyntax? {
+        guard let list = tokenColors as? [Any] else { return nil }
+        // openVsxThemes.ts caps a theme at 2,000 rules.
+        let rules: [(selectors: [String], settings: [String: Any])] = list.prefix(2_000).compactMap { raw in
+            guard let rule = raw as? [String: Any], let settings = rule["settings"] as? [String: Any] else { return nil }
+            let scopes: [Any] = (rule["scope"] as? String).map { $0.components(separatedBy: ",") } ?? (rule["scope"] as? [Any]) ?? []
+            // Highlights tokens carry no parent scopes, so descendant and exclusion selectors never match.
+            let selectors = scopes.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { $0.wholeMatch(of: #/\w[\w.-]*/#) != nil }
+            return (selectors, settings)
+        }
+        func lookup(_ scope: String, _ key: String) -> Any? {
+            var value: Any?, depth = 0
+            for rule in rules where rule.settings[key] != nil {
+                for selector in rule.selectors where scope == selector || scope.hasPrefix(selector + ".") {
+                    let d = selector.split(separator: ".").count
+                    if d < depth { continue }
+                    depth = d; value = rule.settings[key]
+                }
+            }
+            return value
+        }
+        var syntax: ThemeSyntax = [:]
+        for (type, scopes) in syntaxScopes {
+            for scope in scopes {
+                var style = ThemeSyntaxStyle()
+                if var hex = lookup(scope, "foreground") as? String {
+                    if hex.wholeMatch(of: #/[0-9a-fA-F]{3,8}/#) != nil { hex = "#" + hex }
+                    if let c = ThemePalette.parse(hex) { style.color = ThemePalette.hex(ThemePalette.mix(canvas, ThemePalette.rgb(c.color), c.alpha)) }
+                }
+                let fontStyle = lookup(scope, "fontStyle") as? String
+                if fontStyle == "" { style.italic = false; style.heavy700 = false }
+                let words = fontStyle?.split(whereSeparator: \.isWhitespace) ?? []
+                if words.contains("italic") { style.italic = true }
+                if words.contains("bold") { style.heavy700 = true }
+                guard style != ThemeSyntaxStyle() else { continue }
+                syntax[type] = style
+                break
+            }
+        }
+        guard !syntax.isEmpty else { return nil }
+        // Unscoped code takes the editor's text color, as in VS Code.
+        if let foreground { syntax["foreground"] = ThemeSyntaxStyle(color: foreground) }
+        return syntax
     }
 }

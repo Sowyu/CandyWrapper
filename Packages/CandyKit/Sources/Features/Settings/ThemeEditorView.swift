@@ -96,6 +96,8 @@ public final class ThemeEditorController {
 
     // The draft.
     var editing: ThemeDefinition?
+    /// The edited or seeding theme's own code colors, which saving keeps (ThemeEditorPanel.tsx at 6360, #46111).
+    var sourceSyntax: [ThemeAppearance: ThemeSyntax] = [:]
     var name = ""
     var active: ThemeAppearance = .light
     var isAdvanced = false
@@ -150,6 +152,7 @@ public final class ThemeEditorController {
     func seed(_ s: ThemeEditorSession) {
         editing = s.editingThemeId.flatMap(library.definition)
         let source = editing ?? s.seedThemeId.flatMap(library.definition)
+        sourceSyntax = source?.syntax ?? [:]
         var next: [ThemeAppearance: [ThemeColorRole: String]] = [.light: ThemePalette.standardColors(.light), .dark: ThemePalette.standardColors(.dark)]
         if let source {
             next[source.appearance] = source.colors
@@ -317,6 +320,8 @@ public final class ThemeEditorController {
                 var def = try file(id: target.id, name: target.label, appearance: target.appearance, colors: target.colors,
                                    variants: variants.filter { $0.key != target.appearance }, managed: target.managed && managedFlag)
                 def.collection = target.collection
+                def.syntax = target.syntax
+                for m in edited { def.syntax[m] = editing.syntax[m] }
                 saved = try library.update(def)
                 library.remove([editing.id])
             } else if let editing {
@@ -324,6 +329,7 @@ public final class ThemeEditorController {
                 var def = try file(id: editing.id, name: name, appearance: editing.appearance, colors: forSave[editing.appearance] ?? [:],
                                    variants: editing.modes.count > 1 ? [other: forSave[other] ?? [:]] : [:], managed: managedFlag)
                 def.collection = editing.collection
+                def.syntax = editing.syntax
                 saved = try library.update(def)
             } else if let target {
                 if target.modes.contains(active) {
@@ -337,10 +343,14 @@ public final class ThemeEditorController {
                 var def = try file(id: target.id, name: target.label, appearance: target.appearance, colors: target.colors,
                                    variants: variants.filter { $0.key != target.appearance }, managed: target.managed && managedFlag)
                 def.collection = target.collection
+                def.syntax = target.syntax
+                def.syntax[active] = sourceSyntax[active]
                 saved = try library.update(def)
             } else {
-                saved = try library.install(file(id: ThemePalette.themeId(fromName: name), name: name, appearance: active,
-                                                 colors: forSave[active] ?? [:], variants: [:], managed: managedFlag))
+                var def = try file(id: ThemePalette.themeId(fromName: name), name: name, appearance: active,
+                                   colors: forSave[active] ?? [:], variants: [:], managed: managedFlag)
+                def.syntax[active] = sourceSyntax[active]
+                saved = try library.install(def)
             }
             didSave(saved, created: editing == nil && merged == nil, merged: merged)
             close()
@@ -370,7 +380,7 @@ public final class ThemeEditorController {
     private func preview() {
         guard session != nil else { return }
         for (role, value) in colors[active] ?? [:] where ThemePalette.isThemeColor(value) { lastGoodPreview[role] = value }
-        library.preview = ThemeLibrary.Preview(colors: lastGoodPreview, appearance: active)
+        library.preview = ThemeLibrary.Preview(colors: lastGoodPreview, appearance: active, syntax: sourceSyntax[active])
     }
 
     private func changed(structure: Bool) {

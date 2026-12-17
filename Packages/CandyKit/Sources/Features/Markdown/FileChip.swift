@@ -92,14 +92,16 @@ struct FileChipResolver {
     private var links: [String: FileLinkMeta] = [:]
     private var suffixes: [String: String] = [:]
 
-    init(document: MarkdownDocument, cwd: String?) {
+    init(document: MarkdownDocument, cwd: String?, windowsDrivePaths: Bool? = nil) {
         self.cwd = cwd
         var paths: [String] = []
         func visit(_ runs: [InlineRun]) {
             for run in runs {
                 if run.code, run.link == nil {
                     let key = run.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if inline[key] == nil, let meta = FileLinks.resolveInlineCode(run.text, cwd: cwd) { inline[key] = meta; paths.append(meta.filePath) }
+                    // On a host that can't open `C:\x` the code stays code, and takes no part in naming (6360, #55930, #56240).
+                    if inline[key] == nil, let meta = FileLinks.resolveInlineCode(run.text, cwd: cwd),
+                       windowsDrivePaths != false || !FileLinks.isWindowsDrivePath(meta.filePath) { inline[key] = meta; paths.append(meta.filePath) }
                 } else if let link = run.link?.absoluteString, links[link] == nil, let meta = FileLinks.resolveLink(link, cwd: cwd) {
                     links[link] = meta
                     paths.append(meta.filePath)

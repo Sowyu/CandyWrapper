@@ -18,6 +18,18 @@ extension ThemeColorRole {
 }
 
 /// `ThemeDefinition` (themePalettes.ts:113-125).
+/// One code style of an imported theme (`ThemeSyntax`, 6360 shared/src/themePalettes.ts): a `#rrggbb` or `#rrggbbaa`
+/// color, italic or normal, bold (700) or normal (400).
+public struct ThemeSyntaxStyle: Equatable, Sendable {
+    public var color: String?
+    public var italic: Bool?
+    public var heavy700: Bool?
+    public init(color: String? = nil, italic: Bool? = nil, heavy700: Bool? = nil) { self.color = color; self.italic = italic; self.heavy700 = heavy700 }
+}
+
+/// Code colors by Highlights token type, such as `keyword` or `string.escape`; `foreground` is unscoped code.
+public typealias ThemeSyntax = [String: ThemeSyntaxStyle]
+
 public struct ThemeDefinition: Equatable, Sendable {
     public struct Collection: Equatable, Sendable {
         public var id: String; public var label: String
@@ -31,12 +43,14 @@ public struct ThemeDefinition: Equatable, Sendable {
     public var collection: Collection?
     public var sidebarArtwork: Bool
     public var managed: Bool
+    /// An imported VS Code theme's own code colors per appearance (#46111).
+    public var syntax: [ThemeAppearance: ThemeSyntax]
 
     public init(id: String, label: String, appearance: ThemeAppearance, colors: [ThemeColorRole: String],
                 variants: [ThemeAppearance: [ThemeColorRole: String]] = [:], collection: Collection? = nil,
-                sidebarArtwork: Bool = false, managed: Bool = false) {
+                sidebarArtwork: Bool = false, managed: Bool = false, syntax: [ThemeAppearance: ThemeSyntax] = [:]) {
         self.id = id; self.label = label; self.appearance = appearance; self.colors = colors; self.variants = variants
-        self.collection = collection; self.sidebarArtwork = sidebarArtwork; self.managed = managed
+        self.collection = collection; self.sidebarArtwork = sidebarArtwork; self.managed = managed; self.syntax = syntax
     }
 
     /// `getThemeColorsForMode` (1124-1130).
@@ -563,7 +577,7 @@ public enum ThemePalette {
         }
         return ThemeDefinition(id: id, label: name.trimmingCharacters(in: .whitespacesAndNewlines), appearance: appearance,
                                colors: fallback.merging(colors) { $1 }, variants: variants, collection: coll,
-                               managed: r["managed"] as? Bool == true)
+                               managed: r["managed"] as? Bool == true, syntax: parseSyntax(r["syntax"]))
     }
 
     /// `serializeThemeFile` (1433-1446), keys in T3's order with JSON.stringify's two-space indent.
@@ -580,6 +594,12 @@ public enum ThemePalette {
         }
         if let c = theme.collection { parts.append("  \"collection\": {\n    \"id\": \(quoted(c.id)),\n    \"label\": \(quoted(c.label))\n  }") }
         if theme.managed { parts.append("  \"managed\": true") }
+        if !theme.syntax.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: syntaxObject(theme.syntax), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            // JSONSerialization indents by two; nest it under the top-level key.
+            let json = String(decoding: data, as: UTF8.self).replacingOccurrences(of: " : ", with: ": ").replacingOccurrences(of: "\n", with: "\n  ")
+            parts.append("  \"syntax\": " + json)
+        }
         return "{\n" + parts.joined(separator: ",\n") + "\n}\n"
     }
 
@@ -606,7 +626,7 @@ public enum ThemePalette {
         }
         return ThemeDefinition(id: id, label: label.trimmingCharacters(in: .whitespacesAndNewlines), appearance: appearance,
                                colors: colors, variants: variants, collection: collection(r["collection"]),
-                               managed: r["managed"] as? Bool == true)
+                               managed: r["managed"] as? Bool == true, syntax: parseSyntax(r["syntax"]))
     }
 
     static func lenient(_ value: Any?, _ appearance: ThemeAppearance) -> [ThemeColorRole: String]? {
@@ -629,6 +649,43 @@ public enum ThemePalette {
         }
         if let c = theme.collection { o["collection"] = ["id": c.id, "label": c.label] }
         if theme.managed { o["managed"] = true }
+        if !theme.syntax.isEmpty { o["syntax"] = syntaxObject(theme.syntax) }
         return o
+    }
+
+    // MARK: Syntax
+
+    /// `parseThemeSyntax` (6360 themePalette.ts): per appearance, each token type's `color` (`#rrggbb` or
+    /// `#rrggbbaa`), `font_style` and `font_weight`; anything else reads as none.
+    public static func parseSyntax(_ value: Any?) -> [ThemeAppearance: ThemeSyntax] {
+        guard let r = value as? [String: Any] else { return [:] }
+        var out: [ThemeAppearance: ThemeSyntax] = [:]
+        for appearance in ThemeAppearance.allCases {
+            guard let styles = r[appearance.rawValue] as? [String: Any] else { continue }
+            var parsed: ThemeSyntax = [:]
+            // Untrusted files: cap the token types read.
+            for (type, raw) in styles.prefix(256) {
+                guard let style = raw as? [String: Any] else { continue }
+                var s = ThemeSyntaxStyle()
+                if let color = style["color"] as? String, color.wholeMatch(of: #/#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?/#) != nil { s.color = color }
+                if let font = style["font_style"] as? String, font == "italic" || font == "normal" { s.italic = font == "italic" }
+                if let weight = (style["font_weight"] as? NSNumber)?.intValue, weight == 700 || weight == 400 { s.heavy700 = weight == 700 }
+                if s != ThemeSyntaxStyle() { parsed[type] = s }
+            }
+            if !parsed.isEmpty { out[appearance] = parsed }
+        }
+        return out
+    }
+
+    static func syntaxObject(_ syntax: [ThemeAppearance: ThemeSyntax]) -> [String: Any] {
+        Dictionary(uniqueKeysWithValues: syntax.map { appearance, styles in
+            (appearance.rawValue, styles.mapValues { s -> [String: Any] in
+                var o: [String: Any] = [:]
+                if let c = s.color { o["color"] = c }
+                if let i = s.italic { o["font_style"] = i ? "italic" : "normal" }
+                if let b = s.heavy700 { o["font_weight"] = b ? 700 : 400 }
+                return o
+            })
+        })
     }
 }

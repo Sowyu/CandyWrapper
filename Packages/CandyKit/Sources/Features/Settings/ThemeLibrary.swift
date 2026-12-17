@@ -26,7 +26,11 @@ public final class ThemeLibrary {
     public struct Preview: Equatable {
         public var colors: [ThemeColorRole: String]
         public var appearance: ThemeAppearance
-        public init(colors: [ThemeColorRole: String], appearance: ThemeAppearance) { self.colors = colors; self.appearance = appearance }
+        /// The source theme's code colors in this appearance (`previewSyntax`, ThemeEditorPanel.tsx at 6360).
+        public var syntax: ThemeSyntax?
+        public init(colors: [ThemeColorRole: String], appearance: ThemeAppearance, syntax: ThemeSyntax? = nil) {
+            self.colors = colors; self.appearance = appearance; self.syntax = syntax
+        }
     }
 
     static let preferenceKey = "theme.preference"
@@ -563,7 +567,7 @@ public final class ThemeLibrary {
         input.ditherAccent = accent.id
         if let preview {
             // `applyThemeColorPreview`: the draft on both sides, in its own appearance.
-            input.light = ThemeRuntimeHalf(colors: preview.colors)
+            input.light = ThemeRuntimeHalf(colors: preview.colors, syntax: preview.syntax)
             input.dark = input.light
             return (input, preview.appearance.rawValue)
         }
@@ -581,7 +585,7 @@ public final class ThemeLibrary {
                 continue
             }
             // `applyThemePalette` falls back to the base colors for a side the theme lacks.
-            let half = ThemeRuntimeHalf(colors: d.colors(for: a) ?? d.colors, builtInId: d.isBuiltIn ? d.id : nil)
+            let half = ThemeRuntimeHalf(colors: d.colors(for: a) ?? d.colors, builtInId: d.isBuiltIn ? d.id : nil, syntax: d.syntax[a])
             if a == .light { input.light = half } else { input.dark = half }
         }
         return (input, desktopAppearance())

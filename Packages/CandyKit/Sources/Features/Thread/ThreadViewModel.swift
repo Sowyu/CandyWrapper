@@ -89,10 +89,14 @@ public final class ThreadViewModel {
     public var onEditPrompt: ((ChatMessage) -> Void)?
     /// Makes read paths workspace relative in labels and details.
     public var workspaceRoot: String?
+    /// The host's `windowsDrivePaths` capability: false means `C:\x` names a file on another machine (6360, #55930).
+    public var windowsDrivePaths: Bool?
     /// File chip clicks in messages (`MarkdownView.onOpenFile`); nil shows the chip's copy menu.
     public var openFile: ((FileLinkMeta, _ inEditor: Bool) -> Void)?
     /// "Run in terminal" on shell code blocks in finished assistant answers (ChatView.tsx:5105-5116, 11385).
     public var runShellCommand: ((String) -> Void)?
+    /// "Use template" on a Codex artifact template card: its prompt at the end of the draft (ChatView.tsx:2306-2321).
+    public var onUseArtifactTemplate: ((CodexDirectives.Template) -> Void)?
     /// A sent image at a pixel side (`assets.createUrl` for the attachment, decoded at that size).
     public var onOpenAttachment: ((JSONValue, _ download: Bool) -> Void)?
     public let audioPlayback = InlineAudioPlayback()

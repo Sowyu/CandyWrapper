@@ -1437,6 +1437,20 @@ final class ThreadController {
                 self.pullRequests.openCurrentPullRequest()
             }
         }
+        // "Use template" adds the template's prompt at the end of the draft, once (ChatView.tsx:2306-2321 at 6360).
+        panel.model.onUseArtifactTemplate = { [weak self] template in
+            guard let self else { return }
+            let composer = self.panel.composer
+            if let prompt = CodexDirectives.promptToAppend(composer.text, template) {
+                guard composer.acceptsInsertion else {
+                    self.panel.toasts.show(ToastView(title: "Unable to add to chat", message: "The composer is busy; try again once it is ready.", kind: .error))
+                    return
+                }
+                composer.expandedCaret = (composer.text as NSString).length
+                composer.insertAtCaret(prompt)
+            }
+            composer.focus()
+        }
         // Cite inserts the chip, then opens its comment under the selection (ChatComposer.tsx:6435-6440,
         // AssistantCitationChip.tsx:167-240). Save rewrites the chip, Save and send also submits, Cancel removes it.
         panel.model.onCiteSelection = { [weak self] messageId, selection, anchor in
@@ -1766,6 +1780,11 @@ final class ThreadController {
             return
         }
         panel.model.environmentId = id.environmentId
+        if case .bool(let opens)? = id.environmentId.flatMap({ serverUpdates.descriptor($0) })?.capabilities["windowsDrivePaths"] {
+            panel.model.windowsDrivePaths = opens
+        } else {
+            panel.model.windowsDrivePaths = nil
+        }
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }
