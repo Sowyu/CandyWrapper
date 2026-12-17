@@ -46,6 +46,24 @@ private struct MessageHit {
 
 @Suite @MainActor
 struct PaletteScoringTests {
+    /// 6360 threadSearch.test.ts:29-40 (aebbc37bc2).
+    @Test func threadTitlesMatchAnyOfTheirWords() {
+        let cases: [(String, String, Bool)] = [
+            ("Cafe\u{301} menu", "café", true),
+            ("Anything", "", true),
+            ("Résumé draft", "invoice", false),
+            ("Fix mobile sidebar scroll", "fix scroll", true),
+            ("Fix mobile sidebar scroll", "sidebar  fix", true),
+            ("Fix mobile sidebar scroll", "\"mobile  sidebar\"", true),
+            ("Fix mobile sidebar scroll", "\"fix scroll\"", false),
+            ("Fix mobile sidebar scroll", "fix invoice", false),
+            ("Julius\u{2019}s PR", "julius's", true),
+        ]
+        for (title, query, expected) in cases {
+            #expect(PaletteScoring.threadTitleMatches(title, query: query) == expected, "\(title) / \(query)")
+        }
+    }
+
     @Suite("scoreThreadSearch") @MainActor
     struct ScoreThreadSearch {
         @Test("ranks whole words over prefixes over newer mid-word matches")
