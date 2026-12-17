@@ -103,6 +103,8 @@ public final class FileSurfaceView: DSView {
     private let closeButton = ButtonView(nil, icon: .x, variant: .ghost, size: .iconSm)
     private let headerBorder = CALayer()
     private var copiedUntil: Date?
+    /// "Copied" belongs to the file that was copied, not the next one shown (#47586, #47812).
+    private var copiedPath: String?
     private let noticeBar = CALayer()
     private let asideBorder = CALayer()
 
@@ -144,6 +146,9 @@ public final class FileSurfaceView: DSView {
         wrapToggle.onPressedChange = { [weak self] on in self?.wrap = on }
         wrapToggle.setAccessibilityLabel("Disable word wrap")
         seedWrap()
+        let focus = NSClickGestureRecognizer(target: self, action: #selector(takeKeyFocus))
+        focus.delaysPrimaryMouseButtonEvents = false
+        addGestureRecognizer(focus)
         explorerToggle.onPressedChange = { [weak self] on in
             self?.explorerOpen = on
             self?.updateActions()
@@ -226,6 +231,41 @@ public final class FileSurfaceView: DSView {
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        return true
+    }
+
+    // A click in a preview gives it the keys, so Space, the Page keys, Home, End and the arrows scroll it instead
+    // of typing into the composer (#50301, #49556, #57048, #57279, #50526). A focused editor keeps them.
+    public override var acceptsFirstResponder: Bool { true }
+    @objc private func takeKeyFocus() {
+        guard let window, let body, Self.firstScrollView(body) != nil else { return }
+        if let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) { return }
+        window.makeFirstResponder(self)
+    }
+    public override func keyDown(with event: NSEvent) {
+        if let scroll = body.flatMap(Self.firstScrollView), Self.scroll(scroll, by: event) { return }
+        super.keyDown(with: event)
+    }
+
+    static func scroll(_ scroll: NSScrollView, by event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let clip = scroll.contentView
+        let page = max(40, clip.bounds.height - 40), height = scroll.documentView?.frame.height ?? 0
+        let down: CGFloat
+        switch event.keyCode {
+        case 49: down = event.modifierFlags.contains(.shift) ? -page : page // Space
+        case 121: down = page
+        case 116: down = -page
+        case 125: down = 40
+        case 126: down = -40
+        case 115: down = -.greatestFiniteMagnitude // Home
+        case 119: down = .greatestFiniteMagnitude // End
+        default: return false
+        }
+        let maxY = max(0, height - clip.bounds.height)
+        let y = (scroll.documentView?.isFlipped ?? true) ? clip.bounds.minY + down : clip.bounds.minY - down
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(maxY, max(0, y))))
+        scroll.reflectScrolledClipView(clip)
         return true
     }
 
@@ -465,7 +505,7 @@ public final class FileSurfaceView: DSView {
         explorerToggle.isHidden = attachmentMode || path.hasPrefix("/") || isDirectory
         // Save once there is a file, Remove and Close when the owner offers them.
         let copy = Self.copyAction(content, attachment: attachment != nil, fullTextLoading: fullTextLoading,
-                                   copied: (copiedUntil ?? .distantPast) > Date(), largeText: body is LargeTextFileView)
+                                   copied: copiedPath == path && (copiedUntil ?? .distantPast) > Date(), largeText: body is LargeTextFileView)
         copyButton.isHidden = copy == nil
         copyButton.icon = copy == "Copied" ? .check : .copy
         let copyLabel = copy ?? "Copy contents"
@@ -541,6 +581,7 @@ public final class FileSurfaceView: DSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         copiedUntil = Date().addingTimeInterval(2)
+        copiedPath = path
         updateActions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.updateActions() }
     }
