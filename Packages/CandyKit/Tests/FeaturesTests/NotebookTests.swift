@@ -142,4 +142,44 @@ struct NotebookTests {
         #expect("\(html.blocks)".contains("e.com/light.png"), "\(html.blocks)")
         #expect(!"\(html.inert.blocks)".contains("e.com") && "\(html.inert.blocks)".contains("plot"))
     }
+
+    /// notebookOutput.test.ts at 6347.
+    @Test(arguments: [
+        ("Processing…\r\u{1B}[2KDone", "Done"),
+        ("12 failed | done\rOK\u{1B}[7X!", "OK!       | done"),
+        ("Status: waiting\r\u{1B}[9G\u{1B}[Kdone", "Status: done"),
+        ("Result: FAIL\u{1B}[9`PASS", "Result: PASS"),
+        ("Status: FAIL\r\u{1B}[8aPASS", "Status: PASS"),
+        ("10%\u{8}\u{8}\u{8}20%\u{8}\u{8}\u{8}30%", "30%"),
+        ("10%\u{1B}[3D20%", "20%"),
+        ("a\tBAD\u{1B}[ZOK!", "a       OK!"),
+        ("task: ready\r\u{1B}[6C\u{1B}[2@✓ ", "task: ✓ ready"),
+        ("ready\r\u{1B}[2@✓ ", "✓ ready"),
+        ("\u{1B}[1mbold\u{1B}(B\u{1B}[m text\n", "bold text\n"),
+        ("\u{1B}8\ra\n", "a\n"),
+    ])
+    func streamLineEdits(input: String, expected: String) {
+        #expect(Notebook.streamText(input) == expected)
+    }
+
+    @Test(arguments: [("\u{1B}7", "\u{1B}8"), ("\u{1B}[s", "\u{1B}[u"), ("\u{9B}s", "\u{9B}u")])
+    func cursorRestoreStaysOnItsLine(save: String, restore: String) {
+        #expect(Notebook.streamText("Status: \(save)10%\(restore)20%\nReady\n") == "Status: 20%\nReady\n")
+        #expect(Notebook.streamText("Status: \(save)10%\n\(restore)20%\n") == "Status: 10%\n20%\n")
+    }
+
+    @Test func cursorPaddingStaysBounded() {
+        let input = String(repeating: "\u{1B}[999999999C\u{1B}[Kb\n\u{9B}999999999G\u{9B}Kc\n", count: 200)
+        let output = Notebook.streamText(input)
+        #expect(output.utf16.count <= input.utf16.count + 400)
+        let lines = output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.drop(while: { $0 == " " }) }.map(String.init)
+        #expect(lines == Array(repeating: ["b", "c"], count: 200).flatMap { $0 })
+    }
+
+    @Test func truncatedEscapesNeverTrap() {
+        for s in ["\u{1B}", "\u{1B}[", "\u{1B}[12", "a\u{9B}", "\u{1B}\u{0}", "x\u{1B}]title", "\r\u{1B}[99999@"] {
+            _ = Notebook.streamText(s)
+        }
+    }
 }

@@ -176,17 +176,141 @@ public struct Notebook: Equatable, Sendable {
         return escapes.stringByReplacingMatches(in: noOSC, range: NSRange(noOSC.startIndex..., in: noOSC), withTemplate: "")
     }
 
-    /// `notebookStreamText`: backspaces edit their line, then each carriage-return redraw keeps what the last frames leave.
-    // ponytail: T3 also replays cursor moves and erases inside a line (terminalOutputReplayLineEdits) and measures
-    // frames in terminal cells; this strips those controls and counts characters. Port the replay if progress bars garble.
+    // `LINE_EDIT` (notebookOutput.ts at 6347): a stream with one of these replays its lines' edits.
+    private static let lineEdit = try! NSRegularExpression(pattern: "(?:\\x{1B}\\x{0}*\\[|\\x{9B})(?:[\\d;\\x{0}]*[@CDGKXZ`a]|\\x{0}*[su])|\\x{1B}\\x{0}*[78]|\\x{8}")
+
+    /// `notebookStreamText` (notebookOutput.ts at 6347): a stream whose lines move the cursor, erase or insert
+    /// replays those edits per line (#45184, #57949, #57436); then each carriage-return redraw keeps what the last
+    /// frames leave.
     static func streamText(_ text: String) -> String {
-        var lines = plainText(text).components(separatedBy: "\n")
-        for i in lines.indices where lines[i].contains("\u{8}") {
-            var out: [Character] = []
-            for c in lines[i] { if c == "\u{8}" { if !out.isEmpty { out.removeLast() } } else { out.append(c) } }
-            lines[i] = String(out)
+        guard lineEdit.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else {
+            return collapseRedraws(plainText(text))
+        }
+        // Each line on its own, so a saved stream cannot overwrite earlier rows.
+        // Split on scalars: `\r\n` is one Character.
+        let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { part -> String in
+            var line = part
+            let crlf = line.last == "\r"
+            if crlf { line = line.dropLast() }
+            let s = String(line)
+            let edits = lineEdit.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+            return (edits ? replayLineEdits(s) ?? plainText(s) : plainText(s)) + (crlf ? "\r" : "")
         }
         return collapseRedraws(lines.joined(separator: "\n"))
+    }
+
+    private enum Column: Equatable { case blank, glyph(Character), wide }
+
+    /// `terminalOutputReplayLineEdits`: replays one saved line's cursor moves (`CUF`, `CUB`, `CHA`, `HPA`, `HPR`,
+    /// back tab, `\b`, `\r`, tabs, save and restore), erases (`EL`, `ECH`) and inserts (`ICH`) in columns. Moves stop
+    /// at the line's own length, and nil when the edits would touch more than 4 columns per character, so hostile
+    /// input stays linear.
+    static func replayLineEdits(_ line: String) -> String? {
+        let chars = Array(line)
+        let limit = chars.count + chars.filter { $0 == "\t" }.count * 7
+        var budget = 4 * max(1, limit)
+        var cells: [Column] = []
+        var col = 0
+        var saved: Int?
+        func blank(_ range: Range<Int>) {
+            for i in range where i < cells.count {
+                // Half a wide glyph goes with the other half.
+                if case .glyph(let c) = cells[i], Notebook.cells(c) == 2, i + 1 < cells.count { cells[i + 1] = .blank }
+                if cells[i] == .wide, i > 0 { cells[i - 1] = .blank }
+                cells[i] = .blank
+            }
+        }
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            i += 1
+            switch c {
+            case "\u{1B}", "\u{9B}":
+                var csi = c == "\u{9B}"
+                if !csi {
+                    while i < chars.count, chars[i] == "\u{0}" { i += 1 }
+                    guard i < chars.count else { break }
+                    let next = chars[i]
+                    i += 1
+                    switch next {
+                    case "[": csi = true
+                    case "7": saved = col
+                    case "8": if let saved { col = saved }
+                    case "]", "P", "X", "^", "_":
+                        // A string control runs to BEL or ST.
+                        while i < chars.count, chars[i] != "\u{7}", chars[i] != "\u{9C}", chars[i] != "\u{1B}" { i += 1 }
+                        if i < chars.count { i += chars[i] == "\u{1B}" ? 2 : 1 }
+                    default:
+                        // An intermediate (`ESC ( B`) takes its final byte with it.
+                        if let a = next.asciiValue, (0x20...0x2F).contains(a) {
+                            while i < chars.count, let b = chars[i].asciiValue, (0x20...0x2F).contains(b) { i += 1 }
+                            if i < chars.count { i += 1 }
+                        }
+                    }
+                }
+                guard csi else { break }
+                var params = "", intermediates = false
+                while i < chars.count, let a = chars[i].asciiValue, (0x30...0x3F).contains(a) || a == 0 { if a != 0 { params.append(chars[i]) }; i += 1 }
+                while i < chars.count, let a = chars[i].asciiValue, (0x20...0x2F).contains(a) || a == 0 { intermediates = true; i += 1 }
+                guard i < chars.count, let final = chars[i].asciiValue, (0x40...0x7E).contains(final) else { break }
+                i += 1
+                guard !intermediates, params.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ";") }) else { break }
+                let first = Int(params.split(separator: ";", omittingEmptySubsequences: false).first ?? "") ?? 0
+                let n = max(1, first)
+                switch Character(UnicodeScalar(final)) {
+                case "K":
+                    guard (0...2).contains(first) else { break }
+                    budget -= first == 1 ? col + 1 : cells.count
+                    if budget < 0 { return nil }
+                    if first == 0 {
+                        // The cursor may sit past the line's end.
+                        blank(min(col, cells.count)..<cells.count)
+                        cells.removeLast(max(0, cells.count - col))
+                    }
+                    else if first == 1 { blank(0..<min(cells.count, col + 1)) }
+                    else { cells.removeAll() }
+                case "X":
+                    budget -= n
+                    if budget < 0 { return nil }
+                    blank(min(col, cells.count)..<min(cells.count, col + n))
+                case "@":
+                    budget -= n
+                    if budget < 0 { return nil }
+                    if col < cells.count { cells.insert(contentsOf: Array(repeating: .blank, count: min(n, limit)), at: col) }
+                case "P":
+                    budget -= n
+                    if budget < 0 { return nil }
+                    if col < cells.count { cells.removeSubrange(col..<min(cells.count, col + n)) }
+                case "C", "a": col = min(limit, col + n)
+                case "D": col = max(0, col - n)
+                case "G", "`": col = min(limit, n - 1)
+                case "Z": for _ in 0..<min(n, limit) { col = col == 0 ? 0 : ((col - 1) / 8) * 8 }
+                case "s": saved = col
+                case "u": if let saved { col = saved }
+                default: break
+                }
+            case "\u{8}": col = max(0, col - 1)
+            case "\r": col = 0
+            case "\t": col = min(limit, (col / 8 + 1) * 8)
+            default:
+                if let a = c.asciiValue, a < 0x20 || a == 0x7F { break }
+                let w = max(1, Notebook.cells(c))
+                if cells.count < col + w { cells += Array(repeating: .blank, count: col + w - cells.count) }
+                blank(col..<(col + w))
+                cells[col] = .glyph(c)
+                if w == 2 { cells[col + 1] = .wide }
+                col += w
+            }
+        }
+        var out = ""
+        for cell in cells {
+            switch cell {
+            case .blank: out.append(" ")
+            case .glyph(let c): out.append(c)
+            case .wide: break
+            }
+        }
+        return out
     }
 
     /// `terminalOutputCollapseRedraws`: a line redrawn after `\r` shows its last frame over the longer earlier ones.
