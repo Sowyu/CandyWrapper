@@ -7,9 +7,9 @@ public enum FileCommentContext {
     public static func record(path: String, contents: String, startLine: Int, endLine: Int, text: String, id: String = UUID().uuidString) -> JSONValue {
         let start = max(1, min(startLine, endLine))
         let end = max(start, max(startLine, endLine))
-        // Lines break where the editor breaks them: at "\n", "\r\n" and a lone "\r" (#50381).
-        let lines = contents.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
+        // Lines break where the editor breaks them: at "\n", "\r\n" and a lone "\r" (#50381). Splitting stops past
+        // the last selected line, so a comment near the top of a huge file reads no further (#57938).
+        let lines = contents.split(maxSplits: end, omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
         let excerpt = start <= lines.count ? lines[(start - 1)..<min(end, lines.count)].joined(separator: "\n") : ""
         let base = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? path
         let range = start == end ? "L\(start)" : "L\(start) to L\(end)"
