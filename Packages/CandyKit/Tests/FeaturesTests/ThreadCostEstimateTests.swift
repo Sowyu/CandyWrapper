@@ -61,6 +61,63 @@ import T3Protocol
         return p
     }
 
+    /// This thread's own totals on 2026-12-17, whose writes all went to the 1-hour cache: the card said $182.64.
+    @Test func hourCacheWritesCostTwiceTheInputPrice() throws {
+        var p = try thread("claude-fable-5-2", input: 0, output: 0)
+        func turn(ttl: Double?, write: Double) -> JSONValue {
+            var usage: [String: JSONValue] = ["inputTokens": .number(write), "outputTokens": .number(0), "usedTokens": .number(write)]
+            if let ttl { usage["promptCacheTtlMs"] = .number(ttl) }
+            return .object(["status": .string("completed"), "tokenUsage": .object(usage),
+                            "turnTokenUsage": .object(["inputTokens": .number(write), "cacheCreationTokens": .number(write), "outputTokens": .number(0)])])
+        }
+        // $16 per million, also for the turn whose last request wrote nothing and so names no lifetime.
+        p.providerTurns = [turn(ttl: nil, write: 1_000_000), turn(ttl: 3_600_000, write: 1_000_000)]
+        #expect(abs(ThreadCostEstimate.own(p).cacheWriteUSD - 32) < 1e-9)
+        p.providerTurns = [turn(ttl: 300_000, write: 1_000_000)]
+        #expect(abs(ThreadCostEstimate.own(p).cacheWriteUSD - 10) < 1e-9)
+        // GPT's cache writes keep their own price.
+        #expect(ThreadCostEstimate.price("gpt-6.1-sol", cacheTtlMs: 3_600_000, fast: true) == ThreadCostEstimate.price("gpt-6.1-sol"))
+    }
+
+    /// The "Strip pictures" sandbox thread of 2026-12-17: three of Claude's own subagents, whose transcripts cost $0.0092.
+    @Test func claudesOwnSubagentsCountFromTheTurnsOtherUsage() throws {
+        var p = try thread("claude-haiku-5-5", input: 0, output: 0)
+        p.subagents = []
+        func turn(other: Bool) -> JSONValue {
+            var usage: [String: JSONValue] = ["inputTokens": .number(124_333), "cachedInputTokens": .number(82_830), "cacheCreationTokens": .number(41_499),
+                                              "outputTokens": .number(2_449), "hasSubagents": .bool(other)]
+            if other { usage["otherUsage"] = .object(["inputTokens": .number(240_464), "outputTokens": .number(578)]) }
+            return .object(["status": .string("completed"), "tokenUsage": .object(["promptCacheTtlMs": .number(3_600_000)]), "turnTokenUsage": .object(usage)])
+        }
+        p.providerTurns = [turn(other: false)]
+        let alone = ThreadCostEstimate.own(p)
+        #expect(abs(alone.usd - 0.010353) < 1e-6 && !alone.isEstimated && alone.label == "$0.01")
+        p.providerTurns = [turn(other: true)]
+        let both = ThreadCostEstimate.own(p)
+        #expect(both.ownUSD == alone.ownUSD && both.otherHasSubagents && both.label == "≈ $0.02")
+        #expect(both.otherUSD > 0.0092 && both.otherUSD < 0.0125)
+        // A subagent's estimate marks the whole figure and counts in its row.
+        let parent = try thread("claude-fable-5-2", input: 1_000_000, output: 0)
+        let all = try #require(ThreadCostEstimate.breakdown(parent, id: "p") { $0 == "p" ? [.init(id: "c", title: "Helper", own: both)] : [] })
+        #expect(all.isEstimated && abs(all.subagentsUSD - both.usd) < 1e-12)
+    }
+
+    @Test func fastModeDoublesTheModelsThatHaveIt() throws {
+        #expect(ThreadCostEstimate.price("claude-opus-5-5[1m]", cacheTtlMs: nil, fast: true) == .init(input: 8, cachedInput: 0.4, cacheWrite: 10, output: 40))
+        #expect(ThreadCostEstimate.price("claude-sonnet-5-5", cacheTtlMs: nil, fast: true) == ThreadCostEstimate.price("claude-sonnet-5-5"))
+        #expect(ThreadCostEstimate.price("claude-opus-4-8", cacheTtlMs: nil, fast: true) == ThreadCostEstimate.price("claude-opus-4-8"))
+    }
+
+    @Test func theCardSaysWhatItStillLeavesOut() throws {
+        var p = try thread("claude-opus-5-5", input: 1_000_000, output: 0)
+        p.providerTurns.append(.object(["status": .string("running")]))
+        var b = try #require(ThreadCostEstimate.breakdown(p))
+        #expect(b.runningTurns == 1 && b.label == "$4.00")
+        #expect(ThreadCostDetailsView.note(b) == "Priced as claude-opus-5-5. 1 running turn counts when it ends.")
+        b.subagentListUnread = true
+        #expect(b.label == "≥ $4.00" && ThreadCostDetailsView.note(b).contains("Finished subagents may be missing"))
+    }
+
     /// A 6316 server answers the cost read with only the asked slices: transcript arrays empty, `visibleTurnItems: []`
     /// (ws.ts:3005-3041). The child costs the same as from its whole projection.
     @Test func aSliceReadCostsTheSameAsTheWholeProjection() throws {

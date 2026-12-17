@@ -115,6 +115,9 @@ final class ThreadCostDetailsView: DSView {
         row("Cached input", tokens(t.cached), money(b.cachedUSD))
         if t.cacheWrite > 0 { row("Cache writes", tokens(t.cacheWrite), money(b.cacheWriteUSD)) }
         row("Output", tokens(t.output), money(b.outputUSD))
+        if b.otherUSD > 0 {
+            row(b.otherHasSubagents ? "Claude's own subagents" : "Compaction", tokens(b.other.input + b.other.output), "≈ " + money(b.otherUSD))
+        }
         let subs = b.subagents
         if !subs.isEmpty {
             let all = subs.reduce(0) { $0 + $1.tokens.input + $1.tokens.output }
@@ -135,12 +138,15 @@ final class ThreadCostDetailsView: DSView {
     static func note(_ b: ThreadCostEstimate.Breakdown) -> String {
         var text = b.models.isEmpty ? "" : "Priced as \(b.models.joined(separator: ", ")). "
         if !b.subagents.isEmpty { text += "Includes subagents' own tokens, each at its own model's price. " }
+        if b.isEstimated { text += "≈ is a guess: the server doesn't say how much of that input was cached. " }
         func subagents(_ n: Int) -> String { n == 1 ? "1 subagent" : "\(n) subagents" }
         if !b.unpricedModels.isEmpty { text += "Turns on \(b.unpricedModels.joined(separator: ", ")) left out: no price. " }
         if b.partialTurns > 0 {
             text += b.partialTurns == 1 ? "1 turn counted from a partial report. " : "\(b.partialTurns) turns counted from a partial report. "
         }
-        if b.subagentsUnread > 0 { text += "\(subagents(b.subagentsUnread)) left out: usage couldn't be read." }
+        if b.subagentsUnread > 0 { text += "\(subagents(b.subagentsUnread)) left out: usage couldn't be read. " }
+        if b.subagentListUnread { text += "Finished subagents may be missing: the server didn't list them. " }
+        if b.runningTurns > 0 { text += b.runningTurns == 1 ? "1 running turn counts when it ends." : "\(b.runningTurns) running turns count when they end." }
         return text.trimmingCharacters(in: .whitespaces)
     }
 

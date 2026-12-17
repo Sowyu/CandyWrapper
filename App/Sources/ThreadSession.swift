@@ -683,6 +683,15 @@ final class ThreadController {
     // ponytail: kept for the session, a few numbers per subagent thread; drop entries on archive if it grows
     private var subagentCosts: [ThreadId: (updatedAt: T3Timestamp?, own: ThreadCostEstimate.Breakdown?)] = [:]
     private var readingSubagentCosts: Set<ThreadId> = []
+    /// Every subagent known under `costFamilyRoot`. The server leaves finished ones out of the thread list
+    /// (`omitIdleSubagents`), so they come from `getThreadFamily`, and one that ends while the thread is open stays here.
+    private var costFamily: [ThreadId: ThreadShell] = [:]
+    private var costFamilyRoot: ThreadId?
+    private var costFamilyFailed = false
+    /// The thread whose family read is in flight.
+    private var readingCostFamily: ThreadId?
+    /// The open thread's subagents in the thread list at the last update.
+    private var listedCostChildren: Set<ThreadId> = []
     /// Redesign's agent image gallery, fed by the open projection and the same child reads as the cost.
     private(set) var gallery: ThreadImageGalleryController!
     // ponytail: kept for the session beside `subagentCosts`, a few paths per child; drop on archive if it grows
@@ -904,7 +913,7 @@ final class ThreadController {
         linkedThreads.openConnected = { [weak self] id in self?.open(id) }
         linkedThreads.addWithCode = { [weak self] host in self?.addEnvironment?(host) }
         gallery = ThreadImageGalleryController(pill: panel.header.pill)
-        gallery.onOpen = { [weak self] in self?.readSubagentCosts() }
+        gallery.onOpen = { [weak self] in self?.readCostFamily() }
         gallery.onOpenInThread = { [weak self] image in
             guard let self, let open = self.openThreadId, let env = open.environmentId else { return }
             if image.threadId == open.localId { self.panel.timeline.revealEntry(containing: image.entryId) } else { self.open(image.threadId.scoped(to: env)) }
@@ -1029,7 +1038,7 @@ final class ThreadController {
                 MainActor.assumeIsolated { self?.syncVisit() }
             }
         }
-        panel.header.cost.onOpen = { [weak self] in self?.readSubagentCosts() }
+        panel.header.cost.onOpen = { [weak self] in self?.readCostFamily() }
         // HTML renders and MCP Apps: a signed inline URL per attachment, reused while it has 5 minutes left
         // (HtmlRenderFrame.tsx:62-92), and the app's RPCs on the open thread's environment.
         panel.model.webAssetURL = { [weak self] id, name in
@@ -1968,7 +1977,10 @@ final class ThreadController {
         costProjection = projection
         costThreadId = projection == nil ? nil : id
         // Read subagent usage once as the thread opens, so the figure doesn't jump when the card opens.
-        if opened, dither { readSubagentCosts() }
+        if opened {
+            costFamily = [:]; costFamilyRoot = nil; costFamilyFailed = false; readingCostFamily = nil; listedCostChildren = []
+            if dither { readCostFamily() }
+        }
         gallery.update(threadId: projection == nil ? nil : id, projection: dither ? projection : nil)
         // While the gallery shows, a parent push reads the children that moved, so their images stream in too.
         if !opened, dither, gallery.isOpen { readSubagentCosts() }
@@ -1976,12 +1988,24 @@ final class ThreadController {
         var next: ThreadCostEstimate.Breakdown?
         if dither, let projection, let id {
             let byParent = subagentShellsByParent()
+            // A subagent that starts or ends is read once then; one that ends leaves the list, so its last row is read again.
+            let listed = listedSubagents(under: id)
+            if !opened, listed != listedCostChildren {
+                let ended = !listedCostChildren.isSubset(of: listed)
+                listedCostChildren = listed
+                if ended { readCostFamily() } else { readSubagentCosts() }
+            }
+            listedCostChildren = listed
             next = ThreadCostEstimate.breakdown(projection, id: id, memo: costMemo) { [subagentCosts, readingSubagentCosts] parent in
                 (byParent[parent] ?? []).map {
                     .init(id: $0.id, title: $0.title, own: subagentCosts[$0.id]?.own,
                           reading: subagentCosts[$0.id] == nil && readingSubagentCosts.contains($0.id))
                 }
             }
+            // The figure appears once its subagents are read, and then holds still while later ones are.
+            let reading = readingCostFamily == id && costFamilyRoot != id
+            if reading || (next == nil && !readingSubagentCosts.isEmpty) { if cost != nil { return } else { next = nil } }
+            if costFamilyFailed || costFamilyWaits { next?.subagentListUnread = true }
         }
         guard next != cost || projection == nil else { return }
         cost = next
@@ -1993,13 +2017,61 @@ final class ThreadController {
     /// subagents: joining and filtering the arrays copied every 1.8 KB shell, 1.3 ms at 2,580 threads against 0.02 ms.
     private func subagentShellsByParent() -> [ThreadId: [ThreadShell]] {
         var out: [ThreadId: [ThreadShell]] = [:]
-        guard let snapshot = sidebar?.snapshot else { return out }
-        for list in [snapshot.threads, snapshot.archivedThreads] {
+        var finished = costFamily
+        for list in [sidebar?.snapshot?.threads ?? [], sidebar?.snapshot?.archivedThreads ?? []] {
             for i in list.indices where list[i].lineage.relationshipToParent == .subagent {
                 if let parent = list[i].lineage.parentThreadId { out[parent, default: []].append(list[i]) }
+                finished[list[i].id] = nil
             }
         }
+        for shell in finished.values.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
+            if let parent = shell.lineage.parentThreadId { out[parent, default: []].append(shell) }
+        }
         return out
+    }
+
+    /// The subagents under `root` that the thread list holds now, nested ones included.
+    private func listedSubagents(under root: ThreadId) -> Set<ThreadId> {
+        var parents: [ThreadId: ThreadId] = [:]
+        for list in [sidebar?.snapshot?.threads ?? [], sidebar?.snapshot?.archivedThreads ?? []] {
+            for i in list.indices where list[i].lineage.relationshipToParent == .subagent { parents[list[i].id] = list[i].lineage.parentThreadId }
+        }
+        return Set(parents.keys.filter { id in
+            var at = parents[id] ?? nil, steps = 0
+            while let parent = at, parent != root, steps < 32 { at = parents[parent] ?? nil; steps += 1 }
+            return at == root
+        })
+    }
+
+    /// The open thread's family hasn't been read because its server wasn't connected.
+    private var costFamilyWaits: Bool {
+        guard let root = costThreadId, let env = root.environmentId else { return false }
+        return costFamilyRoot != root && readingCostFamily != root && environments.hasPartialShell(env)
+    }
+
+    /// Asks the server for the open thread's whole family, then reads the subagents that changed. Runs when the thread,
+    /// the card or the gallery opens and when a subagent ends. A server that lists every thread needs no family read.
+    private func readCostFamily() {
+        guard let root = costThreadId, let env = root.environmentId, readingCostFamily != root else { return }
+        guard environments.hasPartialShell(env) else { return readSubagentCosts() }
+        // Not connected yet: `shellChanged` reads it once the server's own list arrives.
+        guard environments.session(env)?.omissions.omitIdleSubagents == true else { return }
+        readingCostFamily = root
+        let environments = environments
+        Task { [weak self] in
+            let threads = await environments.threadFamily(env, threadId: root)
+            guard let self, self.readingCostFamily == root, self.costThreadId == root else { return }
+            self.readingCostFamily = nil
+            self.costFamilyRoot = root
+            self.costFamilyFailed = threads == nil
+            for shell in threads ?? [] where shell.lineage.relationshipToParent == .subagent {
+                let scoped = EnvironmentScope.scope(shell, env)
+                self.costFamily[scoped.id] = scoped
+            }
+            self.readSubagentCosts()
+            self.syncGalleryChildren()
+            self.setCost(self.costProjection, id: root)
+        }
     }
 
     /// Reads each subagent thread under the open one that changed since its last read, nested ones included.
@@ -2041,8 +2113,10 @@ final class ThreadController {
             guard let self else { return }
             self.readingSubagentCosts.subtract(stale.map(\.id))
             self.syncGalleryChildren()
+            let shown = self.cost
             self.setCost(self.costProjection, id: self.costThreadId)
-            self.panel.header.cost.refreshCard()
+            // Showing the card again reads again, so only a new figure may do it, or a failed read would loop.
+            if self.cost != shown { self.panel.header.cost.refreshCard() }
         }
     }
 
@@ -2628,6 +2702,7 @@ final class ThreadController {
     }
 
     private func shellChanged(_ snapshot: ShellSnapshot) {
+        if cost != nil, costFamilyWaits { readCostFamily() }
         defer { syncVisit() }
         updateNoProjectsHero(snapshot)
         dropMissingThread(snapshot)
