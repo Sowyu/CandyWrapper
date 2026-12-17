@@ -549,8 +549,21 @@ public final class FileSurfaceView: DSView {
         case .office where path.lowercased().hasSuffix(".ods"):
             return OdsFileView(url: url)
         case .rtf:
-            return DocumentPagesView(url: url, name: path, limit: Rtf.maxBytes) { data in
+            return DocumentPagesView(url: url, name: path, limit: Rtf.maxBytes) { data, _, _ in
                 do throws(Rtf.Failure) { return .success(try Rtf.open(data)) } catch { return .failure(.init(message: error.message)) }
+            }
+        case .office where path.lowercased().hasSuffix(".odt") || path.lowercased().hasSuffix(".odp"):
+            let slides = path.lowercased().hasSuffix(".odp")
+            return DocumentPagesView(url: url, name: path, limit: Archive.maxBytes) { data, allowLarge, password in
+                do throws(Odf.Failure) { return .success(try Odf.open(data, slides: slides, allowLarge: allowLarge, password: password)) }
+                catch {
+                    let locked: Bool? = switch error {
+                    case .encryption(.passwordRequired): false
+                    case .encryption(.passwordIncorrect): true
+                    default: nil
+                    }
+                    return .failure(.init(message: error.message, passwordIncorrect: locked))
+                }
             }
         default:
             return NativeFilePreviewView(source: url, name: path)

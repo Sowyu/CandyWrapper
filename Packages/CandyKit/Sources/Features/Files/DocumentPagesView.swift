@@ -7,8 +7,13 @@ import WebKit
 /// reading size buttons, then the page's sanitized HTML in a frame with JavaScript off that loads nothing but data
 /// URL images. The download and the parse run off the main thread; the web view exists only while the view is shown.
 final class DocumentPagesView: DSView, WKNavigationDelegate {
-    typealias Parse = @Sendable (Data) -> Result<DocumentPages, ParseFailure>
-    struct ParseFailure: Error { let message: String }
+    /// The file's bytes, whether Load anyway lifted the size limits, and the password the person typed, if any.
+    typealias Parse = @Sendable (Data, Bool, String?) -> Result<DocumentPages, ParseFailure>
+    struct ParseFailure: Error {
+        let message: String
+        /// Set when the file needs a password: false when none was given, true when the given one was wrong.
+        var passwordIncorrect: Bool?
+    }
 
     private let previous = ButtonView(nil, icon: .chevronLeft, variant: .ghost, size: .iconXs)
     private let next = ButtonView(nil, icon: .chevronRight, variant: .ghost, size: .iconXs)
@@ -57,22 +62,36 @@ final class DocumentPagesView: DSView, WKNavigationDelegate {
     required init?(coder: NSCoder) { fatalError() }
     deinit { task?.cancel() }
 
+    private enum Outcome: @unchecked Sendable {
+        case opened(DocumentPages, Int), fetch(ArchiveFileView.FetchFailure), failed(String)
+        /// The file needs a password; its bytes wait here while the prompt is open (`previewUnlock`).
+        case locked(Data, incorrect: Bool)
+    }
+
     private func load(_ url: URL, allowLarge: Bool) {
         show(overlay: Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20)))
         task?.cancel()
         let limit = allowLarge ? Int.max : limit, parse = parse
+        run(url: url, allowLarge: allowLarge) {
+            switch await ArchiveFileView.fetch(url, limit: limit) {
+            case .failure(let failure): .fetch(failure)
+            case .success(let data): Self.outcome(parse, data, allowLarge: allowLarge, password: nil)
+            }
+        }
+    }
+
+    private nonisolated static func outcome(_ parse: Parse, _ data: Data, allowLarge: Bool, password: String?) -> Outcome {
+        switch parse(data, allowLarge, password) {
+        case .success(let document): .opened(document, data.count)
+        case .failure(let failure):
+            if let incorrect = failure.passwordIncorrect { .locked(data, incorrect: incorrect) } else { .failed(failure.message) }
+        }
+    }
+
+    private func run(url: URL, allowLarge: Bool, _ work: @escaping @Sendable () async -> Outcome) {
+        task?.cancel()
         task = Task { [weak self] in
-            enum Outcome { case opened(DocumentPages, Int), fetch(ArchiveFileView.FetchFailure), failed(String) }
-            let result = await Task.detached(priority: .userInitiated) { () -> Outcome in
-                switch await ArchiveFileView.fetch(url, limit: limit) {
-                case .failure(let failure): return .fetch(failure)
-                case .success(let data):
-                    switch parse(data) {
-                    case .success(let document): return .opened(document, data.count)
-                    case .failure(let failure): return .failed(failure.message)
-                    }
-                }
-            }.value
+            let result = await Task.detached(priority: .userInitiated, operation: work).value
             guard !Task.isCancelled, let self else { return }
             switch result {
             case .fetch(let failure):
@@ -83,6 +102,13 @@ final class DocumentPagesView: DSView, WKNavigationDelegate {
                 self.show(overlay: FileFailureView(message: message, attemptedPath: nil, cwd: nil))
             case .opened(let document, let size):
                 self.show(document, sizeBytes: size)
+            case .locked(let data, let incorrect):
+                let prompt = FilePasswordPromptView(incorrect: incorrect)
+                let parse = self.parse
+                prompt.onSubmit = { [weak self] password in
+                    self?.run(url: url, allowLarge: allowLarge) { Self.outcome(parse, data, allowLarge: allowLarge, password: password) }
+                }
+                self.show(overlay: prompt)
             }
         }
     }
