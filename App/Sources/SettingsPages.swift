@@ -232,6 +232,13 @@ extension SettingsController {
         return v
     }
 
+    /// Opens a page scrolled to one of its anchors, like the voice setup's "Other models" (`/settings/voice#speech-models`).
+    func open(_ section: SettingsSection, anchor: String) {
+        open(section)
+        page.pageChanged()
+        if let target = extraPages[section]?.anchor(anchor) { page.reveal(target) }
+    }
+
     /// A search result: open its page, then scroll its anchor into view and pulse it.
     func jump(to item: SettingsSearchItem) {
         let to = ConcernSettingsView.located(item, dither: isDither).to

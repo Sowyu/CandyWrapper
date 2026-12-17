@@ -136,10 +136,13 @@ public final class ComposerDictationButton: DSView {
 /// `rounded-full bg-popover shadow-lg` around `p-0.5 ring-1 ring-inset bg-muted/48 h-8`; Redesign uses its floating pill.
 public final class ComposerDictationPill: DSView {
     /// `cleaning` is the post-processing notice (ComposerSpeechButton.tsx:356-374): a spinner, "Cleaning up…" and Skip.
-    public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?), cleaning }
+    /// `download` is a first-use model download beside the mic (`ComposerSpeechDownload`, ComposerSpeechButton.tsx:223-255
+    /// at 6347): X to cancel, a spinner and "Downloading model N%", or "Starting…" before the first byte.
+    public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?), cleaning, download(percent: Int?) }
     public var content: Content? { didSet { if content != oldValue { apply() } } }
     public var onAction: (() -> Void)?
     public var onDismiss: (() -> Void)?
+    public var onCancelDownload: (() -> Void)?
     public var onSkip: (() -> Void)?
     var redesign = false { didSet { if redesign != oldValue { surface.isHidden = !redesign; needsDisplay = true; needsLayout = true } } }
 
@@ -169,7 +172,9 @@ public final class ComposerDictationPill: DSView {
         [dismiss, alertIcon, errorLabel, actionButton].forEach(addSubview)
         dismiss.setAccessibilityLabel("Dismiss voice input error")
         dismiss.setTooltip("Dismiss", shortcut: "Esc")
-        dismiss.action = { [weak self] in self?.onDismiss?() }
+        dismiss.action = { [weak self] in
+            if case .download? = self?.content { self?.onCancelDownload?() } else { self?.onDismiss?() }
+        }
         actionButton.action = { [weak self] in self?.onAction?() }
         [cleaningSpinner, cleaningLabel, skip].forEach(addSubview)
         skip.cornerRadii = (14, 14, 14, 14)
@@ -198,17 +203,28 @@ public final class ComposerDictationPill: DSView {
             // ps-3, the spinner, gap-2, the status, then Skip inside p-0.5.
             return NSSize(width: 2 + 10 + 16 + 8 + cleaningLabel.intrinsicContentSize.width.rounded(.up) + skip.intrinsicContentSize.width + 2,
                           height: Self.height)
+        case .download?:
+            // The X, then gap-2, the spinner, gap-2, the status and pe-2.5.
+            return NSSize(width: 4 + 24 + 8 + 14 + 8 + cleaningLabel.intrinsicContentSize.width.rounded(.up) + 10, height: Self.height)
         case nil: return .zero
         }
     }
 
     private func apply() {
         let error: (String, String, String?)? = if case .error(let l, let m, let a)? = content { (l, m, a) } else { nil }
-        [dismiss, alertIcon, errorLabel].forEach { $0.isHidden = error == nil }
+        let percent: Int?? = if case .download(let p)? = content { .some(p) } else { nil }
+        let downloading = percent != nil
+        [alertIcon, errorLabel].forEach { $0.isHidden = error == nil }
+        dismiss.isHidden = error == nil && !downloading
+        dismiss.setAccessibilityLabel(downloading ? "Cancel download" : "Dismiss voice input error")
+        dismiss.setTooltip(downloading ? "Cancel download" : "Dismiss", shortcut: downloading ? nil : "Esc")
         actionButton.isHidden = error?.2 == nil
         let cleaning = content == .cleaning
-        [cleaningSpinner, cleaningLabel, skip].forEach { $0.isHidden = !cleaning }
-        bars.isHidden = error != nil || cleaning
+        [cleaningSpinner, cleaningLabel].forEach { $0.isHidden = !cleaning && !downloading }
+        skip.isHidden = !cleaning
+        if let percent { cleaningLabel.text = percent.map { "Downloading model \($0)%" } ?? "Starting…" }
+        else if cleaning { cleaningLabel.text = "Cleaning up…" }
+        bars.isHidden = error != nil || cleaning || downloading
         if let error {
             errorLabel.text = error.0
             errorLabel.setTooltip(error.1)
@@ -266,9 +282,15 @@ public final class ComposerDictationPill: DSView {
         bars.frame = CGRect(x: 14, y: (h - 20) / 2, width: max(0, bounds.width - 28), height: 20)
         let sw = skip.intrinsicContentSize.width
         skip.frame = CGRect(x: bounds.width - 2 - sw, y: (h - 28) / 2, width: sw, height: 28)
-        cleaningSpinner.frame = CGRect(x: 12, y: (h - 16) / 2, width: 16, height: 16)
-        cleaningLabel.frame = CGRect(x: cleaningSpinner.frame.maxX + 8, y: (h - 20) / 2,
-                                     width: max(0, skip.frame.minX - cleaningSpinner.frame.maxX - 8), height: 20)
+        if case .download? = content {
+            cleaningSpinner.frame = CGRect(x: dismiss.frame.maxX + 8, y: (h - 14) / 2, width: 14, height: 14)
+            cleaningLabel.frame = CGRect(x: cleaningSpinner.frame.maxX + 8, y: (h - 20) / 2,
+                                         width: max(0, bounds.width - 10 - cleaningSpinner.frame.maxX - 8), height: 20)
+        } else {
+            cleaningSpinner.frame = CGRect(x: 12, y: (h - 16) / 2, width: 16, height: 16)
+            cleaningLabel.frame = CGRect(x: cleaningSpinner.frame.maxX + 8, y: (h - 20) / 2,
+                                         width: max(0, skip.frame.minX - cleaningSpinner.frame.maxX - 8), height: 20)
+        }
         layoutBars()
     }
 
@@ -302,7 +324,7 @@ public final class ComposerDictationPill: DSView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         switch content {
-        case .error?, .cleaning?: return super.hitTest(point)
+        case .error?, .cleaning?, .download?: return super.hitTest(point)
         default: return nil
         }
     }

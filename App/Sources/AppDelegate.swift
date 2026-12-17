@@ -307,6 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.composer.openProviderSetup = { [weak settings] in settings?.open(.providers) }
         threads.composer.openVoiceSettings = { [weak settings] in settings?.open(.voice) }
         DictationSession.shared.openVoiceSettings = threads.composer.openVoiceSettings
+        DictationSession.shared.openVoiceSettingsAnchor = { [weak settings] anchor in settings?.open(.voice, anchor: anchor) }
+        DictationSession.shared.showToast = { [weak threads] title, message in
+            threads?.panel.toasts.show(ToastView(title: title, message: message, kind: .success))
+        }
         // The model picker's Add provider: Settings' wizard over the chat, writing through Settings' context.
         threads.composer.presentAddProvider = { [weak settings, weak threads] env, label, existing, window in
             guard let settings else { return }

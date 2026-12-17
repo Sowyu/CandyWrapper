@@ -87,7 +87,15 @@ public enum Speech {
                 d["id"]?.stringValue.map { Gpu(id: $0, name: d["name"]?.stringValue ?? $0) }
             } ?? []
             modelUnloadTimeout = json["modelUnloadTimeout"]?.stringValue ?? "never"
+            supportsModelLinking = json["supportsModelLinking"]?.boolValue ?? false
+            // Older servers leave it out; the client derives it from the hardware (contracts speech.ts:323-333).
+            benchmarkTier = json["benchmarkTier"]?.stringValue
+                ?? (acceleration == "cpu" || (acceleration == "auto" && gpuDevices.isEmpty) ? "cpu" : "accelerated")
         }
+
+        /// "cpu" or "accelerated": which benchmark times apply to this environment.
+        public var benchmarkTier: String
+        public var supportsModelLinking: Bool
     }
 
     /// One `EnvironmentSpeechModel` of `GET /api/voice/models`.
@@ -99,6 +107,23 @@ public enum Speech {
         public var state: String
         public var downloaded: Double
         public var active: Bool
+        public var description: String
+        public var languages: [String]
+        public var supportsLanguageDetection: Bool
+        public var supportsStreaming: Bool
+        public var supportsTranslation: Bool
+        /// The catalog's own pick (`recommended`), shown when no benchmark ranks the models.
+        public var recommended: Bool
+        /// Word error percent by language, from `?benchmarks=1`.
+        public var errorPercent: [String: Double]
+        /// `benchmark.accuracy[language].grade`.
+        public var grade: [String: String]
+        /// Seconds to transcribe 30 s of audio: `secondsPer30s.cpu` and `.accelerated`, or the older scalar
+        /// with `cpuSecondsPer30s` (contracts speech.ts:209-245).
+        public var cpuSecondsPer30s: Double?
+        public var acceleratedSecondsPer30s: Double?
+        /// A file outside T3 Code's model folder this model is used from.
+        public var linkedFrom: String?
 
         public init(_ json: JSONValue) {
             id = json["id"]?.stringValue ?? ""
@@ -107,7 +132,32 @@ public enum Speech {
             state = json["state"]?.stringValue ?? "downloadable"
             downloaded = json["downloaded"]?.doubleValue ?? 0
             active = json["active"]?.boolValue ?? false
+            description = json["description"]?.stringValue ?? ""
+            languages = json["languages"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            supportsLanguageDetection = json["supportsLanguageDetection"]?.boolValue ?? false
+            supportsStreaming = json["supportsStreaming"]?.boolValue ?? false
+            supportsTranslation = json["supportsTranslation"]?.boolValue ?? false
+            recommended = json["recommended"]?.boolValue ?? false
+            linkedFrom = json["linkedFrom"]?.stringValue
+            let benchmark = json["benchmark"]
+            var errors: [String: Double] = [:], grades: [String: String] = [:]
+            for (language, entry) in benchmark?["accuracy"]?.objectValue ?? [:] {
+                if let e = entry["errorPercent"]?.doubleValue { errors[language] = e }
+                if let g = entry["grade"]?.stringValue { grades[language] = g }
+            }
+            errorPercent = errors
+            grade = grades
+            let times = benchmark?["secondsPer30s"]
+            if let object = times?.objectValue {
+                cpuSecondsPer30s = object["cpu"]?.doubleValue
+                acceleratedSecondsPer30s = object["accelerated"]?.doubleValue
+            } else {
+                acceleratedSecondsPer30s = times?.doubleValue
+                cpuSecondsPer30s = benchmark?["cpuSecondsPer30s"]?.doubleValue
+            }
         }
+
+        public func seconds(_ tier: String) -> Double? { tier == "cpu" ? cpuSecondsPer30s : acceleratedSecondsPer30s }
 
         public static func list(_ json: JSONValue) -> [Model] { json["models"]?.arrayValue?.map(Model.init) ?? [] }
     }
