@@ -899,6 +899,9 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             if !dropped { super.pasteAsPlainText(nil) }
             return false
         }
+        // A page's links come back as Markdown links when its HTML and plain text agree; Paste as Text keeps the
+        // plain text (`readPastedComposerClipboard`, composerInlineTokenPaste.ts:33-41 at 6347).
+        if !bypass, let html = pboard.string(forType: .html) { text = PastedMarkdownLinks.restore(plain: text, html: html) }
         // Pasted thread links join the copied records, and become chips once the draft takes them
         // (`readPastedComposerClipboard`, `importPastedComposerText`, composerInlineTokenPaste.ts:33-100 at 6347).
         let title = pastedThreadTitle ?? { _, _ in nil }
@@ -921,8 +924,7 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             text = ComposerThreadLinks.contextReferences(text, copied: context.records, title: title,
                                                         accept: { $0["contextId"]?.stringValue.flatMap { ids[$0] } }).text
         }
-        // T3 reads only the plain text flavor (handlePaste): a page's HTML arrives as the text the
-        // browser wrote beside it, and Markdown in it becomes blocks and marks.
+        // Markdown in the text becomes blocks and marks (handlePaste).
         breakUndoCoalescing()
         clipboardEdit = true
         if pasteBlocks(text) { scrollRangeToVisible(selectedRange()) } else { insertText(text, replacementRange: selectedRange()) }

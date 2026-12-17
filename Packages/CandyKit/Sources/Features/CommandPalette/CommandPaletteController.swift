@@ -280,7 +280,7 @@ public final class CommandPaletteController {
         if let status = entry.leadingStatus { item.makeLeading = { PaletteThreadStatusView(status) } }
         if let badge = entry.pullRequestBadge {
             let settled = entry.pullRequestBadgeSettled
-            item.makeTrailing = { SearchPullRequestBadgeView(badge, settled: settled) }
+            item.makeTrailing = { PalettePullRequestNumberView(badge, settled: settled) }
         }
         return item
     }

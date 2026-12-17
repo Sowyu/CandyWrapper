@@ -35,6 +35,12 @@ enum MarkdownSelectionCopy {
         guard !label.isEmpty else { return t }
         // A bare address goes out as shown, since GFM links it again.
         if !fragment, label == t, unescaped(label) == href, href.hasPrefix("http") { return unescaped(label) }
+        return anchor(t, href: href)
+    }
+
+    /// `markdownAnchor`: `[label](destination)` with the destination's spaces, controls, brackets and `&` escaped
+    /// and any unescaped `]` in the label escaped.
+    static func anchor(_ t: String, href: String) -> String {
         var destination = ""
         for scalar in href.unicodeScalars {
             switch scalar {

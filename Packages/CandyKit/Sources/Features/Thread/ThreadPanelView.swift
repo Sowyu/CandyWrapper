@@ -698,15 +698,19 @@ public final class ThreadPanelView: DSView {
         if runStopState != .stopping, showsUserAction, let view = lazyUserActionBanner.loaded { lines.append(("user-action", view)) }
         if runStopState == .stopping, let runStop { lines.append(("work", runStop)) }
         else if showsBackgroundWork, let view = lazyBackgroundWorkBanner.loaded { lines.append(("work", view)) }
+        if showsGoal, let view = lazyGoalBanner.loaded { lines.append(("goal", view)) }
+        let tall = CGFloat(lines.count) * 28
+        // The sync line comes and goes within a second or two, so it sits last, in the timeline's end padding, and
+        // takes no height: the chat no longer moves by a line as it shows and hides (6347 MessagesTimeline.tsx,
+        // ThreadNow.tsx, #47022, #48344).
         if showsActivity {
             timelineStatus.sync.apply(.init(variant: .neutral, icon: .refreshCw,
                 title: activityRow.phase == .loading ? "Loading messages..." : "Syncing messages..."))
             lines.append(("sync", timelineStatus.sync))
         }
-        if showsGoal, let view = lazyGoalBanner.loaded { lines.append(("goal", view)) }
         timelineStatusIds = lines.map(\.0)
         timelineStatus.update(lines)
-        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: CGFloat(lines.count) * 28)
+        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: tall)
     }
     public var showsActivity = false { didSet { if showsActivity != oldValue { needsLayout = true } } }
     /// Redesign's placeholder while an opened thread's first messages load: only once the delayed "Loading messages"
@@ -1704,10 +1708,21 @@ public final class ThreadPanelView: DSView {
     }
 
     /// Cmd+D (`diff.toggle`, `toggle(ref, "diff")`): the panel on the diff, or closed.
-    public func toggleDiff() {
-        guard model.projection != nil else { return }
+    /// False when there is no diff to show: outside a Git repository with no tracked repositories, unless Diff is
+    /// open or keeps a tool call's diff (`onToggleDiff`, useRightPanelActions.ts:127-140 at 6347, #52359, #52915).
+    @discardableResult
+    public func toggleDiff() -> Bool {
+        guard let projection = model.projection else { return false }
+        let diffOpen = panelState.isOpen && panelState.active?.kind == .diff
+        let retainsToolCallDiff = panelState.surfaces.contains { $0.kind == .diff } && lazyDiffPanel.loaded?.toolCallTarget != nil
+        // `diffAvailable` (ChatView.tsx at 6347): a plain folder holding tracked repositories has turn diffs too.
+        let diffAvailable = proactiveRepositoryIsGit != false || projectTracksFolders || !ThreadRepositories.scopes(projection).isEmpty
+        guard diffAvailable || diffOpen || retainsToolCallDiff else { return false }
         mutatePanel { $0.toggle(.diff); return [] }
+        return true
     }
+    /// The open thread's project tracks folders, set by the Git controller.
+    public var projectTracksFolders = false
 
     /// `rightPanel.toggle` (`toggleRightPanel`, ChatView.tsx:6047-6054): hides an open panel, else
     /// shows what it had, or the launcher.

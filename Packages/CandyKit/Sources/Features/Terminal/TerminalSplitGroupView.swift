@@ -163,6 +163,8 @@ public final class TerminalListAsideView: DSView {
         }
     }
     private let cardRule = CALayer()
+    /// The bottom drawer's header ends with Hide Terminal.
+    var showsHide = false { didSet { if showsHide != oldValue { needsLayout = true } } }
 
     public var onAction: ((TerminalActionCluster.Action) -> Void)?
     public var onActivate: ((String) -> Void)?
@@ -174,19 +176,13 @@ public final class TerminalListAsideView: DSView {
         layer?.addSublayer(box)
         cardRule.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(cardRule)
-        for layer in [headerRule] + (0..<3).map({ _ in CALayer() }) {
+        for layer in [headerRule] + (0..<4).map({ _ in CALayer() }) {
             layer.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
             self.layer?.addSublayer(layer)
             if layer !== headerRule { headerRules.append(layer) }
         }
         for action in TerminalActionCluster.Action.allCases {
-            let icon: IconName = switch action {
-            case .split: .squareSplitHorizontal
-            case .splitVertical: .squareSplitVertical
-            case .new: .plus
-            case .close: .trash2
-            }
-            let button = HeaderButton(icon: icon)
+            let button = HeaderButton(icon: TerminalActionCluster.icon(action))
             button.action = { [weak self] in self?.onAction?(action) }
             buttons[action] = button
             addSubview(button)
@@ -199,8 +195,8 @@ public final class TerminalListAsideView: DSView {
         setAccessibilityLabel("Terminals")
     }
 
-    public func setLabels(split: String, splitVertical: String, new: String, close: String) {
-        for (action, text) in [(TerminalActionCluster.Action.split, split), (.splitVertical, splitVertical), (.new, new), (.close, close)] {
+    public func setLabels(split: String, splitVertical: String, new: String, close: String, hide: String) {
+        for (action, text) in [(TerminalActionCluster.Action.split, split), (.splitVertical, splitVertical), (.new, new), (.close, close), (.hide, hide)] {
             guard let button = buttons[action] else { continue }
             button.setAccessibilityLabel(text)
             button.tooltip = TooltipController.attach(to: button, text: text, placement: PopupPlacement(side: .bottom, align: .center, sideOffset: 6))
@@ -238,12 +234,14 @@ public final class TerminalListAsideView: DSView {
         // Header: `h-[22px] border-b`, buttons flush right inside the 1pt border.
         headerRule.frame = CGRect(x: 1, y: 1 + 22, width: max(0, bounds.width - 2), height: 1)
         var x = bounds.width - 1
-        let order = TerminalActionCluster.Action.allCases.reversed()
+        let order = Array(TerminalActionCluster.Action.allCases.filter { $0 != .hide || showsHide }.reversed())
+        buttons[.hide]?.isHidden = isCard || !showsHide
+        for (i, rule) in headerRules.enumerated() { rule.isHidden = isCard || i >= order.count - 1 }
         for (i, action) in order.enumerated() {
             x -= 21
             buttons[action]?.frame = NSRect(x: x, y: 1, width: 21, height: 22)
             // `border-l` on every button but the first.
-            if i < 3 { x -= 1; headerRules[i].frame = CGRect(x: x, y: 1, width: 1, height: 22) }
+            if i < order.count - 1 { x -= 1; headerRules[i].frame = CGRect(x: x, y: 1, width: 1, height: 22) }
         }
         cardRule.frame = isCard ? CGRect(x: 0, y: 0, width: 1, height: bounds.height) : .zero
         CATransaction.commit()
