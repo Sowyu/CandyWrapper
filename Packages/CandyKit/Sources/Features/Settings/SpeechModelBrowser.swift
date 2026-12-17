@@ -84,6 +84,11 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// ModelCatalogToolbar.tsx at 6360: "bokmal" finds Norwegian Bokmål (#52648). `needle` is already folded.
+    static func languageMatches(_ code: String, _ needle: String) -> Bool {
+        needle.isEmpty || code.lowercased().contains(needle) || SettingsScopeAxis.fold(VoiceSettingsView.languageName(code)).contains(needle)
+    }
+
     private var supportedLanguages: [String] {
         var seen: [String] = []
         for m in models { for l in m.languages where !seen.contains(l) { seen.append(l) } }
@@ -148,8 +153,8 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
         let chosen = selectedLanguages
         let menu = MenuPopupView.show([], from: languageButton, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
         menu?.search = MenuSearch(placeholder: "Search languages") { [weak self] query in
-            let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-            let visible = all.filter { needle.isEmpty || $0.lowercased().contains(needle) || VoiceSettingsView.languageName($0).lowercased().contains(needle) }
+            let needle = SettingsScopeAxis.fold(query.trimmingCharacters(in: .whitespaces))
+            let visible = all.filter { Self.languageMatches($0, needle) }
             var items: [MenuItem] = []
             if needle.isEmpty {
                 items.append(.checkbox("All languages", checked: chosen.isEmpty) { _ in self?.selection = []; self?.rebuild() })
