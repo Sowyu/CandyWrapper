@@ -939,6 +939,24 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
     var onPasteText: ((String, Bool) -> Bool)?
     /// The title of a thread this app has loaded, by environment and thread id, for chips made from pasted links.
     var pastedThreadTitle: ((String, String) -> String?)?
+    /// Scrolls the conversation with a scroll command; true when it took the key.
+    var onTimelineScroll: ((Selector) -> Bool)?
+    static let timelineScrollSelectors: [UInt16: Selector] = [
+        116: #selector(NSResponder.scrollPageUp(_:)), 121: #selector(NSResponder.scrollPageDown(_:)),
+        115: #selector(NSResponder.scrollToBeginningOfDocument(_:)), 119: #selector(NSResponder.scrollToEndOfDocument(_:)),
+    ]
+    /// `canScrollInDirection` and `caretAtBoundary`: the prompt is at its own end that way, and for Home and End the
+    /// caret sits at the prompt's start or end.
+    private func timelineTakesScroll(toStart: Bool, edge: Bool) -> Bool {
+        if edge {
+            let selection = selectedRange()
+            guard selection.length == 0, selection.location == (toStart ? 0 : (string as NSString).length) else { return false }
+        }
+        guard let clip = enclosingScrollView?.contentView else { return true }
+        let maxY = max(0, frame.height - clip.bounds.height)
+        let y = min(maxY, max(0, clip.bounds.minY))
+        return toStart ? y <= 1 : y >= maxY - 1
+    }
     /// Cmd+Shift+V (`isPasteAsTextShortcut`): the next paste stays text.
     private var pasteAsTextPending = false
     private var enclosingComposer: ComposerView? {
@@ -1090,6 +1108,11 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             }
             if let key, onMenuKey(key) { return }
         }
+        // Page Up, Page Down, Home and End scroll the conversation once the prompt can't scroll that way, and
+        // Home and End only from the prompt's first or last place (`getTimelinePageScrollKey`, #55127 at 6347).
+        if let onTimelineScroll, !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty,
+           let selector = Self.timelineScrollSelectors[event.keyCode], timelineTakesScroll(toStart: [116, 115].contains(event.keyCode), edge: [115, 119].contains(event.keyCode)),
+           onTimelineScroll(selector) { return }
         // composerCommandKey.ts:240-282 at 4928: after the menu, a bare Tab takes the suggestion and Escape dismisses it.
         // Right arrow takes it too since 6316 (#49818).
         if let onSuggestionKey, !hasMarkedText(), string.isEmpty,

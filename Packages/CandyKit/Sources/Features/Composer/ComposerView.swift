@@ -612,6 +612,10 @@ public final class ComposerView: DSView {
         get { editor.pastedThreadTitle }
         set { editor.pastedThreadTitle = newValue }
     }
+    public var onTimelineScroll: ((Selector) -> Bool)? {
+        get { editor.onTimelineScroll }
+        set { editor.onTimelineScroll = newValue }
+    }
     /// An edit (true) or a caret move alone (false); the menu controller follows the trigger.
     var onCaretChange: ((Bool) -> Void)?
 
