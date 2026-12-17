@@ -549,14 +549,15 @@ final class IssueGroupView: DSView {
         moreNotes.forEach { $0.removeFromSuperview() }
         moreNotes = []
         moreButtons = g.more.map { env in
-            if let failure = moreFailures[env] {
+            let failure = moreFailures["\(env) \(g.tracker.host)"]
+            if let failure {
                 let l = LabelView(failure, font: DSFont.ui(12), color: Themed.color(\.destructive))
                 l.lineHeight = 16
                 addSubview(l)
                 moreNotes.append(l)
             }
             let loading = loadingMore == "\(env) \(g.tracker.host)"
-            let b = ButtonView(loading ? "Loading…" : moreFailures[env] == nil ? "Load more" : "Retry", variant: .ghostMuted, size: .sm)
+            let b = ButtonView(loading ? "Loading…" : failure == nil ? "Load more" : "Retry", variant: .ghostMuted, size: .sm)
             b.isEnabled = loadingMore == nil
             b.action = { [weak self] in self?.onLoadMore?(env, g.tracker.host) }
             addSubview(b)
