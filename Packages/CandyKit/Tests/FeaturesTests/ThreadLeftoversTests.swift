@@ -40,6 +40,26 @@ struct ThreadLeftoversTests {
         panel.layoutSubtreeIfNeeded()
         #expect(panel.composer.frame.width == 1404)
     }
+    /// Composer context kept in started threads: the strip sits in the window and the timeline clears it.
+    @Test func persistedContextStripHasRoomUnderTheComposer() {
+        let prior = ClientSettingsStore.shared.current.bool("persistComposerContextStrip")
+        defer { ClientSettingsStore.shared.update(["persistComposerContextStrip": .bool(prior)]) }
+        let panel = ThreadPanelView(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
+        panel.showsComposerWithoutThread = true
+        panel.showsContextStrip = true
+        ClientSettingsStore.shared.update(["persistComposerContextStrip": .bool(false)])
+        panel.needsLayout = true
+        panel.layoutSubtreeIfNeeded()
+        let bottom = panel.composer.frame.maxY, inset = panel.bottomInset
+        #expect(panel.contextStrip.isHidden)
+        ClientSettingsStore.shared.update(["persistComposerContextStrip": .bool(true)])
+        panel.needsLayout = true
+        panel.layoutSubtreeIfNeeded()
+        #expect(!panel.contextStrip.isHidden)
+        #expect(panel.composer.frame.maxY == bottom - 32)
+        #expect(panel.contextStrip.frame.maxY == bottom)
+        #expect(panel.bottomInset == inset + 32)
+    }
     @Test func usageFormattingAndClamping() {
         #expect(ThreadContextWindowUsage.tokens(999) == "999")
         #expect(ThreadContextWindowUsage.tokens(1500) == "1.5k")
