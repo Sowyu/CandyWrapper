@@ -10,7 +10,7 @@ public enum ServerVersionSkewLogic {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--t3-client-version"), i + 1 < args.count { return args[i + 1] }
         #endif
-        return "0.1.17-nightly.20261216.6316"
+        return "0.1.17-nightly.20261217.6360"
     }()
     public static let hint = "Version mismatch. Try syncing the client and server to the same T3 Code version."
     private struct Version {
