@@ -34,6 +34,10 @@ final class SettingsFontPreviewView: DSView, SettingsGroupRow {
         if let surface { addSubview(surface) }
         needsLayout = true
     }
+    /// The previews only show the fonts. Ignoring the pointer keeps focus, Escape, app shortcuts and scrolling with
+    /// Settings, so the wheel over the terminal scrolls the page (6347 #46879, #45650).
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func layout() {
         super.layout(); surface?.frame = bounds.insetBy(dx: 12, dy: 8)
         if kind == .codeAndTerminal, let surface {
