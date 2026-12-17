@@ -15,6 +15,7 @@ public struct ThreadWorktreeSetupSnapshot: Decodable, Equatable, Sendable {
         public var tail: [String]
         public var label: String {
             switch id {
+            case "check-project": "Check project and base branch"
             case "fetch": "Fetch base branch"
             case "checkout": "Check out files"
             case "submodules": "Init submodules"

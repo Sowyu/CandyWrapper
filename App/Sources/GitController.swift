@@ -390,6 +390,7 @@ final class GitController {
         panel.proactiveRepositoryIsGit = status?.isRepo
         defer { onRender?() }
         composer.draftIsGitRepo = target?.isDraft == true && BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo)
+        composer.draftGitStatusPending = composer.draftIsGitRepo && status == nil
         guard let target else { renderCard(); renderDeviceRow(); return }
         if !target.isDraft {
             panel.contextStrip.showsGitControls = isRepo

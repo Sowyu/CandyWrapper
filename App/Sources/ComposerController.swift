@@ -142,6 +142,16 @@ final class ComposerController {
     var onManageProjects: (() -> Void)?
     /// The open draft's project is a Git repository: the strip shows the run context and branch.
     var draftIsGitRepo = false { didSet { if draftIsGitRepo != oldValue { updateRunOn() } } }
+    /// The draft's folder counts as a repository only because its Git status hasn't loaded yet.
+    var draftGitStatusPending = false
+
+    /// A worktree draft with no base branch sends while Git status loads, and the server checks the project and picks
+    /// its base (`worktreeLaunchWithoutBaseRef`, useComposerSend.ts at 6347, #54929). Older servers still need a base.
+    private func launchesWithoutBaseRef(_ d: DraftSession) -> Bool {
+        guard draftGitStatusPending, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil,
+              let env = ProjectId(d.projectId).environmentId else { return false }
+        return serverConfigs[env]?.capabilities.contains(BranchToolbarLogic.worktreeLaunchWithoutBaseRef) == true
+    }
     /// The target changed (a thread or draft opened, or the draft's workspace changed).
     var onTargetChange: (() -> Void)?
     /// The provider or model pick changed: the pending handoff row follows it (ChatView.tsx:7744-7757).
@@ -2739,7 +2749,7 @@ final class ComposerController {
             return
         }
         // In worktree mode a base branch is required (ChatView.tsx:9223-9230).
-        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo {
+        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo, !launchesWithoutBaseRef(d) {
             if let picksKey { threadErrors.set(picksKey, "Select a base branch before sending in New worktree mode.") }
             refresh()
             return
@@ -2893,6 +2903,7 @@ final class ComposerController {
         case .draft(let stored):
             // First send of a draft: one launchThread; the thread exists after the reply (05-composer.jsonl).
             // The launch takes a thread id of its own and the draft leaves the store (`NewThreadDraftLaunch`).
+            let withoutBaseRef = launchesWithoutBaseRef(stored)
             let (session, sessionKey) = NewThreadDraftLaunch.begin(stored, in: &sessions)
             promotedDrafts[session.draftId] = session.threadId
             // The sidebar shows the new thread as Setting up until the server owns the send (#33783).
@@ -2909,7 +2920,8 @@ final class ComposerController {
                 attachments: uploaded,
                 workspaceStrategy: BranchToolbarLogic.workspaceStrategy(
                     mode: draftIsGitRepo ? session.envMode ?? .local : .local, branch: session.branch,
-                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false),
+                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false,
+                    withoutBaseRef: withoutBaseRef),
                 group: ThreadGroupNewThread.sendGroup(
                     session.group,
                     groupsEnabled: sidebar?.state.threadGroupEnvironments.contains(ProjectId(session.projectId).environmentId ?? "") ?? false,
@@ -7561,7 +7573,11 @@ extension ComposerController {
             Task { do { _ = try await supervisor.request("worktreeSetup.cancel", payload: .object(["threadId": .string(target.localId.rawValue)])) }
                 catch { self?.toast(.error, "Could not cancel worktree setup", error.localizedDescription) } }
         }
-        threadWorktreeSetupTask = supervisor.subscribe("subscribeWorktreeSetup", payload: { .object(["threadId": .string(target.localId.rawValue)]) }) { [weak self] event in
+        // Older subscribers reject a snapshot holding the unknown `check-project` stage, so it is asked for (worktreeSetup.ts at 6347).
+        let projectCheck = target.environmentId.flatMap { serverConfigs[$0]?.capabilities.contains(BranchToolbarLogic.worktreeLaunchWithoutBaseRef) } == true
+        var setupInput: [String: JSONValue] = ["threadId": .string(target.localId.rawValue)]
+        if projectCheck { setupInput["includeProjectCheck"] = .bool(true) }
+        threadWorktreeSetupTask = supervisor.subscribe("subscribeWorktreeSetup", payload: { [setupInput] in .object(setupInput) }) { [weak self] event in
             guard case .value(let json) = event else { return }
             let snapshot = try? json.decode(as: ThreadWorktreeSetupSnapshot.self)
             await MainActor.run {
