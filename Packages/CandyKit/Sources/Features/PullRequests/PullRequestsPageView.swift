@@ -57,6 +57,8 @@ public final class PullRequestsPageView: DSView {
         public var refreshing = false
         public var searchBusy = false
         public var speedMode = false
+        /// Rows a close sweep is closing (`usePullRequestCloseBatch`'s `closingKeys`).
+        public var closingKeys: Set<String> = []
         /// Each host's reported actions (`pullRequestHostActions`), which narrow the quick actions.
         public var hostActions: [String: Set<String>] = [:]
         // Controls.
@@ -110,6 +112,8 @@ public final class PullRequestsPageView: DSView {
     public var onAddProject: (() -> Void)?
     public var onSelect: ((PullRequestListEntry) -> Void)?
     public var onSpeedAction: ((PullRequestListEntry, String) -> Void)?
+    /// A close sweep's release over open rows of one group: close them all.
+    public var onCloseBatch: (([PullRequestListEntry]) -> Void)?
     public var onCopyLink: ((String) -> Void)?
     public var onOpenURL: ((String) -> Void)?
     /// A row's checks glyph: open the checks popover over it (the caller reads the detail).
@@ -326,6 +330,7 @@ public final class PullRequestsPageView: DSView {
                     let r = PullRequestRowView()
                     r.onSelect = { [weak self] e in self?.onSelect?(e) }
                     r.onSpeedAction = { [weak self] e, a in self?.onSpeedAction?(e, a) }
+                    r.onCloseSweep = { [weak self] e, event in self?.beginCloseSweep(e, event: event) }
                     r.onChecks = { [weak self] e, v in self?.onShowChecks?(e, v) }
                     r.onStack = { [weak self] e, v in self?.onShowStack?(e, v) }
                     r.onNumberMenu = { [weak self, weak r] e, event in
@@ -338,7 +343,7 @@ public final class PullRequestsPageView: DSView {
                 }()
                 let elsewhere = !m.searchText.isEmpty && PullRequestListLogic.score(entry, m.searchText) <= PullRequestListLogic.matchedElsewhereScore
                 row.configure(entry, selected: m.selectedKey == key, showProvider: m.showProvider, matchedElsewhere: elsewhere,
-                              speedMode: m.speedMode, hostActions: m.hostActions, nowMs: m.nowMs)
+                              speedMode: m.speedMode, hostActions: m.hostActions, closing: m.closingKeys.contains(key), nowMs: m.nowMs)
             }
         }
         for (key, row) in rowViews where !keep.contains(key) { row.removeFromSuperview(); rowViews[key] = nil }
@@ -650,6 +655,72 @@ public final class PullRequestsPageView: DSView {
     }
 
     final class Document: DSView {}
+
+    // MARK: Close sweep
+
+    /// `startCloseSweep` (6360 PullRequestsPage.tsx:1084-1180): a Close pressed and dragged closes every open row
+    /// between the press and the pointer in the pressed row's group. Covered rows show their busy quick actions;
+    /// leaving the list sideways drops the sweep, and Escape ends it.
+    func beginCloseSweep(_ origin: PullRequestListEntry, event: NSEvent) {
+        guard let window else { return }
+        let originKey = PullRequestListLogic.key(origin)
+        let m = model
+        guard let group = m.groups.first(where: { $0.entries.contains { PullRequestListLogic.key($0) == originKey } }),
+              !m.closingKeys.contains(originKey) else { return }
+        let order = m.groups.flatMap { $0.entries.map(PullRequestListLogic.key) }
+        let inGroup = Dictionary(group.entries.map { (PullRequestListLogic.key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        func canClose(_ key: String) -> Bool {
+            guard let e = inGroup[key], e.state == "open", !model.closingKeys.contains(key) else { return false }
+            return PullRequestListLogic.quickActions(state: e.state, isDraft: e.isDraft, host: e.host, provider: e.provider,
+                                                     byHost: model.hostActions).contains("close")
+        }
+        var swept: [String] = []
+        var target: String?
+        func show(_ keys: [String]) {
+            swept = keys
+            let set = Set(keys)
+            for (key, row) in rowViews { row.setSweeping(set.contains(key)) }
+        }
+        func outside(_ windowPoint: NSPoint) -> Bool {
+            let p = scroll.convert(windowPoint, from: nil)
+            return p.x < 0 || p.x > scroll.bounds.width
+        }
+        func move(_ windowPoint: NSPoint) {
+            if outside(windowPoint) { target = nil; if !swept.isEmpty { show([]) }; return }
+            let p = document.convert(windowPoint, from: nil)
+            let shown = document.visibleRect
+            let y = shown.isEmpty ? p.y : min(max(p.y, shown.minY), shown.maxY - 1)
+            var key: String?
+            for k in order {
+                guard let row = rowViews[k] else { continue }
+                if key != nil, row.frame.minY > y { break }
+                key = k
+            }
+            guard let key, key != target else { return }
+            target = key
+            show(SidebarListView.sweepIds(order, from: originKey, to: key, canApply: canClose))
+        }
+        target = originKey
+        show(SidebarListView.sweepIds(order, from: originKey, to: originKey, canApply: canClose))
+        move(event.locationInWindow)
+        func finish(close: Bool) {
+            let batch = close ? swept.filter(canClose).compactMap { inGroup[$0] } : []
+            show([])
+            if !batch.isEmpty { onCloseBatch?(batch) }
+        }
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown], timeout: .infinity, mode: .eventTracking) { e, stop in
+            guard let e else { return }
+            switch e.type {
+            case .leftMouseDragged: move(e.locationInWindow)
+            case .keyDown:
+                // Escape ends the sweep and closes nothing.
+                if e.keyCode == 53 { stop.pointee = true; finish(close: false) }
+            default:
+                stop.pointee = true
+                finish(close: !outside(e.locationInWindow))
+            }
+        }
+    }
 }
 
 /// `PullRequestGroupHeader`: glyph, name, count and a rule to the edge
@@ -733,6 +804,7 @@ final class PullRequestRowView: DSView, NSDraggingSource {
     private var labelChips: [BadgeView] = []
     private let time = LabelView("", font: DSFont.ui(11))
     private var speedButtons: [ButtonView] = []
+    private var speedEnabled: [Bool] = []
     private(set) var configurationCount = 0
     private var tracking: NSTrackingArea?
     private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
@@ -744,6 +816,11 @@ final class PullRequestRowView: DSView, NSDraggingSource {
     private var authorless = false
     var onSelect: ((PullRequestListEntry) -> Void)?
     var onSpeedAction: ((PullRequestListEntry, String) -> Void)?
+    /// Close pressed and dragged: the page runs the close sweep.
+    var onCloseSweep: ((PullRequestListEntry, NSEvent) -> Void)?
+    /// `closing` (a close sweep runs on this row) and `sweeping` (the sweep covers it) show the quick actions busy.
+    private var closing = false
+    private var sweeping = false
     var onNumberMenu: ((PullRequestListEntry, NSEvent) -> Void)?
     /// The checks glyph pressed (`PullRequestChecksPopover variant="icon"`); the click does not select the row.
     var onChecks: ((PullRequestListEntry, NSView) -> Void)? {
@@ -806,8 +883,9 @@ final class PullRequestRowView: DSView, NSDraggingSource {
     }
 
     func configure(_ e: PullRequestListEntry, selected: Bool, showProvider: Bool, matchedElsewhere: Bool, speedMode: Bool,
-                   hostActions: [String: Set<String>] = [:], nowMs: Int64) {
+                   hostActions: [String: Set<String>] = [:], closing: Bool = false, nowMs: Int64) {
         configurationCount += 1
+        self.closing = closing
         canDragContext = true
         watch.isHidden = true
         branches.text = ""
@@ -858,13 +936,18 @@ final class PullRequestRowView: DSView, NSDraggingSource {
                 let b = ButtonView(label, icon: icon, variant: action == "close" ? .destructiveOutline : .outline, size: .xs)
                 b.iconSize = 12
                 b.isEnabled = !(action == "merge" && e.stack != nil)
-                b.setTooltip(action == "merge" && e.stack != nil ? "Open this \(ChangeRequestTerminology.of(kind: e.provider).singular) to merge its stack" : "\(label) immediately")
+                b.setTooltip(action == "merge" && e.stack != nil ? "Open this \(ChangeRequestTerminology.of(kind: e.provider).singular) to merge its stack"
+                             : action == "close" && onCloseSweep != nil ? "Close immediately, or drag across rows to close several" : "\(label) immediately")
                 b.setAccessibilityLabel("\(label) #\(e.number)")
                 b.action = { [weak self] in if let entry = self?.entry { self?.onSpeedAction?(entry, action) } }
-                b.isHidden = !speedMode
+                if action == "close", onCloseSweep != nil {
+                    b.onSweep = { [weak self] event in if let self, let entry = self.entry { self.onCloseSweep?(entry, event) } }
+                }
                 addSubview(b)
                 return b
             }
+            speedEnabled = speedButtons.map(\.isEnabled)
+            applyBusy()
         }
         setAccessibilityLabel("#\(e.number) \(e.title)")
         restyle()
@@ -875,9 +958,28 @@ final class PullRequestRowView: DSView, NSDraggingSource {
     func setSpeedMode(_ visible: Bool) {
         guard speedMode != visible else { return }
         speedMode = visible
-        speedButtons.forEach { $0.isHidden = !visible }
+        applyBusy()
+    }
+
+    func setSweeping(_ on: Bool) {
+        guard sweeping != on else { return }
+        sweeping = on
+        applyBusy()
+    }
+
+    /// `SpeedModeGroup` (6360 PullRequestSpeedActions.tsx:166-185): shown while Shift is held or the row is busy;
+    /// a busy row's buttons are disabled and show a spinner.
+    private func applyBusy() {
+        let busy = closing || sweeping
+        for (b, enabled) in zip(speedButtons, speedEnabled) {
+            b.isHidden = !(speedMode || busy)
+            b.showsSpinner = busy
+            b.isEnabled = enabled && !busy
+        }
         needsLayout = true
     }
+
+    private var speedShown: Bool { speedMode || closing || sweeping }
 
     private func restyle() {
         number.color = Themed.color(\.mutedForeground)
@@ -893,7 +995,7 @@ final class PullRequestRowView: DSView, NSDraggingSource {
         super.layout()
         var right = bounds.width
         // Speed actions sit outside the row's button, `gap-1 pr-3`.
-        if speedMode && !speedButtons.isEmpty {
+        if speedShown && !speedButtons.isEmpty {
             right -= 12
             for b in speedButtons.reversed() {
                 let bw = ceil(b.intrinsicContentSize.width)
