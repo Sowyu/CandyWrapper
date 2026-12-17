@@ -77,7 +77,9 @@ public enum ReadAloudSynthesis {
         }
         init?(_ json: JSONValue) {
             guard let s = json["start"]?.doubleValue, let e = json["end"]?.doubleValue,
-                  let a = json["startSeconds"]?.doubleValue, let b = json["endSeconds"]?.doubleValue else { return nil }
+                  let a = json["startSeconds"]?.doubleValue, let b = json["endSeconds"]?.doubleValue,
+                  // Offsets outside the text, backwards or too large for Int would trap here or in the highlight.
+                  s >= 0, e >= s, e <= Double(Int32.max) else { return nil }
             self.init(start: Int(s), end: Int(e), startSeconds: a, endSeconds: b)
         }
     }

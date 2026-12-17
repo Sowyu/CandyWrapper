@@ -23,6 +23,10 @@ struct ReadAloudPlaybackTests {
         #expect(ReadAloudSynthesis.wordIndex(words, at: 0) == 0)
         #expect(ReadAloudSynthesis.wordIndex([ReadAloudSynthesis.Word(start: 0, end: 1, startSeconds: 1, endSeconds: 2)], at: 0.5) == -1)
         #expect(ReadAloudSynthesis.wordIndex(words, at: words[2].startSeconds - 0.05) == 2)
+        // Offsets a server got wrong are dropped, never converted.
+        let bad: [(Double, Double)] = [(-1, 2), (5, 2), (0, 1e300), (1e300, 1e301)]
+        let wrong = bad.map { JSONValue.object(["start": .number($0.0), "end": .number($0.1), "startSeconds": .number(0), "endSeconds": .number(1)]) }
+        #expect(ReadAloudSynthesis.timings(.object(["words": .array(wrong)])).words.isEmpty)
         let t = ReadAloudSynthesis.timings(.object(["words": .array([]), "done": .bool(true), "durationSeconds": .number(2)]))
         #expect(t.words.isEmpty && t.done && t.duration == 2)
         #expect(ReadAloudSynthesis.failureMessage(provider: "xai", reason: "missing-key") == "Add your Grok TTS API key in Settings → Voice.")

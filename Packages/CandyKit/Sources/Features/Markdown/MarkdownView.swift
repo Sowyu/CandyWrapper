@@ -1733,7 +1733,7 @@ public final class MarkdownView: DSView {
                 // A long code block lays out only the lines near what this pass paints.
                 let boxClip = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
                 // The read-aloud tint behind the block being read and, stronger, the word (index.css:478-484 at 6347).
-                for (tint, alpha) in [(readAloudTint?.block, dark ? 0.22 : 0.09), (readAloudTint?.word, dark ? 0.55 : 0.32)] {
+                if let reading = readAloudTint { for (tint, alpha) in [(reading.block, dark ? 0.22 : 0.09), (reading.word, dark ? 0.55 : 0.32)] {
                     guard let tint else { continue }
                     let overlap = NSIntersectionRange(tint, NSRange(location: selectionOffset, length: (box.text as NSString).length))
                     guard overlap.length > 0 else { continue }
@@ -1742,7 +1742,7 @@ public final class MarkdownView: DSView {
                         ctx.fill(CGRect(x: origin.x + span.x0, y: origin.y + box.lineTop(baseline: span.baseline),
                                         width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
                     }
-                }
+                } }
                 if let range = assistantRange {
                     let overlap = NSIntersectionRange(range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
                     if overlap.length > 0 {

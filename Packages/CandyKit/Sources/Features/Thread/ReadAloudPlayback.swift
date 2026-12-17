@@ -108,6 +108,7 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     private var timings: Task<Void, Never>?
     private var player: AVPlayer?
     private var observers: [NSObjectProtocol] = []
+    private var failed: NSKeyValueObservation?
     private var words: [ReadAloudSynthesis.Word] = []
     private var current = -1
     private var next: DispatchWorkItem?
@@ -163,6 +164,11 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
         observers.append(center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.finish(.failed("Could not play speech.")) }
         })
+        // Audio that never loads posts neither notification above.
+        failed = item.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async { self?.finish(.failed("Could not play speech.")) }
+        }
         if paused { player.pause() } else { player.playImmediately(atRate: Float(settings.speed / synthesizedSpeed)) }
         events?(.playing)
         loadTimings(text: text, token: token, env: env)
@@ -237,6 +243,7 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
         player = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
+        failed = nil
         let events = self.events
         self.events = nil
         events?(event)
