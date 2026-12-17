@@ -245,9 +245,19 @@ struct MarkdownHTML6316Tests {
 
     /// Sent messages keep their tags as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503).
     @Test func userMessagesShowTheirTags() {
-        let doc = MarkdownDocument(parsing: "Use <b>bold</b> here", preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: "Use <b>bold</b> here", preservesLineBreaks: true, escapesHTML: true)
         guard case .paragraph(let runs) = doc.blocks.first else { Issue.record("paragraph"); return }
         #expect(runs.map(\.text).joined() == "Use <b>bold</b> here")
+    }
+
+    /// Pull request text, questions and work details keep their line breaks and still draw their tags
+    /// (PullRequestMarkdown.tsx:170 at 6360 sets `lineBreaks` and leaves `parseRawHtml` on).
+    @Test func keptLineBreaksStillDrawTags() {
+        let text = "Use <b>bold</b> here\nnext\n\n| a | b |\n|---|---|\n| x | <img width=\"80\" alt=\"Before\" src=\"https://e.com/a.png\" /> |"
+        let blocks = MarkdownDocument(parsing: text, preservesLineBreaks: true).blocks
+        guard case .paragraph(let runs)? = blocks.first, case .table(let table)? = blocks.last else { Issue.record("\(blocks)"); return }
+        #expect(runs.map(\.text).joined() == "Use bold here\nnext")
+        #expect(table.rows.last?.last?.contains { $0.image != nil } == true)
     }
 
     /// Markdown inside and around raw tags keeps its structure: lists, quotes, code and tables.

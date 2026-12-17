@@ -51,7 +51,7 @@ struct MarkdownTests {
     }
 
     @Test func userMessagesKeepLineBreaks() {
-        let doc = MarkdownDocument(parsing: "one\ntwo", preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: "one\ntwo", preservesLineBreaks: true, escapesHTML: true)
         guard case .paragraph(let runs) = doc.blocks.first else { Issue.record("paragraph"); return }
         #expect(runs.map(\.text).joined() == "one\ntwo")
     }
@@ -60,7 +60,7 @@ struct MarkdownTests {
     /// (ChatMarkdown.tsx:3372 `skipHtml={false}`), so the tags stay visible.
     @Test func webhookDataTagsStayText() {
         let tag = "webhook-data-0123456789ab"
-        let doc = MarkdownDocument(parsing: "Review this PR: <\(tag)>https://e.com/pull/45</\(tag)>", preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: "Review this PR: <\(tag)>https://e.com/pull/45</\(tag)>", preservesLineBreaks: true, escapesHTML: true)
         guard case .paragraph(let runs) = doc.blocks.first else { Issue.record("paragraph"); return }
         #expect(runs.map(\.text).joined() == "Review this PR: <\(tag)>https://e.com/pull/45</\(tag)>")
     }
@@ -69,7 +69,7 @@ struct MarkdownTests {
     /// drew an empty bubble. T3 shows raw HTML as text, its whitespace collapsed like any HTML text.
     @Test func rawHTMLBlocksStayVisible() {
         func paragraph(_ text: String) -> MarkdownBlock { .paragraph([InlineRun(text: text)]) }
-        #expect(MarkdownDocument(parsing: "<task>\nInvestigate the update regressions.\n</task>", preservesLineBreaks: true).blocks
+        #expect(MarkdownDocument(parsing: "<task>\nInvestigate the update regressions.\n</task>", preservesLineBreaks: true, escapesHTML: true).blocks
                 == [paragraph("<task> Investigate the update regressions. </task>")])
         // Since 6316 an assistant reply's HTML is parsed: a tag the sanitizer doesn't know gives way to its text.
         func plain(_ text: String) -> MarkdownBlock { .container(MarkdownContainer(kind: .plain, blocks: [paragraph(text)])) }

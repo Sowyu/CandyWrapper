@@ -11,27 +11,30 @@ public struct MarkdownDocument: Sendable, Equatable {
     public init(blocks: [MarkdownBlock]) { self.blocks = blocks }
 
     /// `preservesLineBreaks`: soft breaks become line breaks, as T3 does for user messages (`remark-breaks`).
+    /// `escapesHTML`: raw HTML shows as text (`parseRawHtml={false}`), as in a sent message, which also keeps single
+    /// tildes and the numbers written on its list items. Comments and replies that keep line breaks still draw their HTML.
     /// `math`: read TeX formulas as T3 does with "Render math" on (`remark-math`, ChatMarkdown.tsx); off, they stay text.
     /// `headingIDs` false leaves headings bare, for a piece of a long file whose ids count the whole file.
-    public init(parsing markdown: String, preservesLineBreaks: Bool = false, math: Bool = false, headingIDs: Bool = true) {
-        blocks = Self.parseBlocks(Substring(markdown), preservesLineBreaks: preservesLineBreaks, math: math)
+    public init(parsing markdown: String, preservesLineBreaks: Bool = false, escapesHTML: Bool = false, math: Bool = false, headingIDs: Bool = true) {
+        blocks = Self.parseBlocks(Substring(markdown), preservesLineBreaks: preservesLineBreaks, escapesHTML: escapesHTML, math: math)
         if headingIDs, MarkdownFragments.mayLinkFragments(markdown) { blocks = MarkdownFragments.applyHeadingIDs(blocks) }
     }
 
-    private static func parseBlocks(_ source: Substring, preservesLineBreaks: Bool, math: Bool) -> [MarkdownBlock] {
+    private static func parseBlocks(_ source: Substring, preservesLineBreaks: Bool, escapesHTML: Bool = false, math: Bool) -> [MarkdownBlock] {
+        let sent = preservesLineBreaks && escapesHTML
         // `remarkCodexDirectives` (6360 markdownPipeline.ts) runs in the parser, before math reads the text.
         let source = CodexDirectives.rendering(source)
         // Formulas leave the text before the Windows path pass, which then never touches their TeX: T3's
         // `remarkKeepWindowsPaths` rewrites character escapes only, and a formula holds none.
         let hidden = math ? MarkdownMathScanner.hiding(source) : nil
         var markdown = endingBareURLsAtCJKPunctuation(keepingWindowsPathEscapes(hidden?.text ?? source))
-        if preservesLineBreaks { markdown = keepingSingleTildes(markdown) }
+        if sent { markdown = keepingSingleTildes(markdown) }
         let footnotes = MarkdownFootnotes.mayHaveFootnotes(markdown)
         if footnotes { markdown = MarkdownFootnotes.escapingDefinitions(markdown) }
         // Source positions cost about 15% of the parse (a 1,000-line reply on the huge thread's cached open),
         // and only loose lists need them.
         // Sent messages keep the numbers written on list items (#33820), which only source positions show.
-        let keepsNumbers = preservesLineBreaks && mayHaveOrderedList(markdown)
+        let keepsNumbers = sent && mayHaveOrderedList(markdown)
         // A table delimiter with a colon in it may say `:---`, which only the source line tells apart from `---`.
         let alignedTable = markdown.contains(":-") && markdown.contains("|")
         let positions = keepsNumbers || alignedTable || mayHaveLooseList(markdown)
@@ -60,8 +63,7 @@ public struct MarkdownDocument: Sendable, Equatable {
             let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
             builder.root.keepWrittenNumbers(lines: lines)
             blocks = containedBlocks(builder.root).map(decimalLists)
-        } else if builder.sawHTML, !preservesLineBreaks {
-            // Sent messages show their HTML as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503 at 6316).
+        } else if builder.sawHTML, !escapesHTML {
             blocks = htmlBlocks(builder.root)
         } else {
             blocks = containedBlocks(builder.root)

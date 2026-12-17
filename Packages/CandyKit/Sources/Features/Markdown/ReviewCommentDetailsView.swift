@@ -40,7 +40,7 @@ final class ReviewCommentDetailsView: DSView {
         meta.text = "\(Self.sectionTitle(record)) · \(record["rangeLabel"]?.stringValue ?? "")"
         let text = record["text"]?.stringValue ?? ""
         words.isHidden = text.isEmpty
-        if !text.isEmpty { words.setMarkdown(text, preservesLineBreaks: true) }
+        if !text.isEmpty { words.setMarkdown(text, preservesLineBreaks: true, escapesHTML: true) }
         let diff = record["diff"]?.stringValue ?? ""
         code.isHidden = diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if !code.isHidden { code.setMarkdown(Self.fence(record["fenceLanguage"]?.stringValue ?? "diff", diff)) }

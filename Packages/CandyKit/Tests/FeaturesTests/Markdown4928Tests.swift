@@ -7,7 +7,7 @@ import DesignSystem
 @MainActor
 struct Markdown4928Tests {
     private func parse(_ text: String) -> [MarkdownBlock] {
-        MarkdownDocument(parsing: MarkdownDocument.rewritingInsights(text), preservesLineBreaks: true).blocks
+        MarkdownDocument(parsing: MarkdownDocument.rewritingInsights(text), preservesLineBreaks: true, escapesHTML: true).blocks
     }
 
     /// #22239: an insight block between `★ Insight ───` and `───` is an insight callout.
@@ -68,7 +68,7 @@ struct Markdown4928Tests {
         }
         let short = ThreadAssistantCitation(environmentId: "e", threadId: "t", messageId: "m", text: "the quote", start: 0, end: 9,
                                             prefix: "", suffix: "", comment: "my note")
-        let doc = MarkdownDocument(parsing: "Look at this \(short.markdown) and tell me.", preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: "Look at this \(short.markdown) and tell me.", preservesLineBreaks: true, escapesHTML: true)
         let layout = ThreadDesign.layout(in: NSAppearance(named: .aqua)!, design: true) { MarkdownLayout(document: doc, width: 400) }
         let card = cards(layout)
         #expect(card.count == 1)

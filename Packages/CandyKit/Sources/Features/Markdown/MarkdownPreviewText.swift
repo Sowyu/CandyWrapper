@@ -22,7 +22,7 @@ enum MarkdownPreviewText {
             source = String(markdown[..<end])
         }
         var parts: [String] = []
-        for block in MarkdownDocument(parsing: source, preservesLineBreaks: true).blocks { collect(block, into: &parts) }
+        for block in MarkdownDocument(parsing: source, preservesLineBreaks: true, escapesHTML: true).blocks { collect(block, into: &parts) }
         var text = parts.joined(separator: " ").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
         let t16 = text.utf16
         if t16.count > maxLength {

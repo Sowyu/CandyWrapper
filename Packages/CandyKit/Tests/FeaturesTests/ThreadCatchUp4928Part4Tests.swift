@@ -104,7 +104,7 @@ struct ThreadCatchUp4928Part4Tests {
     @Test func quoteCardsCopyAsOneLink() throws {
         let quote = ThreadAssistantCitation(environmentId: "e", threadId: "t", messageId: "m", text: "Hello there", start: 0, end: 11,
                                             prefix: "", suffix: "", comment: nil).withComment("Why?")
-        let doc = MarkdownDocument(parsing: quote.markdown, preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: quote.markdown, preservesLineBreaks: true, escapesHTML: true)
         let layout = ThreadDesign.layout(in: NSAppearance(named: .aqua)!, design: true) { MarkdownLayout(document: doc, width: 400) }
         let boxes = layout.items.compactMap { if case .text(let box, _) = $0 { box } else { nil } }
         let pieces = boxes.flatMap { $0.copyPieces(NSRange(location: 0, length: ($0.text as NSString).length)) }
@@ -121,13 +121,13 @@ struct ThreadCatchUp4928Part4Tests {
     /// #35859 (CHAT_USER_MARKDOWN_REMARK_PLUGINS at 4928): sent messages keep single tildes; `~~double~~` still strikes.
     @Test func sentMessagesKeepSingleTildes() {
         func struck(_ text: String, user: Bool) -> [String] {
-            guard case .paragraph(let runs)? = MarkdownDocument(parsing: text, preservesLineBreaks: user).blocks.first else { return [] }
+            guard case .paragraph(let runs)? = MarkdownDocument(parsing: text, preservesLineBreaks: user, escapesHTML: user).blocks.first else { return [] }
             return runs.filter(\.strikethrough).map(\.text)
         }
         #expect(struck("see ~/a and (~/b) here", user: true).isEmpty)
         #expect(struck("a ~~gone~~ b", user: true) == ["gone"])
         #expect(struck("see ~/a and (~/b) here", user: false) == ["/a and ("])
-        guard case .paragraph(let runs)? = MarkdownDocument(parsing: "run `~x~` and ~/a", preservesLineBreaks: true).blocks.first else { Issue.record("no paragraph"); return }
+        guard case .paragraph(let runs)? = MarkdownDocument(parsing: "run `~x~` and ~/a", preservesLineBreaks: true, escapesHTML: true).blocks.first else { Issue.record("no paragraph"); return }
         #expect(runs.map(\.text).joined() == "run ~x~ and ~/a")
     }
 

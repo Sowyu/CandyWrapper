@@ -18,7 +18,7 @@ struct ThreadCatchUp4928Tests {
             let record = try #require(ComposerReply.record(environmentId: "e", threadId: "t", messageId: "m", text: "The fix is in.",
                                                            itemId: "i", subagents: subagents))
             let reference = try #require(ComposerReply.reference(record))
-            let doc = MarkdownDocument(parsing: ComposerContext.reference(reference) + " thanks", preservesLineBreaks: true)
+            let doc = MarkdownDocument(parsing: ComposerContext.reference(reference) + " thanks", preservesLineBreaks: true, escapesHTML: true)
             let contexts = MarkdownContextChips(records: [reference.contextId: record])
             return ThreadDesign.layout(in: NSAppearance(named: .aqua)!, design: true) {
                 MarkdownLayout(document: doc, width: 400, contexts: contexts)
@@ -30,7 +30,7 @@ struct ThreadCatchUp4928Tests {
         let titled = try layout(subagents: [.init(threadId: "c1", title: "Reviewer"), .init(threadId: "c2", title: "Tester")])
         #expect(cards(titled).map(\.height) == [48])
         // An unknown record keeps the unavailable chip.
-        let doc = MarkdownDocument(parsing: "[x](t3-context://v1/response/response%3Am) hi", preservesLineBreaks: true)
+        let doc = MarkdownDocument(parsing: "[x](t3-context://v1/response/response%3Am) hi", preservesLineBreaks: true, escapesHTML: true)
         let missing = ThreadDesign.layout(in: NSAppearance(named: .aqua)!, design: true) {
             MarkdownLayout(document: doc, width: 400, contexts: MarkdownContextChips())
         }
@@ -42,7 +42,7 @@ struct ThreadCatchUp4928Tests {
         var contexts = MarkdownContextChips()
         contexts.models = ["model:claude/opus": .init(label: "Opus", provider: "Claude", driver: "claudeAgent")]
         let doc = MarkdownContextChips.modelDocument(
-            MarkdownDocument(parsing: "Ask model:claude/opus, not model:claude/unknown or `model:claude/opus`.", preservesLineBreaks: true),
+            MarkdownDocument(parsing: "Ask model:claude/opus, not model:claude/unknown or `model:claude/opus`.", preservesLineBreaks: true, escapesHTML: true),
             models: contexts.models)
         let layout = ThreadDesign.layout(in: NSAppearance(named: .aqua)!, design: true) {
             MarkdownLayout(document: doc, width: 400, contexts: contexts)
@@ -68,12 +68,12 @@ struct ThreadCatchUp4928Tests {
     /// from the first marker.
     @Test func sentListsKeepWrittenNumbers() {
         func numbers(_ text: String, user: Bool) -> [Int?] {
-            guard case .list(let list)? = MarkdownDocument(parsing: text, preservesLineBreaks: user).blocks.first else { return [] }
+            guard case .list(let list)? = MarkdownDocument(parsing: text, preservesLineBreaks: user, escapesHTML: user).blocks.first else { return [] }
             return list.items.map(\.number)
         }
         #expect(numbers("3. a\n5. b\n9. c", user: true) == [3, 5, 9])
         #expect(numbers("3. a\n5. b\n9. c", user: false) == [3, 4, 5])
-        guard case .list(let outer)? = MarkdownDocument(parsing: "1. Outer\n   1. Nested\n   7. Skipped", preservesLineBreaks: true).blocks.first,
+        guard case .list(let outer)? = MarkdownDocument(parsing: "1. Outer\n   1. Nested\n   7. Skipped", preservesLineBreaks: true, escapesHTML: true).blocks.first,
               case .list(let inner)? = outer.items.first?.blocks.last else { Issue.record("no nested list"); return }
         #expect(outer.decimal && inner.decimal)
         #expect(inner.items.map(\.number) == [1, 7])

@@ -333,7 +333,7 @@ final class UserMessageRowView: TimelineRowView {
         // File quotes leave the text and follow it as cards (`splitUserMessageFileQuotes`, TimelineUserMessageRow.tsx:645,
         // 1444-1455 at 6316). Copy still gives `text`, references included.
         let split = FileQuote.split(text, records: FileQuote.records(m.context))
-        var document = context.document(item.id, split.text, lineBreaks: true)
+        var document = context.document(item.id, split.text, lineBreaks: true, sent: true)
         var chips = MarkdownContextChips.message(context: m.context, attachments: m.attachments, document: document,
                                                  environmentId: model?.environmentId,
                                                  environment: { model?.linkedEnvironment?($0) },

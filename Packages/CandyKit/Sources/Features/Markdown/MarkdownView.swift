@@ -248,10 +248,10 @@ public final class MarkdownView: DSView {
     /// A sent message: Find never matches across one of its line breaks.
     public var findStopsAtLineBreaks = false
 
-    /// Parses and shows `markdown`. User messages pass `preservesLineBreaks`.
-    public func setMarkdown(_ markdown: String, preservesLineBreaks: Bool = false) {
+    /// Parses and shows `markdown`. User messages pass `preservesLineBreaks` and `escapesHTML`.
+    public func setMarkdown(_ markdown: String, preservesLineBreaks: Bool = false, escapesHTML: Bool = false) {
         findStopsAtLineBreaks = preservesLineBreaks
-        document = MarkdownDocument(parsing: markdown, preservesLineBreaks: preservesLineBreaks,
+        document = MarkdownDocument(parsing: markdown, preservesLineBreaks: preservesLineBreaks, escapesHTML: escapesHTML,
                                     math: ClientSettingsStore.shared.current.bool("mathRenderingEnabled"))
     }
 

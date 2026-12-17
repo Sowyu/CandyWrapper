@@ -146,7 +146,8 @@ final class NotebookCellView: DSView {
         if cell.kind == .markdown {
             let view = MarkdownView()
             view.diagramsEnabled = false
-            view.document = MarkdownDocument(parsing: cell.source, math: ClientSettingsStore.shared.current.bool("mathRenderingEnabled")).inert
+            // `parseRawHtml={false}` (6360 NotebookPreview.tsx:187).
+            view.document = MarkdownDocument(parsing: cell.source, escapesHTML: true, math: ClientSettingsStore.shared.current.bool("mathRenderingEnabled")).inert
             markdown = view
             addSubview(view)
         } else if !cell.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

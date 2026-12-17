@@ -10,7 +10,7 @@ struct MarkdownMD4Rows6360Tests {
 
     /// The runs of the first paragraph, as a sent message reads pasted text back.
     static func readBack(_ markdown: String) -> [InlineRun] {
-        guard case .paragraph(let runs)? = MarkdownDocument(parsing: markdown, preservesLineBreaks: true).blocks.first else { return [] }
+        guard case .paragraph(let runs)? = MarkdownDocument(parsing: markdown, preservesLineBreaks: true, escapesHTML: true).blocks.first else { return [] }
         return runs
     }
 
@@ -99,7 +99,7 @@ struct MarkdownMD4Rows6360Tests {
         "Fix Button\nvariant\n---",
     ]) func findStopsAtSentLineBreaks(_ text: String) {
         let view = MarkdownView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        view.setMarkdown(text, preservesLineBreaks: true)
+        view.setMarkdown(text, preservesLineBreaks: true, escapesHTML: true)
         view.threadFindQuery = "Button variant"
         #expect(view.findMatchCount() == 0)
         view.threadFindQuery = "variant"

@@ -148,7 +148,14 @@ final class TimelineContext {
         }
     }
 
-    private var documents: [String: (text: String, breaks: Bool, math: Bool, document: MarkdownDocument)] = [:]
+    /// How a row's text breaks lines. `sent` is a message the user wrote: breaks kept, HTML as text.
+    private enum TextBreaks: Hashable, Sendable {
+        case soft, kept, sent
+        func parse(_ text: String, math: Bool) -> MarkdownDocument {
+            MarkdownDocument(parsing: text, preservesLineBreaks: self != .soft, escapesHTML: self == .sent, math: math)
+        }
+    }
+    private var documents: [String: (text: String, breaks: TextBreaks, math: Bool, document: MarkdownDocument)] = [:]
     /// The parse of each answer that is streaming, which the next token extends.
     private var streamingParses: [String: MarkdownDocument.Incremental] = [:]
 
@@ -157,7 +164,7 @@ final class TimelineContext {
     /// A settled text parsed in the background landed: its rows configure again.
     var onDocumentReady: ((String) -> Void)?
     /// The newest text each key wants parsed in the background, and the keys with a parse running.
-    private var parsing: [String: (text: String, breaks: Bool, math: Bool)] = [:]
+    private var parsing: [String: (text: String, breaks: TextBreaks, math: Bool)] = [:]
     private var parseRunning: Set<String> = []
     /// Whether `key`'s settled text is still parsing in the background, so its row shows a stand-in.
     func isParsing(_ key: String) -> Bool { parsing[key] != nil }
@@ -167,7 +174,8 @@ final class TimelineContext {
     /// With `background` (an answer whose row is keyed by `key` and configures again on `onDocumentReady`), long text
     /// parses off the main thread: until it lands this returns the key's last document, or none.
     // ponytail: unbounded, one entry per message seen; trim to the rows near the viewport if huge threads show it in memory
-    func document(_ key: String, _ text: String, lineBreaks: Bool, streaming: Bool = false, background: Bool = false) -> MarkdownDocument {
+    func document(_ key: String, _ text: String, lineBreaks keepsBreaks: Bool, sent: Bool = false, streaming: Bool = false, background: Bool = false) -> MarkdownDocument {
+        let lineBreaks: TextBreaks = sent ? .sent : keepsBreaks ? .kept : .soft
         // A settled message whose last streamed text was the same still parses whole once: the hit must not
         // come from the incremental parse. A long one keeps its incremental parse, which equals the full parse
         // (`MarkdownIncrementalTests`), so settling doesn't parse a megabyte again.
@@ -197,7 +205,7 @@ final class TimelineContext {
             parseInBackground(key, text, lineBreaks: lineBreaks, math: math)
             return documents[key]?.document ?? MarkdownDocument(blocks: [])
         } else if streaming {
-            let parse = MarkdownDocument.parse(text, preservesLineBreaks: lineBreaks, math: math, extending: streamingParses[key])
+            let parse = MarkdownDocument.parse(text, preservesLineBreaks: lineBreaks != .soft, math: math, extending: streamingParses[key])
             streamingParses[key] = parse
             document = parse.document
         } else {
@@ -211,18 +219,18 @@ final class TimelineContext {
     /// Long settled messages keep their parse across threads, so switching back to a thread with a 1 MB reply
     /// doesn't parse it again on the main thread (0.13 s each time).
     // ponytail: the last 8 texts of 16 KB or more, FIFO; parse off the main thread if first opens of huge replies matter
-    private static var settledParses: [Int: (text: String, breaks: Bool, math: Bool, document: MarkdownDocument)] = [:]
+    private static var settledParses: [Int: (text: String, breaks: TextBreaks, math: Bool, document: MarkdownDocument)] = [:]
     private static var settledOrder: [Int] = []
 
-    private static func settled(_ text: String, lineBreaks: Bool, math: Bool) -> MarkdownDocument {
-        guard text.utf8.count >= 16_384 else { return MarkdownDocument(parsing: text, preservesLineBreaks: lineBreaks, math: math) }
+    private static func settled(_ text: String, lineBreaks: TextBreaks, math: Bool) -> MarkdownDocument {
+        guard text.utf8.count >= 16_384 else { return lineBreaks.parse(text, math: math) }
         if let hit = cachedSettled(text, lineBreaks: lineBreaks, math: math) { return hit }
-        let document = MarkdownDocument(parsing: text, preservesLineBreaks: lineBreaks, math: math)
+        let document = lineBreaks.parse(text, math: math)
         remember(text, lineBreaks: lineBreaks, math: math, document)
         return document
     }
 
-    private static func settledHash(_ text: String, _ lineBreaks: Bool, _ math: Bool) -> Int {
+    private static func settledHash(_ text: String, _ lineBreaks: TextBreaks, _ math: Bool) -> Int {
         var hasher = Hasher()
         hasher.combine(text)
         hasher.combine(lineBreaks)
@@ -230,12 +238,12 @@ final class TimelineContext {
         return hasher.finalize()
     }
 
-    private static func cachedSettled(_ text: String, lineBreaks: Bool, math: Bool) -> MarkdownDocument? {
+    private static func cachedSettled(_ text: String, lineBreaks: TextBreaks, math: Bool) -> MarkdownDocument? {
         guard let hit = settledParses[settledHash(text, lineBreaks, math)], hit.breaks == lineBreaks, hit.math == math, hit.text == text else { return nil }
         return hit.document
     }
 
-    private static func remember(_ text: String, lineBreaks: Bool, math: Bool, _ document: MarkdownDocument) {
+    private static func remember(_ text: String, lineBreaks: TextBreaks, math: Bool, _ document: MarkdownDocument) {
         let hash = settledHash(text, lineBreaks, math)
         if settledParses.updateValue((text, lineBreaks, math, document), forKey: hash) == nil { settledOrder.append(hash) }
         if settledOrder.count > 8 { settledParses[settledOrder.removeFirst()] = nil }
@@ -243,11 +251,11 @@ final class TimelineContext {
 
     /// Parses the key's newest text off the main thread, one parse per key at a time, then keeps it and asks the key's
     /// rows to configure again. A parse that lands after newer text arrived still shows, and the newest parses next.
-    private func parseInBackground(_ key: String, _ text: String, lineBreaks: Bool, math: Bool) {
+    private func parseInBackground(_ key: String, _ text: String, lineBreaks: TextBreaks, math: Bool) {
         parsing[key] = (text, lineBreaks, math)
         guard parseRunning.insert(key).inserted else { return }
         Task.detached(priority: .userInitiated) { [weak self] in
-            let document = MarkdownDocument(parsing: text, preservesLineBreaks: lineBreaks, math: math)
+            let document = lineBreaks.parse(text, math: math)
             await MainActor.run {
                 if text.utf8.count >= 16_384 { Self.remember(text, lineBreaks: lineBreaks, math: math, document) }
                 if document.blocks.count >= 1_000 {

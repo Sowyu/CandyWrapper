@@ -121,7 +121,7 @@ struct ThreadViewFidelityTests {
                     let view = MarkdownView(frame: .zero)
                     view.bodyColor = Themed.color(\.foreground)
                     view.contextChips = Self.chips()
-                    view.setMarkdown(native["markdown"]!, preservesLineBreaks: true)
+                    view.setMarkdown(native["markdown"]!, preservesLineBreaks: true, escapesHTML: true)
                     let width = CGFloat(Double(native["width"]!)!)
                     view.frame = NSRect(x: 8, y: 8, width: width, height: view.height(forWidth: width))
                     canvas.addSubview(view)
@@ -188,7 +188,7 @@ struct ThreadViewFidelityTests {
         let color = MarkdownContextChips.averageColor(Self.solid([46, 139, 87]))!.usingColorSpace(.sRGB)!
         #expect(abs(color.redComponent * 255 - 46) < 1 && abs(color.greenComponent * 255 - 139) < 1 && abs(color.blueComponent * 255 - 87) < 1)
         // `![name](t3-context://…)` becomes an inline chip, not an image block.
-        let doc = MarkdownContextChips.document(MarkdownDocument(parsing: "![a.png](t3-context://v1/image/image_demo)", preservesLineBreaks: true))
+        let doc = MarkdownContextChips.document(MarkdownDocument(parsing: "![a.png](t3-context://v1/image/image_demo)", preservesLineBreaks: true, escapesHTML: true))
         if case .paragraph(let runs)? = doc.blocks.first { #expect(runs.first?.link?.scheme == "t3-context") } else { Issue.record("expected a paragraph") }
     }
 }
