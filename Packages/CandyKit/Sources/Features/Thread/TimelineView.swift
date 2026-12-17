@@ -648,7 +648,11 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     /// `resolveChatCanvasLayout` without previews (chatCanvasLayout.ts:26-60): 48px padding (12px
     /// below 640px), the lane at most 736px wide, centered.
     public var detailsCardLeft: CGFloat? { didSet { if detailsCardLeft != oldValue { relayout() } } }
+    /// The chat column beside a floating preview (`resolveChatCanvasLayout`'s `chat`, chatCanvasLayout.ts at 6347,
+    /// #51879): only `minX` and `width` count.
+    public var previewLane: CGRect? { didSet { if previewLane != oldValue { relayout() } } }
     var laneFrame: (x: CGFloat, width: CGFloat) {
+        if let previewLane { return (previewLane.minX, previewLane.width) }
         let w = document.bounds.width
         // `px-3 sm:px-12`: the breakpoint is the viewport's width, not the column's, so the lane
         // keeps 48px beside an open right panel.

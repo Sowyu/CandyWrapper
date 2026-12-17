@@ -1010,7 +1010,8 @@ final class FilesController {
         }
         // `view.reopenClosed` (ReopenClosedViewShortcut.tsx).
         shortcuts.on("view.reopenClosed") { [weak self] call in
-            guard let self else { return false }
+            // Not while a confirmation dialog is open (`blockConfirmationShortcut`, ReopenClosedViewShortcut.tsx at 6347, #48514).
+            guard let self, !ModalHost.isPresented(in: self.panel.window) else { return false }
             if !call.isRepeat { self.reopenClosed() }
             return true
         }

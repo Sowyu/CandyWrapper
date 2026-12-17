@@ -57,6 +57,8 @@ final class DevicePanelController {
         view.onOpen = { [weak self] device in
             guard let self, let thread else { return }
             selected = device.key
+            userOpening.insert(device.key)
+            pickerClosedWhileOpening = false
             request("device.open", ["threadId": .string(thread.localId.rawValue), "deviceId": .string(device.id), "hostId": .string(device.hostId), "platform": .string(device.platform)])
         }
         view.onSelect = { [weak self] device in self?.selectDevice(device) }
@@ -97,7 +99,16 @@ final class DevicePanelController {
     /// `device.list` went out while the panel shows. DevicePanel.tsx:46-49 lists once the panel is
     /// visible, the state has loaded and the host isn't disabled; a hidden panel never lists.
     private var listedWhileVisible = false
+    /// Devices the picker is starting: it reveals them itself, so a new session for one opens no tab here
+    /// (`trackUserDeviceOpen`, agentOpenedPreviews.ts at 6347, #51774).
+    private var userOpening: Set<String> = []
+    /// The picker closed while a device it started was booting: its tab stays closed, even if the picker reopens.
+    private var pickerClosedWhileOpening = false
+
     func sync() {
+        if !userOpening.isEmpty, !panel.panelState.surfaces.contains(where: { $0.id == RightPanelSurface.device.id }) {
+            pickerClosedWhileOpening = true
+        }
         let next = files?.currentThreadId
         if next != thread {
             stopStream(); load?.cancel()
@@ -141,7 +152,7 @@ final class DevicePanelController {
         let opened = state.devices.filter { device in state.sessions.contains { $0.threadId == thread.localId.rawValue && $0.key == device.key } }
         let previous = previousSessions.updateValue(Set(opened.map(\.key)), forKey: thread)
         if let previous, (panel.window?.contentView?.bounds.width ?? 0) > 980 {
-            for device in opened where !previous.contains(device.key) {
+            for device in opened where !previous.contains(device.key) && !userOpening.contains(device.key) {
                 if ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
                     selected = device.key; floating = true; panel.deviceMiniPlayerShown = true
                 } else {
@@ -223,6 +234,8 @@ final class DevicePanelController {
         operationError = nil
         load?.cancel()
         load = Task { [weak self] in
+            // Settled, failed or cancelled, the picker's open is over.
+            defer { if method == "device.open" { self?.userOpening = [] } }
             do {
                 let result = try await shell.supervisor.request(method, payload: .object(payload))
                 guard let self, self.thread == thread, !Task.isCancelled else { return }
@@ -232,9 +245,14 @@ final class DevicePanelController {
                     guard !Task.isCancelled, self.thread == thread else { return }
                     self.state = try JSONValueDecoder().decode(DevicePanelState.self, from: json)
                 }
-                if method == "device.open", let device = self.state?.devices.first(where: { $0.key == self.selected }) { self.selectDevice(device) }
+                // A snapshot that arrives after this answer does not open the device as an agent's open would.
+                if method == "device.open", let key = self.selected, self.previousSessions[thread] != nil { self.previousSessions[thread]?.insert(key) }
+                if method == "device.open", !self.pickerClosedWhileOpening,
+                   let device = self.state?.devices.first(where: { $0.key == self.selected }) { self.selectDevice(device) }
                 self.render()
-            } catch { if !Task.isCancelled { self?.operationError = String(describing: error); self?.render() } }
+            } catch {
+                if !Task.isCancelled { self?.operationError = String(describing: error); self?.render() }
+            }
         }
     }
     /// `stopDevices` (DevicePanel.tsx:174-198): `device.shutdown` for each, and a stopped device's tab closes

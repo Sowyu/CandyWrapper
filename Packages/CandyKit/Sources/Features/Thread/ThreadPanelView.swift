@@ -1959,10 +1959,39 @@ public final class ThreadPanelView: DSView {
         return (max(pad, ((clear - width) / 2).rounded(.down)), width)
     }
 
+    /// `resolveChatCanvasLayout` for the floating preview shown, the browser's before the device's, in canvas
+    /// coordinates. The inline details card narrows the chat; the find bar and a details popover only push the
+    /// preview down (chatCanvasLayout.ts at 6347, #46229 #51879 #52861).
+    private func previewCanvasLayout(canvas: NSRect, inlineDetails: CGRect?, details: CGRect?) -> (result: ChatCanvasLayout.Result, device: Bool)? {
+        typealias L = PreviewMiniPlayerLayout
+        guard miniPlayerShown || deviceMiniPlayerShown, canvas.width > 0, canvas.height > 0 else { return nil }
+        let device = !miniPlayerShown
+        let source = device ? deviceMiniPlayerSize : BrowserMiniPlayerView.size(source: miniPlayerSource)
+        // A width the reader chose keeps its size; the default one fits the canvas.
+        let width: CGFloat? = device ? (deviceMiniPlayerSize == CGSize(width: 148, height: 320) ? nil : deviceMiniPlayerSize.width) : miniPlayerSize?.width
+        let origin = device ? deviceMiniPlayerOrigin : miniPlayerOrigin
+        func card(_ r: CGRect) -> L.Card { L.Card(left: r.minX - canvas.minX, right: r.maxX - canvas.minX, bottom: r.maxY - canvas.minY) }
+        var floating: L.Card?
+        var over: [CGRect] = []
+        if findOpen, let find = lazyFindBar.loaded, !find.isHidden { over.append(find.frame) }
+        if inlineDetails == nil, let details { over.append(details) }
+        for c in over.map(card) {
+            floating = floating.map { L.Card(left: min($0.left, c.left), right: max($0.right, c.right), bottom: max($0.bottom, c.bottom)) } ?? c
+        }
+        let r = ChatCanvasLayout.resolve(
+            container: canvas.size,
+            preview: .init(width: width, position: origin.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) }, source: source),
+            padding: viewportWidth < 640 ? 12 : 48, maxChatWidth: ThreadChatWidth.current(dither: false),
+            composerHeight: composerShown && !isDraft ? composer.preferredHeight + 20 : 0,
+            detailsCard: inlineDetails == nil ? nil : details.map(card), findBar: floating)
+        return r.frame == nil ? nil : (r, device)
+    }
+
     /// `clear`: the room left of Redesign's sheet, `chat` without one.
     private func layoutComposer(chat: CGFloat, clear: CGFloat, height chatHeight: CGFloat) {
         let lane: CGFloat = viewportWidth < 640 ? 12 : 48
-        let placement = ThreadDetailsPlacement.lane(width: chat, maximum: ThreadChatWidth.current(dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark)), padding: lane, cardLeft: timeline.detailsCardLeft)
+        let placement = timeline.previewLane.map { (x: $0.minX, width: $0.width) }
+            ?? ThreadDetailsPlacement.lane(width: chat, maximum: ThreadChatWidth.current(dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark)), padding: lane, cardLeft: timeline.detailsCardLeft)
         let width = placement.width
         let height = composer.preferredHeight
         let x = placement.x.rounded()
@@ -2837,7 +2866,6 @@ public final class ThreadPanelView: DSView {
         // Redesign's sheet covers the thread's text on purpose but never cuts a control: the composer, its pills and
         // notices and the row under it keep to the column left of the sheet, `Space.s` short of its edge.
         let clear = card && sheet && rightPanelOpen ? max(0, rightPanel.frame.minX - margin) : chat
-        layoutComposer(chat: chat, clear: clear, height: chatHeight)
         layoutThreadTitle(chat: clear, above: above)
         if let findBar = lazyFindBar.loaded {
             // `top-3 right-3 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]`: as wide as the
@@ -2877,21 +2905,27 @@ public final class ThreadPanelView: DSView {
             }
         }
         detailsSlideFrom = nil
-        // The floating browser keeps to the chat canvas, top right by default (previewMiniPlayerLayout.ts).
+        let canvas = NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop))
         let previewDetails = detailsOpen ? lazyDetailsCard.loaded.flatMap { $0.isHidden ? nil : $0.frame } : nil
+        // The chat column moves beside a floating preview where the canvas has room, and the preview keeps clear of
+        // the details card, the find bar and the composer (chatCanvasLayout.ts at 6347). Redesign keeps its own column.
+        let canvasLayout = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? nil
+            : previewCanvasLayout(canvas: canvas, inlineDetails: inlineDetails, details: previewDetails)
+        timeline.previewLane = canvasLayout.map { CGRect(x: $0.result.chat.left, y: 0, width: $0.result.chat.width, height: 0) }
+        layoutComposer(chat: chat, clear: clear, height: chatHeight)
         let previewComposer: CGRect? = composer.isHidden ? nil : composer.frame
         if deviceMiniPlayerShown {
-            deviceMiniPlayer.frame = BrowserMiniPlayerView.frame(size: deviceMiniPlayerSize, origin: deviceMiniPlayerOrigin,
-                container: NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop)),
-                composer: previewComposer, details: previewDetails)
+            deviceMiniPlayer.frame = canvasLayout?.device == true ? canvasLayout!.result.frame!.offsetBy(dx: canvas.minX, dy: canvas.minY)
+                : BrowserMiniPlayerView.frame(size: deviceMiniPlayerSize, origin: deviceMiniPlayerOrigin, container: canvas,
+                                              composer: previewComposer, details: previewDetails)
             deviceMiniPlayer.layer?.zPosition = 2
         }
         if miniPlayerShown {
-            let canvas = NSRect(x: 0, y: chatTop, width: chat, height: max(0, chatHeight - chatTop))
             let size = miniPlayerSize ?? BrowserMiniPlayerView.size(source: miniPlayerSource)
-            miniPlayer.frame = BrowserMiniPlayerView.frame(size: size, origin: miniPlayerOrigin, container: canvas,
-                composer: previewComposer, details: previewDetails)
-            miniPlayer.isHidden = chat < size.width + 24
+            miniPlayer.frame = canvasLayout?.device == false ? canvasLayout!.result.frame!.offsetBy(dx: canvas.minX, dy: canvas.minY)
+                : BrowserMiniPlayerView.frame(size: size, origin: miniPlayerOrigin, container: canvas,
+                                              composer: previewComposer, details: previewDetails)
+            miniPlayer.isHidden = chat < PreviewMiniPlayerLayout.minSize.width + 24
             miniPlayer.layer?.zPosition = 2
         }
         // `mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3` in the chat column.

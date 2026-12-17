@@ -1259,6 +1259,8 @@ final class ComposerController {
         let window = composer.window
         return panel.menus.isOpen || panel.stashMenuOpen || panel.findOpen || queuedEdit != nil
             || composer.editorHasMarkedText || PopupHost.hasOpenLayer(in: window) || ModalHost.isPresented(in: window)
+            // An expanded image closes first (useChatShortcuts.ts at 6347, #47400).
+            || window?.contentView?.subviews.contains { $0 is ExpandedImagePreviewView } == true
     }
 
     /// Mod+S is claimed but does nothing while a dialog or sheet is up, or while typing in a field outside the composer

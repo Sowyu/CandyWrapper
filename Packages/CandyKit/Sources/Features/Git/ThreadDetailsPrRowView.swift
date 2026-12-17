@@ -193,9 +193,16 @@ public final class ThreadDetailsIssueRowView: DSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Up to three assignees' avatars overlapping by 4pt, then `+N`, before the comment count
+    /// (ThreadDetailsIssueRows.tsx at 6347, #44564).
+    private let assignees = AssigneeStack()
+
     /// `commentCount` of 0 or an unread detail hides the count (:65-77).
     public func set(displayKey: String, title: String, trackerIcon: IconName, trackerName: String,
-                    stateIcon: IconName?, stateColor: NSColor?, stateName: String?, commentCount: Int) {
+                    stateIcon: IconName?, stateColor: NSColor?, stateName: String?, commentCount: Int,
+                    assignees actors: [PullRequestActor] = []) {
+        assignees.actors = actors
+        if assignees.superview == nil { addSubview(assignees) }
         open.icons = [(stateIcon ?? .circleDot).definition]
         open.iconColor = stateColor
         open.text = title
@@ -224,8 +231,60 @@ public final class ThreadDetailsIssueRowView: DSView {
         x += kw + 6
         tracker.frame = NSRect(x: x, y: mid - 6, width: 12, height: 12)
         x += 12 + 6
+        if !assignees.actors.isEmpty {
+            let w = assignees.intrinsicContentSize.width
+            assignees.frame = NSRect(x: x, y: mid - 8, width: w, height: 16)
+            x += w + 6
+        }
+        assignees.isHidden = assignees.actors.isEmpty
         commentIcon.frame = NSRect(x: x, y: mid - 6, width: 12, height: 12)
         comments.frame = NSRect(x: x + 14, y: mid - 8, width: ceil(comments.textWidth), height: 16)
+    }
+
+    /// `-space-x-1` avatars with `ring-1 ring-background`, `+N` past three, and "Assignees: names" as its tooltip.
+    final class AssigneeStack: DSView {
+        private var faces: [PullRequestAvatarView] = []
+        private let more = LabelView("", font: DSFont.ui(12))
+        private var tooltip: TooltipController?
+        var actors: [PullRequestActor] = [] {
+            didSet {
+                guard actors != oldValue else { return }
+                faces.forEach { $0.removeFromSuperview() }
+                faces = actors.prefix(3).map { actor in
+                    let face = PullRequestAvatarView()
+                    face.actor = actor
+                    face.layer?.borderWidth = 1
+                    return face
+                }
+                faces.forEach(addSubview)
+                more.text = actors.count > 3 ? "+\(actors.count - 3)" : ""
+                more.lineHeight = 16
+                if more.superview == nil { addSubview(more) }
+                let names = ListFormatter.localizedString(byJoining: actors.map { $0.name.flatMap { $0.isEmpty ? nil : $0 } ?? $0.login })
+                let label = actors.isEmpty ? "" : "Assignees: \(names)"
+                setAccessibilityRole(.image)
+                setAccessibilityLabel(label)
+                if tooltip == nil, !actors.isEmpty { tooltip = TooltipController.attach(to: self, text: label) }
+                tooltip?.text = label
+                invalidateIntrinsicContentSize()
+                needsLayout = true
+            }
+        }
+        override var intrinsicContentSize: NSSize {
+            let n = CGFloat(faces.count)
+            let facesWidth = n > 0 ? 16 * n - 4 * (n - 1) : 0
+            return NSSize(width: facesWidth + (more.text.isEmpty ? 0 : 4 + ceil(more.textWidth)), height: 16)
+        }
+        override func layout() {
+            super.layout()
+            for (i, face) in faces.enumerated() { face.frame = NSRect(x: CGFloat(i) * 12, y: 0, width: 16, height: 16) }
+            let n = CGFloat(faces.count)
+            more.frame = NSRect(x: 16 * n - 4 * (n - 1) + 4, y: 0, width: ceil(more.textWidth), height: 16)
+        }
+        override func updateLayer() {
+            more.color = Themed.color(\.mutedForeground)
+            for face in faces { face.layer?.borderColor = Themed.color(\.background).cgColor(in: self) }
+        }
     }
 
     public override func updateLayer() {
