@@ -31,6 +31,25 @@ struct UserMessageShape: Equatable {
 
     init() {}
 
+    /// The attachments that are an annotation's screenshot (`resolvePreviewAnnotationImage`, TimelineUserMessageRow.logic.ts
+    /// at 6347, #47081): the image its record names, or for a message from before structured context, the one named
+    /// after its annotation. Any other image named `preview-annotation-` is the user's and shows.
+    // ponytail: a message from before structured context hides every `preview-annotation-` image, as before #47081;
+    // parse its legacy context markup for annotation ids if users send such names
+    static func annotationScreenshotIds(_ m: ChatMessage) -> Set<String> {
+        guard let context = m.context else {
+            return Set(m.attachments.filter { ($0["name"]?.stringValue ?? "").hasPrefix("preview-annotation-") }.compactMap { $0["id"]?.stringValue })
+        }
+        guard case .array(let records)? = context["records"] else { return [] }
+        let byContext = Dictionary(records.compactMap { r in r["contextId"]?.stringValue.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+        var ids = Set<String>()
+        for record in records where record["kind"]?.stringValue == "preview-annotation" {
+            if let screenshot = record["screenshotContextId"]?.stringValue, let image = byContext[screenshot],
+               image["kind"]?.stringValue == "image", let id = image["attachmentId"]?.stringValue { ids.insert(id) }
+        }
+        return ids
+    }
+
     /// `own`: neither folded (another agent's) nor a guest's.
     init(_ m: ChatMessage, text: String, own: Bool) {
         var chipped: [String: String] = [:] // contextId: attachmentId
@@ -43,10 +62,11 @@ struct UserMessageShape: Equatable {
         var referenced = Set<String>()
         for t in tokens { if case .context(_, let id, _) = t.kind, let attachment = chipped[id] { referenced.insert(attachment) } }
         var unknown = 0
+        let screenshots = Self.annotationScreenshotIds(m)
         for a in m.attachments {
             let type = a["type"]?.stringValue ?? "", name = a["name"]?.stringValue ?? "", mime = a["mimeType"]?.stringValue ?? ""
             if type == "image" {
-                if !name.hasPrefix("preview-annotation-") { images.append(a) }
+                if !screenshots.contains(a["id"]?.stringValue ?? "") { images.append(a) }
             } else if type == "file" {
                 if isPlayableVideoMime(mime) { videos.append(a) }
                 else if a["downloadable"] != .bool(false), InlineAudioSource.isAudio(name: name, mimeType: mime) { audio.append(a) }

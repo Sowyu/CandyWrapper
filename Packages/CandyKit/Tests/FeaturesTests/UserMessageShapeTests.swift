@@ -23,6 +23,17 @@ struct UserMessageShapeTests {
         return m
     }
 
+    /// Only the screenshot an annotation record names hides (TimelineUserMessageRow.logic.test.ts at 6347, #47081).
+    @Test func anUploadNamedLikeAnAnnotationShows() {
+        var named: JSONValue = Self.image("shot")
+        named = .object((named.objectValue ?? [:]).merging(["name": .string("preview-annotation-x.png")]) { _, b in b })
+        let screenshot: JSONValue = .object(["kind": .string("image"), "contextId": .string("c-shot"), "attachmentId": .string("a")])
+        let annotation: JSONValue = .object(["kind": .string("preview-annotation"), "contextId": .string("c-ann"), "screenshotContextId": .string("c-shot")])
+        let m = Self.message("look", [Self.image("a"), named], records: [screenshot, annotation])
+        #expect(UserMessageShape.annotationScreenshotIds(m) == ["a"])
+        #expect(UserMessageShape(m, text: "look", own: true).images.compactMap { $0["id"]?.stringValue } == ["shot"])
+    }
+
     @Test func shapesFollowWhatWasSent() {
         let images = UserMessageShape(Self.message("", [Self.image("a")]), text: "", own: true)
         #expect(images.mediaOnly && !images.mediaAboveText && images.loneImage && !images.drawsBubble)
