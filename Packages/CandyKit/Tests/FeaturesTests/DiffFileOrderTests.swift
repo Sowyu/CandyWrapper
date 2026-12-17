@@ -25,6 +25,15 @@ import Testing
         #expect(order([lockfile, "package.json", "src/index.ts"]) == ["package.json", "src/index.ts", lockfile])
     }
 
+    /// 6360 #58206: an imported declaration file goes first unless its real module also changed.
+    @Test func declarationFilesBeforeImporters() {
+        let importer = ("src/a.ts", [#"import type { Z } from "./z";"#])
+        for declaration in ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"] {
+            #expect(order([importer, (declaration, [])]) == [declaration, "src/a.ts"])
+        }
+        #expect(order([("src/z.ts", []), ("src/z.d.ts", []), importer]) == ["src/z.d.ts", "src/z.ts", "src/a.ts"])
+    }
+
     /// #44987, #44623, #44591, #45077.
     @Test func relativeImportsAndNeighbours() {
         #expect(order([("a.ts", [#"import { z } from "../z";"#]), ("z.ts", [])]) == ["a.ts", "z.ts"])

@@ -78,7 +78,10 @@ public enum DiffReviewContext {
             }
             return ["@@ -\(range(true)) +\(range(false)) @@"] + run.map {
                 let line = diff.lines[$0]
-                return (line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ") + diff.text(line)
+                // A CRLF file's lines keep their CR; the quote drops it (6360 reviewCommentContext.ts:105, #58039).
+                var text = diff.text(line)
+                if text.hasSuffix("\r") { text.removeLast() }
+                return (line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ") + text
             }
         }.joined(separator: "\n")
     }

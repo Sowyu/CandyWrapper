@@ -14,6 +14,13 @@ struct DiffContextTests {
         DiffLayout(diff: diff, collapsed: [], style: .unified, width: 480, wrap: true, ch: 7.8, expandsContext: expands)
     }
 
+    /// 6360 #58039: a CRLF file's quoted lines lose their CR.
+    @Test func crlfExcerptDropsCarriageReturns() {
+        let diff = UnifiedDiff("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -4,3 +4,3 @@\n line 4\r\n-line 5\r\n+LINE 5\r\n line 6\r\n")
+        let selected = Array(diff.files[0].hunks[0].lines)
+        #expect(DiffReviewContext.excerpt(diff, file: diff.files[0], selected) == "@@ -4,3 +4,3 @@\n line 4\n-line 5\n+LINE 5\n line 6")
+    }
+
     @Test func unknownTailRequiresALoaderAndAModifiedFile() {
         let diff = UnifiedDiff(Self.patch)
         #expect(Self.layout(diff, expands: false).rows.filter { $0.kind == .separator }.map(\.right) == [118])
