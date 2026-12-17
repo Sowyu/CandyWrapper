@@ -28,6 +28,7 @@ Run them from the repo root.
 | Run the opt-in tests against a real `t3 serve`, the sandbox server and the Keychain | `scripts/test-integration`, after `scripts/sandbox-server` |
 | Build an app to test | `scripts/build-test-app <task>` |
 | Check the app target compiles, errors only | `scripts/check-app-build` |
+| Compare your test app with the real T3 web app, screen by screen | `scripts/live-compare/run`, whose header explains `t3`, `ours` and `diff` |
 | Picture or record your test app while it's covered | `/tmp/cw-ui/shot <pid> out.png`, `/tmp/cw-ui/record <pid> <seconds> <dir>` |
 | Start the sandbox T3 server | `scripts/sandbox-server` |
 | Start the 2994 Nightly sandbox server on 47392 | `SANDBOX_DIR=~/CandyWrapper-research/sandbox-2994 SANDBOX_PORT=47392 scripts/sandbox-server 0.0.46-nightly.20261011.2994`, token in that folder |
