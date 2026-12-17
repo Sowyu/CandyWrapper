@@ -91,8 +91,18 @@ public struct UnifiedDiff: Sendable {
         default: break
         }
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "text" }
-        return String(name[name.index(after: dot)...]).lowercased()
+        let ext = String(name[name.index(after: dot)...]).lowercased()
+        return extensionLanguages[ext] ?? ext
     }
+
+    /// Extensions T3 maps to another language (highlightingExtensions.ts at 6347, #56903, #56873).
+    private static let extensionLanguages: [String: String] = {
+        var map = ["hxx": "cpp", "ipp": "cpp", "tpp": "cpp", "inl": "cpp", "gradle": "groovy", "edn": "clojure",
+                   "mustache": "handlebars", "csx": "csharp"]
+        for ext in ["svg", "csproj", "fsproj", "vbproj", "props", "targets", "nuspec", "resx", "xaml", "plist",
+                    "storyboard", "xib", "xsd", "wsdl", "kml", "gpx"] { map[ext] = "xml" }
+        return map
+    }()
 }
 
 // MARK: - Parser
