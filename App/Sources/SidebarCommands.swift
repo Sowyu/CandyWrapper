@@ -1161,6 +1161,13 @@ final class SidebarCommands {
         state.canShareWithGuest = guestShare?.canShare(thread.id.environmentId) ?? false
         state.canContinueElsewhere = ThreadHandoff.canStart(thread.handoff) && handoffs?.canMove(thread.id.environmentId) == true
         state.canRename = !fromSearch
+        // The open thread's header menu adds Find in thread and the keys that act on it (6316 ChatHeader.tsx:228-230).
+        if rename != nil, threads.composer.openThreadId == id {
+            state.canFind = true
+            for command in Set(ThreadActionMenu.shortcutCommands.values) {
+                if let label = ActiveKeymap.label(for: command) { state.shortcutLabels[command] = label }
+            }
+        }
         // 6316 (#53110): a sidebar row gets the trimmed row menu; Redesign reorders the full list its own way, and the
         // thread header keeps the full one.
         let dither = ThemeRuntime.isDither(dark: view.effectiveAppearance.isDark)
@@ -1297,6 +1304,7 @@ final class SidebarCommands {
         case "continue-elsewhere": if let window { handoffs?.present(id, in: window) }
         case "move-workspace": moveWorkspace(thread)
         case "popout": threads.togglePopout(id)
+        case "find": threads.composer.openThreadFind()
         case "group": addToGroup([thread])
         case "ungroup": setGroup([thread], nil)
         default:

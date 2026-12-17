@@ -9,7 +9,7 @@ import T3Store
 public enum DitherThreadMenu {
     /// The leading group, the middle group in this order, and the closing group. Ids not listed (none today) join the middle.
     static let leading: [String] = ["settle", "unsettle", "snooze", "unsnooze"]
-    static let middle: [String] = ["open-new-tab", "popout", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
+    static let middle: [String] = ["find", "open-new-tab", "popout", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
                                    "new-thread-on-branch", "continue-elsewhere", "share-guest", "filter-by-project", "move-workspace", "turn-into-project", "auto-settle",
                                    "project-settings", "hands-off"]
     static let closing: [String] = ["mark-unread", "archive", "delete"]
@@ -22,6 +22,7 @@ public enum DitherThreadMenu {
         "new-thread-on-branch": .gitBranchPlus, "filter-by-project": .listFilter, "turn-into-project": .folderPlus, "auto-settle": .circleCheck,
         "project-settings": .settings, "continue-elsewhere": .monitorUp, "share-guest": .userPlus, "mark-unread": .mail, "archive": .archive, "delete": .trash2,
         "groups": .layers, "group": .layers, "ungroup": .unlink2, "copy-thread": .link, "move-workspace": .folder,
+        "find": .textSearch,
     ]
     /// Capy's shorter labels; the rest keep T3's.
     static let titles: [String: String] = ["settle": "Settle", "unsettle": "Un-settle", "unsnooze": "Wake", "pin": "Pin",
