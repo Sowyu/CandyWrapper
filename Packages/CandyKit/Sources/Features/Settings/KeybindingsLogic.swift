@@ -47,7 +47,7 @@ public enum KeybindingsLogic {
         "rightPanel.close", "view.reopenClosed", "pullRequest.copyNumber", "diff.toggle", "preview.toggle", "preview.refresh",
         "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "preview.find", "commandPalette.toggle", "filePicker.toggle",
         "projectSearch.toggle", "usage.open", "theme.select", "appearance.cycle", "themeEditor.toggle", "composer.stash",
-        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.host", "composer.cycleHost",
+        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.dictation", "composer.host", "composer.cycleHost",
         "composer.effort", "composer.increaseEffort", "composer.decreaseEffort", "composer.mode", "composer.workspace",
         "composer.previousWorktree", "composer.branch", "chat.new",
         "chat.newLocal", "chat.newWithoutProject", "chat.find", "editor.openFavorite", "usage.cost", "usage.tokens", "usage.limits",
@@ -90,6 +90,7 @@ public enum KeybindingsLogic {
         case "composer.sendAndNewThread": return "Composer: Send and Start New Thread"
         // KeybindingsSettings.logic.ts:553-622 at 6316.
         case "composer.sendAndNextThread": return "Composer: Send and Go to Next Thread"
+        case "composer.dictation": return "Composer: Start or Finish Dictation"
         case "workspace.focusNext": return "Focus Next Workspace Area"
         case "workspace.focusPrevious": return "Focus Previous Workspace Area"
         case "thread.steerQueuedMessage": return "Queue: Send First Queued Message"

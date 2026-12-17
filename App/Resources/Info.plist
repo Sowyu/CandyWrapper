@@ -37,6 +37,8 @@
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>CandyWrapper records your voice while you dictate into the composer, and sends the recording to the environment you chose in Settings &gt; Voice to turn it into text.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSQuitAlwaysKeepsWindows</key>

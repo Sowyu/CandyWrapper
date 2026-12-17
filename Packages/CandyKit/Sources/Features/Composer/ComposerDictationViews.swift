@@ -1,0 +1,280 @@
+import AppKit
+import DesignSystem
+import QuartzCore
+
+/// Where a composer's dictation stands (`VoiceInputState.phase`, client-runtime voice-input/controller.ts).
+public enum DictationPhase: Equatable, Sendable {
+    case idle
+    /// "Starting…": the microphone opens or the environment's status loads.
+    case starting
+    case recording
+    case transcribing
+    /// `code` picks the pill's short label (VoiceInputErrorPill.tsx:11-25); `message` is its tooltip.
+    case error(code: String, message: String, settings: Bool)
+
+    var isBusy: Bool { self == .starting || self == .transcribing }
+}
+
+/// lucide icons outside the generated set (lucide-static 0.564.0).
+public enum DictationIcons {
+    public static let mic = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+        IconElement(.path(d: "M12 19v3")),
+        IconElement(.path(d: "M19 10v2a7 7 0 0 1-14 0v-2")),
+        IconElement(.rect(x: 9, y: 2, w: 6, h: 13, rx: 3, ry: 3)),
+    ])
+    public static let micOff = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+        IconElement(.path(d: "M12 19v3")),
+        IconElement(.path(d: "M15 9.34V5a3 3 0 0 0-5.68-1.33")),
+        IconElement(.path(d: "M16.95 16.95A7 7 0 0 1 5 12v-2")),
+        IconElement(.path(d: "M18.89 13.23A7 7 0 0 0 19 12v-2")),
+        IconElement(.path(d: "m2 2 20 20")),
+        IconElement(.path(d: "M9 9v3a3 3 0 0 0 5.12 2.12")),
+    ])
+    public static let volumeX = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+        IconElement(.path(d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z")),
+        IconElement(.path(d: "m22 9-6 6")),
+        IconElement(.path(d: "m16 9 6 6")),
+    ])
+    public static let circleAlert = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+        IconElement(.circle(cx: 12, cy: 12, r: 10)),
+        IconElement(.path(d: "M12 8v4")),
+        IconElement(.path(d: "M12 16h.01")),
+    ])
+}
+
+/// The composer's one dictation control (ComposerSpeechButton.tsx:96-170): a mic that becomes a red stop square while
+/// it records and a spinner while dictation starts or the transcript is on its way. It never moves or grows.
+public final class ComposerDictationButton: DSView {
+    public let button = ButtonView(nil, variant: .ghost, size: .iconSm)
+    private let stop = CAShapeLayer()
+    private let spinner = SpinnerView(size: .sm, tone: .current)
+    public var onStart: (() -> Void)?
+    public var onStop: (() -> Void)?
+    /// The dictation shortcut's label, like "⇧⌘D", shown in the tooltip while idle or recording.
+    public var shortcutLabel: String? { didSet { applyTooltip() } }
+    public var phase: DictationPhase = .idle { didSet { if phase != oldValue { apply() } } }
+    /// Another draft records: this mic dims in place (`busyElsewhere`).
+    public var isDisabled = false { didSet { if isDisabled != oldValue { apply() } } }
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addSubview(button)
+        button.iconDefinition = DictationIcons.mic
+        stop.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(stop)
+        spinner.isHidden = true
+        addSubview(spinner)
+        button.action = { [weak self] in
+            guard let self else { return }
+            switch self.phase {
+            case .recording: self.onStop?()
+            case .idle, .error: if !self.isDisabled { self.onStart?() }
+            default: break
+            }
+        }
+        apply()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var idle: Bool { if case .error = phase { return true }; return phase == .idle }
+
+    private func apply() {
+        let recording = phase == .recording
+        button.iconDefinition = idle ? DictationIcons.mic : nil
+        button.isEnabled = !(idle && isDisabled)
+        stop.isHidden = !recording
+        spinner.isHidden = !phase.isBusy
+        spinner.color = Themed.color(\.foreground)
+        button.setAccessibilityLabel(label)
+        applyTooltip()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    /// `label` (ComposerSpeechButton.tsx:110-125).
+    var label: String {
+        switch phase {
+        case .idle, .error: "Start voice input"
+        case .recording: "Stop voice input"
+        case .starting: "Starting…"
+        case .transcribing: "Transcribing…"
+        }
+    }
+
+    private func applyTooltip() {
+        let shows = idle || phase == .recording
+        let text = phase == .recording ? "\(label)\nEsc discards the recording" : label
+        button.setTooltip(text, shortcut: shows ? shortcutLabel : nil)
+    }
+
+    public override func updateLayer() {
+        super.updateLayer()
+        stop.fillColor = Themed.color(\.destructive).cgColor(in: self)
+    }
+
+    public override func layout() {
+        super.layout()
+        button.frame = bounds
+        // `StopGlyph`: a 12pt box with an 8pt square at radius 1.5.
+        let box = CGRect(x: bounds.midX - 4, y: bounds.midY - 4, width: 8, height: 8)
+        stop.path = CGPath(roundedRect: box, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
+        stop.frame = bounds
+        spinner.frame = CGRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        return bounds.contains(local) ? button : nil
+    }
+}
+
+/// What floats above the composer while it dictates: the level meter while recording and transcribing
+/// (`ComposerDictationLevelPill`), or the error with its action (`VoiceInputErrorPill`). Default themes draw
+/// `rounded-full bg-popover shadow-lg` around `p-0.5 ring-1 ring-inset bg-muted/48 h-8`; Redesign uses its floating pill.
+public final class ComposerDictationPill: DSView {
+    public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?) }
+    public var content: Content? { didSet { if content != oldValue { apply() } } }
+    public var onAction: (() -> Void)?
+    public var onDismiss: (() -> Void)?
+    var redesign = false { didSet { if redesign != oldValue { surface.isHidden = !redesign; needsDisplay = true; needsLayout = true } } }
+
+    private let surface = DitherPillSurface()
+    private let tint = CALayer()
+    private let bars = CALayer()
+    private var barLayers: [CALayer] = []
+    /// The newest levels, oldest first (`getLevelHistory`).
+    private var levels: [Double] = []
+    private let dismiss = ButtonView(nil, icon: .x, variant: .ghost, size: .iconXs)
+    private let alertIcon = IconView(definition: DictationIcons.circleAlert, size: 14, color: Themed.color(\.destructive))
+    private let errorLabel = LabelView("", font: DSFont.ui(14, weight: .medium), color: Themed.color(\.destructive))
+    private let actionButton = ButtonView("Record again", variant: .outline, size: .xs)
+    static let height: CGFloat = 32, levelWidth: CGFloat = 160, barPitch: CGFloat = 5
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        surface.isHidden = true
+        addSubview(surface)
+        tint.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+        layer?.addSublayer(tint)
+        layer?.addSublayer(bars)
+        [dismiss, alertIcon, errorLabel, actionButton].forEach(addSubview)
+        dismiss.setAccessibilityLabel("Dismiss voice input error")
+        dismiss.setTooltip("Dismiss", shortcut: "Esc")
+        dismiss.action = { [weak self] in self?.onDismiss?() }
+        actionButton.action = { [weak self] in self?.onAction?() }
+        apply()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Adds a level reading (about ten a second) and redraws the bars; nothing animates between readings.
+    public func push(level: Double) {
+        levels.append(level)
+        if levels.count > 64 { levels.removeFirst(levels.count - 64) }
+        layoutBars()
+    }
+    public func resetLevels() { levels = []; layoutBars() }
+
+    public override var intrinsicContentSize: NSSize {
+        switch content {
+        case .level?: return NSSize(width: Self.levelWidth + 28, height: Self.height)
+        case .error(let label, _, let action)?:
+            let text = (label as NSString).size(withAttributes: [.font: DSFont.ui(14, weight: .medium)]).width.rounded(.up)
+            let act = action == nil ? 6 : 6 + actionButton.intrinsicContentSize.width + 2
+            return NSSize(width: 2 + 24 + 6 + 14 + 6 + text + act, height: Self.height)
+        case nil: return .zero
+        }
+    }
+
+    private func apply() {
+        let error: (String, String, String?)? = if case .error(let l, let m, let a)? = content { (l, m, a) } else { nil }
+        [dismiss, alertIcon, errorLabel].forEach { $0.isHidden = error == nil }
+        actionButton.isHidden = error?.2 == nil
+        bars.isHidden = error != nil
+        if let error {
+            errorLabel.text = error.0
+            errorLabel.setTooltip(error.1)
+            errorLabel.setAccessibilityLabel(error.1)
+            actionButton.title = error.2 ?? ""
+        }
+        if case .level(let live)? = content { bars.opacity = live ? 1 : 0.5 }
+        setAccessibilityElement(content != nil)
+        setAccessibilityRole(.group)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+        needsLayout = true
+    }
+
+    public override func updateLayer() {
+        super.updateLayer()
+        guard let layer else { return }
+        let error = { if case .error? = content { return true }; return false }()
+        tint.isHidden = redesign
+        tint.cornerRadius = bounds.height / 2
+        if redesign {
+            layer.backgroundColor = nil
+            layer.borderWidth = 0
+            layer.shadowOpacity = 0
+        } else {
+            // `bg-popover` under `bg-muted/48` (or `bg-destructive/6`) with the inset ring, and `shadow-lg`.
+            layer.backgroundColor = Themed.color(\.popover).cgColor(in: self)
+            tint.backgroundColor = Themed.color(error ? \.destructive : \.muted, error ? 0.06 : 0.48).cgColor(in: self)
+            layer.borderWidth = 1
+            layer.borderColor = (error ? Themed.color(\.destructive, 0.24) : Themed.color(\.border)).cgColor(in: self)
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 0.1
+            layer.shadowRadius = 7.5
+            layer.shadowOffset = CGSize(width: 0, height: -10)
+        }
+        layer.cornerRadius = redesign ? 0 : bounds.height / 2
+        for bar in barLayers { bar.backgroundColor = Themed.color(\.foreground).cgColor(in: self) }
+        errorLabel.color = Themed.color(\.destructive)
+        alertIcon.strokeColor = Themed.color(\.destructive)
+    }
+
+    public override func layout() {
+        super.layout()
+        surface.frame = bounds
+        tint.frame = bounds
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil)
+        let h = bounds.height
+        // `size-6`-ish X at the start, then the alert icon, the short label and the action at the end.
+        dismiss.frame = CGRect(x: 4, y: (h - 24) / 2, width: 24, height: 24)
+        alertIcon.frame = CGRect(x: dismiss.frame.maxX + 6, y: (h - 14) / 2, width: 14, height: 14)
+        let aw = actionButton.isHidden ? 0 : actionButton.intrinsicContentSize.width
+        actionButton.frame = CGRect(x: bounds.width - 4 - aw, y: (h - 24) / 2, width: aw, height: 24)
+        let labelX = alertIcon.frame.maxX + 6
+        errorLabel.frame = CGRect(x: labelX, y: (h - 20) / 2, width: max(0, (actionButton.isHidden ? bounds.width - 8 : actionButton.frame.minX - 6) - labelX), height: 20)
+        bars.frame = CGRect(x: 14, y: (h - 20) / 2, width: max(0, bounds.width - 28), height: 20)
+        layoutBars()
+    }
+
+    /// `VoiceLevelLine`: 2pt bars every 5pt, at least 2pt tall, the newest at the right, fading toward both ends.
+    private func layoutBars() {
+        let count = max(1, Int((bars.bounds.width + Self.barPitch - 2) / Self.barPitch))
+        while barLayers.count < count {
+            let bar = CALayer()
+            bar.cornerRadius = 1
+            bar.actions = ["bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+            bar.backgroundColor = Themed.color(\.foreground).cgColor(in: self)
+            bars.addSublayer(bar)
+            barLayers.append(bar)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let height = bars.bounds.height
+        for (i, bar) in barLayers.enumerated() {
+            bar.isHidden = i >= count
+            let level = levels.count - count + i >= 0 ? levels[levels.count - count + i] : 0
+            let barHeight = max(2, level * height)
+            bar.frame = CGRect(x: CGFloat(i) * Self.barPitch, y: (height - barHeight) / 2, width: 2, height: barHeight)
+            let position = count > 1 ? Double(i) / Double(count - 1) : 1
+            bar.opacity = Float(0.35 * min(1, position / 0.35, (1 - position) / 0.12 + 0.2))
+        }
+        CATransaction.commit()
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard case .error? = content else { return nil }
+        return super.hitTest(point)
+    }
+}

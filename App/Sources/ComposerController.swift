@@ -25,8 +25,12 @@ final class ComposerController {
 
     private let panel: ThreadPanelView
     private weak var sidebar: SidebarContentView?
-    private var composer: ComposerView { panel.composer }
-    private let environments: Environments
+    var composer: ComposerView { panel.composer }
+    let environments: Environments
+    /// `DictationSession` observer (Dictation.swift).
+    var dictationObserver: UUID?
+    /// The dictation error pill's Settings: Settings, Voice.
+    var openVoiceSettings: (() -> Void)?
     private var settingsWorkspaceTask: Task<Void, Never>?
     private var settingsWorkspaceSendPending = false
     /// Pull request checkouts running for drafts, by draft id: a send from one waits for its gate
@@ -425,6 +429,7 @@ final class ComposerController {
             menuState.peerLinks = host.menuState.peerLinks
             openThread = host.openThread
             openProviderSetup = host.openProviderSetup
+            openVoiceSettings = host.openVoiceSettings
             presentAddProvider = host.presentAddProvider
             openUsagePage = host.openUsagePage
             host.embedded = self
@@ -580,6 +585,7 @@ final class ComposerController {
             question.onChange = { [weak self] in self?.syncQuestion() }
         }
         composer.onAttach = { [weak self] in self?.attachPressed() }
+        setUpDictation()
         composer.onInsertRejected = { [weak self] in
             self?.toast(.error, "Unable to add to chat", "The composer is busy; try again once it is ready.")
         }
@@ -1018,6 +1024,7 @@ final class ComposerController {
 
     /// The composer's keybindings, run by the app's dispatcher (ChatView.tsx:8030-8255).
     func registerShortcuts(_ shortcuts: Shortcuts) {
+        registerDictationShortcuts(shortcuts)
         shortcuts.on("chat.find") { [weak self] _ in self?.openThreadFind() ?? false }
 
         shortcuts.onKey { [weak self, weak shortcuts] event in
@@ -1161,6 +1168,7 @@ final class ComposerController {
 
     /// The composer shows for a thread or draft in this window.
     private var isActive: Bool { !composer.isHidden && target != nil && composer.window != nil }
+    var isComposerActive: Bool { isActive }
 
     /// Keybinding context keys the composer owns.
     var shortcutContext: [String: Bool] {
@@ -1955,6 +1963,7 @@ final class ComposerController {
     }
 
     private func refreshThreadState() {
+        syncDictation()
         panel.model.commandOutputEnabled = targetEnvironmentId.flatMap { serverConfigs[$0] }?.capabilities.contains("commandOutputStreaming") == true
         panel.model.inlineSkills = menuProvider?.skills(cwd: menuCwd) ?? []
         composer.attachOffersFolder = canPickFolder && !ThemeRuntime.isDither(dark: composer.effectiveAppearance.isDark)
