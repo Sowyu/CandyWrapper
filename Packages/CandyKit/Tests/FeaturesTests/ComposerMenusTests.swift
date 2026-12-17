@@ -8,6 +8,12 @@ import T3Store
 /// composerInlineTokens.test.ts, composerContextReferences.test.ts and composer-logic.test.ts.
 @MainActor
 struct ComposerMenusTests {
+    /// The `$` menu shows a skill's own name when it has no display name, as 6316 does (inlineSkills.ts:6-10).
+    @Test func skillWithoutADisplayNameShowsItsName() {
+        #expect(ProviderSkills.displayName(name: "anthropic-skills:docx", displayName: nil) == "anthropic-skills:docx")
+        #expect(ProviderSkills.displayName(name: "ask-matt", displayName: " Ask Matt ") == "Ask Matt")
+    }
+
     @Test func machineMentionsNeedAQueryAndKeepIdentityAcrossDraftClipboardAndQueue() throws {
         let envs: [ComposerMenus.EnvironmentCandidate] = [
             .init(id: "here", label: "Laptop", machine: "laptop"),
@@ -216,8 +222,8 @@ struct ComposerMenusTests {
         let skills = [ServerProviderSkill(name: "pdf-tools", path: "/a", scope: "user"), ServerProviderSkill(name: "commit", path: "/b", scope: "repo"),
                       ServerProviderSkill(name: "Commit", path: "/c")]
         let items = ComposerMenus.skillItems(query: "", provider: "p", skills: skills)
-        #expect(items.map(\.label) == ["Pdf Tools", "Commit"])
-        #expect(ComposerMenus.skillItems(query: "$com", provider: "p", skills: skills).map(\.label) == ["Commit"])
+        #expect(items.map(\.label) == ["pdf-tools", "commit"])
+        #expect(ComposerMenus.skillItems(query: "$com", provider: "p", skills: skills).map(\.label) == ["commit"])
         #expect(ProviderSkills.sourceKind(skills[0]) == .personal)
         #expect(ProviderSkills.sourceKind(ServerProviderSkill(name: "x", path: "/u/.codex/plugins/x")) == .app)
     }

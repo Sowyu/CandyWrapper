@@ -252,11 +252,10 @@ public enum SearchRanking {
 // MARK: - Provider skills (client-runtime/providerSkills.ts, shared/inlineSkills.ts)
 
 public enum ProviderSkills {
-    /// `formatProviderSkillDisplayName`: the display name, else the name's words title-cased.
+    /// `formatProviderSkillDisplayName` (shared/inlineSkills.ts:6-10 at 6316): the display name, else the name as it is.
     public static func displayName(name: String, displayName: String?) -> String {
         if let d = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty { return d }
-        return name.components(separatedBy: CharacterSet(charactersIn: " \t\n:_-")).filter { !$0.isEmpty }
-            .map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        return name
     }
 
     public static func displayName(_ skill: ServerProviderSkill) -> String { displayName(name: skill.name, displayName: skill.displayName) }
