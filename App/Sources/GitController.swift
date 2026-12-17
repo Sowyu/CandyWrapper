@@ -881,7 +881,8 @@ final class GitController {
         }
         if draft, offersRepositoryChoice(target) {
             let selection = WorktreeRepositories.selection(choices: repositoryChoices, chosen: chosenRepositories(target))
-            var item = MenuItem(selection.label, icon: .folderGit)
+            var item = MenuItem(selection.label)
+            item.glyph = IconName.folderGit.definition
             item.action = { [weak self] in DispatchQueue.main.async { self?.openRepositoriesMenu(from: anchor) } }
             items += [.separator, .label("Repositories"), item]
         }
@@ -893,7 +894,8 @@ final class GitController {
             items += [.separator, .label("Branch"), ref]
             // The details card's branch row copied the name on a right click; Redesign has no card.
             if let name = resolvedBranch, !name.isEmpty {
-                var copy = MenuItem("Copy branch name", icon: .copy)
+                var copy = MenuItem("Copy branch name")
+                copy.glyph = IconName.copy.definition
                 copy.action = { [weak anchor] in
                     NSPasteboard.general.clearContents()
                     let copied = NSPasteboard.general.setString(name, forType: .string)
