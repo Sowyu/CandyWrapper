@@ -1276,7 +1276,7 @@ final class ThreadPullRequestsController {
         let tone = PullRequestStateTone(state: d.state, isDraft: d.isDraft)
         r.open.icons = [PullRequestStyle.icon(tone).definition]
         r.open.iconColor = PullRequestStyle.color(tone)
-        r.open.text = d.title
+        r.title = d.title
         r.open.setAccessibilityLabel(link.url)
         r.open.action = open
         r.numberText = "#\(link.number)"
@@ -1285,7 +1285,15 @@ final class ThreadPullRequestsController {
             let (icon, color) = PullRequestStyle.checksState(rollup)
             r.checks.icon = icon.definition
             r.checks.iconColor = color
-            r.checks.text = PullRequestDetailLogic.checksCountLabel(d.checks)
+            // The `summary` variant at 6360 (PullRequestChecksPopover.tsx, #53571): the summary, and a spinner while
+            // checks run with none awaiting action. Redesign keeps the count.
+            if r.checks.isChecksPart {
+                r.checks.text = PullRequestDetailLogic.summarizeChecks(d.checks)
+                let spins = rollup == "pending" && !d.checks.contains { $0.status == "action-required" }
+                r.checks.spinnerColor = spins ? PullRequestStyle.checkStatus("pending").color : nil
+            } else {
+                r.checks.text = PullRequestDetailLogic.checksCountLabel(d.checks)
+            }
             r.checks.setAccessibilityLabel("Open checks: \(PullRequestDetailLogic.summarizeChecks(d.checks))")
             r.checks.action = { [weak r] in
                 guard let anchor = r?.checks else { return }
