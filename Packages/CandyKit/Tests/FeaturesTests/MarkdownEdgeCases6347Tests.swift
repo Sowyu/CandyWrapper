@@ -42,6 +42,11 @@ struct MarkdownEdgeCases6347Tests {
 
     /// #46914: unclosed display math in a list item ends with the item. The indented `<pre>` case and #43807's
     /// definitions with a wrapped label need T3's container-aware chunker, which this one is not.
+    /// #53426: a `\[` opener on the line after a bare label is no shared definition destination.
+    @Test func bracketMathIsNoDefinitionDestination() {
+        #expect(MarkdownChunks.split("[label]:\n\\[\nx = 1\n\\]\n\n[label] here").definitions == "")
+    }
+
     @Test func mathInAListEndsWithTheItem() {
         #expect(starts("- Item\n\n  $$\n  a\n$$\n\n# Heading") == ["- Item", "# Heading"])
     }

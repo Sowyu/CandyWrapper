@@ -21,6 +21,11 @@ struct MarkdownChunksTests {
     @Test func blocksStayOpenUntilTheirCloser() {
         #expect(starts(["````", "```", "", "# inside", "````", "", "after"].joined(separator: "\n")) == ["````", "after"])
         #expect(starts(["<https://example.com>", "```md", "", "# literal", "```", "", "after"].joined(separator: "\n")) == ["<https://example.com>", "after"])
+        // #43725: an inline tag line is prose, so the fence after it opens; a type 6 or lone tag holds its block.
+        #expect(starts(["<https://example.com>", "```md", "", "# literal", "```", "", "<b>bold</b> text", "```md", "", "# literal", "```", "", "after"]
+            .joined(separator: "\n")) == ["<https://example.com>", "after"])
+        #expect(starts(["<p class=\"lead\">text", "# literal", "</p>", "", "<span class=\"box\">", "# literal", "</span>", "", "after"]
+            .joined(separator: "\n")) == ["<p class=\"lead\">text", "after"])
         #expect(starts(["---", "title: x", "", "# not a heading", "---", "", "# Heading"].joined(separator: "\n")) == ["---", "# Heading"])
         #expect(starts(["$$", "", "# math", "$$", "", "after"].joined(separator: "\n")) == ["$$", "after"])
         #expect(starts(["<details>", "", "# hidden", "", "</details>", "", "after"].joined(separator: "\n")) == ["<details>", "after"])

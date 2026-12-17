@@ -36,7 +36,11 @@ enum MarkdownChunks {
         (re(#"^ {0,3}<![A-Za-z]"#), re(#">"#)),
         (re(#"^ {0,3}\$\$"#), re(#"\$\$"#)),
     ]
-    nonisolated(unsafe) private static let htmlBlockStart = re(#"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>]|\r?$)"#)
+    // HTML_BLOCK_TAG (markdownChunks.ts at 6347): only CommonMark type 6 names hold a piece open, so an inline tag
+    // line like `<b>bold</b> text` lets a fence after it open (#43725).
+    nonisolated(unsafe) private static let htmlBlockStart = re(#"^ {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|/>|\r?$)"#, .caseInsensitive)
+    // HTML_STANDALONE_TAG: a CommonMark type 7 block, one whole tag on its line, opens only where prose may start.
+    nonisolated(unsafe) private static let htmlStandaloneTag = re(#"^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:[^ \t\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\r\n]*/?>|</[A-Za-z][A-Za-z0-9-]*[ \t\r\n]*>)[ \t]*\r?$"#)
     nonisolated(unsafe) private static let wrapperTag = re(#"<(/?)(?:details|table)(?=[\s/>]|$)"#, .caseInsensitive)
     nonisolated(unsafe) private static let frontmatterOpen = re(#"^\x{FEFF}?---[ \t]*\r?$"#)
     nonisolated(unsafe) private static let frontmatterClose = re(#"^(?:---|\.\.\.)[ \t]*\r?$"#)
@@ -228,6 +232,7 @@ enum MarkdownChunks {
                     if inQuote { inQuote = false; quoteFence = nil; quoteMath = false; canStart = true; paragraphLine = false }
                     closer = blockCloser(line)
                     if closer == nil, let f = fence(listFence, line) { closer = .fence(f) }
+                    if closer == nil, canStart, test(htmlStandaloneTag, line) { closer = .blankLine }
                     if case .pattern(let close)? = closer { mathCloser = close.pattern == #"\$\$"# } else { mathCloser = false }
                     if inList, afterBlankLine, !isBlank, indentation(line) < listIndent, !test(listItem, line) { inList = false }
                     let wasDefinition = afterDefinition
