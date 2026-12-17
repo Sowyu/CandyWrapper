@@ -95,11 +95,14 @@ extension ConnectionsPageModel {
             /// False for a loopback URL: no QR code (a scanning device would dial itself).
             public var qrShareable: Bool
             public var revoking: Bool
+            /// "Reach this machine via": the addresses the share panel offers, shown when there are two or more.
+            public var endpoints: [PairingEndpoints.Option] = []
             public init(id: String, label: String, createdTooltip: String, expires: String, expiresAbsolute: String, scopes: [String],
-                        credential: String? = nil, shareURL: String? = nil, qrShareable: Bool = false, revoking: Bool = false) {
+                        credential: String? = nil, shareURL: String? = nil, qrShareable: Bool = false, revoking: Bool = false,
+                        endpoints: [PairingEndpoints.Option] = []) {
                 self.id = id; self.label = label; self.createdTooltip = createdTooltip; self.expires = expires
                 self.expiresAbsolute = expiresAbsolute; self.scopes = scopes; self.credential = credential; self.shareURL = shareURL
-                self.qrShareable = qrShareable; self.revoking = revoking
+                self.qrShareable = qrShareable; self.revoking = revoking; self.endpoints = endpoints
             }
         }
         public struct Client: Equatable {
@@ -656,6 +659,13 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
     private let panelRule = CALayer()
     private var expiresTip: TooltipController?
     private var link: ConnectionsPageModel.Access.PairingLink?
+    private var canRevoke = false
+    /// The endpoint picked in the share panel (`qrEndpointId`), kept while the link stays listed.
+    private var selectedEndpoint: String?
+    private var shownURL: String? {
+        guard let link else { return nil }
+        return PairingEndpoints.selected(link.endpoints, id: selectedEndpoint)?.url ?? link.shareURL
+    }
     var sharing = false { didSet { panel.isHidden = !sharing; share.setAccessibilityExpanded(sharing); needsLayout = true } }
     var onRevoke: (() -> Void)?
     var onShare: (() -> Void)?
@@ -679,8 +689,13 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
         share.action = { [weak self] in self?.onShare?() }
         revoke.action = { [weak self] in self?.onRevoke?() }
         copyCode.action = { [weak self] in self?.copyCodeNow() }
+        panel.onSelectEndpoint = { [weak self] id in
+            guard let self, let link else { return }
+            selectedEndpoint = id
+            configure(link, canRevoke: canRevoke)
+        }
         panel.onCopyLink = { [weak self] in
-            guard let self, let url = link?.shareURL else { return }
+            guard let self, let url = shownURL else { return }
             onCopy?(url, "Pairing URL copied", "Open it in the client you want to pair to this environment.")
             showCopied(link: true)
         }
@@ -734,7 +749,10 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
         copyCode.isHidden = l.credential == nil || l.shareURL != nil
         revoke.title = l.revoking ? "Revoking…" : "Revoke"
         revoke.isEnabled = canRevoke && !l.revoking
-        if let url = l.shareURL { panel.configure(url: url, qr: l.qrShareable) }
+        self.canRevoke = canRevoke
+        let picked = PairingEndpoints.selected(l.endpoints, id: selectedEndpoint)
+        panel.configureEndpoints(l.endpoints, selected: picked?.id)
+        if let url = picked?.url ?? l.shareURL { panel.configure(url: url, qr: picked?.qrShareable ?? l.qrShareable) }
         needsLayout = true
     }
 
@@ -831,7 +849,34 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
             needsLayout = true
         }
 
-        func height(forWidth width: CGFloat) -> CGFloat { 192 }
+        // "Reach this machine via" (AuthorizedClientsSettings.tsx:418-456): a `space-y-1.5` radio group above the URL.
+        private let viaCaption = LabelView("Reach this machine via", font: DSFont.ui(11), color: Themed.color(\.mutedForeground, 0.7))
+        private var viaRows: [EndpointRadio] = []
+        var onSelectEndpoint: ((String) -> Void)?
+
+        func configureEndpoints(_ options: [PairingEndpoints.Option], selected: String?) {
+            let shown = options.count > 1 ? options : []
+            if viaRows.map(\.option) != shown {
+                viaRows.forEach { $0.removeFromSuperview() }
+                viaRows = shown.map { o in
+                    let r = EndpointRadio(option: o)
+                    r.action = { [weak self] in self?.onSelectEndpoint?(o.id) }
+                    addSubview(r)
+                    return r
+                }
+            }
+            for r in viaRows { r.isSelected = r.option.id == selected }
+            if viaCaption.superview == nil { addSubview(viaCaption) }
+            viaCaption.isHidden = viaRows.isEmpty
+            needsLayout = true
+        }
+
+        /// The caption and rows, then 12 to the URL box.
+        private var viaHeight: CGFloat { viaRows.isEmpty ? 0 : 16 + CGFloat(viaRows.count) * (6 + 28) + 12 }
+
+        func height(forWidth width: CGFloat) -> CGFloat {
+            max(192, viaHeight + 6 + max(16, copyLink.intrinsicContentSize.height) + 6 + 12 + copyCode.intrinsicContentSize.height)
+        }
 
         override func updateLayer() {
             urlBox.layer?.borderColor = Themed.color(\.border, 0.6).cgColor(in: self)
@@ -850,13 +895,71 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
             let lh = loopback.height(forWidth: 160)
             loopback.frame = NSRect(x: 16, y: (192 - lh) / 2, width: 160, height: lh)
             let colW = max(0, w - 192 - 16)
+            viaCaption.lineHeight = 16
+            viaCaption.frame = NSRect(x: 0, y: 0, width: colW, height: 16)
+            var y: CGFloat = 16
+            for r in viaRows {
+                r.frame = NSRect(x: 0, y: y + 6, width: colW, height: 28)
+                y += 6 + 28
+            }
             let cs = copyLink.intrinsicContentSize
-            urlBox.frame = NSRect(x: 0, y: 0, width: colW, height: 6 + max(16, cs.height) + 6)
+            urlBox.frame = NSRect(x: 0, y: viaHeight, width: colW, height: 6 + max(16, cs.height) + 6)
             copyLink.frame = NSRect(x: colW - 10 - cs.width, y: (urlBox.frame.height - cs.height) / 2, width: cs.width, height: cs.height)
             url.frame = NSRect(x: 10, y: (urlBox.frame.height - 16) / 2, width: max(0, colW - 20 - cs.width - 8), height: 16)
             let cc = copyCode.intrinsicContentSize
             copyCode.frame = NSRect(x: 0, y: urlBox.frame.maxY + 12, width: cc.width, height: cc.height)
         }
+    }
+}
+
+/// One "Reach this machine via" choice: `rounded-lg border px-2.5 py-1.5`, the label in `text-xs font-medium`, then
+/// the hint in `text-2xs`. Selected reads `border-foreground/60 bg-muted/30`, idle `border-border/50 hover:bg-muted/20`.
+final class EndpointRadio: ControlView {
+    let option: PairingEndpoints.Option
+    private let label: LabelView
+    private let detail: LabelView
+    private let decoration = BoxDecorationLayer()
+    var isSelected = false { didSet { if isSelected != oldValue { restyle() } } }
+
+    init(option: PairingEndpoints.Option) {
+        self.option = option
+        label = LabelView(option.label, font: DSFont.ui(12, weight: .medium), color: Themed.color(\.mutedForeground))
+        detail = LabelView(option.detail, font: DSFont.ui(11), color: Themed.color(\.mutedForeground, 0.7))
+        super.init(frame: .zero)
+        scalesWhenPressed = false
+        label.lineHeight = 16
+        detail.lineHeight = 16
+        detail.truncates = true
+        decoration.host = self
+        layer?.addSublayer(decoration)
+        addSubview(label)
+        addSubview(detail)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(option.label)
+        restyle()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    override func accessibilityValue() -> Any? { isSelected ? 1 : 0 }
+
+    private func restyle() {
+        var box = BoxStyle()
+        box.radius = 8
+        box.border = isSelected ? Themed.color(\.foreground, 0.6) : Themed.color(\.border, 0.5)
+        box.fill = isSelected ? Themed.color(\.muted, 0.3) : state.hovered ? Themed.color(\.muted, 0.2) : nil
+        decoration.boxStyle = box
+        label.color = isSelected ? Themed.color(\.foreground) : Themed.color(\.mutedForeground)
+    }
+
+    override func layout() {
+        super.layout()
+        decoration.layout(boxSize: bounds.size)
+        let lw = ceil(label.textWidth) + 1
+        label.frame = NSRect(x: 10, y: 6, width: lw, height: 16)
+        detail.frame = NSRect(x: 10 + lw + 8, y: 6, width: max(0, bounds.width - 20 - lw - 8), height: 16)
     }
 }
 
