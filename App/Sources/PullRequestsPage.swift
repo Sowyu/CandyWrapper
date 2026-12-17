@@ -418,6 +418,7 @@ final class PullRequestsPageController {
                 }
                 do {
                     let r = try await read(involvement, filters, parsed.text.isEmpty ? nil : parsed.text)
+                    PullRequestSummaryStore.shared.observe(r.entries)
                     cursors[env] = r.nextCursors.isEmpty ? nil : r.nextCursors
                     if r.truncated { truncated.append(env) }
                     // The first environment to answer keeps a pull request several of them read (pullRequestList.logic.ts, #37704).

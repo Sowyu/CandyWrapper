@@ -215,9 +215,9 @@ public final class ThreadPullRequestsMiniListView: DSView, PopupContent {
         }
         if !badge.lines.isEmpty {
             rows = badge.lines.map { line in
-                let snap = line.link.snapshot
+                let snap = PullRequestSummaryStore.merged(line.link, summary: PullRequestSummaryStore.shared.summary(line.link))
                 return make(number: line.link.number, title: snap?.title ?? line.link.repository,
-                            tone: snap.map { PullRequestStateTone(state: $0.state.rawValue, isDraft: $0.isDraft) }, depth: line.depth,
+                            tone: snap.map { PullRequestStateTone(state: $0.state, isDraft: $0.isDraft) }, depth: line.depth,
                             stack: line.stackSize.map { "\(line.native ? "stack" : "chain") · \($0)" }, url: line.link.url)
             }
         } else if let legacy = badge.legacy {

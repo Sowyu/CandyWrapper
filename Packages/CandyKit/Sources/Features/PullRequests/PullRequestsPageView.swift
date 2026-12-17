@@ -717,20 +717,16 @@ final class PullRequestRowView: DSView, NSDraggingSource {
     /// link alone while the host has not been read.
     func configure(link line: ThreadPullRequests.Line, nowMs: Int64) {
         let link = line.link
-        let snap = link.snapshot
-        var e = PullRequestListEntry(provider: "github", host: link.host, projectId: "", repository: link.repository, number: link.number,
-                                     title: snap?.title ?? link.repository, url: link.url, author: nil,
-                                     headBranch: snap?.headBranch ?? "", baseBranch: snap?.baseBranch ?? "", state: snap?.state.rawValue ?? "open",
-                                     isDraft: snap?.isDraft ?? false, mergeability: snap?.mergeability ?? "unknown",
-                                     additions: snap?.additions ?? 0, deletions: snap?.deletions ?? 0,
-                                     updatedAt: snap?.updatedAt?.raw ?? "", reviewDecision: snap?.reviewDecision, checksState: snap?.checksState)
-        if case .object(let o)? = snap?.author, let loginValue = o["login"]?.stringValue {
-            e.author = PullRequestActor(login: loginValue, name: o["name"]?.stringValue, avatarUrl: o["avatarUrl"]?.stringValue)
-        }
+        // The newest read wins over the snapshot saved with the link (#48696 at 6360).
+        let status = PullRequestSummaryStore.merged(link, summary: PullRequestSummaryStore.shared.summary(link))
+        let snap = status
+        let e = status ?? PullRequestListEntry(provider: "github", host: link.host, projectId: "", repository: link.repository,
+                                               number: link.number, title: link.repository, url: link.url,
+                                               headBranch: "", baseBranch: "", mergeability: "unknown", updatedAt: "")
         panelDepth = line.depth
         configure(e, selected: false, showProvider: false, matchedElsewhere: false, speedMode: false, nowMs: nowMs)
         canDragContext = snap != nil
-        watch.isHidden = link.watch == nil || (snap != nil && snap?.state != .open)
+        watch.isHidden = link.watch == nil || (snap != nil && snap?.state != "open")
         // Not synced yet: the muted glyph ("Waiting for host state") and `host/repository` in mono.
         authorless = snap == nil || e.author == nil
         repository.font = snap == nil ? DSFont.mono(11) : DSFont.ui(11)
@@ -743,7 +739,7 @@ final class PullRequestRowView: DSView, NSDraggingSource {
         stack.isHidden = line.stackSize == nil
         stackIcon.isHidden = line.stackSize == nil
         if let size = line.stackSize { stack.text = "\(size)" }
-        time.text = snap?.updatedAt.map { TimestampFormat.formatRelativeTimeLabel($0.raw, nowMs: nowMs) } ?? ""
+        time.text = snap.flatMap { $0.updatedAt.isEmpty ? nil : TimestampFormat.formatRelativeTimeLabel($0.updatedAt, nowMs: nowMs) } ?? ""
         let sources: [String: String] = ["manual": "Linked by you", "created": "Created from this thread", "agent": "Linked by the agent",
                                          "stack": "Found in the stack", "stack-dismissed": "Dismissed"]
         number.setTooltip("\(sources[link.source.rawValue] ?? link.source.rawValue) · \(TimestampFormat.formatRelativeTimeLabel(link.linkedAt.raw, nowMs: nowMs))")

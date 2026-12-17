@@ -309,6 +309,7 @@ final class PullRequestDetailBinding {
                 let d = try reply.decode(as: PullRequestDetail.self)
                 guard let self, self.generation == gen else { return }
                 self.detail = d
+                PullRequestSummaryStore.shared.observe(d, host: target.host ?? URL(string: d.url)?.host ?? "")
                 if !self.view.maintainerEditsSaving { self.view.maintainerEditsChoice = nil }
                 self.view.activityPending = true
                 self.view.activityError = nil
@@ -1135,7 +1136,13 @@ final class ThreadPullRequestsController {
         var status = panel.pullRequestStatus
         for surface in panel.panelState.surfaces {
             guard let t = surface.pullRequest else { continue }
-            if let link = links.first(where: { $0.number == t.number && $0.repository.lowercased() == t.repository.lowercased() }), let s = link.snapshot {
+            let link = links.first(where: { $0.number == t.number && $0.repository.lowercased() == t.repository.lowercased() })
+            // The newest read of it anywhere wins over the link's snapshot (#46815 at 6360).
+            let live = t.host.flatMap { PullRequestSummaryStore.shared.summary(host: $0, repository: t.repository, number: t.number) }
+                ?? link.flatMap { PullRequestSummaryStore.shared.summary($0) }
+            if let live {
+                status[surface.id] = PullRequestStateTone(state: live.state, isDraft: live.isDraft)
+            } else if let s = link?.snapshot {
                 status[surface.id] = PullRequestStateTone(state: s.state.rawValue, isDraft: s.isDraft)
             }
         }
@@ -1210,6 +1217,7 @@ final class ThreadPullRequestsController {
             // A reply that lands after a thread switch belongs to the old thread's map, which is gone.
             guard self.cardDetailsThread == thread else { return }
             self.cardDetails[key] = d
+            PullRequestSummaryStore.shared.observe(d, host: link.host)
             self.cardKey = nil
             self.sync()
         }
@@ -1375,9 +1383,15 @@ final class ThreadPullRequestsController {
             r.action = open
             return r
         }
+        // `useLinkedPullRequestStatus` (#46815 at 6360): the newest read over the saved snapshot.
+        func linkRow(_ link: ThreadPullRequestLink, open: @escaping @MainActor @Sendable () -> Void) -> NSView {
+            let s = PullRequestSummaryStore.merged(link, summary: PullRequestSummaryStore.shared.summary(link))
+            return row(number: link.number, title: s?.title, state: s.flatMap { PullRequestState(rawValue: $0.state) },
+                       isDraft: s?.isDraft ?? false, link: link, open: open)
+        }
         var rows: [NSView] = []
         if let current {
-            rows.append(row(number: current.number, title: current.snapshot?.title, state: current.snapshot?.state, isDraft: current.snapshot?.isDraft ?? false, link: current) { [weak self] in self?.open(current) })
+            rows.append(linkRow(current) { [weak self] in self?.open(current) })
             let rest = ThreadPullRequests.lines(links).map(\.link).filter { $0.key.id != current.key.id }
             if !rest.isEmpty {
                 // The toggle stays above the rows it reveals, so it folds them without a scroll (f0378d9fbf).
@@ -1388,7 +1402,7 @@ final class ThreadPullRequestsController {
                 })
                 if expanded {
                     for link in rest {
-                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
+                        rows.append(linkRow(link) { [weak self] in self?.open(link) })
                     }
                 }
             }
