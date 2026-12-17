@@ -1315,6 +1315,7 @@ final class ThreadController {
         }
         lineage.providers = { [weak composer] env in composer?.providers(env) ?? [] }
         lineage.selectedModel = { [weak composer] in composer?.selectedModel }
+        lineage.freshSessionArmed = { [weak composer] in composer?.freshSessionArmed ?? false }
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }
         files = FilesController(panel: panel, sidebar: sidebar, environments: environments)
         files.openThread = { [weak self] id in self?.open(id) }

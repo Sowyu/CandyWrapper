@@ -36,7 +36,14 @@ public struct HandoffEndpoints: Hashable, Sendable {
     /// `threadModel` stands in for a run cached before CandyWrapper kept run models. A starting run with a
     /// handoff counts too: its handoff row is already committed, so the footer must not repeat it (2c592a1086).
     // ponytail: the thread's model for cached runs without one; drop it once ThreadCache's version moves past these caches
-    public static func pending(_ runs: [Run], selection: ModelSelection?, providers: [ServerProvider], threadModel: ModelSelection? = nil) -> HandoffEndpoints? {
+    /// A fresh session (`/clear` armed, or a fresh run not yet started) starts without the earlier conversation, so
+    /// nothing is handed off to it (handoff.ts at 6347, #51434).
+    // ponytail: a scheduled task's fresh run counts as fresh too; T3 skips it, read its user_message when tasks run here
+    public static func pending(_ runs: [Run], selection: ModelSelection?, providers: [ServerProvider], threadModel: ModelSelection? = nil,
+                               freshSession: Bool = false) -> HandoffEndpoints? {
+        if freshSession { return nil }
+        if let latest = runs.last(where: { $0.status != .rolledBack }), latest.freshContext == true, latest.startedAt == nil,
+           [.preparing, .queued, .starting].contains(latest.status) { return nil }
         guard let run = runs.last(where: { $0.status != .rolledBack && ($0.startedAt != nil || ($0.status == .starting && $0.contextHandoffId != nil)) }),
               let from = run.modelSelection ?? threadModel, let selection else { return nil }
         let source = providers.first { $0.instanceId == from.instanceId }

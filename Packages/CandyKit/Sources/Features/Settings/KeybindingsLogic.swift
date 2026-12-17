@@ -55,6 +55,7 @@ public enum KeybindingsLogic {
         "modelPicker.toggle", "modelPicker.previousProvider", "modelPicker.nextProvider",
     ] + Keymap.modelPickerJumpCommands + [
         "thread.stop", "thread.steerQueuedMessage", "thread.editQueuedMessage", "thread.previous", "thread.next",
+        "thread.previousTurn", "thread.nextTurn", // 6347 #57270
         "thread.recent.next", "thread.recent.previous",
         "thread.copyReference", "thread.settle", "thread.pin", "thread.popout", "thread.regenerateTitle", "thread.undo",  // 6316 keybindings.ts:38-51
     ] + Keymap.threadJumpCommands
@@ -99,6 +100,8 @@ public enum KeybindingsLogic {
         case "thread.recent.next": return "Recent Threads: Next"
         case "thread.recent.previous": return "Recent Threads: Previous"
         case "chat.citeSelection": return "Chat: Cite Selection"
+        case "thread.previousTurn": return "Thread: Previous Turn"
+        case "thread.nextTurn": return "Thread: Next Turn"
         case "preview.focusUrl": return "Preview: Focus URL"
         case "preview.find": return "Preview: Find on Page"
         case "view.reopenClosed": return "Reopen Closed Tab"

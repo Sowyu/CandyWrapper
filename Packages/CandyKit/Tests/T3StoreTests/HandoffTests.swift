@@ -28,6 +28,23 @@ struct HandoffTests {
         #expect(HandoffEndpoints.pending([runs[0], starting], selection: codex, providers: providers) == nil)
     }
 
+    /// `/clear` or a fresh run not yet started hands nothing off (handoff.test.ts at 6347, #51434).
+    @Test func aFreshSessionHandsNothingOff() throws {
+        let providers = [Self.provider("claudeAgent", "claudeAgent"), Self.provider("codex", "codex")]
+        let runs = [Self.run("r1", 1, "claudeAgent", "claude-haiku-5-5")]
+        let codex = ModelSelection(instanceId: "codex", model: "gpt-6")
+        #expect(HandoffEndpoints.pending(runs, selection: codex, providers: providers) != nil)
+        #expect(HandoffEndpoints.pending(runs, selection: codex, providers: providers, freshSession: true) == nil)
+        for status in ["preparing", "queued", "starting"] {
+            var fresh = Self.run("r2", 2, "codex", "gpt-6", started: false, status: status)
+            fresh.freshContext = true
+            #expect(HandoffEndpoints.pending(runs + [fresh], selection: codex, providers: providers) == nil)
+        }
+        var cancelled = Self.run("r2", 2, "codex", "gpt-6", started: false, status: "cancelled")
+        cancelled.freshContext = true
+        #expect(HandoffEndpoints.pending(runs + [cancelled], selection: codex, providers: providers) != nil)
+    }
+
     @Test func pendingHandoffFollowsTheComposerModel() {
         let providers = [Self.provider("claudeAgent", "claudeAgent", group: "claude:a"), Self.provider("codex", "codex"),
                          Self.provider("claude2", "claudeAgent", group: "claude:a"), Self.provider("pi", "pi", newThread: true)]
