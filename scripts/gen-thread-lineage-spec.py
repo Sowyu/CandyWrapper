@@ -134,22 +134,41 @@ bar_cases = [{"name": name, "html": bar(model, effort, status, parent), "wrapper
 
 # MARK: Secret request
 
-def secret_form(label, reason, error):
-    field = input_html(placeholder="Paste the secret").replace('data-slot="input" type="text"', 'data-slot="input" type="text" style="-webkit-text-security:disc"')
-    save = btn("default", "default", "Save securely").replace('<button type="button"', '<button type="submit" disabled', 1)
-    why = f'<p class="text-sm text-muted-foreground">{reason}</p>' if reason else ""
-    err = f'<p role="alert" class="text-xs text-destructive">{error}</p>' if error else ""
-    return (f'<form class="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4">'
-            f'<div class="flex min-w-0 flex-col gap-1"><label class="text-sm font-medium text-foreground">{label}</label>{why}</div>'
-            f'<div class="flex min-w-0 items-center gap-2"><div class="min-w-0 flex-1">{field}</div>{save}</div>{err}'
-            f'<div class="flex min-w-0 items-center justify-between gap-2"><p class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">'
-            f'{lucide("shield-check", "size-3.5 shrink-0")}Stored securely, never shown to the agent</p>{btn("ghost-muted", "xs", "Decline")}</div></form>')
+ig_src = forms[forms.index("# InputGroup (input-group.tsx)"):]
+exec(ig_src[:ig_src.index("def group_html")], f)
+INPUT_INNER = f["INPUT_INNER"]
 
+# 6347 SecretRequestCard.tsx:217-358: a header with the key, the label and the privacy label, then an inner box
+# with the reason, the field (the variable name as a mono prefix, a masked input and the eye toggle) and the buttons.
+def secret_form(label, reason, error):
+    prefix = (f'<div class="{f["ADDON"]} {f["ADDON_ALIGN"]["inline-start"]} max-w-1/2 min-w-0 shrink-0" data-align="inline-start" '
+              f'data-slot="input-group-addon"><p class="min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground">{label}</p></div>')
+    eye = btn("ghost", "icon-xs", lucide("eye", ""))
+    field = (f'<div class="{f["IG_BASE"]} {f["IG_VARIANT"]["default"]}" data-slot="input-group" role="group">'
+             f'<span data-size="default" data-slot="input-control"><input class="{INPUT_INNER["default"]}" data-slot="input" '
+             f'type="password" placeholder="Paste the secret"></span>{prefix}'
+             f'<div class="{f["ADDON"]} {f["ADDON_ALIGN"]["inline-end"]}" data-align="inline-end" data-slot="input-group-addon">{eye}</div></div>')
+    save = btn("default", "default", "Save securely").replace('<button type="button"', '<button type="submit" disabled', 1)
+    why = f'<p class="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">{reason}</p>' if reason else ""
+    err = f'<p role="alert" class="px-1 text-xs text-destructive">{error}</p>' if error else ""
+    return ('<form class="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1">'
+            f'<div class="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">{lucide("key-round", "size-4 shrink-0 text-warning")}'
+            f'<label class="flex-1 truncate text-sm font-medium text-foreground">{label}</label>'
+            '<button type="button" class="-mx-1 max-w-3/5"><span class="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">'
+            f'{lucide("shield-check", "size-3.5 shrink-0")}<span class="truncate">Hidden from agent</span></span></button></div>'
+            f'<div class="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">{why}'
+            f'<div class="flex min-w-0 flex-wrap items-center gap-1.5"><div class="min-w-0 grow basis-72">{field}</div>'
+            f'<div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">{save}{btn("ghost-muted", "default", "Decline")}</div></div>'
+            f'{err}</div></form>')
+
+# WorkLog.tsx:59-100 with `wrapLabel`.
 def secret_line(icon, text):
     return ('<div class="group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors py-0.5">'
-            '<div class="flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none items-center">'
-            f'<span class="relative flex size-6 shrink-0 items-center justify-center">{lucide(icon, "size-3.5 text-icon-muted")}</span>'
-            f'<div class="min-w-0 flex-1 text-secondary-label truncate">{text}</div></div></div>')
+            '<div class="flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none items-start">'
+            '<div class="flex min-w-0 flex-1 items-baseline gap-1.5"><span class="relative min-w-6 shrink-0 leading-0">'
+            '<span class="inline-block h-6 min-w-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">'
+            f'<span class="flex size-full items-center justify-center">{lucide(icon, "size-3.5 text-icon-muted")}</span></span></span>'
+            f'<div class="min-w-0 flex-1 text-secondary-label wrap-anywhere">{text}</div></div></div></div>')
 
 SECRET = [
     ("pending", secret_form("STAGING_API_KEY", "Needed to call the staging API for the smoke test.", None),

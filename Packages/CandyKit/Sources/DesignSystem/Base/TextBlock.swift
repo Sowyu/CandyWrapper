@@ -149,6 +149,10 @@ public final class TextBlockView: DSView {
     /// with its label).
     public var dimmedFrom: Int? { didSet { if dimmedFrom != oldValue { invalidate() } } }
     public var dimmedAlpha: CGFloat = 0.7
+    /// A UTF-16 run drawn as an inline link: medium weight, underlined, in `linkColor`
+    /// (`font-medium text-foreground underline`). The owner handles its clicks through `runRects`.
+    public var linkRange: NSRange? { didSet { if linkRange != oldValue { invalidate() } } }
+    public var linkColor: NSColor? { didSet { if linkRange != nil { invalidate() } } }
 
     public override var wantsUpdateLayer: Bool { false }
 
@@ -168,7 +172,7 @@ public final class TextBlockView: DSView {
     /// The cached layouts carry the font, and Redesign's chrome stops at 500 (`RedesignTokens.Weight`).
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if (fontRecipe?.weight.rawValue ?? 0) > RedesignTokens.Weight.heaviest.rawValue || boldPrefix != nil || dimmedFrom != nil { invalidate() }
+        if (fontRecipe?.weight.rawValue ?? 0) > RedesignTokens.Weight.heaviest.rawValue || boldPrefix != nil || dimmedFrom != nil || linkRange != nil { invalidate() }
     }
 
     private var cache: [CGFloat: TextBlockLayout] = [:]
@@ -199,6 +203,16 @@ public final class TextBlockView: DSView {
             if let boldColor {
                 string.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: range)
                 string.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: boldColor.cgColor(in: self), range: range)
+            }
+        }
+        if let linkRange, NSMaxRange(linkRange) <= string.length, linkRange.length > 0 {
+            let weight = RedesignTokens.Weight.chrome(.medium, dark: effectiveAppearance.isDark)
+            string.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor.addingAttributes(
+                [.traits: [NSFontDescriptor.TraitKey.weight: weight]]), size: font.pointSize) ?? font, range: linkRange)
+            string.addAttribute(NSAttributedString.Key(kCTUnderlineStyleAttributeName as String), value: CTUnderlineStyle.single.rawValue, range: linkRange)
+            if let linkColor {
+                string.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: linkRange)
+                string.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: linkColor.cgColor(in: self), range: linkRange)
             }
         }
         if let dimmedFrom, dimmedFrom < string.length {

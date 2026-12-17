@@ -46,47 +46,102 @@ public enum SecretRequests {
               let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
         parts.scheme = scheme; parts.host = host
         if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
-        guard let href = parts.string else { return nil }
+        guard var href = parts.string else { return nil }
+        // URLComponents encodes "[]" in a query, where WHATWG's `URL.href` keeps them: "?scope[]=repo" (#44810).
+        if let query = parts.percentEncodedQuery, value.contains("["), query.contains("%5B") || query.contains("%5D"),
+           let range = href.range(of: "?" + query) {
+            href.replaceSubrange(range, with: "?" + query.replacing("%5B", with: "[").replacing("%5D", with: "]"))
+        }
         return (href, parts.port.map { "\(host):\($0)" } ?? host)
     }
 
     /// `secretRequestLink` (5258 client-runtime/src/secretRequest.ts:116-120): the request's `url`, else the one
     /// distinct link in its reason, for the card's "Open {host}" button.
     public static func link(url: String?, reason: String) -> (href: String, host: String)? {
-        guard let raw = url ?? reasonLink(reason) else { return nil }
+        requestLink(url, url == nil ? reasonLinks(reason) : [])
+    }
+
+    /// `requestLink` (6347 :142-147): the request's `url`, else the reason's link when every one names the same page.
+    private static func requestLink(_ url: String?, _ links: [ReasonLink]) -> (href: String, host: String)? {
+        let first = links.first?.href
+        guard let raw = url ?? (links.allSatisfy { $0.href == first } ? first : nil) else { return nil }
         return pageURL(raw)
     }
 
-    // Backticks, <angle brackets> and markdown link targets keep their exact text; a bare link drops trailing
-    // sentence punctuation (`REASON_LINK`, secretRequest.ts:71-72).
-    nonisolated(unsafe) private static let reasonLinkPattern = try! NSRegularExpression(
-        pattern: #"`(https?://[^`\s]+)`|<(https?://[^>\s]+)>|\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)|(https?://[^\s<>"'`\[\]]+)"#,
-        options: [.caseInsensitive])
+    /// The short "Hidden from agent" or "Agent access for 24h" beside the card's title (`secretRequestPrivacyLabel`, 6347 :22-28).
+    public static func privacyLabel(delivery: String?) -> String { delivery == "file" ? "Agent access for 24h" : "Hidden from agent" }
 
-    /// `reasonLink` (:98-113): the one distinct http(s) link in `reason`. Two spellings of one page count once.
-    static func reasonLink(_ reason: String) -> String? {
+    /// The reason with its page link cut out, so the card names the link once as a host link in place
+    /// (`secretRequestReasonParts`, 6347 :152-176, #53631). Without the link in the reason it goes after it.
+    public static func reasonParts(url: String?, reason raw: String) -> (before: String, link: (href: String, host: String)?, after: String) {
+        let reason = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let links = reasonLinks(reason)
+        guard let link = requestLink(url, links) else { return (reason, nil, "") }
         let ns = reason as NSString
-        let raw = reasonLinkPattern.matches(in: reason, range: NSRange(location: 0, length: ns.length)).map { match -> String in
-            for group in 1...3 where match.range(at: group).location != NSNotFound { return ns.substring(with: match.range(at: group)) }
-            let before = ns.substring(to: match.range.location)
-            var link = trimPunctuation(ns.substring(with: match.range(at: 4)))
-            while true {
-                let next = trimEmphasis(link, before: before)
-                if next == link { break }
-                link = next
-            }
-            return link
+        guard let span = links.first(where: { $0.href == link.href && !(ns.substring(from: $0.end)).hasPrefix("](") }) else {
+            return (reason.isEmpty ? "" : reason + " ", link, "")
         }
-        var seen: [String] = []
-        for link in raw { let key = pageURL(link)?.href ?? link; if !seen.contains(key) { seen.append(key) } }
-        return seen.count == 1 ? seen[0] : nil
+        let after = ns.substring(from: span.end)
+        let before = ns.substring(to: span.start)
+        if span.target != nil {
+            let open = (before as NSString).range(of: "[", options: .backwards)
+            if open.location != NSNotFound {
+                let label = (before as NSString).substring(from: open.location + 1)
+                let prefix = (before as NSString).substring(to: open.location)
+                return !label.isEmpty && label.lowercased() != link.host && pageURL(label)?.href != link.href
+                    ? (prefix + label + " (", link, ")" + after) : (prefix, link, after)
+            }
+        }
+        return (before, link, after)
     }
 
-    /// `trimPunctuation` (:74-82): a `)` stays when the link opened a matching `(`.
+    /// A label written as an environment variable name, repeated before a single value (`VARIABLE_NAME`, 6347
+    /// SecretRequestCard.tsx, #53632).
+    public static func variablePrefix(_ label: String) -> String? {
+        label.wholeMatch(of: /[A-Z_][A-Z0-9_]{0,47}/) != nil ? label : nil
+    }
+
+    // Backticks, <angle brackets> and markdown link targets keep their exact text; a bare link drops trailing
+    // sentence punctuation and keeps balanced square brackets (`REASON_LINK`, 6347 secretRequest.ts:84-85, #44810).
+    nonisolated(unsafe) private static let reasonLinkPattern = try! NSRegularExpression(
+        pattern: #"`(https?://[^`\s]+)`|<(https?://[^>\s]+)>|\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)|(https?://(?:[^\s<>"'`\[\]]|\[[^\s<>"'`\[\]]*\])+)"#,
+        options: [.caseInsensitive])
+
+    /// A link in a reason: its UTF-16 span, the page it names and, for a Markdown link, its target.
+    struct ReasonLink { let start: Int; let end: Int; let href: String; let target: String? }
+
+    /// `reasonLinks` (6347 :123-140).
+    static func reasonLinks(_ reason: String) -> [ReasonLink] {
+        let ns = reason as NSString
+        return reasonLinkPattern.matches(in: reason, range: NSRange(location: 0, length: ns.length)).map { match in
+            func group(_ i: Int) -> String? { match.range(at: i).location == NSNotFound ? nil : ns.substring(with: match.range(at: i)) }
+            let start = match.range.location
+            var link = group(1) ?? group(2) ?? group(3) ?? ""
+            var end = start + match.range.length
+            if let bare = group(4) {
+                let before = ns.substring(to: start)
+                link = trimPunctuation(bare)
+                while true {
+                    let next = trimEmphasis(link, before: before)
+                    if next == link { break }
+                    link = next
+                }
+                end = start + (link as NSString).length
+            }
+            return ReasonLink(start: start, end: end, href: pageURL(link)?.href ?? link, target: group(3))
+        }
+    }
+
+    /// `trimPunctuation` (6347 :87-101): a `)` stays when the link opened a matching `(`.
     static func trimPunctuation(_ link: String) -> String {
         var chars = Array(link)
+        var extraClosers = 0
+        for c in chars { if c == "(" { extraClosers -= 1 } else if c == ")" { extraClosers += 1 } }
         while let last = chars.last, ".,;:!?)".contains(last) {
-            if last == ")", chars.filter({ $0 == "(" }).count > chars.filter({ $0 == ")" }).count - 1 { break }
+            if last == ")" {
+                if extraClosers <= 0 { break }
+                extraClosers -= 1
+            }
             chars.removeLast()
         }
         return String(chars)
