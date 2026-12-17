@@ -117,6 +117,7 @@ public enum FileLinks {
         var normalized = href.trimmingCharacters(in: .whitespaces)
         if normalized.hasPrefix("<"), normalized.hasSuffix(">") { normalized = String(normalized.dropFirst().dropLast()) }
         if normalized.isEmpty || normalized.hasPrefix("#") || normalized.hasPrefix("//") { return nil }
+        if let sandbox = sandboxLink(normalized) { return sandbox }
         var rawPath: String, rawHash: String
         var isFileURL = false
         if normalized.lowercased().hasPrefix("file:"), let url = URL(string: normalized.replacingOccurrences(of: #"%(?![0-9A-Fa-f]{2})"#, with: "%25", options: .regularExpression)),
@@ -145,6 +146,24 @@ public enum FileLinks {
         if path.hasPrefix("/") || path.hasPrefix("\\") || isWindowsAbsolutePath(path) || !path.contains("\\") { return nil }
         if matches(escapedCurrency, path) { return nil }
         return filePosition(path.replacingOccurrences(of: "\\", with: "/"), hash: hash)
+    }
+
+    /// `parseMarkdownSandboxFileLink` (markdownLinks.ts at 6347, #43525): `sandbox:/path` names a file on the thread's
+    /// host, inside the workspace or not, never a network share.
+    static func sandboxLink(_ href: String) -> (path: String, line: Int?, column: Int?)? {
+        guard href.count > 8, href.prefix(8).lowercased() == "sandbox:", href.dropFirst(8).hasPrefix("/") else { return nil }
+        let rest = href.dropFirst(8)
+        let hashIndex = rest.firstIndex(of: "#")
+        let beforeHash = rest[..<(hashIndex ?? rest.endIndex)]
+        let rawPath = String(beforeHash[..<(beforeHash.firstIndex(of: "?") ?? beforeHash.endIndex)])
+        let rawHash = hashIndex.map { String(rest[$0...]) } ?? ""
+        let path = rawPath.removingPercentEncoding ?? rawPath
+        let hash = rawHash.removingPercentEncoding ?? rawHash
+        // Two leading separators name a UNC or device path (`isNetworkPath`).
+        if path.count < 2 || path.hasPrefix("//") || path.hasPrefix("/\\") || path.contains("\0")
+            || path.unicodeScalars.contains(where: { $0 == "\t" || $0 == "\r" || $0 == "\n" }) { return nil }
+        let position = splitPosition(stripSlashPrefixedWindowsDrive(path), hash: hash)
+        return matches(elidedSegment, position.path) ? nil : position
     }
 
     private static func filePosition(_ path: String, hash: String) -> (path: String, line: Int?, column: Int?)? {

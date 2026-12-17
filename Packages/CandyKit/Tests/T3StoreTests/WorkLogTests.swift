@@ -75,6 +75,14 @@ private func dynamicTool(_ name: String, input: String) -> TurnItem {
         #expect(formatWorkspaceRelativePath("src/a.ts", workspaceRoot: "/repo/demo/") == "demo/src/a.ts")
         #expect(formatWorkspaceRelativePath("/elsewhere/a.ts", workspaceRoot: "/repo/demo") == "/elsewhere/a.ts")
         #expect(formatWorkspaceRelativePath("/repo/demo", workspaceRoot: "/repo/demo") == "demo")
+        // filePathDisplay.test.ts at 6347: a POSIX name keeps its backslashes (#46164); Windows roots fold them.
+        #expect(formatWorkspaceRelativePath(#"/repo/back\slash.txt:4"#, workspaceRoot: "/repo") == #"repo/back\slash.txt:4"#)
+        #expect(formatWorkspaceRelativePath(#"/C:/repo/src\a.ts:2"#, workspaceRoot: #"C:\repo"#) == "repo/src/a.ts:2")
+        #expect(formatWorkspaceRelativePath(#"//server/share/repo/src\a.ts"#, workspaceRoot: "//server/share/repo") == "repo/src/a.ts")
+        let windowsRoot = #"C:\Users\mike\dev-stuff\t3code"#
+        #expect(formatWorkspaceRelativePath(#"C:\Users\mike\.claude\settings.json:3"#, workspaceRoot: windowsRoot) == "C:/Users/mike/.claude/settings.json:3")
+        #expect(formatWorkspaceRelativePath("D:/data/report.csv", workspaceRoot: windowsRoot) == "D:/data/report.csv")
+        #expect(formatWorkspaceRelativePath("src/app.ts", workspaceRoot: windowsRoot) == "t3code/src/app.ts")
     }
 
     /// 6347 presentation.ts `workEntryCommandDescription` and `workEntryFileLabel` (#57448, #57460).

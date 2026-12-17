@@ -112,4 +112,16 @@ struct FileLinksTests {
         #expect(FileLinks.resolveAgainst("~/notes.txt", cwd: "/Users/alice/repo") == "/Users/alice/notes.txt")
         #expect(FileLinks.resolveAgainst("~\\notes.txt", cwd: "/Users/alice/repo") == "/Users/alice/repo/~\\notes.txt")
     }
+
+    /// markdownLinks.test.ts at 6347 (#43525): a sandbox link is an absolute host path, even outside the workspace.
+    @Test func sandboxLinksNameHostFiles() {
+        let href = "Sandbox:/Users/me/agent-output/example/brief%20%23final.txt#L3C2"
+        let parsed = FileLinks.parseLink(href)
+        #expect(parsed?.path == "/Users/me/agent-output/example/brief #final.txt" && parsed?.line == 3 && parsed?.column == 2)
+        #expect(FileLinks.resolveLink(href, cwd: "/Users/me/repo")?.targetPath == "/Users/me/agent-output/example/brief #final.txt:3:2")
+        for bad in ["sandbox://server/share/notes.txt", "sandbox:/%2Fserver/share/notes.txt", "sandbox:/%5Cserver/share/notes.txt",
+                    "sandbox:/tmp/bad%00name.txt", "sandbox:relative.txt"] {
+            #expect(FileLinks.parseLink(bad) == nil, "\(bad)")
+        }
+    }
 }

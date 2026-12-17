@@ -356,17 +356,22 @@ public func formatWorkspaceRelativePath(_ pathWithPosition: String, workspaceRoo
         path = String(path[..<match.range.lowerBound])
         suffix = ":\(line)" + (match.2.flatMap { Int($0) }.flatMap { $0 > 0 ? ":\($0)" : nil } ?? "")
     }
+    // A POSIX file name may contain `\`, so only Windows roots fold it into a separator (#46164).
+    let root = workspaceRoot ?? ""
+    let rootWithoutSlash = root.contains(/^\/[A-Za-z]:[\\\/]/) ? String(root.dropFirst()) : root
+    let windows = root.isEmpty || rootWithoutSlash.contains(/^[A-Za-z]:(?:[\/\\]|$)/) || rootWithoutSlash.hasPrefix("\\\\")
+        || root.hasPrefix("//")
     func normalize(_ p: String) -> String {
+        guard windows else { return p }
         let slashed = p.replacingOccurrences(of: "\\", with: "/")
         return slashed.contains(/^\/[A-Za-z]:[\\\/]/) ? String(slashed.dropFirst()) : slashed
     }
     let normalized = normalize(path)
     var display = normalized
-    if let root = workspaceRoot, !root.isEmpty {
-        let rootPath = normalize(root.replacing(/[\\\/]+$/, with: ""))
-        let label = fileBasename(rootPath)
-        let rootWithoutSlash = root.hasPrefix("/") && root.contains(/^\/[A-Za-z]:[\\\/]/) ? String(root.dropFirst()) : root
-        let caseInsensitive = rootWithoutSlash.contains(/^[A-Za-z]:(?:[\/\\]|$)/) || rootWithoutSlash.hasPrefix("\\\\")
+    if !root.isEmpty {
+        let rootPath = normalize(root).replacing(/\/+$/, with: "")
+        let label = rootPath.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let caseInsensitive = windows
         let compare = caseInsensitive ? normalized.lowercased() : normalized
         let rootCompare = caseInsensitive ? rootPath.lowercased() : rootPath
         let labelCompare = (caseInsensitive ? label.lowercased() : label) + "/"
