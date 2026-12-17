@@ -774,6 +774,8 @@ final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
         let next = Self.adding(input.text, to: words)
         input.text = ""
         if next != words { onChange?(next) }
+        // The Add button took focus; the next word goes in the same field (#57897).
+        window?.makeFirstResponder(input)
     }
 
     static func adding(_ typed: String, to words: JSONValue) -> JSONValue {

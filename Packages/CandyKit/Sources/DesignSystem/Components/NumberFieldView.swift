@@ -64,7 +64,23 @@ public final class NumberFieldView: BoxView {
         needsLayout = true
     }
 
+    /// Asked before typed text commits; `onBlur` is false for Return. False keeps the text as an unsaved draft.
+    public final var shouldCommit: (@MainActor (_ onBlur: Bool) -> Bool)?
+    /// Escape while the field has focus; true when it was handled, so it doesn't close the page.
+    public var takesEscape: (@MainActor () -> Bool)? {
+        get { input.takesEscape }
+        set { input.takesEscape = newValue }
+    }
+    /// Whether the shown text differs from the committed value.
+    public var hasDraft: Bool {
+        let shown = value.rounded() == value ? String(Int(value)) : String(value)
+        return input.text != shown
+    }
+    /// Puts back the committed value's text.
+    public func discardDraft() { syncText() }
+
     private func commit(_ text: String) {
+        if let shouldCommit, !shouldCommit(!input.state.focused) { return }
         guard let v = Double(text.trimmingCharacters(in: .whitespaces)) else { syncText(); return }
         value = min(max(v, range.lowerBound), range.upperBound)
         onChange?(value)

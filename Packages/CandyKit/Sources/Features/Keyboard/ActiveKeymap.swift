@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import T3Protocol
 
 /// The keybindings in effect: T3's defaults merged with the primary environment's resolved rules
@@ -46,12 +47,37 @@ extension KeyStroke {
         if let special = Self.specialKeys[event.keyCode] {
             key = special
         } else if let chars = event.charactersIgnoringModifiers?.lowercased(), !chars.isEmpty {
-            key = chars
+            key = Self.duplicateSymbolLetterKey(chars, keyCode: event.keyCode, layout: Self.layoutCharacter) ?? chars
         } else {
             return nil
         }
         self.init(key: key, physicalKey: Self.physicalKeys[event.keyCode], meta: flags.contains(.command), ctrl: flags.contains(.control),
                   shift: flags.contains(.shift), alt: flags.contains(.option), isRepeat: event.isARepeat)
+    }
+
+    /// `duplicateSymbolLetterKey` (shared keybindingMatching.ts at 6360, #47126): a custom layout can type a symbol on a
+    /// letter key while the symbol's own key still types it, like "." on H and on Period. The letter key then reads as
+    /// its letter so the two stay apart. Dvorak's "," on W has no second key, so it keeps the symbol.
+    static func duplicateSymbolLetterKey(_ key: String, keyCode: UInt16, layout: (UInt16) -> String?) -> String? {
+        guard let letter = physicalKeys[keyCode], letter.count == 1, letter.first!.isLetter, key != letter,
+              let symbolCode = physicalKeys.first(where: { $0.value == key })?.key,
+              layout(symbolCode)?.lowercased() == key else { return nil }
+        return letter
+    }
+
+    /// What the current keyboard layout types on a key with no modifiers.
+    static func layoutCharacter(_ keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { bytes -> String? in
+            guard let layout = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+            var dead: UInt32 = 0, length = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                                        OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, chars.count, &length, &chars)
+            return status == noErr && length > 0 ? String(utf16CodeUnits: chars, count: length) : nil
+        }
     }
 
     /// Named keys (`KeyboardEvent.key`, lowercased by `normalizeEventKey`).
