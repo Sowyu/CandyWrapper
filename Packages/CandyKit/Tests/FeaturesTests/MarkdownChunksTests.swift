@@ -53,7 +53,7 @@ struct MarkdownChunksTests {
     }
 
     /// markdownChunks.test.ts at 6347: definitions after quoted blocks, HTML one-liners and fences in
-    /// lists. T3 writes a quoted definition's destination in angle brackets; this keeps the source text.
+    /// lists. A quoted definition comes back with its destination in angle brackets, as T3 writes it.
     @Test func collectsDefinitionsAroundQuotesListsAndHTML() {
         for indent in ["", " "] {
             let text = ["Intro", "", "> # Note", "[qh]: /after-a-quoted-heading", "", "> ```sh", "> npm i", "> ```",
@@ -75,7 +75,7 @@ struct MarkdownChunksTests {
                 [qfm]: /after-a-quoted-fence-with-dollars
                 [qt]: /after-a-quoted-break
                 [qs]: /after-a-quoted-setext-heading
-                [qd]: /a-quoted-definition
+                [qd]: </a-quoted-definition>
                 [fence]: /after-fence
                 [html]: /after-an-html-block
                 [one-line]: /after-a-one-line-comment
@@ -105,7 +105,8 @@ struct MarkdownChunksTests {
 
     @Test func firstDocumentDefinitionWinsAndLineEndingsHold() {
         let text = "[id]: /first\n\n" + String(repeating: "x", count: 4100) + "\n\n# Next\n[id]: /later\n\n[id]"
-        let (chunks, definitions) = MarkdownChunks.split(text)
+        let split = MarkdownChunks.split(text)
+        let (chunks, definitions) = (split.chunks, split.definitions)
         #expect(chunks.count == 2)
         #expect(MarkdownChunks.withDefinitions(chunks[1].text, definitions).hasPrefix("[id]: /first\n\n# Next"))
         #expect(MarkdownChunks.withDefinitions("\u{FEFF}# A", "[a]: /b") == "\u{FEFF}[a]: /b\n\n# A")
