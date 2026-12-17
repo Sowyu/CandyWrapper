@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import zlib
 
 /// ZIP, TAR and gzip listings and entries for the archive viewer (binaryPreview.worker.ts at 6347). The bytes stay in
 /// memory: nothing is written to disk, and an entry inflates only when it is opened, within T3's limits.
@@ -298,19 +299,29 @@ public struct Archive: Sendable {
         return (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[data.startIndex + at + $1]) << (8 * $1) }
     }
 
-    /// The members of a gzip file, inflated, at most `limit` bytes.
-    // ponytail: one member; T3 also joins `cat a.gz b.gz`. Loop over members if users preview concatenated gzip.
+    /// The members of a gzip file, joined as `cat a.gz b.gz > c.gz` writes them (#46789), at most `limit` bytes.
+    /// The inflater reports where each member's data ends, so a header byte run inside the data is never taken for
+    /// the next member. Bytes after the last member that start no member are ignored, as `gzip -d` does.
     static func gunzip(_ data: Data, limit: Int) throws(Failure) -> Data {
-        let b = [UInt8](data.prefix(10))
-        guard b.count == 10, b[0] == 0x1F, b[1] == 0x8B, b[2] == 8 else { throw .damaged }
-        let flags = b[3]
-        var at = 10
-        if flags & 4 != 0 { at += 2 + Int(u16(data, at)) }
-        if flags & 8 != 0 { while at < data.count, data[data.startIndex + at] != 0 { at += 1 }; at += 1 }
-        if flags & 16 != 0 { while at < data.count, data[data.startIndex + at] != 0 { at += 1 }; at += 1 }
-        if flags & 2 != 0 { at += 2 }
-        guard at < data.count else { throw .damaged }
-        return try inflate(data.subdata(in: data.startIndex + at ..< data.endIndex), limit: limit)
+        var output = Data()
+        var start = 0
+        repeat {
+            let b = [UInt8](data.dropFirst(start).prefix(10))
+            guard b.count == 10, b[0] == 0x1F, b[1] == 0x8B, b[2] == 8 else { throw .damaged }
+            let flags = b[3]
+            var at = start + 10
+            if flags & 4 != 0 { at += 2 + Int(u16(data, at)) }
+            if flags & 8 != 0 { while at < data.count, data[data.startIndex + at] != 0 { at += 1 }; at += 1 }
+            if flags & 16 != 0 { while at < data.count, data[data.startIndex + at] != 0 { at += 1 }; at += 1 }
+            if flags & 2 != 0 { at += 2 }
+            guard at < data.count else { throw .damaged }
+            let (member, used) = try inflateMember(data.subdata(in: data.startIndex + at ..< data.endIndex), limit: limit - output.count)
+            output.append(member)
+            // The CRC and size trailer.
+            start = at + used + 8
+            guard start <= data.count else { throw .damaged }
+        } while data.count - start >= 10 && data[data.startIndex + start] == 0x1F && data[data.startIndex + start + 1] == 0x8B
+        return output
     }
 
     /// Raw DEFLATE, stopping with `expandedTooLarge` past `limit` bytes.
@@ -339,5 +350,34 @@ public struct Archive: Sendable {
         if output.count > limit { throw .expandedTooLarge }
         guard status == COMPRESSION_STATUS_END else { throw .entryDamaged }
         return output
+    }
+
+    /// One gzip member's raw DEFLATE data and how many input bytes it used. Compression's decoder reads past the
+    /// stream's end, so this uses zlib, which stops there.
+    private static func inflateMember(_ input: Data, limit: Int) throws(Failure) -> (Data, Int) {
+        var stream = z_stream()
+        guard inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw .damaged }
+        defer { inflateEnd(&stream) }
+        let chunk = 64 * 1024
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
+        defer { buffer.deallocate() }
+        var output = Data()
+        let status: Int32 = input.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return Z_DATA_ERROR }
+            stream.next_in = UnsafeMutablePointer(mutating: base)
+            stream.avail_in = uInt(raw.count)
+            while true {
+                stream.next_out = buffer
+                stream.avail_out = uInt(chunk)
+                let status = zlib.inflate(&stream, Z_NO_FLUSH)
+                output.append(buffer, count: chunk - Int(stream.avail_out))
+                if output.count > limit { return Z_MEM_ERROR }
+                // Z_OK with input left over or a full buffer goes on; anything else ends the member.
+                guard status == Z_OK, stream.avail_in > 0 || stream.avail_out == 0 else { return status }
+            }
+        }
+        if output.count > limit { throw .expandedTooLarge }
+        guard status == Z_STREAM_END else { throw .entryDamaged }
+        return (output, input.count - Int(stream.avail_in))
     }
 }

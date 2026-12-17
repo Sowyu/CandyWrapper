@@ -76,6 +76,26 @@ struct ArchiveTests {
         #expect(try single.entry("notes.txt") == Data("note".utf8))
     }
 
+    /// binaryPreview.worker.test.ts at 6347 (#46789): `cat a.gz b.gz` opens as one file.
+    @Test func joinedGzipMembers() throws {
+        func hex(_ s: String) -> Data { Data(stride(from: 0, to: s.count, by: 2).map { UInt8(s.dropFirst($0).prefix(2), radix: 16)! }) }
+        let first = hex("1f8b08000000000000034bcb2c2a2ee102002ab34ac706000000")
+        let second = hex("1f8b08000000000000032b4e4dcecf4be102007ec00f0607000000")
+        let joined = try Archive.open(first + second, name: "joined.gz")
+        #expect(joined.entries.map(\.path) == ["joined"] && joined.entries.first?.size == 13)
+        #expect(String(decoding: try joined.entry("joined"), as: UTF8.self) == "first\nsecond\n")
+        // A stored block whose data is a gzip header run.
+        let run = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3, 0x01, 5, 0, 0xFA, 0xFF, 0x1F, 0x8B, 8, 0, 0x0A]) + Data(count: 8)
+        #expect(try Archive.open(run + second, name: "run.gz").entries.first?.size == 12)
+        // Twenty members, and trailing zeros after the last.
+        let many = Data((0..<20).flatMap { _ in first }) + Data(count: 16)
+        #expect(try Archive.open(many, name: "many.gz").entries.first?.size == 120)
+        // Truncated members fail without trapping.
+        for cut in [3, 12, first.count - 4, first.count + 15] {
+            #expect(throws: Archive.Failure.self) { try Archive.open((first + second).prefix(cut), name: "cut.gz") }
+        }
+    }
+
     @Test func limitsHold() throws {
         let zeros = deflate(Data(count: 1_000_000))
         #expect(throws: Archive.Failure.expandedTooLarge) { try Archive.inflate(zeros, limit: 1000) }
