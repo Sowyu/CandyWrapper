@@ -1403,7 +1403,7 @@ final class ThreadController {
         sidebar.actions.openPullRequest = { [weak self, weak sidebar] id in
             guard let self, let thread = sidebar?.snapshot?.threads.first(where: { $0.id == id }) else { return }
             if !ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp") || NSApp.currentEvent?.buttonNumber == 2 {
-                if let href = ThreadPullRequests.current(thread.pullRequests ?? [])?.url ?? thread.linkedPullRequest?.url ?? thread.branchPullRequest?.url,
+                if let href = ThreadPullRequests.current(thread.pullRequests ?? [])?.url ?? thread.linkedPullRequest?.url ?? thread.shownBranchPullRequest?.url,
                    let url = SafeExternalURL.parse(href) { NSWorkspace.shared.open(url) }
                 return
             }
@@ -1803,7 +1803,7 @@ final class ThreadController {
             }
             if let self {
                 let thread = self.sidebar?.snapshot?.threads.thread(id)
-                let link = thread?.linkedPullRequest ?? thread?.branchPullRequest
+                let link = thread?.linkedPullRequest ?? thread?.shownBranchPullRequest
                 self.pullRequests.followLink(from: observedLink, to: link)
                 observedLink = link
                 self.panel.onProactivePullRequest = { [weak self] in self?.pullRequests.openProactive() }

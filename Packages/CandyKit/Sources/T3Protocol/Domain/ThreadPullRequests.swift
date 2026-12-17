@@ -26,6 +26,18 @@ extension ThreadPullRequestLink {
     public var key: ThreadPullRequestKey { ThreadPullRequestKey(host: host, repository: repository, number: number) }
 }
 
+extension ThreadShell {
+    /// `branchPullRequest` unless the user unlinked it: unlinking leaves a tombstone, so it no longer stands in
+    /// (6347 models.ts:385-391 and `isThreadPullRequestDismissed`, threadPullRequests.ts:423, #46662).
+    public var shownBranchPullRequest: ThreadLinkedPullRequest? {
+        guard let branch = branchPullRequest, let links = pullRequests else { return branchPullRequest }
+        let tombstones = links.filter { $0.source == .stackDismissed }
+        guard !tombstones.isEmpty else { return branch }
+        let target = branch.url.lowercased(), parsed = ChangeRequestURL.parse(branch.url)?.key.id
+        return tombstones.contains { $0.url.lowercased() == target || $0.key.id == parsed } ? nil : branch
+    }
+}
+
 /// A change request named by its URL (`ChangeRequestLink`, changeRequestUrl.ts).
 public enum ChangeRequestURL {
     public struct Link: Hashable, Sendable {
@@ -82,7 +94,7 @@ public enum ChangeRequestURL {
     public static func url(kind: String?, host: String, repository: String, number: Int) -> String? {
         switch kind {
         case "github": "https://\(host)/\(repository)/pull/\(number)"
-        case "forgejo": "https://\(host)/\(repository)/pulls/\(number)"
+        case "forgejo", "gitcafe": "https://\(host)/\(repository)/pulls/\(number)"
         case "gitlab": "https://\(host)/\(repository)/-/merge_requests/\(number)"
         case "bitbucket": "https://\(host)/\(repository)/pull-requests/\(number)"
         case "azure-devops": "https://\(canonicalRepositoryKey("\(host)/\(repository)".lowercased()))/pullrequest/\(number)"
@@ -112,8 +124,11 @@ public enum ChangeRequestURL {
             return String(s[r])
         }
         var normalized = trimmed
-        if let arg = first(#"^tea\s+(?:pr|pulls)\s+checkout\s+(.+)$"#, trimmed) ?? first(#"^gh\s+pr\s+checkout\s+(.+)$"#, trimmed)
-            ?? first(#"^glab\s+mr\s+checkout\s+(.+)$"#, trimmed) {
+        // Each host's `CHECKOUT_COMMAND` at 6347: gh co (#57675), fj pr (#50518) and cafe pr (#50453).
+        let commands = [#"^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$"#, #"^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$"#,
+                        #"^glab\s+mr\s+checkout\s+(.+)$"#, #"^cafe\s+pr\s+checkout\s+(\S.*)$"#, #"^origin\s+pr\s+checkout\s+(.+)$"#,
+                        #"^src\s+pr\s+checkout\s+(.+)$"#]
+        if let arg = commands.lazy.compactMap({ first($0, trimmed) }).first {
             normalized = arg.trimmingCharacters(in: .whitespaces)
         } else if let args = first(#"^az\s+repos\s+pr\s+checkout\s+(.+)$"#, trimmed) {
             let parts = args.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -129,7 +144,7 @@ public enum ChangeRequestURL {
                            #"^https://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)(?:[/?#].*)?$"#,
                            #"^https://[^/\s]*gitlab[^/\s]*/.+/-/merge_requests/(\d+)(?:[/?#].*)?$"#,
                            #"^https://(?:dev\.azure\.com/[^/\s]+/[^/\s]+|[^/\s]+\.visualstudio\.com/[^/\s]+)/_git/[^/\s]+/pullrequest/(\d+)(?:[/?#].*)?$"#]
-        if urlPatterns.contains(where: { first($0, normalized) != nil }) { return normalized }
+        if urlPatterns.contains(where: { first($0, normalized) != nil }) || parse(normalized) != nil { return normalized }
         return first(#"^#?(\d+)$"#, normalized)
     }
 }
@@ -141,15 +156,50 @@ public enum ThreadPullRequests {
         links.filter { $0.source != .stackDismissed }
     }
 
-    /// `threadPullRequestSearchTerms` (threadPullRequests.ts:341-364): `#n`, `repo#n` and the URL of
-    /// the branch's pull request and each visible link (with its title), else of the legacy link.
+    /// `threadPullRequestSearchTerms` (6347 threadPullRequests.ts:57-120): `#n`, `repo#n` and the URL of
+    /// the branch's pull request and each visible link, else of the legacy link. Only the newest three
+    /// links add their titles. A link to the branch's own pull request, found by host, repository and
+    /// number since it can be a comment or files-tab URL, stands in for it and keeps its title
+    /// (#44495, #46814, #47471).
     public static func searchTerms(_ thread: ThreadShell) -> [String] {
-        func terms(_ r: ThreadLinkedPullRequest) -> [String] { ["#\(r.number)", "\(r.repository)#\(r.number)", r.url] }
-        let branch = thread.branchPullRequest.map(terms) ?? []
-        if let links = thread.pullRequests, !links.isEmpty {
-            return branch + visible(links).flatMap { ["#\($0.number)", "\($0.repository)#\($0.number)", $0.url, $0.snapshot?.title ?? ""] }
+        searchPullRequests(thread).flatMap { ["#\($0.number)"] + $0.references + ($0.title.map { [$0] } ?? []) }
+    }
+
+    /// `ThreadSearchPullRequest`: `references` are `owner/repo#123` and URLs, matched only by a whole query.
+    public struct SearchPullRequest: Sendable, Equatable {
+        public var number: Int
+        public var title: String?
+        public var references: [String]
+    }
+
+    /// `threadSearchPullRequests` (6347 threadPullRequests.ts:57-108).
+    public static func searchPullRequests(_ thread: ThreadShell) -> [SearchPullRequest] {
+        func entry(_ number: Int, _ repository: String, _ url: String, _ title: String?) -> SearchPullRequest {
+            SearchPullRequest(number: number, title: title, references: ["\(repository)#\(number)", url])
         }
-        return branch + (thread.linkedPullRequest.map(terms) ?? [])
+        let branchPR = thread.shownBranchPullRequest
+        let branch = branchPR.map { [entry($0.number, $0.repository, $0.url, nil)] } ?? []
+        guard let links = thread.pullRequests, !links.isEmpty else {
+            return branch + (thread.linkedPullRequest.map { [entry($0.number, $0.repository, $0.url, nil)] } ?? [])
+        }
+        let indexed = Array(visible(links).enumerated())
+        let newestFirst: [ThreadPullRequestLink] = indexed.sorted { a, b in
+            let l = activity(a.element), r = activity(b.element)
+            return l != r ? l > r : a.offset < b.offset
+        }.map(\.element)
+        func host(_ url: String) -> String? { PreviewURL.host(of: url)?.lowercased() }
+        var branchLink: ThreadPullRequestLink?
+        if let b = branchPR, let h = host(b.url) {
+            // Tombstones count too, so an unlinked branch PR stays out of search.
+            branchLink = links.first { $0.number == b.number && $0.repository.lowercased() == b.repository.lowercased() && host($0.url) == h }
+        }
+        var out = branchLink == nil ? branch : []
+        for (index, link) in newestFirst.enumerated() {
+            var result = entry(link.number, link.repository, link.url, index < 3 ? link.snapshot?.title : nil)
+            if let branchPR, let branchLink, link.key.id == branchLink.key.id, link.url != branchPR.url { result.references.append(branchPR.url) }
+            out.append(result)
+        }
+        return out
     }
 
     private static func isOpen(_ link: ThreadPullRequestLink) -> Bool { link.snapshot == nil || link.snapshot?.state == .open }

@@ -455,6 +455,7 @@ final class PullRequestThreadCommentView: DSView, FocusWithinObserver {
         reactions.canReact = canReact
         reactions.reactions = c.reactions ?? []
         body.cwd = cwd
+        body.changeRequestURL = c.url
         body.setMarkdown(emoji ? GitHubEmoji.expandMarkdown(c.body) : c.body, preservesLineBreaks: lineBreaks)
         edit.iconSize = 12
         edit.setAccessibilityLabel("Edit comment")

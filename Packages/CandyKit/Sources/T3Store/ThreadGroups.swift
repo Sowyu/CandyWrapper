@@ -113,7 +113,7 @@ public enum ThreadGroups {
             let visible = ThreadPullRequests.visible(thread.pullRequests ?? [])
             for link in visible { keys.insert("\(link.host)/\(link.repository)#\(link.number)") }
             // ponytail: the legacy link keys by repository and number; a host-qualified key needs the URL parser
-            if visible.isEmpty, let legacy = thread.linkedPullRequest ?? thread.branchPullRequest {
+            if visible.isEmpty, let legacy = thread.linkedPullRequest ?? thread.shownBranchPullRequest {
                 keys.insert("legacy/\(legacy.repository)#\(legacy.number)")
             }
         }

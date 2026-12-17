@@ -326,4 +326,19 @@ import T3Protocol
         #expect(SidebarPullRequestBadge.search(thread, query: "#124") == nil)
         #expect(SidebarPullRequestBadge.search(thread, query: " ") == nil)
     }
+
+    /// 6347 threadPullRequests.test.ts: the branch's PR linked through a comment URL keeps its title, and an
+    /// unlink's tombstone keeps the branch PR out (#44495, #46814, #47471, #46662).
+    @Test func threadSearchBranchPullRequest() {
+        let branch = #""branchPullRequest":{"projectId":"p","repository":"o/r","number":7,"url":"https://github.com/o/r/pull/7"}"#
+        func link(_ url: String, source: String, title: String) -> String {
+            #"{"host":"github.com","repository":"o/r","number":7,"url":"\#(url)","source":"\#(source)","linkedAt":"2026-01-01T00:00:00Z","#
+                + #""snapshot":{"state":"open","title":"\#(title)","headBranch":"h","baseBranch":"main","isDraft":false,"syncedAt":"2026-01-01T00:00:00Z"}}"#
+        }
+        let linked = ComposerFeedbackTests.shell(#""status":"idle",\#(branch),"pullRequests":[\#(link("https://github.com/o/r/pull/7#issuecomment-1", source: "manual", title: "Fix the thing"))]"#)
+        #expect(ThreadPullRequests.searchTerms(linked) == ["#7", "o/r#7", "https://github.com/o/r/pull/7#issuecomment-1", "https://github.com/o/r/pull/7", "Fix the thing"])
+        let unlinked = ComposerFeedbackTests.shell(#""status":"idle",\#(branch),"pullRequests":[\#(link("https://github.com/o/r/pull/7#issuecomment-1", source: "stack-dismissed", title: "Fix"))]"#)
+        #expect(unlinked.shownBranchPullRequest == nil)
+        #expect(ThreadPullRequests.searchTerms(unlinked).isEmpty)
+    }
 }

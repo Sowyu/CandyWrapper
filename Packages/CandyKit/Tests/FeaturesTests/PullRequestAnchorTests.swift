@@ -8,6 +8,16 @@ struct PullRequestAnchorTests {
     static let url = "https://github.com/owner/repo/pull/7"
     static let gitlab = "https://gitlab.com/group/repo/-/merge_requests/7"
 
+    /// 6347 #44563, #44572, #43887: uppercase anchors and commits, Bitbucket's tabs.
+    @Test func uppercaseAndBitbucket() {
+        #expect(A.normalize("R123") == "discussion_r123")
+        #expect(A.matches("IssueComment-5", url: "\(Self.url)#issuecomment-5"))
+        let sha = String(repeating: "AB", count: 20)
+        #expect(A.linkCommit("\(Self.url)/commits/\(sha)") == sha.lowercased())
+        #expect(A.pathTab("/ws/repo/pull-requests/7/diff") == .code)
+        #expect(A.pathTab("/ws/repo/pull-requests/7/commits") == .commits)
+    }
+
     @Test(arguments: ["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff-123"])
     func reviewCommentAliases(_ hash: String) {
         #expect(A.parse("\(Self.url)#\(hash)") == .timeline("discussion_r123"))

@@ -1115,17 +1115,6 @@ extension PaletteScoring {
     /// `threadSearchPullRequests` (packages/shared/src/threadPullRequests.ts:23-53): every pull request matches by
     /// number and link, only the newest three by title.
     static func searchPullRequests(_ thread: ThreadShell) -> [ThreadSearchSubject.PullRequest] {
-        let entry = { (repository: String, number: Int, url: String, title: String?) in
-            ThreadSearchSubject.PullRequest(number: number, title: title, references: ["\(repository)#\(number)", url])
-        }
-        let branch = thread.branchPullRequest.map { [entry($0.repository, $0.number, $0.url, nil)] } ?? []
-        if let links = thread.pullRequests, !links.isEmpty {
-            let updated = { (l: ThreadPullRequestLink) in (l.snapshot?.updatedAt ?? l.linkedAt).epochMs ?? 0 }
-            let newestFirst = ThreadPullRequests.visible(links).enumerated()
-                .sorted { updated($0.element) != updated($1.element) ? updated($0.element) > updated($1.element) : $0.offset < $1.offset }
-                .map(\.element)
-            return branch + newestFirst.enumerated().map { index, l in entry(l.repository, l.number, l.url, index < 3 ? l.snapshot?.title : nil) }
-        }
-        return branch + (thread.linkedPullRequest.map { [entry($0.repository, $0.number, $0.url, nil)] } ?? [])
+        ThreadPullRequests.searchPullRequests(thread).map { .init(number: $0.number, title: $0.title, references: $0.references) }
     }
 }

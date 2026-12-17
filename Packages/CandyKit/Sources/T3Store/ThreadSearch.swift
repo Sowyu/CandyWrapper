@@ -46,16 +46,8 @@ extension SidebarModel {
     /// `OrchestrationSearchThreadsInput.query` has a two-character floor (threadSearch.ts:17).
     public static let threadSearchMinLength = 2
 
-    /// Port of `threadPullRequestSearchTerms` (packages/shared/src/threadPullRequests.ts:312-326).
-    public static func threadPullRequestSearchTerms(_ thread: ThreadShell) -> [String] {
-        if let links = thread.pullRequests, !links.isEmpty {
-            return links.filter { $0.source.rawValue != "stack-dismissed" }.flatMap { link in
-                ["#\(link.number)", "\(link.repository)#\(link.number)", link.url, link.snapshot?.title ?? ""]
-            }
-        }
-        guard let legacy = thread.linkedPullRequest else { return [] }
-        return ["#\(legacy.number)", "\(legacy.repository)#\(legacy.number)", legacy.url]
-    }
+    /// `threadPullRequestSearchTerms`, shared with the palette's badge.
+    public static func threadPullRequestSearchTerms(_ thread: ThreadShell) -> [String] { ThreadPullRequests.searchTerms(thread) }
 
     /// Port of `searchSidebarThreads` (Sidebar.logic.ts:1080-1111): title or linked PR matches first,
     /// then threads whose messages the server matched, each in the input (shelf) order.

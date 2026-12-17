@@ -140,6 +140,12 @@ public final class MarkdownView: DSView {
     public var imageBaseDir: String? {
         didSet { if imageBaseDir != oldValue { invalidate() } }
     }
+    /// A pull request's or issue's URL when this renders its text. A root-relative image there, like
+    /// GitCafe's `/api/attachments/<id>`, loads from the forge, never as a file on the host
+    /// (`resolveChangeRequestMediaUrl`, 6347 pullRequestReferences.ts:25-37, wordsHast.ts:955-961).
+    public var changeRequestURL: String? {
+        didSet { if changeRequestURL != oldValue { invalidate() } }
+    }
 
     /// A plain click on a file chip (`inEditor` false) or a Cmd-click (`inEditor` true). T3 opens the file
     /// in its right files panel (`panelPath`; media in the media viewer, PDF and HTML in the browser
@@ -832,7 +838,8 @@ public final class MarkdownView: DSView {
             for item in layout(forWidth: bounds.width).images {
                 switch item {
                 case .remoteImage(let url, let alt, let rect):
-                    let source = MarkdownImageSource.classify(url.absoluteString, workspaceRoot: imageBaseDir ?? cwd)
+                    let source = MarkdownImageSource.classify(MarkdownImageSource.changeRequestMedia(url.absoluteString, base: changeRequestURL),
+                                                              workspaceRoot: imageBaseDir ?? cwd)
                     if InlineAudioSource.isAudio(name: url.absoluteString), source != .blocked {
                         let key = source.key
                         audioKeys.insert(key)

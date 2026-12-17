@@ -35,17 +35,20 @@ public enum PullRequestAnchor: Equatable, Sendable {
     }
 
     /// `normalizePullRequestCommentAnchor`: `r123` and `discussion-diff-123R5` are `discussion_r123`.
+    /// Lowercased, so `#R123` and `#IssueComment-1` match their timeline items (#44563).
     static func normalize(_ anchor: String) -> String {
-        guard let m = match(#"^(?:r|discussion-diff-)(\d+)(?:[LR]\d+(?:-[LR]\d+)?)?$"#, anchor), let n = m[1] else { return anchor }
+        let anchor = anchor.lowercased()
+        guard let m = match(#"^(?:r|discussion-diff-)(\d+)(?:[lr]\d+(?:-[lr]\d+)?)?$"#, anchor), let n = m[1] else { return anchor }
         return "discussion_r\(n)"
     }
 
-    /// `pullRequestPathTab`: GitHub's tabs and GitLab's equivalents; Forgejo spells it `/pulls/`.
+    /// `pullRequestPathTab`: GitHub's tabs and GitLab's equivalents; Forgejo spells it `/pulls/`, Bitbucket
+    /// `/pull-requests/` with a `diff` tab (#43887).
     static func pathTab(_ path: String) -> PullRequestAnchor? {
-        guard let m = match(#"/(?:pulls?|-/merge_requests)/\d+/([a-z]+)(?:/(.*))?$"#, path), let tab = m[1]?.lowercased() else { return nil }
+        guard let m = match(#"/(?:pulls?|pull-requests|-/merge_requests)/\d+/([a-z]+)(?:/(.*))?$"#, path), let tab = m[1]?.lowercased() else { return nil }
         let rest = m[2] ?? ""
         switch tab {
-        case "files", "changes", "diffs": return .code
+        case "files", "changes", "diffs", "diff": return .code
         case "commits":
             if rest.isEmpty { return .commits }
             return match(#"^[a-f0-9]{40}/?$"#, rest) != nil ? .code : nil
@@ -106,14 +109,17 @@ public enum PullRequestAnchor: Equatable, Sendable {
     }
 
     /// `pullRequestAnchorMatchesUrl`.
-    public static func matches(_ anchor: String, url: String?) -> Bool { normalize(hash(url)) == anchor }
+    public static func matches(_ anchor: String, url: String?) -> Bool { normalize(hash(url)) == normalize(anchor) }
 
     /// `resolvePullRequestReviewAnchor`: a review with no words of its own resolves to the earliest
     /// line comment it posted.
     public static func resolveReview(_ anchor: String, commentURLs: [String?], threadComments: [(url: String?, createdAt: String, reviewUrl: String?)]) -> String {
         guard match(#"^pullrequestreview-\d+$"#, anchor) != nil else { return anchor }
-        if commentURLs.contains(where: { matches(anchor, url: $0) }) { return anchor }
-        let posted = threadComments.filter { $0.url != nil && matches(anchor, url: $0.reviewUrl) }.min { $0.createdAt < $1.createdAt }
+        // Normalized once, not per comment (#57653).
+        let wanted = normalize(anchor)
+        let hit = { (url: String?) in normalize(hash(url)) == wanted }
+        if commentURLs.contains(where: hit) { return anchor }
+        let posted = threadComments.filter { $0.url != nil && hit($0.reviewUrl) }.min { $0.createdAt < $1.createdAt }
         let own = posted.map { normalize(hash($0.url)) } ?? ""
         return own.isEmpty ? anchor : own
     }
@@ -133,6 +139,6 @@ public enum PullRequestAnchor: Equatable, Sendable {
             ? c.queryItems?.first { $0.name == "commit_id" }?.value
             : match(#"/pulls?/\d+/commits/([a-f0-9]{40})/?$"#, c.path)?[1] ?? nil
         guard let commit, match(#"^[a-f0-9]{40}$"#, commit) != nil else { return nil }
-        return commit
+        return commit.lowercased()
     }
 }

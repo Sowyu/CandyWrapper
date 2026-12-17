@@ -12,6 +12,13 @@ enum MarkdownImageSource: Equatable, Sendable {
     case workspaceFile(String)
     case blocked
 
+    /// `resolveChangeRequestMediaUrl` (6347 pullRequestReferences.ts:29-36): `/path` against the change request's origin.
+    static func changeRequestMedia(_ value: String, base: String?) -> String {
+        guard let base, value.hasPrefix("/"), !value.hasPrefix("//"), !value.hasPrefix("/\\"),
+              let resolved = URL(string: value, relativeTo: URL(string: base))?.absoluteURL else { return value }
+        return resolved.absoluteString
+    }
+
     static func classify(_ value: String, workspaceRoot: String?) -> MarkdownImageSource {
         var source = value.trimmingCharacters(in: .whitespaces)
         if source.hasPrefix("<"), source.hasSuffix(">") { source = String(source.dropFirst().dropLast()) }

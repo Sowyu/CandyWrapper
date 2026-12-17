@@ -177,8 +177,10 @@ public final class PullRequestCodeView: DSView {
 
     /// The slices read so far, in order; `nextCursor` says more is owed.
     func set(patches: [String], loading: Bool, error: String?, nextCursor: String?, moreLoading: Bool, moreError: String?,
-             commit: String?, commits: [PullRequestCommit]) {
-        self.commits = commits.sorted { (T3Timestamp($0.committedDate).epochMs ?? 0) > (T3Timestamp($1.committedDate).epochMs ?? 0) }
+             commit: String?, commits: [PullRequestCommit], provider: String? = nil) {
+        // `newestCommitsFirst` (6347, #49862): GitHub lists commits oldest first even when timestamps tie.
+        self.commits = provider == "github" ? commits.reversed()
+            : commits.sorted { (T3Timestamp($0.committedDate).epochMs ?? 0) > (T3Timestamp($1.committedDate).epochMs ?? 0) }
         if commit != self.commit { draft = nil; viewedAnchor = nil; foldChoices = [:]; withheldNotices = [:] }
         self.commit = commit
         self.nextCursor = nextCursor

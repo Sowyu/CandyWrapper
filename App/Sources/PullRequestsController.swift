@@ -1442,7 +1442,7 @@ final class ThreadPullRequestsController {
             return PullRequestSurfaceTarget(projectId: projectForLink?.id.localId.rawValue ?? projectId, host: current.host,
                                             repository: current.repository, number: current.number, url: current.url)
         }
-        if let legacy = thread.linkedPullRequest ?? thread.branchPullRequest {
+        if let legacy = thread.linkedPullRequest ?? thread.shownBranchPullRequest {
             return PullRequestSurfaceTarget(projectId: legacy.projectId.rawValue, repository: legacy.repository, number: legacy.number, url: legacy.url)
         }
         return nil
@@ -1465,7 +1465,7 @@ final class ThreadPullRequestsController {
         if capabilities.has(env, "threadPullRequests"), !visible.isEmpty {
             return visible.map { "\($0.host)|\($0.repository.lowercased())|\($0.number)" }.sorted().joined(separator: ",")
         }
-        return (thread.linkedPullRequest ?? thread.branchPullRequest).map { "\($0.projectId):\($0.repository):\($0.number)" }
+        return (thread.linkedPullRequest ?? thread.shownBranchPullRequest).map { "\($0.projectId):\($0.repository):\($0.number)" }
     }
 
     func openProactive() {
