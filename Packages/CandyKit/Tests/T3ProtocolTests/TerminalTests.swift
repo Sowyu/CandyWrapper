@@ -33,6 +33,20 @@ struct TerminalTests {
         #expect(TerminalRPC.closeInput(threadId: "t", terminalId: "term-1", deleteHistory: true) == (try Self.json(#"{"threadId":"t","terminalId":"term-1","deleteHistory":true}"#)))
     }
 
+    /// terminalInputWriter.ts and contracts/terminal.ts at 6347 (#42948, #48865, #51810).
+    @Test func splitWritesAndInterrupts() throws {
+        #expect([1, 2, 3].map { count in (0..<count).map { TerminalRPC.writePhase($0, count) } }
+                == [[nil], ["start", "end"], ["start", "continue", "end"]])
+        #expect(TerminalRPC.writeInput(threadId: "t", terminalId: "x", data: "", plainWrite: "abort")
+                == (try Self.json(#"{"threadId":"t","terminalId":"x","data":"","plainWrite":"abort"}"#)))
+        for interrupt in ["\u{03}", "\u{04}", "\u{1b}[99;5u", "\u{1b}[100;5u", "\u{1b}[99;69u", "\u{1b}[99:67;133:1u"] {
+            #expect(TerminalRPC.isInterrupt(interrupt), "\(interrupt.debugDescription)")
+        }
+        for other in ["c", "\u{1b}[99;6u", "\u{1b}[99;1u", "\u{1b}[101;5u", "\u{1b}[200~"] {
+            #expect(!TerminalRPC.isInterrupt(other), "\(other.debugDescription)")
+        }
+    }
+
     @Test func writeChunksKeepCharacters() {
         let long = String(repeating: "é", count: TerminalRPC.maxWriteLength + 3)
         let chunks = TerminalRPC.writeChunks(long)

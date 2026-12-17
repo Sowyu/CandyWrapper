@@ -899,8 +899,28 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             if !dropped { super.pasteAsPlainText(nil) }
             return false
         }
+        // Pasted thread links join the copied records, and become chips once the draft takes them
+        // (`readPastedComposerClipboard`, `importPastedComposerText`, composerInlineTokenPaste.ts:33-100 at 6347).
+        let title = pastedThreadTitle ?? { _, _ in nil }
+        var context = fragment
+        let threads = ComposerThreadLinks.contextReferences(text, copied: fragment?.records ?? [], title: title)
+        if let source = fragment?.sourceEnvironmentId ?? threads.records.first?["environmentId"]?.stringValue, !threads.records.isEmpty {
+            let pasted = Set(ComposerContext.referencedIds(threads.text))
+            var records = fragment?.records ?? []
+            for record in threads.records {
+                records.removeAll { $0["contextId"] == record["contextId"] }
+                records.append(record)
+            }
+            context = ComposerContextImport.Fragment(records: records.filter { pasted.contains($0["contextId"]?.stringValue ?? "") },
+                                                     sourceEnvironmentId: source)
+        }
         // The draft takes the records under its own ids and the text follows (`importPastedComposerText`).
-        if let fragment, let ids = onPasteFragment?(fragment) { text = ComposerContextImport.rewrite(text, ids: ids) }
+        if let context, let ids = onPasteFragment?(context), !ids.isEmpty {
+            text = ComposerContextImport.rewrite(text, ids: ids)
+            // A thread the import refused, on a machine this agent cannot read, stays the link it was.
+            text = ComposerThreadLinks.contextReferences(text, copied: context.records, title: title,
+                                                        accept: { $0["contextId"]?.stringValue.flatMap { ids[$0] } }).text
+        }
         // T3 reads only the plain text flavor (handlePaste): a page's HTML arrives as the text the
         // browser wrote beside it, and Markdown in it becomes blocks and marks.
         breakUndoCoalescing()
@@ -917,6 +937,26 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
     var onPasteAttachments: ((NSPasteboard) -> Bool)?
     /// Pasted text and whether Cmd+Shift+V asked to keep it inline; true when the composer took it.
     var onPasteText: ((String, Bool) -> Bool)?
+    /// The title of a thread this app has loaded, by environment and thread id, for chips made from pasted links.
+    var pastedThreadTitle: ((String, String) -> String?)?
+    /// Scrolls the conversation with a scroll command; true when it took the key.
+    var onTimelineScroll: ((Selector) -> Bool)?
+    static let timelineScrollSelectors: [UInt16: Selector] = [
+        116: #selector(NSResponder.scrollPageUp(_:)), 121: #selector(NSResponder.scrollPageDown(_:)),
+        115: #selector(NSResponder.scrollToBeginningOfDocument(_:)), 119: #selector(NSResponder.scrollToEndOfDocument(_:)),
+    ]
+    /// `canScrollInDirection` and `caretAtBoundary`: the prompt is at its own end that way, and for Home and End the
+    /// caret sits at the prompt's start or end.
+    private func timelineTakesScroll(toStart: Bool, edge: Bool) -> Bool {
+        if edge {
+            let selection = selectedRange()
+            guard selection.length == 0, selection.location == (toStart ? 0 : (string as NSString).length) else { return false }
+        }
+        guard let clip = enclosingScrollView?.contentView else { return true }
+        let maxY = max(0, frame.height - clip.bounds.height)
+        let y = min(maxY, max(0, clip.bounds.minY))
+        return toStart ? y <= 1 : y >= maxY - 1
+    }
     /// Cmd+Shift+V (`isPasteAsTextShortcut`): the next paste stays text.
     private var pasteAsTextPending = false
     private var enclosingComposer: ComposerView? {
@@ -1068,6 +1108,11 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             }
             if let key, onMenuKey(key) { return }
         }
+        // Page Up, Page Down, Home and End scroll the conversation once the prompt can't scroll that way, and
+        // Home and End only from the prompt's first or last place (`getTimelinePageScrollKey`, #55127 at 6347).
+        if let onTimelineScroll, !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty,
+           let selector = Self.timelineScrollSelectors[event.keyCode], timelineTakesScroll(toStart: [116, 115].contains(event.keyCode), edge: [115, 119].contains(event.keyCode)),
+           onTimelineScroll(selector) { return }
         // composerCommandKey.ts:240-282 at 4928: after the menu, a bare Tab takes the suggestion and Escape dismisses it.
         // Right arrow takes it too since 6316 (#49818).
         if let onSuggestionKey, !hasMarkedText(), string.isEmpty,

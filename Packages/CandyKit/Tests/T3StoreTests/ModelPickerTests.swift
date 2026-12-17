@@ -218,6 +218,26 @@ struct ModelPickerTests {
         #expect(legacy.optionSelections == [ProviderOptionSelection(id: "effort", value: .string("max")), ProviderOptionSelection(id: "fastMode", value: .bool(true))])
     }
 
+    /// providerModels.test.ts at 6347 (#51475): the composer hides the plan agent without picking another in its place.
+    @Test(arguments: [
+        (["plan*", "reviewer", "writer"], "plan", nil as String?),
+        (["plan", "reviewer", "writer*"], "plan", "writer"),
+        (["plan", "reviewer"], "reviewer", "reviewer"),
+    ])
+    func hiddenPlanAgent(_ options: [String], _ current: String, _ shown: String?) {
+        let agent = ProviderOptionDescriptor(id: "agent", label: "Agent", type: .select, options: options.map {
+            ProviderOptionChoice(id: $0.replacingOccurrences(of: "*", with: ""), label: $0, isDefault: $0.hasSuffix("*") ? true : nil)
+        }, currentValue: .string(current))
+        let model = ServerProviderModel(slug: "synthetic-model", name: "Synthetic", optionDescriptors: [agent])
+        let hidden = ModelTraits.descriptors(model, selections: nil, includePlanAgent: false).first
+        #expect(hidden?.options.map(\.id) == options.map { $0.replacingOccurrences(of: "*", with: "") }.filter { $0 != "plan" })
+        #expect(hidden?.currentValue?.string == shown)
+        #expect(ModelTraits.descriptors(model, selections: nil).first?.options.count == options.count)
+        let planOnly = ServerProviderModel(slug: "p", name: "P", optionDescriptors: [
+            ProviderOptionDescriptor(id: "agent", label: "Agent", type: .select, options: [.init(id: "plan", label: "Plan")])])
+        #expect(ModelTraits.descriptors(planOnly, selections: nil, includePlanAgent: false).isEmpty)
+    }
+
     /// TraitsPicker.test.ts:68: trigger label rules.
     @Test func traitsLabels() throws {
         let claude = ProviderCatalog(try Self.recordedConfig().providers).entry("claudeAgent")!

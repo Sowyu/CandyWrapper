@@ -60,8 +60,13 @@ final class TerminalController {
         var model = TerminalSessionModel()
         var stream: Task<Void, Never>?
         var writer: Task<Void, Never>?
-        let outbox: AsyncStream<(String, JSONValue)>.Continuation
-        let ops: AsyncStream<(String, JSONValue)>
+        enum Op { case request(String, JSONValue), write(String, generation: Int) }
+        let outbox: AsyncStream<Op>.Continuation
+        let ops: AsyncStream<Op>
+        /// Ctrl+C and Ctrl+D presses so far; a queued write from before the latest one is dropped.
+        var interrupts = 0
+        /// Sends a write at once, ahead of the outbox.
+        var sendNow: ((JSONValue) -> Void)?
         /// The last grid sent, so a repeated size is not sent again.
         var sentGrid: (Int, Int)?
         /// The last resize sent, so a failed one is retried only while it is still the latest.
@@ -477,7 +482,9 @@ final class TerminalController {
         Task { [weak self] in
             do {
                 _ = try await shell.supervisor.request(TerminalRPC.open, payload: payload)
-                _ = try await shell.supervisor.request(TerminalRPC.write, payload: TerminalRPC.writeInput(threadId: local, terminalId: terminalId, data: input))
+                // A script longer than one write goes in framed pieces (`writeInitialInput`, #51807 at 6347).
+                if let error = await Self.write(input, generation: 0, supervisor: shell.supervisor, attachment: nil,
+                                                threadId: local, terminalId: terminalId) { throw error }
                 self?.onScriptStarted?(script)
             } catch {
                 self?.panel.toasts.show(ToastView(title: "Failed to run script \"\(script.name)\".", message: (error as? RPCClientError)?.typedError?.message, kind: .error))
@@ -593,8 +600,16 @@ final class TerminalController {
             if let normalized = selection.normalized { self.onAddToChat?(normalized) }
         }
         let supervisor = shell.supervisor
+        attachment.sendNow = { payload in Task { _ = try? await supervisor.request(TerminalRPC.write, payload: payload) } }
         attachment.writer = Task { [ops = attachment.ops, weak attachment] in
-            for await (tag, payload) in ops {
+            for await op in ops {
+                guard case .request(let tag, let payload) = op else {
+                    if case .write(let data, let generation) = op {
+                        await Self.write(data, generation: generation, supervisor: supervisor, attachment: attachment,
+                                         threadId: local, terminalId: terminalId)
+                    }
+                    continue
+                }
                 do {
                     _ = try await supervisor.request(tag, payload: payload)
                 } catch where tag == TerminalRPC.resize && !(error is CancellationError) {
@@ -643,11 +658,48 @@ final class TerminalController {
         }
     }
 
+    /// `createTerminalInputWriter` (terminalInputWriter.ts at 6347): writes go out in order, one piece per round trip,
+    /// except Ctrl+C or Ctrl+D, which skips the queue and cancels the input queued or sending before it.
     private func send(_ data: String, to attachment: Attachment) {
-        let local = attachment.threadId.localId.rawValue
-        for chunk in TerminalRPC.writeChunks(data) {
-            attachment.outbox.yield((TerminalRPC.write, TerminalRPC.writeInput(threadId: local, terminalId: attachment.terminalId, data: chunk)))
+        if TerminalRPC.writeChunks(data).count == 1, TerminalRPC.isInterrupt(data) {
+            attachment.interrupts += 1
+            attachment.sendNow?(TerminalRPC.writeInput(threadId: attachment.threadId.localId.rawValue, terminalId: attachment.terminalId, data: data))
+            return
         }
+        attachment.outbox.yield(.write(data, generation: attachment.interrupts))
+    }
+
+    /// `sendChunks`: a split write frames each piece (`bracketedPaste` when the data is one bracketed paste, else
+    /// `plainWrite`). One that fails or is interrupted after it began sends an abort frame, so the server lets
+    /// other input through again. Returns the error that stopped it. A script's input has no attachment to interrupt it.
+    @discardableResult
+    private static func write(_ data: String, generation: Int, supervisor: ConnectionSupervisor, attachment: Attachment?,
+                              threadId: String, terminalId: String) async -> Error? {
+        let chunks = TerminalRPC.writeChunks(data)
+        let split = chunks.count > 1
+        let bracketed = split && data.hasPrefix("\u{1b}[200~") && data.hasSuffix("\u{1b}[201~")
+        var opened = false
+        var failure: Error?
+        for (index, chunk) in chunks.enumerated() {
+            guard await MainActor.run(body: { attachment.map { $0.interrupts == generation } ?? true }) else { break }
+            let phase = TerminalRPC.writePhase(index, chunks.count)
+            let payload = TerminalRPC.writeInput(threadId: threadId, terminalId: terminalId, data: chunk,
+                                                 bracketedPaste: bracketed ? phase : nil, plainWrite: bracketed ? nil : phase)
+            do {
+                _ = try await supervisor.request(TerminalRPC.write, payload: payload)
+                opened = split && index < chunks.count - 1
+            } catch {
+                opened = split && !(error is CancellationError)
+                failure = error
+                break
+            }
+        }
+        guard opened else { return failure }
+        let abort = bracketed
+            ? TerminalRPC.writeInput(threadId: threadId, terminalId: terminalId, data: "\u{1b}[201~", bracketedPaste: "abort")
+            : TerminalRPC.writeInput(threadId: threadId, terminalId: terminalId, data: "", plainWrite: "abort")
+        _ = try? await supervisor.request(TerminalRPC.write, payload: abort)
+        return failure
     }
 
     private func resize(_ attachment: Attachment, cols: Int, rows: Int) {
@@ -656,7 +708,7 @@ final class TerminalController {
         let local = attachment.threadId.localId.rawValue
         let payload = TerminalRPC.resizeInput(threadId: local, terminalId: attachment.terminalId, cols: cols, rows: rows)
         attachment.sentResize = payload
-        attachment.outbox.yield((TerminalRPC.resize, payload))
+        attachment.outbox.yield(.request(TerminalRPC.resize, payload))
     }
 
     /// `handleLinkActivate` (ThreadTerminalDrawer.tsx:939-990): URLs open in the browser panel or the browser.

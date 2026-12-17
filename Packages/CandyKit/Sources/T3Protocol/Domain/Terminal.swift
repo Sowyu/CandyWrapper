@@ -175,10 +175,34 @@ public enum TerminalRPC {
         return .object(o)
     }
 
-    public static func writeInput(threadId: String, terminalId: String, data: String) -> JSONValue {
+    /// `bracketedPaste` or `plainWrite` frame one piece of a split write, so the server keeps other input out of
+    /// it; older servers ignore them (contracts/src/terminal.ts:293-308 at 6347).
+    public static func writeInput(threadId: String, terminalId: String, data: String,
+                                  bracketedPaste: String? = nil, plainWrite: String? = nil) -> JSONValue {
         var o = sessionFields(threadId, terminalId)
         o["data"] = .string(data)
+        if let bracketedPaste { o["bracketedPaste"] = .string(bracketedPaste) }
+        if let plainWrite { o["plainWrite"] = .string(plainWrite) }
         return .object(o)
+    }
+
+    /// `terminalWritePhase`: the frame of piece `index` of `count`, none for a write that fits whole.
+    public static func writePhase(_ index: Int, _ count: Int) -> String? {
+        guard count > 1 else { return nil }
+        return index == 0 ? "start" : index == count - 1 ? "end" : "continue"
+    }
+
+    private static let kittyInterrupt = try! NSRegularExpression(pattern: #"\x{1b}\[(?:99|100)(?::[0-9:]*)?;([0-9]+)(?::1)?(?:;[0-9:]*)?u"#)
+
+    /// `isInterrupt` (terminalInputWriter.ts at 6347, #51810): Ctrl+C or Ctrl+D, as raw control bytes or as Kitty
+    /// keyboard protocol presses, lock keys ignored.
+    public static func isInterrupt(_ data: String) -> Bool {
+        if data.utf16.contains(3) || data.utf16.contains(4) { return true }
+        let ns = data as NSString
+        return kittyInterrupt.matches(in: data, range: NSRange(location: 0, length: ns.length)).contains { m in
+            guard let modifiers = Int(ns.substring(with: m.range(at: 1))) else { return false }
+            return ((modifiers - 1) & ~(64 | 128)) == 4
+        }
     }
 
     public static func resizeInput(threadId: String, terminalId: String, cols: Int, rows: Int) -> JSONValue {

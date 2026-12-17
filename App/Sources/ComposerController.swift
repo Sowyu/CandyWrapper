@@ -4318,6 +4318,16 @@ extension ComposerController {
             return (out, env)
         }
         composer.onPasteFragment = { [weak self] fragment in self?.importPastedContext(fragment) ?? [:] }
+        composer.onTimelineScroll = { [weak self] selector in
+            guard let timeline = self?.panel.timeline, !timeline.isHidden else { return false }
+            timeline.doCommand(by: selector)
+            return true
+        }
+        // `readThreadShell`: a pasted thread link takes the title of the thread this app has loaded.
+        composer.pastedThreadTitle = { [weak self] env, threadId in
+            guard let snapshot = self?.sidebar?.snapshot, let link = ThreadLink(href: "t3-thread://v2/\(env)/\(threadId)") else { return nil }
+            return ThreadLinkResolution.resolve(link, messageEnvironmentId: env, threads: snapshot.threads + snapshot.archivedThreads)?.title
+        }
     }
 
     // MARK: Inputs
