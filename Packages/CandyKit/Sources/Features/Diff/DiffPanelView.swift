@@ -56,7 +56,20 @@ public final class DiffPanelView: DSView {
         reload()
     }
 
-    public func refreshToolCall(_ items: [ProjectedTurnItem]) {
+    public func refreshToolCall(_ items: [ProjectedTurnItem], projection: ThreadProjection? = nil) {
+        // A rewind discards the selected tool call's run, or the run that started its subagent: show Changes (#51487).
+        // ponytail: a side chat's own runs are not read, add when side chat tool calls open here
+        if let target = toolCallTarget, let projection {
+            let rolledBack = Set(projection.runs.filter { $0.status == .rolledBack }.map(\.id))
+            let childRolledBack = projection.subagents.contains { subagent in
+                subagent["childThreadId"]?.stringValue == target.threadId.rawValue
+                    && subagent["runId"]?.stringValue.map { rolledBack.contains(RunId(rawValue: $0)) } == true
+            }
+            if target.runId.map(rolledBack.contains) == true || childRolledBack {
+                selectGitScope(.branch)
+                return
+            }
+        }
         guard var target = toolCallTarget,
               let row = items.first(where: { $0.sourceThreadId == target.threadId && $0.sourceItemId == target.itemId }), row.item.type == .fileChange else { return }
         let revision = TurnItemDetail.revision(row.item)
@@ -1033,7 +1046,8 @@ public final class DiffPanelView: DSView {
             item.action = { [weak self] in guard let self else { return }; self.showBaseRefMenu(from: self.scopeButton) }
             compare = [.separator, item]
         }
-        MenuPopupView.show(items + [.submenu("Turn", turns)] + [commits].compactMap { $0 } + compare, from: scopeButton, placement: .dropdown)
+        // No Turn submenu before any turn completes (#48056).
+        MenuPopupView.show(items + (turns.isEmpty ? [] : [.submenu("Turn", turns)]) + [commits].compactMap { $0 } + compare, from: scopeButton, placement: .dropdown)
         if gitLoader != nil { loadBranchCommits() }
     }
 

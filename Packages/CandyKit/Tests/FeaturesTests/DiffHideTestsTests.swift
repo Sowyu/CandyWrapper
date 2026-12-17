@@ -20,6 +20,13 @@ struct DiffHideTestsTests {
         #expect(!ChangedFileKind.isTest("src/app.ts"))
     }
 
+    /// `formatCompactDiffCount` rounds an exact half step up (#49915).
+    @Test func compactDiffCounts() {
+        let cases: [(Int, String)] = [(999, "999"), (1_000, "1k"), (1_150, "1.2k"), (1_250, "1.3k"), (9_950, "10k"),
+                                      (21_400, "21k"), (999_499, "999k"), (999_500, "1m"), (1_250_000, "1.3m")]
+        for (value, text) in cases { #expect(DiffStatView.compact(value) == text, "\(value)") }
+    }
+
     /// 6347 packages/shared/src/changedFileKind.test.ts, plus the cases from the commits that built it.
     @Test(arguments: [
         ("App.xcworkspace/xcshareddata/swiftpm/Package.resolved", ChangedFileKind.generated), ("go.work.sum", .generated),

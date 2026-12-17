@@ -109,7 +109,7 @@ public final class PullRequestPendingCommentCardView: PullRequestAnnotationCardV
 /// small textarea, the ⌘Enter hint, Cancel and the submit.
 public final class PullRequestDraftCommentView: DSView, DiffAnnotationContent {
     public let textarea = TextareaView(size: .sm)
-    private let hint = LabelView(RedesignCopy.mac("⌘/Ctrl Enter to send", "⌘Enter to send"), font: DSFont.ui(10))
+    private let hint = LabelView(RedesignCopy.mac("⌘ + Enter to send", "⌘Enter to send"), font: DSFont.ui(10))
     private let cancel = ButtonView("Cancel", variant: .ghostMuted, size: .xs)
     private let submit = ButtonView("Add to review", variant: .default, size: .xs)
     var onCancel: (() -> Void)?
@@ -126,7 +126,9 @@ public final class PullRequestDraftCommentView: DSView, DiffAnnotationContent {
         textarea.onCommand = { [weak self] sel in
             guard let self else { return false }
             if sel == #selector(NSResponder.cancelOperation(_:)) { self.onCancel?(); return true }
-            if sel == #selector(NSResponder.insertNewline(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true { self.send(); return true }
+            // `isCommentSubmitShortcut`: ⌘ or Ctrl, without Shift or Option (#49976).
+            if sel == #selector(NSResponder.insertNewline(_:)), let flags = NSApp.currentEvent?.modifierFlags,
+               !flags.isDisjoint(with: [.command, .control]), flags.isDisjoint(with: [.shift, .option]) { self.send(); return true }
             return false
         }
         PullRequestCompletion.attach(to: textarea)

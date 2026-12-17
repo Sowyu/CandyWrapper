@@ -72,6 +72,10 @@ private func leaf(_ name: String, _ path: String, _ a: Int, _ d: Int) -> TurnDif
         #expect(TurnDiffs.request(threadId: projection.thread.id, summary: third, ignoreWhitespace: false)
             == .turn(GetTurnDiffInput(threadId: projection.thread.id, fromTurnCount: 2, toTurnCount: 3, ignoreWhitespace: false)))
         #expect(TurnDiffs.sortedForPanel(summaries).map(\.checkpointTurnCount) == [3, 2, 1])
+        // A revert marks the checkpoints of the turns it discarded stale, and the panel leaves them out (#51090).
+        var reverted = projection
+        if let i = reverted.checkpoints.firstIndex(where: { $0.appRunOrdinal == 3 }) { reverted.checkpoints[i].status = "stale" }
+        #expect(TurnDiffs.summaries(reverted).map(\.checkpointTurnCount).sorted() == [1, 2])
     }
 
     /// `deriveWorkspaceMutationId` (5258 threadDetail.test.ts): settled workspace-touching items move it, running
