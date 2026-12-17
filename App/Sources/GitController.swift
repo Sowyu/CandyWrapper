@@ -1584,6 +1584,8 @@ final class GitController {
                     d.branch = result.branch
                     d.worktreePath = result.worktreePath
                     d.envMode = result.worktreePath == nil ? .local : .worktree
+                    // The first send links it (usePullRequestDraftThread.ts at 6360, `checkoutPullRequest`).
+                    d.checkoutPullRequest = .init(url: result.pullRequest.url, branch: result.branch)
                 }
                 self.refresh()
                 done()

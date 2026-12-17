@@ -25,6 +25,20 @@ public struct DraftSession: Codable, Equatable, Sendable {
     /// The repositories picked for a new worktree (`DraftThreadState.worktreeRepositories`, 6360); nil until the user
     /// picks, so the project's last choice applies. Dropped when the draft moves to another project.
     public var worktreeRepositories: [String]?
+    /// The pull request checked out into this draft and its branch (`DraftCheckoutPullRequest`, composerDraftStore.ts
+    /// at 6360), linked to the thread on the first send.
+    public var checkoutPullRequest: CheckoutPullRequest?
+    public struct CheckoutPullRequest: Codable, Equatable, Sendable {
+        public var url: String
+        public var branch: String
+        public init(url: String, branch: String) { self.url = url; self.branch = branch }
+    }
+
+    /// `checkoutPullRequestUrlToLink`: the checkout's URL while the draft is still on its branch. The branch is
+    /// compared at send time because the live branch sync can briefly write the pre-checkout branch back.
+    public var checkoutPullRequestUrlToLink: String? {
+        checkoutPullRequest.flatMap { $0.branch == branch ? $0.url : nil }
+    }
 
     public init(draftId: String, threadId: String, projectId: String, createdAt: Date, envMode: EnvMode? = nil,
                 branch: String? = nil, worktreePath: String? = nil, startFromOrigin: Bool? = nil) {

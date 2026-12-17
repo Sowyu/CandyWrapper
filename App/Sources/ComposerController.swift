@@ -115,6 +115,8 @@ final class ComposerController {
 
     /// Opens a thread in the panel (the launch's new thread).
     var openThread: ((ThreadId) -> Void)?
+    /// Links a pull request URL to a thread (`linkCheckoutPullRequest`).
+    var linkPullRequest: ((String, ThreadId) -> Void)?
     /// Opens a linked pull request in the right panel (a watched one in Background work).
     var openPullRequest: ((ThreadPullRequestLink) -> Void)?
     /// "Open provider setup" on the provider status banner: Settings, Providers.
@@ -3017,6 +3019,8 @@ final class ComposerController {
                 do {
                     _ = try await supervisor.request("orchestration.launchThread", payload: payload)
                     guard let self else { return }
+                    // The URL is read from the session sent, since the draft leaves the store once the thread exists.
+                    if let url = session.checkoutPullRequestUrlToLink { linkPullRequest?(url, ThreadId(session.threadId)) }
                     sentSnapShots(attachments)
                     pickers.store.didSend(session.draftId)
                     prompts[session.draftId] = nil
