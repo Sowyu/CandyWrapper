@@ -50,6 +50,8 @@ public final class SettingsPageContext {
     public var serverWriteFailureRevision = 0
     public var setAppearanceMode: ((String) -> Void)?
     public var selectScope: ((SettingsScopeSelection) -> Void)?
+    /// Pins or unpins an environment on this device (`useSetEnvironmentPinned`).
+    public var setEnvironmentPinned: ((String, Bool) -> Void)?
     public var saveKeybinding: ((KeybindingTarget, KeybindingTarget?) -> Void)?
     public var removeKeybinding: ((KeybindingRow) -> Void)?
     public var openKeybindingsFile: (() -> Void)?
@@ -393,30 +395,46 @@ final class InlinePickerButton: ControlView {
     }
 }
 
-/// `SettingsScopeSentence`: "Applying settings for <project> across <environment>" at the top of
-/// server-backed pages (`px-4 text-base text-muted-foreground`, pickers `gap-1.5`).
+/// `SettingsScopeSentence`: "Applying settings for <project> across <environment> in <checkout>" at the top of
+/// server-backed pages (`px-4 text-base text-muted-foreground`, pickers `gap-1.5`). The checkout menu shows only
+/// while one environment holds several checkouts of the chosen project (SettingsScopeSentence.tsx:86-170).
 final class SettingsScopeSentenceView: DSView, SettingsGroupRow {
     private let lead = LabelView("Applying settings for", font: DSFont.ui(16), color: Themed.color(\.mutedForeground))
     private let connective = LabelView("across", font: DSFont.ui(16), color: Themed.color(\.mutedForeground))
+    private let inWord = LabelView("in", font: DSFont.ui(16), color: Themed.color(\.mutedForeground))
     let project = InlinePickerButton()
     let environment = InlinePickerButton()
+    let checkout = InlinePickerButton()
     weak var context: SettingsPageContext?
     /// Providers and Diagnostics show one environment at a time (`singleEnvironment`): no "All environments".
     var singleEnvironment = false
     /// The environment such a page picked when none is chosen (`selectSingleEnvironmentScope`).
     var impliedMachine: String?
+    /// The open menu, for the pin shortcut and pins that flip while it stays open.
+    private var openMenu: ScopeMenu?
+    private var checkouts: [SettingsScopeProject.Member] = []
 
     init(context: SettingsPageContext) {
         self.context = context
         super.init(frame: .zero)
-        for l in [lead, connective] { l.lineHeight = 24; addSubview(l) }
+        for l in [lead, connective, inWord] { l.lineHeight = 24; addSubview(l) }
         addSubview(project)
         addSubview(environment)
+        addSubview(checkout)
         project.setAccessibilityLabel("Project scope")
         environment.setAccessibilityLabel("Environment scope")
+        checkout.setAccessibilityLabel("Checkout scope")
         project.action = { [weak self] in self?.openProjects() }
         environment.action = { [weak self] in self?.openEnvironments() }
+        checkout.action = { [weak self] in self?.openCheckouts() }
         refresh()
+    }
+
+    /// The environment axis's value: the chosen machine, a checkout's machine, or the page's implied one.
+    private func machine(_ scope: SettingsScopeState) -> String? {
+        if let machine = scope.selection.machine { return machine }
+        if case .checkout = scope.kind { return scope.members.first?.environmentId }
+        return singleEnvironment ? impliedMachine : nil
     }
 
     func refresh() {
@@ -429,7 +447,8 @@ final class SettingsScopeSentenceView: DSView, SettingsGroupRow {
         } else if project.glyph != nil {
             project.glyph = nil
         }
-        let machine = scope.selection.machine ?? (singleEnvironment ? impliedMachine : nil)
+        let machine = machine(scope)
+        // `onEnvironment = search.machine || scope.kind === "checkout"`.
         connective.text = machine == nil ? "across" : "on"
         if let id = machine, let e = scope.environments.first(where: { $0.id == id }) {
             environment.title = scope.environmentLabel(e)
@@ -438,91 +457,114 @@ final class SettingsScopeSentenceView: DSView, SettingsGroupRow {
             environment.title = scope.selection.machine != nil ? "Unavailable environment" : singleEnvironment ? "No environments" : "All environments"
             environment.glyph = nil
         }
+        checkouts = selected.map { SettingsScopeAxis.checkoutChoices($0, scope.selection) } ?? []
+        let chosen = checkouts.first { $0.physicalKey == scope.selection.checkout }
+        checkout.title = chosen.map { SettingsScopeAxis.checkoutLabel($0, checkouts) }
+            ?? (scope.selection.checkout != nil ? "Unavailable checkout" : "All checkouts")
+        if checkout.glyph == nil { checkout.glyph = IconView(name: .folder, size: 14) }
+        for v in [inWord, checkout] as [NSView] { v.isHidden = checkouts.isEmpty }
+        openMenu?.refresh()
         needsLayout = true
     }
 
-    private func openEnvironments() {
-        guard let context else { return }
-        let scope = context.scope
-        var items: [MenuItem] = []
-        if !singleEnvironment {
-            var all = MenuItem.radio("All environments", checked: scope.selection.machine == nil) { [weak context] _ in
-                context?.selectScope?(SettingsScopeSelection(machine: nil, project: scope.selection.project))
-            }
-            all.icon = .layers
-            all.closesOnClick = true
-            items = [all, MenuItem("", kind: .separator)]
-        }
-        for e in scope.environments {
-            var item = MenuItem.radio(scope.environmentLabel(e), checked: scope.selection.machine == e.id) { [weak context] _ in
-                context?.selectScope?(SettingsScopeSelection(machine: e.id, project: scope.selection.project))
-            }
-            if singleEnvironment, scope.selection.machine == nil { item = MenuItem.radio(scope.environmentLabel(e), checked: impliedMachine == e.id) { [weak context] _ in
-                context?.selectScope?(SettingsScopeSelection(machine: e.id, project: scope.selection.project))
-            } }
-            item.glyph = EnvironmentMachineIcon.definition(e.machine)
-            item.shortcut = e.connected ? nil : "Offline"
-            item.closesOnClick = true
-            items.append(item)
-        }
-        MenuPopupView.show(items, from: environment, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4, fallbackAxisSide: .none))
+    private func show(_ menu: ScopeMenu) {
+        openMenu = menu
+        menu.open()
     }
 
+    /// `EnvironmentScopeMenu`: the environments holding the chosen project, pinned first, each with its address.
+    private func openEnvironments() {
+        guard let context else { return }
+        show(ScopeMenu(
+            trigger: environment, all: singleEnvironment ? nil : .init(label: "All environments", icon: .layers),
+            value: { [weak self, weak context] in
+                guard let self, let scope = context?.scope else { return ScopeMenu.allValue }
+                return self.machine(scope) ?? ScopeMenu.allValue
+            },
+            options: { [weak context] in context.map { SettingsScopeAxis.environmentOptions($0.scope) } ?? [] },
+            leading: { [weak context] o in
+                context?.scope.environments.first { $0.id == o.value }.map {
+                    EnvironmentMachineIcon.view($0.machine, size: 14, color: Themed.color(\.contrastMutedForeground))
+                }
+            },
+            searchLabel: "Search environments",
+            onChange: { [weak context] v in
+                guard let context else { return }
+                context.selectScope?(SettingsScopeAxis.selectEnvironment(context.scope.selection, v == ScopeMenu.allValue ? nil : v))
+            },
+            onPin: { [weak context] id, pinned in context?.setEnvironmentPinned?(id, pinned) }))
+    }
+
+    /// `ProjectScopeMenu`: the projects on the chosen environment (`projectScopeMenuGroups`).
     private func openProjects() {
         guard let context else { return }
-        let scope = context.scope
-        // `selectProjectAxis`: choosing a project keeps the environment axis.
-        var items: [MenuItem] = [MenuItem.radio("All projects", checked: scope.selection.project == nil) { [weak context] _ in
-            context?.selectScope?(SettingsScopeSelection(machine: scope.selection.machine, project: nil))
-        }]
-        items[0].closesOnClick = true
-        items.append(MenuItem("", kind: .separator))
-        for p in scope.projects {
-            var item = MenuItem.radio(p.displayName, checked: scope.selection.project == p.key) { [weak context] _ in
-                context?.selectScope?(SettingsScopeSelection(machine: scope.selection.machine, project: p.key))
-            }
-            if let icon = p.icon {
-                item.leading = { ProjectMonogramView(icon, size: 14) } // `size-3.5` (SettingsScopeSentence.tsx:212)
-                item.leadingSize = 14
-            }
-            item.closesOnClick = true
-            items.append(item)
-        }
-        MenuPopupView.show(items, from: project, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4, fallbackAxisSide: .none))
+        show(ScopeMenu(
+            trigger: project, all: .init(label: "All projects", icon: nil),
+            value: { [weak context] in context?.scope.selection.project ?? ScopeMenu.allValue },
+            options: { [weak context] in context.map { SettingsScopeAxis.projectOptions($0.scope) } ?? [] },
+            leading: { [weak context] o in
+                // `size-3.5` (SettingsScopeSentence.tsx:657-663).
+                context?.scope.projects.first { $0.key == o.value }?.icon.map { ProjectMonogramView($0, size: 14) }
+            },
+            searchLabel: "Search projects",
+            onChange: { [weak context] v in
+                guard let context else { return }
+                context.selectScope?(SettingsScopeAxis.selectProject(context.scope.selection, v == ScopeMenu.allValue ? nil : v))
+            }))
+    }
+
+    /// `CheckoutScopeMenu`: the chosen project's checkouts on one environment.
+    private func openCheckouts() {
+        guard let context, !checkouts.isEmpty else { return }
+        show(ScopeMenu(
+            trigger: checkout, all: .init(label: "All checkouts", icon: nil),
+            value: { [weak context] in context?.scope.selection.checkout ?? ScopeMenu.allValue },
+            options: { [weak self] in SettingsScopeAxis.checkoutOptions(self?.checkouts ?? []) },
+            leading: { _ in nil },
+            searchLabel: "Search checkouts",
+            onChange: { [weak self, weak context] v in
+                guard let self, let context else { return }
+                context.selectScope?(SettingsScopeAxis.selectCheckout(context.scope.selection, self.checkouts.first { $0.physicalKey == v }))
+            }))
     }
 
     private var modern: Bool { !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
+
+    /// The (word, menu) pairs that show, each kept whole when the row wraps (`flex-wrap`, `gap-x-1.5 gap-y-1`).
+    private var pairs: [(LabelView, InlinePickerButton)] {
+        [(lead, project), (connective, environment)] + (checkouts.isEmpty ? [] : [(inWord, checkout)])
+    }
+
+    /// Frames for the pairs at `width`, and the height they take.
+    private func arrange(_ width: CGFloat) -> (frames: [(NSRect, NSRect)], height: CGFloat) {
+        let rowHeight: CGFloat = modern ? 28 : 24, rowGap: CGFloat = modern ? 4 : 4
+        var x: CGFloat = 16, y: CGFloat = 0
+        var frames: [(NSRect, NSRect)] = []
+        for (word, menu) in pairs {
+            let lw = ceil(word.textWidth) + 1
+            let mw = min(menu.intrinsicContentSize.width, max(0, width - 32 - lw - 6))
+            if x > 16, x + lw + 6 + mw > width - 16 { x = 16; y += rowHeight + rowGap }
+            frames.append((NSRect(x: x, y: y + (rowHeight - (modern ? 20 : 24)) / 2, width: lw, height: modern ? 20 : 24),
+                           NSRect(x: x + lw + 6, y: y, width: mw, height: rowHeight)))
+            x += lw + 6 + mw + 6
+        }
+        return (frames, y + rowHeight)
+    }
+
     func height(forWidth width: CGFloat) -> CGFloat {
-        guard modern else { return 24 }
         updateFonts()
-        let first = ceil(lead.textWidth) + 1 + 6 + project.intrinsicContentSize.width
-        let second = ceil(connective.textWidth) + 1 + 6 + environment.intrinsicContentSize.width
-        return first + 6 + second > width - 32 ? 60 : 28
+        return arrange(width).height
     }
     private func updateFonts() {
-        for l in [lead, connective] { l.font = DSFont.ui(modern ? 14 : 16); l.lineHeight = modern ? 20 : 24 }
+        for l in [lead, connective, inWord] { l.font = DSFont.ui(modern ? 14 : 16); l.lineHeight = modern ? 20 : 24 }
     }
     override func layout() {
         super.layout()
         updateFonts()
-        if modern {
-            var x: CGFloat = 16, y: CGFloat = 0
-            for pair: (LabelView, InlinePickerButton) in [(lead, project), (connective, environment)] {
-                let lw = ceil(pair.0.textWidth) + 1
-                let width = min(pair.1.intrinsicContentSize.width, max(0, bounds.width - 32 - lw - 6))
-                if x > 16, x + lw + 6 + width > bounds.width - 16 { x = 16; y += 32 }
-                pair.0.frame = NSRect(x: x, y: y + 4, width: lw, height: 20)
-                pair.1.frame = NSRect(x: x + lw + 6, y: y, width: width, height: 28)
-                x += lw + 6 + width + 6
-            }
-            return
+        for ((word, menu), (wf, mf)) in zip(pairs, arrange(bounds.width).frames) {
+            word.frame = wf
+            menu.frame = mf
         }
-        var x: CGFloat = 16
-        func place(_ v: NSView, _ w: CGFloat) { v.frame = NSRect(x: x, y: 0, width: w, height: 24); x += w + 6 }
-        place(lead, ceil(lead.textWidth) + 1)
-        place(project, project.intrinsicContentSize.width)
-        place(connective, ceil(connective.textWidth) + 1)
-        place(environment, min(environment.intrinsicContentSize.width, max(0, bounds.width - x - 16)))
     }
 }
 

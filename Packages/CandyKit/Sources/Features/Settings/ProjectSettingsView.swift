@@ -75,7 +75,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         var message: String?
         var choices: [(String, @MainActor () -> Void)]?
         switch scope.kind {
-        case .project: break
+        case .project, .checkout: break
         case .unavailable(let m): message = scope.selection.project == nil ? m : (scope.projects.isEmpty ? "Add a project from the sidebar to configure it here." : m)
         default:
             // `SettingsScopeNotice target="project"`.
@@ -121,7 +121,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         }
         notice.message = message ?? ""
         // ProjectsSettings.tsx:13-30 (#18692): a gone selection on one machine offers every environment.
-        if case .unavailable = scope.kind, scope.selection.machine != nil {
+        if case .unavailable = scope.kind, scope.selection.machine != nil || scope.selection.checkout != nil {
             if notice.button == nil {
                 let show = ButtonView("Show all environments", icon: .layers, variant: .outline, size: .xs)
                 show.action = { [weak self] in

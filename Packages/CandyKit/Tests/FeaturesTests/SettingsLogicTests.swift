@@ -91,7 +91,8 @@ struct SettingsLogicTests {
         var a = Self.env("a", "Mac"), b = Self.env("b", "Mac")
         a.displayURL = "http://a"; b.displayURL = "http://b"
         let s = SettingsScopeState(environments: [a, b], primaryId: "a")
-        #expect(s.environmentLabel(a) == "Mac · http://a")
+        // 6316 `settingsScopeEnvironmentLabels`: the URL's host when the hosts differ.
+        #expect(s.environmentLabel(a) == "Mac · a")
     }
 
     // MARK: Keybindings

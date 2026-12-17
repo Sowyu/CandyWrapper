@@ -23,6 +23,7 @@ extension SettingsController {
             self.scopeSelection = selection
             self.refreshPages()
         }
+        c.setEnvironmentPinned = { [weak self] id, pinned in self?.setPinned(id, pinned) }
         c.saveKeybinding = { [weak self] target, replace in self?.saveKeybinding(target, replace: replace) }
         c.removeKeybinding = { [weak self] row in self?.removeKeybinding(row) }
         c.openKeybindingsFile = { [weak self] in self?.openKeybindingsFile() }
@@ -341,7 +342,9 @@ extension SettingsController {
                 machine: environments.machine(id) ?? "server", connected: state?.status == .connected,
                 settings: config.map { ServerSettingsValues($0.settings.raw) }, capabilities: scopeCapabilities(id),
                 // `settings:write`; unknown until the session loads, and the server refuses a write it doesn't allow.
-                canWrite: hosts[id]?.session.map { $0.grants(AuthScopes.settingsWrite) } ?? true)
+                canWrite: hosts[id]?.session.map { $0.grants(AuthScopes.settingsWrite) } ?? true,
+                pinned: environments.saved.first { $0.environmentId == id }?.pinned ?? false,
+                pinnable: environments.saved.contains { $0.environmentId == id })
         }
         c.scope = SettingsScopeState(selection: scopeSelection, environments: scoped, primaryId: environments.primaryId,
                                      projects: projectGroups(), projectFiles: projectFiles)
@@ -396,7 +399,8 @@ extension SettingsController {
             }, icon: ProjectIconSource(g.representative),
                threadCount: g.members.reduce(0) { $0 + threads[($1.id.environmentId ?? "") + "\u{0}" + EnvironmentScope.localId(of: $1.id.rawValue), default: 0] },
                pinned: g.members.contains { $0.pinnedAt != nil },
-               isScratch: g.members.contains { composer?.isScratch($0) == true })
+               isScratch: g.members.contains { composer?.isScratch($0) == true },
+               archived: g.archived, workspaceRoot: g.representative.workspaceRoot)
         }.sorted { $0.displayName.localizedCompare($1.displayName) == .orderedAscending }
     }
 

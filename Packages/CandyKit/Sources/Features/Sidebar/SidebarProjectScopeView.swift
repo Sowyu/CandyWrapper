@@ -455,6 +455,8 @@ final class ProjectPinSlot: DSView {
 public enum ProjectPickerPinShortcut {
     /// True when an open picker took the key.
     public static func run() -> Bool {
+        // A settings scope menu pins its highlighted environment (SettingsScopeSentence.tsx:358-369, 436-445).
+        if ScopeMenu.pinHighlighted() { return true }
         guard let view = SidebarProjectScopeView.open, view.window != nil, let h = view.highlighted,
               view.shown.indices.contains(h), view.shown[h].canPin, let key = view.shown[h].key else { return false }
         view.togglePin(key)
