@@ -89,6 +89,8 @@ public final class AccountPagesDialog {
     public func setRefreshing(_ busy: Bool) {
         refresh.isEnabled = !busy
         refresh.title = busy ? "Refreshing…" : "Refresh"
+        // The dialog sizes its buttons in its own layout, so the button would keep the longer title's width.
+        dialog.needsLayout = true
     }
 }
 

@@ -56,6 +56,19 @@ struct AccountPagesTests {
         #expect(shown == [.mobileClients, .t3Chat])
     }
 
+    @Test func refreshShrinksBackAfterLoading() {
+        let pages = AccountPagesDialog(page: .t3Connect)
+        pages.dialog.frame = NSRect(x: 0, y: 0, width: 560, height: 500)
+        pages.dialog.layoutSubtreeIfNeeded()
+        let resting = pages.refresh.frame.width
+        pages.setRefreshing(true)
+        pages.dialog.layoutSubtreeIfNeeded()
+        #expect(pages.refresh.frame.width > resting)
+        pages.setRefreshing(false)
+        pages.dialog.layoutSubtreeIfNeeded()
+        #expect(pages.refresh.frame.width == resting)
+    }
+
     @Test func mobileClientsPageHeights() {
         let view = MobileClientsAccountView(frame: NSRect(x: 0, y: 0, width: 480, height: 10))
         let loading = view.intrinsicContentSize.height
