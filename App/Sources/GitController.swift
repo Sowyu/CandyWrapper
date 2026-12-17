@@ -722,6 +722,21 @@ final class GitController {
         }
     }
 
+    /// A host whose mark is artwork rather than an `IconName` (GitCafe's violet square), drawn in place of
+    /// `providerIcon` (`sourceControlIcon`, sourceControlPresentation.tsx:18-28 at 6360).
+    private var providerMark: IconDefinition? {
+        status?.sourceControlProvider?.kind == "gitcafe" ? SourceControlMarks.mark("gitcafe") : nil
+    }
+
+    /// A menu row whose icon is the host's: GitCafe's mark goes in as a leading view, keeping the 16 pt slot.
+    private func withProviderMark(_ item: MenuItem) -> MenuItem {
+        guard item.icon == providerIcon, let mark = providerMark else { return item }
+        var item = item
+        item.icon = nil
+        item.leading = { IconView(definition: mark, size: 16) }
+        return item
+    }
+
     /// `GitQuickActionIcon`.
     private func quickIcon(_ q: GitActionsLogic.QuickAction) -> IconName {
         switch q.kind {
@@ -763,7 +778,7 @@ final class GitController {
         }
         let q = quickAction
         split.primary.mode = .idle
-        split.primary.icon = quickIcon(q).definition
+        split.primary.icon = (quickIcon(q) == providerIcon ? providerMark : nil) ?? quickIcon(q).definition
         split.primary.text = q.label
         split.primary.isEnabled = true
         split.primary.looksDisabled = q.disabled
@@ -1179,7 +1194,7 @@ final class GitController {
             first = MenuItem(GitActionsLogic.progressStatus(isPull: running.isPull, currentLabel: running.label), icon: .loaderCircle, disabled: true)
         } else {
             let q = quickAction
-            first = MenuItem(q.label, icon: quickIcon(q)) { [weak self] in self?.runQuickAction() }
+            first = withProviderMark(MenuItem(q.label, icon: quickIcon(q)) { [weak self] in self?.runQuickAction() })
             first.tooltip = q.disabled ? q.hint ?? "This action is currently unavailable." : nil
         }
         let rest = gitMenuItems().filter { $0.title != first.title }
@@ -1203,7 +1218,7 @@ final class GitController {
             var item = MenuItem(m.label, icon: icon, disabled: m.disabled)
             item.tooltip = GitActionsLogic.disabledReason(m, status: status, busy: isBusy, hasPrimaryRemote: hasRemote)
             item.action = { [weak self] in self?.menuAction(m) }
-            return item
+            return self.withProviderMark(item)
         }
         if isRepo, status != nil, !hasRemote {
             var publish = MenuItem("Publish repository...", icon: .cloudUpload, disabled: isBusy)
