@@ -201,14 +201,17 @@ public enum PullRequestWriteLogic {
 
     /// `VERDICTS` (ReviewForm line 24): value, label, the toast once sent.
     public static let verdicts: [(value: String, label: String, sent: String)] = [
-        ("comment", "Comment", "Review submitted"), ("approve", "Approve", "Pull request approved"),
+        // An approval says "Review submitted": without write access it does not approve the change (fdb7477d59).
+        ("comment", "Comment", "Review submitted"), ("approve", "Approve", "Review submitted"),
         ("request-changes", "Request changes", "Changes requested"),
     ]
 
-    public static func reviewSent(_ verdict: String, provider: String?) -> String {
-        verdict == "approve" ? "\(ChangeRequestTerminology.of(kind: provider).title) approved"
-            : verdicts.first { $0.value == verdict }?.sent ?? "Review submitted"
+    public static func reviewSent(_ verdict: String) -> String {
+        verdicts.first { $0.value == verdict }?.sent ?? "Review submitted"
     }
+
+    /// `ApprovalNote` (pullRequestPresentation.tsx at 6347), shown when the viewer's approval is only advisory.
+    public static let approvalNote = "Without write access, your approval is visible but doesn't count toward required reviews."
 
     /// What the reader may send (Composer lines 64-68): `canComment`, and the verdicts both the host and
     /// the account allow, in T3's order.

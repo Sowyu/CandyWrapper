@@ -7248,7 +7248,8 @@ extension ComposerController {
                 if result?.outcome == "shared" {
                     toast(.info, "Turn stopped; the agent process kept running",
                           others == 0 ? "It is shared with other working threads. Stop those to free it."
-                              : "It is shared with \(others) working thread\(others == 1 ? "" : "s"). Stop those to free it.")
+                              : others == 1 ? "It is shared with 1 working thread. Stop that thread to free it."
+                              : "It is shared with \(others) working threads. Stop those to free it.")
                 }
             } catch let error as RPCClientError where ForceStopThread.isSuperseded(error.typedError.map { .object($0.fields.merging(["_tag": .string($0.tag)]) { a, _ in a }) }) {
                 // A newer run started: nothing was stopped and the banner follows the new run.

@@ -33,6 +33,8 @@ public final class BranchPickerView: DSView, PickerPopupBody {
             for row in rowViews { row.selected = row.row.value == selectedValue }
         }
     }
+    /// The first page is still loading, so "No refs found." waits (`isLoadingRefs`, BranchPicker.tsx, d4e1724ba2).
+    public var isLoadingRefs = false { didSet { emptyLabel.isHidden = !rows.isEmpty || isLoadingRefs } }
     public var statusText: String? { didSet { status.text = statusText ?? ""; status.isHidden = statusText == nil; resizePopup() } }
     /// "Start from remote": nil hides the row.
     public var startFromOrigin: Bool? { didSet { originRow.isHidden = startFromOrigin == nil; originSwitch.isOn = startFromOrigin ?? false; resizePopup() } }
@@ -118,7 +120,7 @@ public final class BranchPickerView: DSView, PickerPopupBody {
             list.addSubview(v)
             return v
         }
-        emptyLabel.isHidden = !rows.isEmpty
+        emptyLabel.isHidden = !rows.isEmpty || isLoadingRefs
         // `autoHighlight`: the first match while filtering.
         highlighted = query.trimmingCharacters(in: .whitespaces).isEmpty || rows.isEmpty ? nil : rows.firstIndex { !$0.disabled }
         needsLayout = true

@@ -58,6 +58,8 @@ final class PullRequestsPageController {
     private var loading = false
     private var refreshing = false
     private var hosts: [PullRequestProviderSummary] = []
+    /// `hosts` came from an unfiltered answer from every environment, so it lists every host there is.
+    private var hostsComplete = false
     private var readConnections: [String: Int] = [:]
     private var stats: [String: (Int, Int)] = [:]
     private var overrides: [String: PullRequestListLogic.Override] = [:]
@@ -281,7 +283,7 @@ final class PullRequestsPageController {
     /// A menu pick. Another Draft value takes a typed `draft:` out of the search, which then applies at
     /// once (_chat.pull-requests.tsx:1471-1484).
     private func changeFilters(_ value: PullRequestListFilters) {
-        let change = PullRequestListLogic.applyDraftFilterChange(query: query, menu: menuFilters, next: value)
+        let change = PullRequestListLogic.applyFilterChange(query: query, menu: menuFilters, next: value)
         menuFilters = change.filters
         if change.query != query {
             page.search.input.text = change.query
@@ -470,7 +472,10 @@ final class PullRequestsPageController {
                 self.answer = Answer(result: merged, authored: authored, reviewing: reviewing)
                 self.envCursors = cursors
                 self.truncatedEnvs = truncated
-                if host == nil || self.hosts.isEmpty { self.hosts = merged.providers }
+                if host == nil || self.hosts.isEmpty {
+                    self.hosts = merged.providers
+                    self.hostsComplete = host == nil && failure == nil
+                }
                 self.overrides = PullRequestListLogic.settle(self.overrides, answered: merged.entries, now: Date().timeIntervalSince1970 * 1000)
                 self.loadStats(merged.entries.filter { !periodic || $0.state == "open" }, gen: gen)
             }
@@ -524,13 +529,18 @@ final class PullRequestsPageController {
         for p in projects {
             if let id = p.repositoryIdentity, let kind = id.provider, let h = id.pullRequestHost, !expected.contains(where: { $0.host == h }) { expected.append((h, kind)) }
         }
-        let hostEntries: [(host: String, kind: String)] = hosts.isEmpty ? expected : hosts.map { ($0.host, $0.kind) }
+        // Opened with a saved host filter, the answer names only that host: the workspace's others stay listed
+        // until an unfiltered answer arrives (`mergePullRequestHosts`, fc171536e4).
+        let answered = hosts.map { (host: $0.host, kind: $0.kind) }
+        let hostEntries: [(host: String, kind: String)] = hostsComplete ? answered
+            : expected.map { e in answered.first { $0.host.lowercased() == e.host.lowercased() } ?? e }
+                + answered.filter { a in !expected.contains { $0.host.lowercased() == a.host.lowercased() } }
         m.hostOptions = [PullRequestsPageView.HostOption(value: "", label: "All", kind: nil)] + hostEntries.map { e in
             let summary = hosts.first { $0.host == e.host }
             return PullRequestsPageView.HostOption(value: e.host, label: PullRequestListLogic.hostLabel(hostEntries, e), kind: e.kind,
                                                    unavailable: summary.map { $0.configured ? nil : ($0.detail ?? "This host could not be read.") } ?? nil)
         }
-        m.showProvider = hosts.count > 1
+        m.showProvider = hostEntries.count > 1
         m.hostActions = PullRequestListLogic.hostActions(hosts)
         let viewers = answer?.result.viewers ?? [:]
         // The rows: involvement, local narrowing, search, then grouping and the sort.
@@ -638,10 +648,21 @@ final class PullRequestsPageController {
             guard let self else { return }
             var newCursors = self.envCursors
             var truncated: [String] = []
+            var failed: Set<String> = [], failure: String?
             for env in targets {
                 let input = PullRequestPayloads.list(state: state, involvement: involvement, limit: pageSize, projectId: scoped?.projectId, host: host,
                                                      filters: filters, query: parsed.text.isEmpty ? nil : parsed.text, cursors: regrown.contains(env) ? nil : cursors[env])
-                guard var r = try? await self.environments.request(env, "pullRequests.list", input).decode(as: PullRequestListResult.self) else { continue }
+                let r0: PullRequestListResult
+                do {
+                    r0 = try await self.environments.request(env, "pullRequests.list", input).decode(as: PullRequestListResult.self)
+                } catch {
+                    // A failed page keeps its environment retryable instead of dropping it (3fbbc675fc).
+                    failed.insert(env)
+                    let name = self.environments.label(env).flatMap { $0.isEmpty ? nil : $0 } ?? "Environment"
+                    failure = "\(name): \(PullRequestDetailBinding.failure(error, number: 0).1)"
+                    continue
+                }
+                var r = r0
                 for i in r.entries.indices { r.entries[i].environmentId = env }
                 // A regrown environment answers from the top again: its rows replace the ones it gave before.
                 if regrown.contains(env) { answer.result.entries.removeAll { $0.environmentId == env } }
@@ -655,6 +676,7 @@ final class PullRequestsPageController {
             self.answer = answer
             self.envCursors = newCursors
             self.truncatedEnvs = truncated
+            if !failed.isEmpty { self.failedEnvs.formUnion(failed); self.error = failure }
             self.loading = false
             self.loadStats(answer.result.entries, gen: gen)
             self.render()

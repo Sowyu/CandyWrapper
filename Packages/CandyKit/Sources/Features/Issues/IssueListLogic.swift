@@ -95,6 +95,15 @@ public enum IssueListLogic {
         "\(e.projectId)\u{0}\(e.host.lowercased())\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
     }
 
+    /// `isSelectedIssueRow` (issueParams.ts at 6347, #46261): `selectedKey` is the environment and `entryKey`, and a
+    /// selection with no host names the issue on its public host.
+    public static func isSelected(_ selectedKey: String?, environmentId: String, entry e: IssueListEntry) -> Bool {
+        guard let selectedKey else { return false }
+        return [e.host.lowercased(), ""].contains { host in
+            selectedKey == "\(environmentId)\u{0}\(e.projectId)\u{0}\(host)\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
+        }
+    }
+
     /// `issueTrackerKey` (issueList.ts:37-39).
     public static func trackerKey(_ t: IssueTrackerSummary) -> String { "\(t.tracker) \(t.host.lowercased())" }
 
@@ -140,8 +149,11 @@ public enum IssueListLogic {
 
     /// `groupIssues` (issueList.ts:118-178). `errorTracker` names the tracker key a project's
     /// repository is on, so its error lands in that section.
+    /// `repository` names a project's repository, so one repository's error shows once across environments (#48873).
     public static func group(_ held: [(String, HeldPage)], query: String, sort: String,
+                             repository: (_ environmentId: String, _ projectId: String) -> String? = { _, _ in nil },
                              errorTracker: (_ environmentId: String, _ projectId: String) -> String? = { _, _ in nil }) -> [Group] {
+        var reported: [String: String] = [:]
         var groups: [String: Group] = [:]
         var order: [String] = []
         var listed = Set<String>()
@@ -165,7 +177,12 @@ public enum IssueListLogic {
             }
             for error in page.errors {
                 let key = errorTracker(env, error.projectId).flatMap { groups[$0] == nil ? nil : $0 } ?? order.first
-                if let key { groups[key]!.errors.append((error.projectTitle, error.message, env)) }
+                // One environment can fail a repository's scopes separately (a fork and its upstream), so only
+                // another environment's copy drops.
+                let reportedKey = "\(repository(env, error.projectId) ?? error.projectTitle)\n\(error.message)"
+                guard let key, (reported[reportedKey] ?? env) == env else { continue }
+                reported[reportedKey] = env
+                groups[key]!.errors.append((error.projectTitle, error.message, env))
             }
         }
         return order.compactMap { groups[$0] }.map { g in

@@ -398,8 +398,18 @@ final class SideChatController {
     private func closed(_ ids: [ThreadId]) {
         guard let env = parentId()?.environmentId, environments.canOperate(env) else { return }
         for local in ids where shell(local.scoped(to: env))?.lineage.sideChat == true {
-            Task { [environments] in _ = try? await environments.dispatch(local.scoped(to: env), SideChats.discard(local)) }
+            Task { [weak self, environments] in
+                if (try? await environments.dispatch(local.scoped(to: env), SideChats.discard(local))) != nil { self?.discarded.insert(local) }
+            }
         }
+    }
+
+    /// Side chats a tab close asked the server to delete. The server keeps one with a run or message, so only one
+    /// whose shell is gone counts as deleted, and reopen skips its tab (useRightPanelSurfaceClose.ts, 7d13649477).
+    private var discarded: Set<ThreadId> = []
+    func wasDeleted(_ local: ThreadId) -> Bool {
+        guard discarded.contains(local), let env = parentId()?.environmentId else { return false }
+        return shell(local.scoped(to: env)) == nil
     }
 
     private func toast(_ title: String, _ error: Error? = nil) {

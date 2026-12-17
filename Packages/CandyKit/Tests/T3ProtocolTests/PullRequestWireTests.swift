@@ -278,4 +278,19 @@ struct PullRequestActionReplyTests {
         d.state = "closed"
         #expect(d.needsReread(after: try Self.summary(#""state":"open","updatedAt":"2026-11-02T00:00:00.000Z""#)))
     }
+
+    /// pullRequestQuery.test.ts at 6347 (d03f33c777): picked and typed labels apply together, typed qualifiers win.
+    @Test func menuAndTypedLabelsCombine() {
+        let a = PullRequestListFilters(labels: [["docs"]], excludedLabels: ["wip"], author: "bob")
+            .merging(PullRequestListFilters(labels: [["bug"]], excludedLabels: ["stale"], author: "alice"))
+        #expect(a == PullRequestListFilters(labels: [["docs"], ["bug"]], excludedLabels: ["wip", "stale"], author: "alice"))
+        #expect(PullRequestListFilters(draft: "hide").merging(PullRequestListFilters()) == PullRequestListFilters(draft: "hide"))
+        let b = PullRequestListFilters(labels: [["Bug"], ["docs", "wip"]], excludedLabels: ["Stale"])
+            .merging(PullRequestListFilters(labels: [["bug"], ["wip", "DOCS"], ["ui"]], excludedLabels: ["stale"]))
+        #expect(b == PullRequestListFilters(labels: [["Bug"], ["docs", "wip"], ["ui"]], excludedLabels: ["Stale"]))
+        let picked = (0..<9).map { ["picked\($0)"] }
+        let c = PullRequestListFilters(labels: picked).merging(PullRequestListFilters(labels: [["typed0"], ["typed1"]]))
+        #expect(c.labels == picked + [["typed0"], ["typed1"]])
+        #expect(c.json["labels"] == .array((picked + [["typed0"]]).map { .array($0.map { .string($0) }) }))
+    }
 }

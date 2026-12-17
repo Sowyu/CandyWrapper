@@ -352,7 +352,7 @@ final class WelcomePageContent: DSView {
         let partial = !selected.isEmpty && selected.count < candidates.count
             && !(selected.count == defaults.count && defaults.allSatisfy(keys.contains))
         let row = WelcomeImportRow(title: canWrite && !selected.isEmpty
-                                   ? "Import \(selected.count) \(selected.count == 1 ? "project" : "projects") and their threads"
+                                   ? "Import \(selected.count) \(selected.count == 1 ? "project and its" : "projects and their") threads"
                                    : "Import projects and their threads",
                                    detail: "From your \(sources) history",
                                    value: canWrite && partial ? .mixed : canWrite && !selected.isEmpty ? .on : .off)

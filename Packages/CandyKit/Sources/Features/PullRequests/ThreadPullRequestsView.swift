@@ -361,7 +361,8 @@ public final class LinkPullRequestDialog {
         // The footer lays out once, so "Linking..." would spill out of a button sized for "Link".
         link.reservedTitles = ["Linking..."]
         dialog.footerButtons = [cancel, link]
-        input.onChange = { [weak self] _ in self?.dirty = true; self?.update() }
+        // Editing the reference drops the last link failure (#48650).
+        input.onChange = { [weak self] _ in self?.dirty = true; self?.submitError = nil; self?.update() }
         input.onSubmit = { [weak self] in self?.submit() }
         link.action = { [weak self] in self?.submit() }
         update()

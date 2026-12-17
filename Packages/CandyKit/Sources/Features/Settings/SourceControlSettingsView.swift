@@ -87,15 +87,8 @@ public struct SourceControlDiscoveryItem: Equatable, Sendable {
     var badge: String? { notReady ? "Coming Soon" : authStatus == "unauthenticated" ? "Not authenticated" : nil }
 
     var icon: IconDefinition? {
-        switch kind {
-        case "github": IconName.brandGitHub.definition
-        case "gitlab": IconName.brandGitLab.definition
-        case "forgejo": IconName.brandForgejo.definition
-        case "git": IconName.brandGit.definition
-        case "cursor-origin": SourceControlMarks.cursorOrigin
         // ponytail: Azure DevOps and Bitbucket glyphs are not in the icon set; their rows show the dot alone
-        default: nil
-        }
+        kind == "git" ? IconName.brandGit.definition : SourceControlMarks.mark(kind)
     }
 
     /// Rows with a mark beside the status dot: an icon, or Jujutsu's drawn tile (`JujutsuMarkView`).

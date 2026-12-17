@@ -10,7 +10,7 @@ import T3Protocol
 /// packages/client-runtime/src/preview/serverBrowserStream.ts). It acks every JPEG frame at once,
 /// decodes off the main thread one frame at a time and keeps only the newest waiting one, so a slow
 /// viewer drops frames instead of queueing them. JSON messages arrive decoded on the main actor.
-/// It reconnects with T3's backoff and stops for good on 4404, 4503 and a refused upgrade.
+/// It reconnects with T3's backoff and stops for good on 4404, 4500, 4503 and a refused upgrade.
 @MainActor
 public final class PreviewStreamClient {
     public struct Events {
@@ -21,10 +21,17 @@ public final class PreviewStreamClient {
         public var onUnauthorized: @MainActor () -> Void = {}
         public var onGone: @MainActor () -> Void = {}
         public var onHostSetup: @MainActor (PreviewStream.HostSetup) -> Void = { _ in }
+        /// The server's browser cannot start; the text says why (4500).
+        public var onUnavailable: @MainActor (String) -> Void = { _ in }
         public init() {}
     }
 
-    private let url: @Sendable () async throws -> URL
+    private let url: @Sendable (_ maxWidth: Int, _ maxHeight: Int) async throws -> URL
+    /// The frame size cap in device px each connection asks for; `setFrameCap` changes it.
+    public private(set) var maxWidth: Int
+    public private(set) var maxHeight: Int
+    /// Whether this connection's server said it takes `frameCap`; per connection.
+    private var frameCapSupported = false
     /// Cleared on `stop`: the owner's closures often reach back to this client, and a late callback
     /// from a stopped client must do nothing.
     private var events: Events
@@ -36,10 +43,26 @@ public final class PreviewStreamClient {
     public private(set) var control: PreviewStream.Control?
     private let decoder = FrameDecoder(decode: { [jpeg = JPEGSurfaceDecoder()] in jpeg.decode($0) })
 
-    /// `url` runs before every connection attempt, so each gets a fresh ticket.
-    public init(url: @escaping @Sendable () async throws -> URL, events: Events) {
+    /// `url` runs before every connection attempt with the current cap, so each gets a fresh ticket.
+    public init(maxWidth: Int, maxHeight: Int, url: @escaping @Sendable (_ maxWidth: Int, _ maxHeight: Int) async throws -> URL,
+                events: Events) {
+        self.maxWidth = max(1, maxWidth)
+        self.maxHeight = max(1, maxHeight)
         self.url = url
         self.events = events
+    }
+
+    /// Changes the frame cap on the open connection, since reconnecting drops control (#52822). False when the
+    /// server cannot (an older one, or not connected yet): the caller reconnects, and the next connection asks
+    /// for the new cap.
+    public func setFrameCap(maxWidth width: Int, maxHeight height: Int) -> Bool {
+        let width = max(1, width), height = max(1, height)
+        if stopped || (width == maxWidth && height == maxHeight) { return true }
+        maxWidth = width
+        maxHeight = height
+        guard let socket, frameCapSupported else { return false }
+        socket.send(.string(#"{"type":"frameCap","maxWidth":\#(width),"maxHeight":\#(height)}"#)) { _ in }
+        return true
     }
 
     public func start() {
@@ -74,7 +97,7 @@ public final class PreviewStreamClient {
         var failures = 0
         while !stopped, !Task.isCancelled {
             let target: URL
-            do { target = try await url() } catch {
+            do { target = try await url(maxWidth, maxHeight) } catch {
                 if stopped { return }
                 try? await Task.sleep(for: PreviewStream.retryDelay(failures: failures))
                 failures += 1
@@ -91,6 +114,8 @@ public final class PreviewStreamClient {
             self.session = session
             self.socket = socket
             socket.resume()
+            frameCapSupported = false
+            var unavailable: String?
             var announced = false
             do {
                 while !stopped {
@@ -103,6 +128,8 @@ public final class PreviewStreamClient {
                         decoder.paint(jpeg)
                     case .string(let text):
                         guard let decoded = PreviewStream.Message.decode(text) else { continue }
+                        if case .frameCapSupported = decoded { frameCapSupported = true; continue }
+                        if case .unavailable(let reason) = decoded { unavailable = reason; continue }
                         if case .viewport = decoded { failures = 0 }
                         if case .control(let c) = decoded { control = c }
                         events.onMessage(decoded)
@@ -120,6 +147,7 @@ public final class PreviewStreamClient {
             switch PreviewStream.closeOutcome(code: code, reason: reason, opened: opened) {
             case .gone: stopped = true; events.onGone(); return
             case .hostSetup(let setup): stopped = true; events.onHostSetup(setup); return
+            case .unavailable(let reason): stopped = true; events.onUnavailable(unavailable ?? reason); return
             case .unauthorized: stopped = true; events.onUnauthorized(); return
             case .retry:
                 try? await Task.sleep(for: PreviewStream.retryDelay(failures: failures))

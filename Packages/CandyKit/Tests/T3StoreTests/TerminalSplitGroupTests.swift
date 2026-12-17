@@ -95,4 +95,17 @@ struct TerminalSplitGroupTests {
         closed.remember(.terminal(TerminalPanelSurface(terminalId: "term-9")), threadKey: "t")
         #expect(closed.entries.isEmpty)
     }
+
+    /// 50464c16e0: closing the focused middle split focuses the one that took its place.
+    @Test func closingAMiddleSplitFocusesItsNeighbour() {
+        var p = RightPanelState()
+        p.openTerminal("a")
+        p.splitTerminal("terminal:a", terminalId: "b", direction: .vertical)
+        p.splitTerminal("terminal:a", terminalId: "c", direction: .vertical)
+        p.activateTerminal("terminal:a", terminalId: "b")
+        p.closeTerminal("terminal:a", terminalId: "b")
+        #expect(p.active?.terminal?.terminalIds == ["a", "c"] && p.active?.terminal?.activeTerminalId == "c")
+        p.closeTerminal("terminal:a", terminalId: "c")
+        #expect(p.active?.terminal?.activeTerminalId == "a")
+    }
 }

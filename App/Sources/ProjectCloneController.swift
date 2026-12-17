@@ -39,7 +39,8 @@ final class ProjectCloneController {
         case failed(title: String, failures: [String])
     }
     /// `waitForClone` callers, by scoped project id, with whether the clone has been seen yet.
-    private var cloneWaiters: [String: [(seen: Bool, resume: (ProjectCloneSnapshot?) -> Void)]] = [:]
+    private typealias Waiter = (seen: Bool, earlierStart: String?, resume: (ProjectCloneSnapshot?) -> Void)
+    private var cloneWaiters: [String: [Waiter]] = [:]
 
     init(panel: ThreadPanelView, environments: Environments, composer: ComposerController) {
         self.panel = panel
@@ -104,19 +105,27 @@ final class ProjectCloneController {
 
     /// `waitForClone` (addProjectToMachine.ts:86-109): the clone once it finishes, or nil once the server stops
     /// tracking it. A failed or cancelled clone keeps waiting, since the composer offers Retry.
-    func waitForClone(environmentId: String, projectId: String) async -> ProjectCloneSnapshot? {
+    /// `earlierStart` is the start time of the project's clone listed before this one began: the server can reuse a
+    /// project, and its earlier attempt is not taken for the new one (cb5a818c45).
+    func waitForClone(environmentId: String, projectId: String, earlierStart: String? = nil) async -> ProjectCloneSnapshot? {
         await withCheckedContinuation { continuation in
             let key = EnvironmentScope.key(environmentId, projectId)
-            cloneWaiters[key, default: []].append((false, { continuation.resume(returning: $0) }))
+            cloneWaiters[key, default: []].append((false, earlierStart, { continuation.resume(returning: $0) }))
             resolveWaiters(environmentId)
         }
     }
 
+    /// The start time of each clone the environment lists now, by project id.
+    func listedCloneStarts(_ env: String) -> [String: String] {
+        Dictionary((clones[env] ?? []).compactMap { c in c.startedAt.map { (c.projectId, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
     private func resolveWaiters(_ env: String) {
         for (key, waiters) in cloneWaiters where key.hasPrefix(env + ":") {
-            let clone = clones[env]?.first { EnvironmentScope.key(env, $0.projectId) == key }
-            var kept: [(seen: Bool, resume: (ProjectCloneSnapshot?) -> Void)] = []
+            let listed = clones[env]?.first { EnvironmentScope.key(env, $0.projectId) == key }
+            var kept: [Waiter] = []
             for var waiter in waiters {
+                let clone = listed.flatMap { waiter.earlierStart != nil && $0.startedAt == waiter.earlierStart ? nil : $0 }
                 if clone != nil { waiter.seen = true }
                 if let clone, clone.phase == .done { waiter.resume(clone) }
                 else if clone == nil, waiter.seen { waiter.resume(nil) }
@@ -149,6 +158,8 @@ final class ProjectCloneController {
         }
         // A clone the server stopped tracking takes its toast, unless it settled into a timed success.
         for (key, t) in toasts where key.hasPrefix(env + ":") && !seen.contains(key) {
+            // A Cloned toast can outlive its snapshot, and Open project still needs its entry (8de115dbd4).
+            if t.phase == .done, panel.toasts.toast(t.id) != nil { continue }
             if t.phase != .done { panel.toasts.dismiss(t.id) }
             toasts[key] = nil
         }
@@ -186,6 +197,7 @@ final class ProjectCloneController {
             timeout = 8
             toast = ToastView(title: title, message: message, kind: .success, actionTitle: "Open project", action: { [weak self] in
                 guard let self else { return }
+                self.silenced.insert(key)
                 if let t = self.toasts.removeValue(forKey: key) { self.panel.toasts.dismiss(t.id) }
                 self.openProject?(ProjectId(key))
             })
@@ -193,7 +205,11 @@ final class ProjectCloneController {
             // ponytail: one action per toast, so "Remove project" lives on the composer banner only; add a
             // secondary toast action if people miss it there
             toast = ToastView(title: title, message: message, kind: clone.phase == .cancelled ? .info : .error, actionTitle: "Retry",
-                              action: { [weak self] in self?.run("Failed to retry clone", env, "projectClone.retry", projectId) })
+                              action: { [weak self] in
+                                  // A retry from the toast shows its progress and result there again (450925de8a).
+                                  self?.silenced.remove(key)
+                                  self?.run("Failed to retry clone", env, "projectClone.retry", projectId)
+                              })
         }
         let id = panel.toasts.show(toast, timeout: timeout)
         toasts[key] = (id, clone.renderKey, clone.phase)

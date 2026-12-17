@@ -51,6 +51,9 @@ struct VcsTests {
                                              filePaths: ["a"], threadId: "t", projectId: nil)
                 == .object(["actionId": .string("id"), "cwd": .string("/r"), "action": .string("commit_push_pr"), "commitMessage": .string("m"),
                             "featureBranch": .bool(true), "filePaths": .array([.string("a")]), "threadId": .string("t")]))
+        // A confirmed default-branch push names the branch it was confirmed for (#47392).
+        #expect(VcsRPC.runStackedActionInput(actionId: "id", cwd: "/r", action: .push, expectedBranch: "main")
+                == .object(["actionId": .string("id"), "cwd": .string("/r"), "action": .string("push"), "expectedBranch": .string("main")]))
         #expect(VcsRPC.summaryStatusInput(cwd: "/r")
                 == .object(["cwd": .string("/r"), "includeRemote": .bool(false), "omitWorkingTreeFiles": .bool(true)]))
         #expect(VcsRPC.refreshStatusWithoutResult(cwd: "/r") == .object(["cwd": .string("/r"), "omitResult": .bool(true)]))
@@ -78,5 +81,17 @@ struct VcsTests {
         #expect(GitErrorText.branchAction(g) == "rejected (remote_unreachable)")
         #expect(GitErrorText.branchAction(RPCTypedError(tag: "GitCommandError", fields: ["detail": .string("local changes")])) == "local changes")
         #expect(GitErrorText.branchAction(e) == GitErrorText.message(e))
+    }
+
+    /// `mergeBranchRefPages` (5fa9b7d293): a later remote namesake never replaces the local branch.
+    @Test(arguments: [
+        ([[("origin/topic", false)], [("origin/topic", true), ("second", false)]], [("origin/topic", false), ("second", false)]),
+        ([[("topic", true)], [("topic", false)]], [("topic", false)]),
+        ([[("a", false), ("b", false)], [("a", false)]], [("a", false), ("b", false)]),
+    ])
+    func refPagesMerge(pages: [[(String, Bool)]], expected: [(String, Bool)]) {
+        let merged = VcsListRefsResult.mergedRefs(pages.map { $0.map { VcsRef(name: $0.0, isRemote: $0.1) } })
+        #expect(merged.map(\.name) == expected.map(\.0))
+        #expect(merged.map { $0.isRemote == true } == expected.map(\.1))
     }
 }

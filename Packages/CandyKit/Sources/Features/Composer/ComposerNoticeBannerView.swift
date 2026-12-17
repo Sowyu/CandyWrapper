@@ -224,9 +224,13 @@ public final class ComposerNoticeBannerView: ComposerBannerView {
             return
         }
         elapsed.isHidden = false
-        elapsed.text = formatDuration(max(1_000, (Date().timeIntervalSince1970 - start) * 1_000))
+        // `tickLiveDuration` (6347 tickTextContent.ts, #55607): tenths for the first ten seconds, then whole seconds.
+        let ms = (Date().timeIntervalSince1970 - start) * 1_000
+        elapsed.text = formatLiveDuration(ms)
         needsLayout = true
-        if window != nil { LabelClock.shared.schedule(self, in: 1) { [weak self] in self?.tickElapsed() } }
+        let live = ms < 10_000
+        let delay = live ? (100 - ms.truncatingRemainder(dividingBy: 100)) / 1_000 : 1
+        if window != nil { LabelClock.shared.schedule(self, in: delay, exact: live) { [weak self] in self?.tickElapsed() } }
         else { LabelClock.shared.cancel(self) }
     }
     public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); tickElapsed(); LabelClock.shared.visibilityChanged() }

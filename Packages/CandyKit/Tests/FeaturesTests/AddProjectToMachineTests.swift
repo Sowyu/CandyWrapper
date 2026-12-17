@@ -163,4 +163,40 @@ struct AddProjectToMachineTests {
         #expect(AddProjectToMachine.withoutCredentials("git@github.com:a/b.git") == "git@github.com:a/b.git")
         #expect(AddProjectToMachine.withoutCredentials("ssh://git@host/r?x") == "ssh://git@host/r?x")
     }
+
+    /// cloneUrl.test.ts at 6347 (32fd940de5).
+    @Test(arguments: [
+        ("https://user:pa@ss@git.example.com/repo.git?token=1", "https://git.example.com/repo.git"),
+        ("ssh://git@git.example.com/repo.git", "ssh://git@git.example.com/repo.git"),
+        ("ssh://git:pa@ss@git.example.com:2222/repo.git", "ssh://git@git.example.com:2222/repo.git"),
+        ("git+ssh://git:secret@git.example.com/repo.git", "git+ssh://git@git.example.com/repo.git"),
+        ("ssh+git://git:secret@git.example.com/repo.git", "ssh+git://git@git.example.com/repo.git"),
+        ("notssh://token@git.example.com/repo.git", "notssh://git.example.com/repo.git"),
+        ("sshx://token@git.example.com/repo.git", "sshx://git.example.com/repo.git"),
+        ("ftp://user:secret@git.example.com/repo.git", "ftp://git.example.com/repo.git"),
+        ("ftps://user:secret@git.example.com/repo.git", "ftps://git.example.com/repo.git"),
+        ("git://git.example.com/repo.git", "git://git.example.com/repo.git"),
+        ("ftp://git.example.com/repo.git?token=1", "ftp://git.example.com/repo.git"),
+        ("ssh://git:secret@git.example.com/repo.git?token=1", "ssh://git@git.example.com/repo.git?token=1"),
+        ("ftp://user:pa#ss@git.example.com/repo.git", "ftp://git.example.com/repo.git"),
+        ("ftp://user:pa?ss@git.example.com/repo.git", "ftp://git.example.com/repo.git"),
+        ("https://user:pa#ss@git.example.com/repo.git", "https://git.example.com/repo.git"),
+        ("ssh://git:pa#ss@git.example.com/repo.git", "ssh://git@git.example.com/repo.git"),
+        ("ssh://git:pa?ss@git.example.com/repo.git", "ssh://git@git.example.com/repo.git"),
+        ("ssh://git@git.example.com/repo.git?x=1", "ssh://git@git.example.com/repo.git?x=1"),
+        ("  https://user:secret@git.example.com/repo.git", "https://git.example.com/repo.git"),
+        ("git@git.example.com:team/repo.git", "git@git.example.com:team/repo.git"),
+        ("helper::https://user:secret@git.example.com/repo.git", "helper::https://git.example.com/repo.git"),
+        ("helper::ftp://user:secret@git.example.com/repo.git", "helper::ftp://git.example.com/repo.git"),
+    ])
+    func remoteLoginsAreDropped(remote: String, expected: String) {
+        #expect(AddProjectToMachine.withoutCredentials(remote) == expected)
+    }
+
+    /// `withDecodedBom` (6479125b87): only a read exactly 3 bytes longer than its text gets the BOM back.
+    @Test(arguments: [("a=1\n", 7.0, "\u{FEFF}a=1\n"), ("a=1\n", 4.0, "a=1\n"), ("é", 5.0, "\u{FEFF}é"), ("é", 4.0, "é")])
+    func byteOrderMarkSurvivesTheCopy(contents: String, byteLength: Double, expected: String) {
+        #expect(AddProjectToMachine.withDecodedBom(contents, byteLength: .number(byteLength)) == expected)
+        #expect(AddProjectToMachine.withDecodedBom(contents, byteLength: nil) == contents)
+    }
 }

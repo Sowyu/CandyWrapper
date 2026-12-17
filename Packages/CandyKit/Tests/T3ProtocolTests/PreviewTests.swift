@@ -66,6 +66,10 @@ struct PreviewTests {
         #expect(PreviewStream.closeOutcome(code: 4503, reason: #"{"need":"libraries","command":"x"}"#, opened: true)
                 == .hostSetup(.init(need: "libraries", command: "x")))
         #expect(PreviewStream.HostSetup.decode("junk").command == "sudo npx t3 browser setup")
+        // #50651 and #52822: the reason before a 4500 close, and a server that takes `frameCap`.
+        #expect(PreviewStream.closeOutcome(code: 4500, reason: "short", opened: true) == .unavailable("short"))
+        #expect(PreviewStream.Message.decode(#"{"type":"unavailable","message":"Chromium is installing"}"#) == .unavailable("Chromium is installing"))
+        #expect(PreviewStream.Message.decode(#"{"type":"frameCapSupported"}"#) == .frameCapSupported)
         #expect(PreviewStream.retryDelay(failures: 0) == .milliseconds(500))
         #expect(PreviewStream.retryDelay(failures: 9) == .milliseconds(10_000))
         #expect(PreviewStream.modifiers(alt: true, control: false, command: true, shift: true) == 13)

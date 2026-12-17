@@ -39,7 +39,8 @@ public final class PublishRepositoryDialog {
         dialog.footerVariant = .bare
         dialog.footerButtons = [back, next]
         steps.onStepChange = { [weak self] i in
-            guard let self, self.step != 2, i < 2, i <= self.step else { return }
+            // The steps stay locked while publishing (#47383).
+            guard let self, !self.pending, self.step != 2, i < 2, i <= self.step else { return }
             self.step = i
             self.refresh()
         }
@@ -97,7 +98,9 @@ public final class PublishRepositoryDialog {
         pending = false
         self.result = result
         step = 2
-        body.result = (result, provider.label)
+        // The summary names the host the server published to (`publishedProvider`, #47383).
+        let published = result.repository.provider.flatMap { kind in GitActionsLogic.publishProviders.first { $0.kind == kind } }
+        body.result = (result, (published ?? provider).label)
         refresh()
     }
 
@@ -190,13 +193,8 @@ final class PublishBodyView: DSView {
     private var owned: [NSView] = []
 
     static func icon(_ kind: String) -> IconDefinition {
-        switch kind {
-        case "github": IconName.brandGitHub.definition
-        case "gitlab": IconName.brandGitLab.definition
-        case "forgejo": IconName.brandForgejo.definition
         // Bitbucket and Azure DevOps draw from their SVG (`SourceControlBrandGlyph`).
-        default: IconName.cloud.definition
-        }
+        SourceControlMarks.mark(kind) ?? IconName.cloud.definition
     }
 
     override init(frame frameRect: NSRect) {

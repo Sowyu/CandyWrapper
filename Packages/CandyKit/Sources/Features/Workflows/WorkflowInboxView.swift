@@ -164,9 +164,10 @@ final class WorkflowInboxView: DSView {
         decision.onReasonCommand = { [weak self] sel in
             guard let self else { return false }
             if sel == #selector(NSResponder.cancelOperation(_:)) { self.focusList(); return true }
-            // ⌘ Enter sends the choice it is armed with (:720-737).
+            // ⌘ Enter sends the choice it is armed with; with Shift or Option it is another chord (6347 :716-722, #52965).
             if sel == #selector(NSResponder.insertNewline(_:)) || sel == #selector(NSResponder.insertLineBreak(_:)),
-               NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+               let flags = NSApp.currentEvent?.modifierFlags, flags.contains(.command) || flags.contains(.control),
+               flags.isDisjoint(with: [.shift, .option]) {
                 self.confirm()
                 return true
             }
@@ -778,8 +779,8 @@ final class WorkflowInboxView: DSView {
         let runFrame = runLayer ? decision.coverFrame : detailPane.bounds
         runScroll.frame = runFrame
         let rw = runFrame.width
-        // `mx-auto max-w-5xl px-5 pt-5 pb-10` with `embedded`.
-        let fw = min(rw, 1024)
+        // `w-full px-5 pt-5 pb-10` (WorkflowRunFeed.tsx:509 at 6347): a wide window gives the run its whole width (afa3003f7d).
+        let fw = rw
         feed.wide = rw >= 672
         let x = (rw - fw) / 2 + 20, inner = max(0, fw - 40)
         var y: CGFloat = 20

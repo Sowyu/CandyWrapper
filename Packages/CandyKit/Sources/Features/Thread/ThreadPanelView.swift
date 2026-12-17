@@ -846,6 +846,10 @@ public final class ThreadPanelView: DSView {
         }
         if event.keyCode == 53 {
             if lazyDiffPanel.loaded?.handleReviewEscape() == true { return true }
+            // An editor in the sheet that takes Escape itself, like a title, comment or reply editor, cancels its edit
+            // and the sheet stays (#43220, #43133, #43118, #43147). The delegate runs the cancel when it claims it.
+            if let editor = window?.firstResponder as? NSTextView, editor.isDescendant(of: rightPanel),
+               editor.delegate?.textView?(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true { return true }
             // A held Esc that closed a nested menu leaves the sheet open (RightPanelSheet.tsx at 5258, #42262).
             if event.isARepeat { return false }
             hideRightPanel()
@@ -1466,7 +1470,11 @@ public final class ThreadPanelView: DSView {
         rightPanel.apply(state)
         header.toggles[2].isPressed = open
         placePanelToggles()
-        if focusLeaves { window?.makeFirstResponder(header.toggles[2]) }
+        if focusLeaves {
+            // A click on the toggle hands focus to the chat input instead (PanelLayoutControls.tsx, df1448ed36, ed2e9d9a8f).
+            let byPointer = [.leftMouseDown, .leftMouseUp].contains(NSApp.currentEvent?.type)
+            if byPointer { composer.focus() } else { window?.makeFirstResponder(header.toggles[2]) }
+        }
         // The panel asks for a diff only while it shows. Generic openings show the scope picked last
         // (`selectDefaultScope`, 6316 useRightPanelActions.ts:173-178); a timeline click opens its own turn instead.
         if open, state.active?.kind == .diff {

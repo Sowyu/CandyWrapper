@@ -244,12 +244,12 @@ public enum BranchToolbarLogic {
         return nil
     }
 
-    /// The `launchThread` workspace strategy for a draft's first send (client-runtime commands.ts:646-669,
-    /// ChatView.tsx:9218-9230 and 9876-9903): a new worktree from the chosen base, an existing worktree, or
-    /// the project root on the draft's branch.
     /// `environment.capabilities.worktreeLaunchWithoutBaseRef` (contracts environment.ts at 6347, #54929).
     public static let worktreeLaunchWithoutBaseRef = "worktreeLaunchWithoutBaseRef"
 
+    /// The `launchThread` workspace strategy for a draft's first send (client-runtime commands.ts:646-669,
+    /// ChatView.tsx:9218-9230 and 9876-9903): a new worktree from the chosen base, an existing worktree, or
+    /// the project root on the draft's branch.
     /// `withoutBaseRef`: a new worktree whose base the server picks after checking the project, for a send made while
     /// Git status loads. Only servers with `worktreeLaunchWithoutBaseRef` take a worktree launch without `baseRef`.
     public static func workspaceStrategy(mode: EnvMode, branch: String?, worktreePath: String?, startFromOrigin: Bool,

@@ -317,6 +317,9 @@ struct NightlyCompatTests {
         // The toast's fallback label when no saved environment names the host (HostFreezeToastCoordinator.tsx:22-24).
         #expect(config.environmentLabel == "Build box")
         #expect(stall.notice(hostLabel: "Mac mini") == ("Mac mini froze for 12s", "Its CPU is overloaded (load 10 on 8 cores)."))
+        // #45596: one core is singular.
+        #expect(ServerEventLoopStall(detectedAt: "2026-11-29T00:00:00.000Z", durationMs: 5000, loadAverage: 2.1, cpuCount: 1)
+            .notice(hostLabel: "vps").description == "Its CPU is overloaded (load 2 on 1 core).")
         let busy = ServerEventLoopStall(detectedAt: "x", durationMs: 3500, cpuCount: 8)
         #expect(busy.notice(hostLabel: "Mac mini") == ("Mac mini froze for 4s", "T3 Code on Mac mini was too busy to answer."))
         #expect(try JSONDecoder().decode(ServerProviderConfig.self, from: Data(#"{"providers":[]}"#.utf8)).lastEventLoopStall == nil)

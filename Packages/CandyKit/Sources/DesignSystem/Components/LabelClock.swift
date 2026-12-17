@@ -36,8 +36,10 @@ public final class LabelClock {
     /// Calls `fire` once, `delay` seconds from now rounded up to a whole second, while `view` can be
     /// seen. Replaces the view's earlier request. `fire` usually updates the text and schedules again.
     // ponytail: every tick rounds up to a whole wall-clock second, so a label can lag its exact second by up to 1 s (T3's setInterval phase lags the same); give labels their own phase if one must flip on time
-    public func schedule(_ view: NSView, in delay: TimeInterval, fire: @escaping () -> Void) {
-        entries[ObjectIdentifier(view)] = Entry(view: view, due: (now() + max(0, delay)).rounded(.up), fire: fire)
+    /// `exact` skips the rounding, for a live tenth-of-a-second timer's first ten seconds.
+    public func schedule(_ view: NSView, in delay: TimeInterval, exact: Bool = false, fire: @escaping () -> Void) {
+        let due = now() + max(0, delay)
+        entries[ObjectIdentifier(view)] = Entry(view: view, due: exact ? due : due.rounded(.up), fire: fire)
         rearm()
     }
 

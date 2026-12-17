@@ -285,7 +285,8 @@ struct WorkDetail: Hashable {
             }
             for (i, change) in (item["changes"]?.arrayValue ?? []).enumerated() {
                 let operation = change["operation"]?.stringValue ?? ""
-                let old = change["oldPath"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 + " → " } ?? ""
+                // The old path is project-relative too (`formatFileChangeLine`, #44087).
+                let old = change["oldPath"]?.stringValue.flatMap { $0.isEmpty ? nil : formatWorkspaceRelativePath($0, workspaceRoot: workspaceRoot) + " → " } ?? ""
                 let path = formatWorkspaceRelativePath(change["path"]?.stringValue ?? "", workspaceRoot: workspaceRoot)
                 let types = [change["fileType"]?.stringValue, change["mimeType"]?.stringValue].compactMap { $0 }.filter { !$0.isEmpty }
                 let suffix = types.isEmpty ? "" : " (" + types.joined(separator: ", ") + ")"

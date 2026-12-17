@@ -1324,6 +1324,7 @@ final class ThreadController {
         files = FilesController(panel: panel, sidebar: sidebar, environments: environments)
         files.openThread = { [weak self] id in self?.open(id) }
         git.onHeadChange = { [weak files] head in files?.gitHeadChanged(head) }
+        files.sideChatDeleted = { [weak self] id in self?.sideChats.wasDeleted(id) ?? false }
         let prCapabilities = PullRequestCapabilities(environments: environments)
         issueStates = SidebarIssueStates(sidebar: sidebar, environments: environments, capabilities: prCapabilities)
         pullRequests = ThreadPullRequestsController(panel: panel, sidebar: sidebar, environments: environments, capabilities: prCapabilities)

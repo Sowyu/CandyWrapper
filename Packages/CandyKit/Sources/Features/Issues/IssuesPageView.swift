@@ -541,7 +541,7 @@ final class IssueGroupView: DSView {
                 rows[key] = r
                 return r
             }()
-            view.configure(row, selected: selectedKey == key, showScope: showScope, showTracker: showTracker,
+            view.configure(row, selected: IssueListLogic.isSelected(selectedKey, environmentId: row.environmentId, entry: row.entry), showScope: showScope, showTracker: showTracker,
                            environmentLabel: environmentLabels.count > 1 ? environmentLabels[row.environmentId] : nil, nowMs: nowMs)
         }
         for (key, r) in rows where !keep.contains(key) { r.removeFromSuperview(); rows[key] = nil }
@@ -789,6 +789,8 @@ final class IssueRowView: DSView {
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
     override func mouseDown(with event: NSEvent) {}
+    /// `PULL_REQUEST_PAGE_ROW_CLASS`: `cursor-pointer`, as pull request rows have (#46553).
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func mouseUp(with event: NSEvent) {
         guard let row, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onSelect?(row)

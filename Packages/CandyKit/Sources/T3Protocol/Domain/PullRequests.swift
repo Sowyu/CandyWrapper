@@ -210,6 +210,8 @@ public struct PullRequestCommit: Codable, Hashable, Sendable {
     public var additions: Int?
     public var deletions: Int?
     public var authors: [PullRequestActor]?
+    /// The files the commit changes, as the host reports them; the Code tab's count (#43986).
+    public var changedFiles: Int?
     public init(oid: String, messageHeadline: String, committedDate: String, additions: Int? = nil, deletions: Int? = nil, authors: [PullRequestActor]? = nil) {
         self.oid = oid; self.messageHeadline = messageHeadline; self.committedDate = committedDate
         self.additions = additions; self.deletions = deletions; self.authors = authors
@@ -279,6 +281,8 @@ public struct PullRequestViewerPermissions: Codable, Hashable, Sendable {
     public var editChangeRequest: Bool?
     /// Whether the viewer can turn maintainer edits on or off (4928 pullRequest.ts:338, #25588).
     public var maintainerEdits: Bool?
+    /// The viewer's approval shows but counts toward no required review (6347 pullRequest.ts:344, fdb7477d59).
+    public var approvalAdvisory: Bool?
 }
 
 public struct PullRequestMergeCapabilities: Codable, Hashable, Sendable {
@@ -806,20 +810,30 @@ public struct PullRequestListFilters: Hashable, Sendable {
         [draft, review, checks, author].compactMap { $0 }.count + (labels?.count ?? 0) + (excludedLabels?.count ?? 0)
     }
 
-    /// The narrowing typed later wins over the menu's for the same field (`{...menu, ...typed}`).
+    /// `combinePullRequestFilters` (pullRequestQuery.ts at 6347, d03f33c777): the narrowing typed later wins over the
+    /// menu's for the same field, but label groups and excluded labels from both apply together.
     public func merging(_ other: PullRequestListFilters) -> PullRequestListFilters {
-        PullRequestListFilters(draft: other.draft ?? draft, review: other.review ?? review, checks: other.checks ?? checks,
-                               labels: other.labels ?? labels, excludedLabels: other.excludedLabels ?? excludedLabels,
-                               author: other.author ?? author)
+        func unique<T>(_ values: [T], _ key: (T) -> String) -> [T]? {
+            var seen = Set<String>()
+            let kept = values.filter { seen.insert(key($0)).inserted }
+            return kept.isEmpty ? nil : kept
+        }
+        let name = { (s: String) in s.trimmingCharacters(in: .whitespaces).lowercased() }
+        return PullRequestListFilters(
+            draft: other.draft ?? draft, review: other.review ?? review, checks: other.checks ?? checks,
+            labels: unique((labels ?? []) + (other.labels ?? [])) { Set($0.map(name)).sorted().joined(separator: "\u{1}") },
+            excludedLabels: unique((excludedLabels ?? []) + (other.excludedLabels ?? []), name),
+            author: other.author ?? author)
     }
 
+    /// `boundPullRequestFilters`: a request carries at most 10 values per qualifier; the client applies the rest.
     public var json: JSONValue {
         var o: [String: JSONValue] = [:]
         if let draft { o["draft"] = .string(draft) }
         if let review { o["review"] = .string(review) }
         if let checks { o["checks"] = .string(checks) }
-        if let labels { o["labels"] = .array(labels.map { .array($0.map { .string($0) }) }) }
-        if let excludedLabels { o["excludedLabels"] = .array(excludedLabels.map { .string($0) }) }
+        if let labels { o["labels"] = .array(labels.prefix(10).map { .array($0.map { .string($0) }) }) }
+        if let excludedLabels { o["excludedLabels"] = .array(excludedLabels.prefix(10).map { .string($0) }) }
         if let author { o["author"] = .string(author) }
         return .object(o)
     }

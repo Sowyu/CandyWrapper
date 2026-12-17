@@ -164,6 +164,18 @@ public struct VcsListRefsResult: Codable, Hashable, Sendable {
     public var hasPrimaryRemote: Bool
     public var nextCursor: Int?
     public var totalCount: Int
+
+    /// `mergeBranchRefPages` (vcsRef.ts:15-27): one ref per name in first-seen order. Older servers can list a
+    /// local branch and a remote one under the same short name, and the local one wins.
+    public static func mergedRefs(_ pages: [[VcsRef]]) -> [VcsRef] {
+        var refs: [VcsRef] = []
+        var at: [String: Int] = [:]
+        for ref in pages.joined() {
+            guard let i = at[ref.name] else { at[ref.name] = refs.count; refs.append(ref); continue }
+            if ref.isRemote != true || refs[i].isRemote == true { refs[i] = ref }
+        }
+        return refs
+    }
 }
 
 /// `GitStackedAction` (git.ts:18-24).
@@ -278,7 +290,12 @@ public struct SourceControlProviderDiscovery: Hashable, Sendable {
 
 /// `SourceControlPublishRepositoryResult` (sourceControl.ts:103-110).
 public struct SourceControlPublishResult: Decodable, Hashable, Sendable {
-    public struct Repository: Decodable, Hashable, Sendable { public var nameWithOwner: String; public var url: String }
+    public struct Repository: Decodable, Hashable, Sendable {
+        public var nameWithOwner: String
+        public var url: String
+        /// The source control kind the repository was published to.
+        public var provider: String?
+    }
     public var repository: Repository
     public var remoteName: String
     public var branch: String
@@ -351,11 +368,13 @@ public enum VcsRPC {
 
     /// `runGitActionWithToast` (GitActionsControl.tsx:1372-1382): optional fields ride only when set.
     public static func runStackedActionInput(actionId: String, cwd: String, action: GitStackedAction, commitMessage: String? = nil,
-                                             featureBranch: Bool = false, filePaths: [String]? = nil,
+                                             featureBranch: Bool = false, expectedBranch: String? = nil, filePaths: [String]? = nil,
                                              threadId: String? = nil, projectId: String? = nil) -> JSONValue {
         var o: [String: JSONValue] = ["actionId": .string(actionId), "cwd": .string(cwd), "action": .string(action.rawValue)]
         if let commitMessage, !commitMessage.isEmpty { o["commitMessage"] = .string(commitMessage) }
         if featureBranch { o["featureBranch"] = .bool(true) }
+        // The branch the user confirmed; the server refuses if the checkout moved off it (#47392).
+        if let expectedBranch { o["expectedBranch"] = .string(expectedBranch) }
         if let filePaths { o["filePaths"] = .array(filePaths.map(JSONValue.string)) }
         if let threadId { o["threadId"] = .string(threadId) }
         if let projectId { o["projectId"] = .string(projectId) }

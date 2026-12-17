@@ -205,28 +205,58 @@ public enum PullRequestListLogic {
         return (String(text.joined(separator: " ").prefix(200)).trimmingCharacters(in: .whitespaces), filters)
     }
 
-    /// `applyPullRequestDraftFilterChange` (pullRequestQuery.ts:115-137): the Draft menu shows a typed `draft:`,
-    /// so picking another Draft value takes the typed qualifier out of the query. Any other menu change keeps
-    /// the query and the stored menu draft.
-    public static func applyDraftFilterChange(query: String, menu: PullRequestListFilters,
-                                              next: PullRequestListFilters) -> (query: String, filters: PullRequestListFilters) {
-        let typed = parseQuery(query).filters.draft
-        if next.draft == (typed ?? menu.draft) {
-            var kept = next
-            kept.draft = menu.draft
-            return (query, kept)
-        }
-        guard typed != nil else { return (query, next) }
-        let tokens = tokenRegex.matches(in: query, range: NSRange(query.startIndex..., in: query)).map { String(query[Range($0.range, in: query)!]) }
-        return (tokens.filter { parseQuery($0).filters.draft == nil }.joined(separator: " "), next)
+    /// The Filters menu's radio qualifiers, which show a typed one in place of their own value (`MENU_QUALIFIERS`).
+    private static var menuQualifiers: [WritableKeyPath<PullRequestListFilters, String?>] { [\.author, \.draft, \.review, \.checks] }
+
+    /// `menuAuthor`: `@me` and `me` read as the menu's "me".
+    private static func menuAuthor(_ author: String?) -> String? {
+        author.map { ["me", "@me"].contains($0.lowercased()) ? "me" : $0 }
     }
 
-    /// The filters the menu shows: the stored ones with a typed `draft:` over the Draft value
-    /// (_chat.pull-requests.tsx:1466-1470).
+    /// Whether the query types an `author:`. Two different typed authors parse to no author yet still count
+    /// (`"author" in typed`, `typedAuthorsConflict`).
+    private static func typesAuthor(_ query: String) -> Bool {
+        tokenRegex.matches(in: query, range: NSRange(query.startIndex..., in: query))
+            .contains { parseQuery((query as NSString).substring(with: $0.range)).filters.author != nil }
+    }
+
+    /// `applyPullRequestFilterChange` (6347 pullRequestQuery.ts:240-277): picking another menu value takes the
+    /// matching typed qualifier out of the query, since left in it would outrank the menu. Any other menu change
+    /// keeps the query and the stored value. `reset` replaces every menu qualifier, also a stored author hidden
+    /// behind two conflicting typed ones (#50769, #43679).
+    public static func applyFilterChange(query: String, menu: PullRequestListFilters, next: PullRequestListFilters,
+                                         reset: Bool = false) -> (query: String, filters: PullRequestListFilters) {
+        let shown = shownMenuFilters(query: query, menu: menu)
+        func changed(_ k: WritableKeyPath<PullRequestListFilters, String?>) -> Bool {
+            reset || (k == \.author ? menuAuthor(next.author) : next[keyPath: k]) != shown[keyPath: k]
+        }
+        let replaced = menuQualifiers.filter(changed)
+        let ns = query as NSString
+        let cuts = tokenRegex.matches(in: query, range: NSRange(location: 0, length: ns.length)).filter { m in
+            let f = parseQuery(ns.substring(with: m.range)).filters
+            return replaced.contains { f[keyPath: $0] != nil }
+        }
+        // Cut by source span, so text the tokenizer skips, like an unclosed quote, stays as typed.
+        var rest = query
+        for m in cuts.reversed() {
+            let r = rest as NSString
+            let tail = r.substring(from: m.range.location + m.range.length).drop { $0 == " " || $0 == "\t" || $0 == "\n" }
+            rest = r.substring(to: m.range.location) + tail
+        }
+        var filters = next
+        for k in menuQualifiers where !changed(k) { filters[keyPath: k] = menu[keyPath: k] }
+        return (cuts.isEmpty ? query : rest.trimmingCharacters(in: .whitespacesAndNewlines), filters)
+    }
+
+    /// `pullRequestMenuFilters`: the filters the menu shows, the stored ones with typed author, draft, review
+    /// and checks over them.
     public static func shownMenuFilters(query: String, menu: PullRequestListFilters) -> PullRequestListFilters {
-        guard let typed = parseQuery(query).filters.draft else { return menu }
+        let typed = parseQuery(query).filters
         var shown = menu
-        shown.draft = typed
+        shown.author = menuAuthor(typesAuthor(query) ? typed.author : menu.author)
+        shown.draft = typed.draft ?? menu.draft
+        shown.review = typed.review ?? menu.review
+        shown.checks = typed.checks ?? menu.checks
         return shown
     }
 
@@ -234,7 +264,9 @@ public enum PullRequestListLogic {
     public static func matchesQuery(_ e: Entry, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return true }
-        return SearchFold.contains("#\(e.number) \(e.title) \(e.repository) \(e.headBranch) \(e.author?.login ?? "")", q)
+        // Every word must appear, in any order (#45604).
+        let haystack = "#\(e.number) \(e.title) \(e.repository) \(e.headBranch) \(e.author?.login ?? "")"
+        return q.split(whereSeparator: \.isWhitespace).allSatisfy { SearchFold.contains(haystack, String($0)) }
     }
 
     /// `filterPullRequestsByInvolvement`.
@@ -259,12 +291,14 @@ public enum PullRequestListLogic {
         return viewer
     }
 
-    /// `matchesPullRequestFilters`: the narrowings a row can be judged by itself (no checks).
+    /// `matchesPullRequestFilters`: the narrowings a row can be judged by itself. A row with no checks state
+    /// yet stays until the server's narrowed list arrives (#44138).
     public static func matchesFilters(_ e: Entry, _ f: PullRequestListFilters, viewer: String? = nil) -> Bool {
         let labels = e.labels.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() }
         func holds(_ l: String) -> Bool { labels.contains(l.trimmingCharacters(in: .whitespaces).lowercased()) }
         if let d = f.draft, e.isDraft != (d == "only") { return false }
         if let r = f.review { if r == "none" ? e.reviewDecision != nil : e.reviewDecision != r { return false } }
+        if let c = f.checks, let state = e.checksState, state != c { return false }
         if let groups = f.labels, !groups.allSatisfy({ $0.contains(where: holds) }) { return false }
         if let ex = f.excludedLabels, ex.contains(where: holds) { return false }
         if let a = f.author, e.author?.login.lowercased() != resolveAuthor(a, viewer: viewer).lowercased() { return false }
@@ -557,6 +591,7 @@ public enum PullRequestListLogic {
         case "bitbucket": "Bitbucket"
         case "azure-devops": "Azure DevOps"
         case "forgejo": "Forgejo"
+        case "gitcafe": "GitCafe"
         default: "Source control"
         }
     }

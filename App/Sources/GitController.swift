@@ -800,6 +800,7 @@ final class GitController {
         let seq = pickerSeq
         let query = BranchToolbarLogic.sanitizeNewRefName(p.query)
         p.view.statusText = cursor == nil ? (p.pages.isEmpty ? "Loading refs..." : nil) : "Loading more refs..."
+        p.view.isLoadingRefs = cursor == nil && p.pages.isEmpty
         Task { [weak self] in
             let value = try? await shell.supervisor.request(VcsRPC.listRefs, payload: VcsRPC.listRefsInput(cwd: target.cwd, query: query, cursor: cursor))
             guard let self, self.pickerSeq == seq, self.picker != nil else { return }
@@ -810,8 +811,7 @@ final class GitController {
 
     private func renderPicker() {
         guard let p = picker, let target else { return }
-        var seen = Set<String>()
-        let refs = p.pages.flatMap(\.refs).filter { seen.insert($0.name).inserted }
+        let refs = VcsListRefsResult.mergedRefs(p.pages.map(\.refs))
         let canCreate = !isSelectingWorktreeBase
         let items = BranchToolbarLogic.pickerItems(refs: refs, query: p.query, canCreate: canCreate)
         let byName = Dictionary(refs.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
@@ -829,6 +829,7 @@ final class GitController {
             return BranchPickerView.Row(value: value, title: value, badge: byName[value].flatMap { BranchToolbarLogic.refBadge($0, projectCwd: target.projectRoot) })
         }
         let last = p.pages.last
+        p.view.isLoadingRefs = false
         p.view.hasNextPage = last?.nextCursor != nil
         p.view.statusText = BranchToolbarLogic.statusText(loading: false, loadingMore: false, hasNextPage: last?.nextCursor != nil,
                                                           shown: refs.count, total: last?.totalCount ?? 0)
@@ -836,13 +837,16 @@ final class GitController {
 
     private func pick(_ value: String) {
         guard let p = picker else { return }
-        let refs = p.pages.flatMap(\.refs)
+        let refs = VcsListRefsResult.mergedRefs(p.pages.map(\.refs))
         let query = p.query.trimmingCharacters(in: .whitespacesAndNewlines)
         closePicker()
-        composer.focusComposer()
+        // The checkout dialog keeps focus: the composer is not asked for it first (defcc4d77a).
         if value.hasPrefix(Self.checkoutPrefix) {
             openPullRequestDialog(String(value.dropFirst(Self.checkoutPrefix.count)))
-        } else if value.hasPrefix(BranchToolbarLogic.createRefPrefix) {
+            return
+        }
+        composer.focusComposer()
+        if value.hasPrefix(BranchToolbarLogic.createRefPrefix) {
             createRef(query)
         } else if let ref = refs.first(where: { $0.name == value }) {
             selectBranch(ref)
@@ -1087,7 +1091,7 @@ final class GitController {
     /// `runGitActionWithToast` (GitActionsControl.tsx:1322-1460): confirms on the default ref first, then streams
     /// `git.runStackedAction` and shows its progress in the split button.
     private func runAction(_ action: GitStackedAction, commitMessage: String? = nil, featureBranch: Bool = false,
-                           filePaths: [String]? = nil, skipDefaultPrompt: Bool = false) {
+                           filePaths: [String]? = nil, skipDefaultPrompt: Bool = false, expectedBranch: String? = nil) {
         guard let target, let shell, running == nil else { return }
         let isDefault = featureBranch ? false : status?.isDefaultRef ?? false
         if !skipDefaultPrompt, GitActionsLogic.requiresDefaultBranchConfirmation(action, isDefaultRef: isDefault), let branch = status?.refName {
@@ -1100,7 +1104,7 @@ final class GitController {
         render()
         let payload = VcsRPC.runStackedActionInput(
             actionId: UUID().uuidString.lowercased(), cwd: target.cwd, action: action, commitMessage: commitMessage,
-            featureBranch: featureBranch, filePaths: filePaths, threadId: target.threadId?.localId.rawValue,
+            featureBranch: featureBranch, expectedBranch: expectedBranch, filePaths: filePaths, threadId: target.threadId?.localId.rawValue,
             projectId: target.isDraft ? EnvironmentScope.localId(of: target.projectId.rawValue) : nil)
         let key = statusKey
         Task { [weak self] in
@@ -1114,7 +1118,8 @@ final class GitController {
                     if case .failed(let message) = event { outcome = .failure(GitActionError(message)) }
                 }
             } catch {
-                outcome = .failure(error)
+                // A finished action's result stands even if the connection drops before the closing reply (3c2bd92901).
+                if case .failure = outcome { outcome = .failure(error) }
             }
             guard let self else { return }
             self.running = nil
@@ -1176,7 +1181,7 @@ final class GitController {
         d.abort.action = { [weak host] in host?.close() }
         d.proceed.action = { [weak self, weak host] in
             host?.close()
-            self?.runAction(action, commitMessage: commitMessage, filePaths: filePaths, skipDefaultPrompt: true)
+            self?.runAction(action, commitMessage: commitMessage, filePaths: filePaths, skipDefaultPrompt: true, expectedBranch: branch)
         }
         d.featureBranch.action = { [weak self, weak host] in
             host?.close()

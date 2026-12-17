@@ -43,8 +43,8 @@ final class Shortcuts {
     var nested: (() -> Shortcuts?)?
     static let sideChatPaneCommands: Set<String> = ["rightPanel.toggle", "rightPanel.close", "rightPanel.toggleMaximized"]
     /// useChatShortcuts.ts `isBlockedByOpenLayer`, useThreadLifecycle.tsx, IssuesPage.tsx and PullRequestsPage.tsx
-    /// at 6347 (#46781, #46993, #47026, #47079).
-    static let blockedByOpenLayer: Set<String> = ["rightPanel.close", "rightPanel.toggle", "terminal.toggle",
+    /// at 6347 (#46781, #46993, #47026, #47079, #49170).
+    static let blockedByOpenLayer: Set<String> = ["rightPanel.close", "rightPanel.toggle", "rightPanel.toggleMaximized", "terminal.toggle",
                                                   "thread.settle", "thread.pin", "thread.regenerateTitle"]
     /// The commands and key handlers the thread view registered (`registerChat`), which a side chat holds back.
     private var chatCommands: Set<String> = []
@@ -174,6 +174,8 @@ final class Shortcuts {
         onKeyDown?()
         // A shortcut recorder takes every key while it captures.
         if (window?.firstResponder as? ShortcutCaptureResponder)?.isCapturing == true { return false }
+        // A key that an input method is composing with is the IME's, not a shortcut (dispatcher.ts `isComposing`, #48010).
+        if let input = window?.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
         // A focused agent page or file preview keeps its keys, as a focused iframe does in T3. An HTML render passes
         // app shortcuts back itself (`run(_:)`, BrowserDocumentFrame.tsx in 3105).
         if ThreadWebFrames.holdKeyboard(in: window) { return false }

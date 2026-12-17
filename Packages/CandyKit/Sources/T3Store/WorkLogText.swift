@@ -38,6 +38,14 @@ public func formatDuration(_ ms: Double) -> String {
     return parts.joined(separator: " ")
 }
 
+/// `formatLiveDuration` (6347 orchestrationTimingCopy.ts, #55607): a running timer shows floored tenths, "0.0s"
+/// to "9.9s", then `formatDuration`.
+public func formatLiveDuration(_ ms: Double) -> String {
+    if ms >= 10_000 { return formatDuration(ms) }
+    let tenths = ms.isFinite ? max(0, Int((ms / 100).rounded(.down))) : 0
+    return "\(tenths / 10).\(tenths % 10)s"
+}
+
 /// `formatTokens` (packages/shared/src/usageFormat.ts:32-45): three significant figures with a
 /// unit suffix, `en-US` grouping under 1000.
 public func formatTokens(_ value: Double) -> String {

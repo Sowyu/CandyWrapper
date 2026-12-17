@@ -349,10 +349,15 @@ struct ScheduledTaskLogicTests {
         var d = ScheduledTaskLogic.draft(t)
         #expect(d.replayKey == "{{headers.delivery-id}}" && d.coalesceKey == "" && d.coalesceWindowSeconds == "300")
         #expect(d.filters.map(\.value) == ["opened, reopened", ""] && d.filters.map(\.op) == ["in", "exists"])
-        // Untouched filters stay out of the payload; the dedupe always goes, empty fields left out.
+        // Untouched filters and dedupe stay out of the payload (#57717); an edited dedupe goes with empty fields left out.
         var w = ScheduledTaskLogic.schedulePayload(d)
         #expect(w?["filters"] == nil)
-        #expect(w?["dedupe"] == .object(["replayKey": .string("{{headers.delivery-id}}"), "coalesceWindowSeconds": .number(300)]))
+        #expect(w?["dedupe"] == nil)
+        d.coalesceKey = "{{body.id}}"
+        w = ScheduledTaskLogic.schedulePayload(d)
+        #expect(w?["dedupe"] == .object(["replayKey": .string("{{headers.delivery-id}}"), "coalesceKey": .string("{{body.id}}"),
+                                        "coalesceWindowSeconds": .number(300)]))
+        d.coalesceKey = ""
         d.filters[0].value = "opened,  closed, "
         d.filters.append(ScheduledTaskLogic.emptyFilterDraft())
         d.filters[2].path = " query.source "
@@ -430,6 +435,10 @@ struct ScheduledTaskLogicTests {
         #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5])) == "Weekdays at 09:00")
         #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "07:30", weekdays: nil)) == "Daily at 07:30")
         #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "07:30", weekdays: [0, 6])) == "Sun, Sat at 07:30")
+        // #44084: duplicates and bad days drop, days sort, and all seven read as Daily.
+        #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "07:30", weekdays: [6, 0, 6, 9])) == "Sun, Sat at 07:30")
+        #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "07:30", weekdays: [0, 1, 2, 3, 4, 5, 6])) == "Daily at 07:30")
+        #expect(ScheduledTaskLogic.scheduleLabel(.fixedTime(timeOfDay: "07:30", weekdays: [5, 4, 3, 2, 1, 1])) == "Weekdays at 07:30")
         #expect(ScheduledTaskLogic.scheduleLabel(.webhook(signature: nil, maxDeliveryAgeMinutes: nil)) == "On webhook")
         let now = T3Timestamp.parseEpochMs("2026-10-10T12:00:00.000Z")!
         #expect(ScheduledTaskLogic.relativeLabel("2026-10-10T12:00:30.000Z", nowMs: now) == "in under a minute")

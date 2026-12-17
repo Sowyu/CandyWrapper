@@ -50,8 +50,11 @@ struct PullRequestAnchorTests {
 
     @Test func encodedAndInvalid() {
         #expect(A.parse("\(Self.url)#%64iscussion_r123") == .timeline("discussion_r123"))
-        #expect(A.parse("\(Self.url)#diff-abcR0") == nil)
-        #expect(A.parse("\(Self.url)#diff-abcR9999999999999999999") == nil)
+        let digest = String(repeating: "a", count: 64)
+        #expect(A.parse("\(Self.url)#diff-\(digest)R0") == nil)
+        #expect(A.parse("\(Self.url)#diff-\(digest)R9999999999999999999") == nil)
+        // The "Diff A" heading of a description (#48017).
+        #expect(A.parse("\(Self.url)#diff-a") == .summary("diff-a"))
         #expect(A.parse("invalid") == nil)
         #expect(A.parse(Self.url) == nil)
         #expect(A.parse("\(Self.url)#unknown") == .summary("unknown"))

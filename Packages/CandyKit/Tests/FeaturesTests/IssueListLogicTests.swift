@@ -29,12 +29,26 @@ struct IssueListLogicTests {
         #expect(byCreated[0].rows.map(\.entry.displayKey) == ["#42", "#40", "#38"])
     }
 
+    /// IssuesPage.browser.test.tsx at 6347 (#46261): a link with no host marks the row on its public host.
+    @Test func selectionWithoutHostMarksTheRow() throws {
+        let e = try #require(Self.list().entries.first)
+        let full = "env\u{0}\(IssueListLogic.entryKey(e))"
+        let hostless = "env\u{0}\(e.projectId)\u{0}\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
+        #expect(IssueListLogic.isSelected(full, environmentId: "env", entry: e))
+        #expect(IssueListLogic.isSelected(hostless, environmentId: "env", entry: e))
+        #expect(!IssueListLogic.isSelected(hostless, environmentId: "other", entry: e))
+        #expect(!IssueListLogic.isSelected(nil, environmentId: "env", entry: e))
+    }
+
     @Test func sameIssueFromTwoEnvironmentsListsOnce() throws {
         // #38205: environments holding the same repository answer the same issue.
         let page = IssueListLogic.HeldPage(answer: try Self.list())
         let groups = IssueListLogic.group([("a", page), ("b", page)], query: "", sort: "updated")
         #expect(groups[0].rows.count == 3 && groups[0].rows.allSatisfy { $0.environmentId == "a" })
         #expect(groups[0].more == ["a", "b"])
+        // #48873: the repository's error shows once, from the first environment.
+        let errors = groups.flatMap(\.errors)
+        #expect(!errors.isEmpty && errors.allSatisfy { $0.environmentId == "a" })
     }
 
     @Test func narrowsLocallyWhenTheTrackerCannotSearch() throws {

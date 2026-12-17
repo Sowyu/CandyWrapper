@@ -30,6 +30,8 @@ final class FilesController {
     static let pullRequestsPageKey = "page:pull-requests", issuesPageKey = "page:issues"
     var pagePanelState: ((String) -> RightPanelState?)?
     var onReopenPageTab: ((String, RightPanelSurface) -> Void)?
+    /// Whether closing the side chat deleted it, so reopen skips its tab.
+    var sideChatDeleted: ((ThreadId) -> Bool)?
     func rememberPageTabs(_ removed: [RightPanelSurface], page: String) {
         for surface in removed { closed.remember(surface, threadKey: page) }
         save()
@@ -1029,6 +1031,7 @@ final class FilesController {
         let current = threadId?.rawValue
         let pages = pagePanelState
         let entry = closed.popNext(threadExists: { key in key.hasPrefix("page:") || snapshot?.threads.contains { $0.id.rawValue == key } ?? false },
+                                   gone: { [sideChatDeleted] e in e.surface.sideChatThreadId.map { sideChatDeleted?($0) ?? false } ?? false },
                                    panel: { [states, panel] key in
                                        key.hasPrefix("page:") ? pages?(key) ?? RightPanelState()
                                            : key == current ? panel.panelState : states[key] ?? RightPanelState() })

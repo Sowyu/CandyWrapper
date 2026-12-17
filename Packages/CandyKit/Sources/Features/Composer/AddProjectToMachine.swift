@@ -49,13 +49,30 @@ public enum AddProjectToMachine {
             .map(withoutCredentials)
     }
 
-    /// `withoutRemoteUrlCredentials` (shared/cloneUrl.ts:35-43): an HTTP(S) remote loses its userinfo and its query;
-    /// an SSH URL keeps its user, which is part of the address.
+    /// `withoutRemoteUrlCredentials` (shared/cloneUrl.ts at 6347, 32fd940de5): a URL loses its password, and every
+    /// scheme git does not reach over SSH also loses its user and query. SSH URLs keep the user and query, which git
+    /// sends as part of the address. Git's `<helper>::<address>` form is cleaned inside its address.
     public static func withoutCredentials(_ url: String) -> String {
-        guard url.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil else { return url }
-        return url.replacingOccurrences(of: "^(https?://)[^/?#]*@", with: "$1", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: "\\?[^#]*", with: "", options: .regularExpression)
+        let trimmed = String(url.drop { $0.isWhitespace })
+        if let helper = groups(remoteHelper, trimmed), let name = helper[0], let address = helper[1] {
+            return name + withoutCredentials(address)
+        }
+        guard let parts = groups(schemeUrl, trimmed), let scheme = parts[0] else { return trimmed }
+        let authority = parts[1] ?? "", path = parts[2] ?? ""
+        // Userinfo may hold `@`, `#` and `?`: the last `@` before the first slash ends it.
+        let at = authority.range(of: "@", options: .backwards)
+        let login = at.map { String(authority[..<$0.lowerBound]) }
+        let address = (at.map { String(authority[$0.upperBound...]) } ?? authority) + path
+        // Git reaches these schemes over SSH (`get_protocol` in connect.c compares them exactly).
+        guard ["ssh://", "git+ssh://", "ssh+git://"].contains(scheme) else {
+            return scheme + address.replacingOccurrences(of: "\\?[^#]*", with: "", options: .regularExpression)
+        }
+        let user = login.flatMap { $0.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) } ?? ""
+        return scheme + (user.isEmpty ? "" : user + "@") + address
     }
+
+    private static let remoteHelper = try! NSRegularExpression(pattern: #"^([a-z][a-z0-9+.-]*::)([\s\S]*)$"#, options: .caseInsensitive)
+    private static let schemeUrl = try! NSRegularExpression(pattern: #"^([a-z][a-z0-9+.-]*://)([^/]*)([\s\S]*)$"#, options: .caseInsensitive)
 
     // MARK: Clone URLs (addProjectToMachine.ts:20-59)
 
@@ -121,6 +138,13 @@ public enum AddProjectToMachine {
     }
 
     private static let defaultCopiedName = try! NSRegularExpression(pattern: #"^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$"#)
+
+    /// `withDecodedBom` (addProjectToMachine.ts, 6479125b87): a complete read decodes a leading UTF-8 BOM away, the only
+    /// way the text comes out exactly 3 bytes shorter than the bytes read, so the copy puts it back.
+    public static func withDecodedBom(_ contents: String, byteLength: JSONValue?) -> String {
+        guard case .number(let n)? = byteLength, n - Double(contents.utf8.count) == 3 else { return contents }
+        return "\u{FEFF}" + contents
+    }
 
     /// `isDefaultCopiedFile`: env files are the ignored files people almost always want on a new machine.
     public static func isDefaultCopiedFile(_ path: String) -> Bool {
