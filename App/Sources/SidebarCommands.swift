@@ -1840,7 +1840,12 @@ final class SidebarCommands {
         let view: NSView = page == .issues ? issuesPage.container : page == .workflows ? workflowsPage.page : pullRequestsPage.container
         if utilityKind == .pullRequests && page != .pullRequests { pullRequestsPage.didHide() }
         if utilityKind == .issues && page != .issues { issuesPage.didHide() }
-        if utilityKind == .workflows && page != .workflows { workflowsPage.didHide() }
+        if utilityKind == .workflows && page != .workflows { workflowsPage.didHide(); restoreSidebarAfterWorkflows() }
+        // Workflows takes the sidebar's width while it shows and gives it back on leaving (WorkflowsPage.tsx:134-142).
+        if page == .workflows && utilityKind != .workflows && layout.isOpen {
+            workflowsClosedSidebar = true
+            layout.setOpen(false)
+        }
         utilityPage?.removeFromSuperview()
         threads.panel.removeFromSuperview()
         layout.mainContent = view
@@ -1891,12 +1896,21 @@ final class SidebarCommands {
 
     /// Back (`navigateToMainApp`): the thread panel returns as it was. `record` false leaves the route
     /// history to the navigation that follows.
+    /// Set while Workflows has the sidebar closed that was open when it showed.
+    private var workflowsClosedSidebar = false
+
+    private func restoreSidebarAfterWorkflows() {
+        guard workflowsClosedSidebar else { return }
+        workflowsClosedSidebar = false
+        layout?.setOpen(true)
+    }
+
     func closeUtilityPage(record: Bool = true) {
         if let usageModal { recordUsageModalClose = record; usageModal.close(animated: record); return }
         guard let layout, let page = utilityPage else { return }
         if utilityKind == .pullRequests { pullRequestsPage.didHide() }
         if utilityKind == .issues { issuesPage.didHide() }
-        if utilityKind == .workflows { workflowsPage.didHide() }
+        if utilityKind == .workflows { workflowsPage.didHide(); restoreSidebarAfterWorkflows() }
         page.removeFromSuperview()
         utilityPage = nil
         utilityKind = nil
