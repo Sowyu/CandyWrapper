@@ -1,7 +1,6 @@
 import Foundation
 
-/// The client setting `readAloud` (6316 packages/contracts/src/readAloud.ts:24-62). CandyWrapper speaks with the system
-/// voices only, so `local` and the hosted providers decode and save as they are but read as off here.
+/// The client setting `readAloud` (6347 packages/contracts/src/readAloud.ts:24-62).
 public struct ReadAloudSettings: Equatable, Sendable {
     public static let providers = ["off", "system", "local", "xai", "openrouter", "elevenlabs"]
     /// `READ_ALOUD_SPEEDS`.
@@ -30,8 +29,10 @@ public struct ReadAloudSettings: Equatable, Sendable {
         if let b = json?["backgroundPlayback"]?.boolValue { backgroundPlayback = b }
     }
 
-    /// Reading with the system voices is on.
-    public var speaks: Bool { provider == "system" }
+    /// Read aloud is on: the system voices, or an environment's local model or hosted provider.
+    public var speaks: Bool { provider == "system" || (remote && environmentId != nil) }
+    /// An environment makes the speech (`remote`, ReadAloudSettingsSection.tsx at 6347).
+    public var remote: Bool { provider != "off" && provider != "system" }
 
     public var encoded: JSONValue {
         var o: [String: JSONValue] = [:]

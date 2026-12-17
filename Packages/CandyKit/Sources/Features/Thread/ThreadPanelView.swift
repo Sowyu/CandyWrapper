@@ -586,6 +586,11 @@ public final class ThreadPanelView: DSView {
     }
     /// The notices behind the front banner: the peek, and the floating cards it opens on hover.
     public let bannerStack = ComposerBannerStackView()
+    lazy var readAloudBar: ReadAloudBarView = {
+        let bar = ReadAloudBarView()
+        bar.onShownChange = { [weak self] in self?.needsLayout = true }
+        return bar
+    }()
     static func usageLimitsId(_ banner: UsageLimitsBannerView) -> String { "usage-limits:\(ObjectIdentifier(banner).hashValue)" }
 
     /// `composerBannerItems` (ChatView.tsx:7776-7839) in T3's order: limit recovery, usage limits, the
@@ -644,6 +649,11 @@ public final class ThreadPanelView: DSView {
         if docked, let key = branchMismatchKey { items.append(notice("branch-mismatch:" + key, branchBanner)) }
         // The reply follows the thread's own banners (`[...props.bannerItems, ...replyBannerItems]`, ChatComposer.tsx at 4928).
         if docked, let key = replyKey { items.append(notice("reply-to:" + key, lazyReplyBanner.view)) }
+        // `ReadAloudBar` sits on the composer while a reply is read (ChatComposer.tsx:4677 at 6347).
+        if composerVisible, readAloudBar.shown {
+            items.append(ComposerBannerStackItem(id: "read-aloud", view: readAloudBar, priority: .activity,
+                                                 height: { _ in ReadAloudBarView.height }))
+        }
         return items
     }
 
@@ -2066,7 +2076,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded, readAloudBar]
         for case let view? in candidates where !ordered.contains(where: { $0.view === view }) { view.isHidden = true }
         // A draft's notices are cards the draft branch below places, so the stack adopts none of them (#26958).
         bannerStack.update(ordered, adopting: !isDraft)
@@ -2484,7 +2494,7 @@ public final class ThreadPanelView: DSView {
                                                  // Left out, a thread's `/clear` or reply banner stayed where it was laid out after the route
                                                  // moved to a new thread (screen pass 2026-11-20, item 3).
                                                  lazyFreshSessionBanner.loaded, lazyReplyBanner.loaded, lazyFallbackBanner.loaded,
-                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded]
+                                                 lazyHeldSendBanner.loaded, lazyHandoffBanner.loaded, readAloudBar]
         for case let view? in candidates + ditherDockViews where view !== commandMenu && view !== lazyStashMenu.loaded {
             view.placement = .floating
             view.joinsAbove = false

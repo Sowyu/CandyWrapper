@@ -45,19 +45,35 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     }
 
     /// Environments that forward audio to cloud providers (`cloudVoiceTranscription`).
-    private var cloudForwarders: [SettingsScopeEnvironment] {
+    var cloudForwarders: [SettingsScopeEnvironment] {
         context.scope.environments.filter { $0.connected && $0.capabilities.contains("cloudVoiceTranscription") }
     }
 
     private var cloudModal: ModalHost?
 
-    /// `CloudVoiceConfiguration` for `provider` through `environment`.
-    private func openCloud(_ provider: String, environmentId: String) {
+    /// The read-aloud catalog for `provider:environmentId`, and whether that environment holds the provider's key.
+    var readAloudCatalog: (key: String, catalog: ReadAloudSynthesis.Catalog?, failed: Bool, hasKey: Bool?)?
+
+    /// `CloudVoiceConfiguration` for `provider` through `environment`, or with `readAloud` the `ReadAloudKeyDialog`.
+    func openCloud(_ provider: String, environmentId: String, readAloud: Bool = false) {
         guard cloudModal == nil, let env = context.scope.environments.first(where: { $0.id == environmentId }) else { return }
         var active = false
-        if case .cloud(environmentId, provider, _) = choice { active = true }
+        if case .cloud(environmentId, provider, _) = choice, !readAloud { active = true }
+        let reading = ReadAloudSettings(decoding: client["readAloud"])
+        if readAloud, reading.provider == provider, reading.environmentId == environmentId { active = true }
         let dialog = CloudVoiceDialog(context: context, environmentId: environmentId, label: env.label, provider: provider, active: active,
                                       connected: env.connected && context.voiceRequest != nil, canManage: env.canWrite)
+        if readAloud {
+            dialog.readAloudEnable = { [weak self] in
+                guard let self else { return }
+                var next = ReadAloudSettings(decoding: self.client["readAloud"])
+                next.provider = provider
+                next.environmentId = environmentId
+                next.model = ""
+                next.voice = ""
+                self.context.writeClient?(["readAloud": next.encoded])
+            }
+        }
         guard let host = context.presentDialog?(dialog) else { return }
         cloudModal = host
         dialog.close = { [weak host] in host?.close() }
@@ -65,6 +81,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         host.onDismiss = { [weak self, weak dialog] in
             dialog?.keyField.text = ""
             self?.cloudModal = nil
+            if readAloud { self?.readAloudCatalog = nil }
             previous?()
             self?.refresh()
         }

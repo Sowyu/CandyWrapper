@@ -17,7 +17,10 @@ final class CloudVoiceDialog: DialogView {
     private let active: Bool
     private let connected: Bool
     private let canManage: Bool
-    private var routed: Bool { provider == "openrouter" }
+    /// `ReadAloudKeyDialog` (ReadAloudKeyDialog.tsx at 6347): the same key, shared with dictation, turning on read aloud
+    /// instead. OpenRouter then takes a pasted key like the others.
+    var readAloudEnable: (() -> Void)? { didSet { apply() } }
+    private var routed: Bool { provider == "openrouter" && readAloudEnable == nil }
 
     /// nil while loading; `.failed` after a failed read; `.absent` when an older server doesn't know the provider.
     private enum Saved: Equatable { case loading, failed, absent, value(Bool) }
@@ -130,7 +133,10 @@ final class CloudVoiceDialog: DialogView {
         return nil
     }
 
-    private func enable() { context.writeClient?(destination().patch) }
+    private func enable() {
+        if let readAloudEnable { return readAloudEnable() }
+        context.writeClient?(destination().patch)
+    }
 
     private func submit() {
         guard canSubmit, !busy else { return }
@@ -241,10 +247,17 @@ final class CloudVoiceDialog: DialogView {
 
     private func apply() {
         let company = Speech.cloudCompany(provider), name = Speech.cloudLabel(provider)
-        title = removing ? "Remove the \(company) key?" : active ? "Manage \(company) key" : "Use \(name) for dictation?"
-        message = removing ? "Everyone using \(name) for dictation on \(label) will lose access."
-            : active && !routed ? "Anyone with dictation access to \(label) can use this API key."
-            : Speech.cloudDisclosure(provider: provider, environment: label)
+        if readAloudEnable != nil {
+            title = removing ? "Remove the \(company) key?" : active ? "Manage \(company) key"
+                : "Read replies aloud with \(ReadAloudSynthesis.label(provider))?"
+            message = removing ? "Everyone using \(company) for dictation or read aloud on \(label) will lose access."
+                : "Replies you play are sent to \(company) through \(label), which bills its API key. The key is shared with dictation."
+        } else {
+            title = removing ? "Remove the \(company) key?" : active ? "Manage \(company) key" : "Use \(name) for dictation?"
+            message = removing ? "Everyone using \(name) for dictation on \(label) will lose access."
+                : active && !routed ? "Anyone with dictation access to \(label) can use this API key."
+                : Speech.cloudDisclosure(provider: provider, environment: label)
+        }
         var rows: [NSView] = []
         func text(_ s: String) { note.text = s; rows.append(note) }
         if !removing {

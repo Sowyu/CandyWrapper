@@ -1567,6 +1567,76 @@ public final class MarkdownView: DSView {
         }
         return last
     }
+
+    // MARK: Read-aloud highlight (readAloudHighlight.ts at 6347)
+
+    /// The reply this view shows, for the read-aloud highlight; nil while it streams.
+    public var readAloudId: String? {
+        didSet {
+            guard readAloudId != oldValue else { return }
+            if readAloudId != nil { ReadAloudController.shared.add(self) }
+            ReadAloudController.shared.visibilityChanged()
+            readAloudWordChanged()
+        }
+    }
+    /// The block and the word being read, as offsets into `selectionText`.
+    private var readAloudTint: (block: NSRange, word: NSRange?)?
+    /// Each spoken word's place in `selectionText`, found once per reading; nil for words the reply doesn't show.
+    private var spokenMap: (spoken: String, layoutWidth: CGFloat, starts: [Int], ranges: [NSRange?])?
+
+    private func readAloudMap(_ spoken: String) -> (starts: [Int], ranges: [NSRange?]) {
+        if let m = spokenMap, m.spoken == spoken, m.layoutWidth == bounds.width { return (m.starts, m.ranges) }
+        let shown = selectionText as NSString
+        let words = try! NSRegularExpression(pattern: #"\S+"#).matches(in: spoken, range: NSRange(location: 0, length: (spoken as NSString).length))
+        let trim = CharacterSet.punctuationCharacters.union(.symbols)
+        var cursor = 0
+        var ranges: [NSRange?] = []
+        for w in words {
+            let core = (spoken as NSString).substring(with: w.range).trimmingCharacters(in: trim)
+            // The words are said in order, so each is looked for a little way past the last one found.
+            let window = NSRange(location: cursor, length: min(shown.length - cursor, 2_000))
+            let found = core.isEmpty ? NSRange(location: NSNotFound, length: 0) : shown.range(of: core, range: window)
+            if found.location == NSNotFound { ranges.append(nil) } else { ranges.append(found); cursor = NSMaxRange(found) }
+        }
+        spokenMap = (spoken, bounds.width, words.map(\.range.location), ranges)
+        return (words.map(\.range.location), ranges)
+    }
+
+    private func repaint(_ tint: (block: NSRange, word: NSRange?)?) {
+        for r in [tint?.block, tint?.word].compactMap({ $0 }) {
+            for rect in selectedLineRects(r) { setNeedsDisplay(rect) }
+        }
+    }
+
+    public func readAloudChanged() {}
+
+    public func readAloudShows(_ id: String) -> Bool {
+        readAloudId == id && window != nil && !isHiddenOrHasHiddenAncestor
+    }
+
+    /// Repaints only the old and the new word's lines (and their blocks when the block changes).
+    public func readAloudWordChanged() {
+        let c = ReadAloudController.shared
+        var next: (block: NSRange, word: NSRange?)?
+        if let id = readAloudId, c.readingId == id, let word = c.word, readAloudShows(id) {
+            let map = readAloudMap(c.spokenText)
+            let index = (map.starts.lastIndex { $0 <= word.location }) ?? 0
+            if index < map.ranges.count, let shown = map.ranges[index] {
+                let block = selectionBoxes.lazy.map { NSRange(location: $0.offset, length: ($0.box.text as NSString).length) }
+                    .first { NSLocationInRange(shown.location, $0) } ?? shown
+                next = (block, shown)
+            } else if let tint = readAloudTint {
+                next = (tint.block, nil)
+            }
+        }
+        let old = readAloudTint
+        if old?.block == next?.block, old?.word == next?.word { return }
+        readAloudTint = next
+        if old?.block != next?.block { repaint(old); repaint(next) } else {
+            for r in [old?.word, next?.word].compactMap({ $0 }) { for rect in selectedLineRects(r) { setNeedsDisplay(rect) } }
+        }
+    }
+
     public override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { clearAssistantSelection(); return }
         if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
@@ -1581,6 +1651,10 @@ public final class MarkdownView: DSView {
         super.viewDidMoveToWindow()
         if window == nil { clearAssistantSelection() }
         updateMediaPriority()
+        if readAloudId != nil, ReadAloudController.shared.readingId == readAloudId {
+            ReadAloudController.shared.visibilityChanged()
+            readAloudWordChanged()
+        }
     }
 
     /// The active find match's first line box, counted as `draw` counts. A match in a diagram's source switches the
@@ -1658,6 +1732,17 @@ public final class MarkdownView: DSView {
             case .text(let box, let origin):
                 // A long code block lays out only the lines near what this pass paints.
                 let boxClip = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
+                // The read-aloud tint behind the block being read and, stronger, the word (index.css:478-484 at 6347).
+                for (tint, alpha) in [(readAloudTint?.block, dark ? 0.22 : 0.09), (readAloudTint?.word, dark ? 0.55 : 0.32)] {
+                    guard let tint else { continue }
+                    let overlap = NSIntersectionRange(tint, NSRange(location: selectionOffset, length: (box.text as NSString).length))
+                    guard overlap.length > 0 else { continue }
+                    ctx.setFillColor(Themed.color(\.info, alpha).cgColor(in: self))
+                    for span in box.spans(NSRange(location: overlap.location - selectionOffset, length: overlap.length), clip: boxClip) {
+                        ctx.fill(CGRect(x: origin.x + span.x0, y: origin.y + box.lineTop(baseline: span.baseline),
+                                        width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
+                    }
+                }
                 if let range = assistantRange {
                     let overlap = NSIntersectionRange(range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
                     if overlap.length > 0 {
@@ -2204,3 +2289,5 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         return true
     }
 }
+
+extension MarkdownView: ReadAloudListener {}

@@ -9,13 +9,18 @@ import T3Store
 struct ReadAloudTests {
     final class FakeSpeaker: ReadAloudSpeaker {
         var spoken: [(text: String, voice: String, speed: Double)] = []
-        var done: [@MainActor () -> Void] = []
-        var stops = 0
-        func speak(_ text: String, voice: String, speed: Double, done: @escaping @MainActor () -> Void) {
-            spoken.append((text, voice, speed))
-            self.done.append(done)
+        var events: [@MainActor (ReadAloudEvent) -> Void] = []
+        var done: [@MainActor () -> Void] { events.map { e in { e(.ended) } } }
+        var stops = 0, pauses = 0, resumes = 0
+        var reportsWords = false
+        func speak(_ text: String, settings: ReadAloudSettings, events: @escaping @MainActor (ReadAloudEvent) -> Void) {
+            spoken.append((text, settings.voice, settings.speed))
+            self.events.append(events)
         }
         func stop() { stops += 1 }
+        func pause() { pauses += 1 }
+        func resume() { resumes += 1 }
+        func setSpeed(_ speed: Double) {}
     }
 
     final class Listener: ReadAloudListener {
@@ -28,7 +33,7 @@ struct ReadAloudTests {
         store.update(["readAloud": settings])
         let controller = ReadAloudController(store: store)
         var made: FakeSpeaker?
-        controller.makeSpeaker = { let s = FakeSpeaker(); made = s; return s }
+        controller.makeSpeaker = { _ in let s = FakeSpeaker(); made = s; return s }
         return (controller, store, { made })
     }
 
