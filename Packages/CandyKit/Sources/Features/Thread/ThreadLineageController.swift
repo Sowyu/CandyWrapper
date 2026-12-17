@@ -186,6 +186,7 @@ public final class ThreadLineageController {
         }
         #endif
         let byId = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        filterUnlisted(&lineage, listed: Set(byId.keys), env: env, threadId: threadId)
         card.set(\.lineage.mergeTargetTitle, lineage.mergeTarget.flatMap { byId[$0]?.title })
         let catalog = ProviderCatalog(providers?(env) ?? [])
         card.set(\.lineage.anyInstanceBadge, catalog.entries.contains { ProviderBadge.shows($0, in: catalog) })
@@ -236,6 +237,44 @@ public final class ThreadLineageController {
         syncStrip(projection, local: local, env: env)
         syncSubagentsPanel(projection, local: local)
         armWake()
+    }
+
+    /// `getThreadTitles` for the open thread's lineage rows that have no shell here, by thread and the ids asked.
+    private var titleLookup: (thread: ThreadId, ids: [ThreadId], titles: Set<ThreadId>?, failed: Bool)?
+
+    /// A row with no shell here shows once the server says its thread still exists (6360 ThreadRelationshipsControl.tsx
+    /// :680-707). While the lookup runs, rows show, except a transfer to a thread the graph lacks: transfers outlive
+    /// their endpoints, so a deleted side chat doesn't flash in (#53023).
+    private func filterUnlisted(_ lineage: inout ThreadRelationships.Lineage, listed: Set<ThreadId>, env: String, threadId: ThreadId) {
+        let rows = lineage.related + lineage.sideChats
+        let unlisted = Array(Set(rows.filter { $0.edge.kind != .subagent && !listed.contains($0.threadId) }.map(\.threadId)))
+            .sorted { $0.rawValue < $1.rawValue }
+        guard !unlisted.isEmpty, let request else { return }
+        if titleLookup?.thread != threadId || titleLookup?.ids != unlisted {
+            titleLookup = (threadId, unlisted, nil, false)
+            let payload: JSONValue = .object(["threadIds": .array(unlisted.prefix(500).map { .string($0.rawValue) })])
+            Task { @MainActor [weak self] in
+                let found: Set<ThreadId>?
+                do {
+                    let json = try await request(env, "orchestration.getThreadTitles", payload)
+                    found = Set((json.objectValue ?? [:]).keys.map { ThreadId($0) })
+                } catch {
+                    found = nil
+                }
+                guard let self, self.titleLookup?.thread == threadId, self.titleLookup?.ids == unlisted else { return }
+                self.titleLookup = (threadId, unlisted, found, found == nil)
+                self.sync()
+            }
+        }
+        guard let lookup = titleLookup else { return }
+        let unlistedSet = Set(unlisted)
+        func keep(_ row: ThreadRelationships.Lineage.Row) -> Bool {
+            guard row.edge.kind != .subagent, unlistedSet.contains(row.threadId) else { return true }
+            if let titles = lookup.titles { return titles.contains(row.threadId) }
+            return row.edge.kind != .transfer || !row.missing || lookup.failed
+        }
+        lineage.related = lineage.related.filter(keep)
+        lineage.sideChats = lineage.sideChats.filter(keep)
     }
 
     /// The Subagents panel's tree (ThreadSubagentsPanel.tsx at 6316) while its tab shows, and the panel opening by

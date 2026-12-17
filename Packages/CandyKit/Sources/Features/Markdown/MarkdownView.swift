@@ -245,8 +245,12 @@ public final class MarkdownView: DSView {
     private var diagramObserver: NSObjectProtocol?
     private var hasDiagrams: Bool { document.blocks.contains { if case .code(let l, _, _) = $0 { l.lowercased() == "mermaid" } else { false } } }
 
+    /// A sent message: Find never matches across one of its line breaks.
+    public var findStopsAtLineBreaks = false
+
     /// Parses and shows `markdown`. User messages pass `preservesLineBreaks`.
     public func setMarkdown(_ markdown: String, preservesLineBreaks: Bool = false) {
+        findStopsAtLineBreaks = preservesLineBreaks
         document = MarkdownDocument(parsing: markdown, preservesLineBreaks: preservesLineBreaks,
                                     math: ClientSettingsStore.shared.current.bool("mathRenderingEnabled"))
     }
@@ -1551,14 +1555,15 @@ public final class MarkdownView: DSView {
     }
 
     func copiedMarkdown(_ range: NSRange) -> String {
-        // A nil box is a table cut from the selected cells, copied as it is.
-        var pieces: [(text: String, box: MarkdownTextBox?)] = []
+        // A table piece is cut from the selected cells; its box is the first cell's, for the quotes around it.
+        var pieces: [(text: String, box: MarkdownTextBox?, table: Bool)] = []
         var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
         // Cells selected in one table, two or more, copy as a table of those cells.
         func flushCells() {
             if let table = MarkdownSelectionCopy.table(cells) {
+                let first = pieces[pieces.count - cells.count].box
                 pieces.removeLast(cells.count)
-                pieces.append((MarkdownLayout.tableMarkdown(table), nil))
+                pieces.append((MarkdownLayout.tableMarkdown(table), first, true))
             }
             cells = []
         }
@@ -1573,31 +1578,47 @@ public final class MarkdownView: DSView {
             } else {
                 flushCells()
             }
-            pieces.append((box.copyMarkdown(local), box))
+            pieces.append((box.copyMarkdown(local), box, false))
         }
         flushCells()
-        guard pieces.count > 1 else {
+        // A callout's title copies as the callout's opening line, which the first block inside it writes.
+        if pieces.count > 1 { pieces.removeAll { $0.box?.copyCalloutTitle == true } }
+        // A table keeps the quotes around it even alone (#56683).
+        guard pieces.count > 1 || pieces.first?.table == true else {
             guard let only = pieces.first else { return "" }
-            return only.box.map { $0.copyFence == nil } ?? false ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+            return only.table || only.box.map { $0.copyFence != nil } ?? true ? only.text : MarkdownSelectionCopy.escapeBlockStarts(only.text)
         }
+        // A selection that starts inside a nested list or a list item's later block drops the indent above it
+        // (#56595, #56683): the indent every piece shares after its quotes goes.
+        func split(_ marker: String) -> (quote: String, rest: Substring) {
+            guard let last = marker.lastIndex(of: ">") else { return ("", marker[...]) }
+            let end = marker.index(after: last)
+            let quote = end < marker.endIndex && marker[end] == " " ? marker.index(after: end) : end
+            return (String(marker[..<quote]), marker[quote...])
+        }
+        let shared = pieces.compactMap { $0.box.map { split($0.copyMarker ?? "").rest.prefix { $0 == " " }.count } }.min() ?? 0
         var out = ""
         var previousQuote: String?
         var previousList = false
-        for (index, (text, box)) in pieces.enumerated() {
-            let marker = box?.copyMarker ?? ""
+        var previousCallout: String?
+        for (index, (text, box, table)) in pieces.enumerated() {
+            let parts = split(box?.copyMarker ?? "")
+            let marker = parts.quote + parts.rest.dropFirst(shared)
             let quote = String(marker.prefix { $0 == ">" || $0 == " " })
-            let block: String
-            if box == nil || box?.copyFence != nil {
-                // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
-                block = text
+            var block: String
+            if table || box?.copyFence != nil {
+                // Code copies as shown, without fences (markdown-clipboard.ts:88-91), under its quotes and indent.
+                block = text.split(separator: "\n", omittingEmptySubsequences: false).map { quote + $0 }.joined(separator: "\n")
             } else if marker.hasPrefix("#") {
                 // A trailing `#` run would close the ATX heading.
                 block = marker + text.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/[ \t]*\n[ \t]*/#, with: " ")
                     .replacing(#/(^|[ \t])(#+)$/#) { $0.1 + "\\" + $0.2 }
             } else {
                 let body = MarkdownSelectionCopy.escapeBlockStarts(text.trimmingCharacters(in: .whitespaces))
-                block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
+                block = marker + (quote.isEmpty ? body : body.replacingOccurrences(of: "\n", with: "\n" + quote))
             }
+            if let callout = box?.copyCallout, callout != previousCallout { block = callout + "\n" + block }
+            previousCallout = box?.copyCallout
             if index > 0 {
                 if previousList, box?.copyListItem == true { out += "\n" }
                 else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
@@ -1606,7 +1627,7 @@ public final class MarkdownView: DSView {
             }
             out += block
             previousQuote = quote
-            previousList = box?.copyListItem ?? false
+            previousList = !table && box?.copyListItem == true
         }
         return out
     }
@@ -1856,7 +1877,7 @@ public final class MarkdownView: DSView {
             case .scroll(let index, let viewport, let width): scroller = (index, viewport, width)
             case .endClip: scroller = nil
             case .text(let box, let origin):
-                let ranges = box.findRanges(threadFindQuery)
+                let ranges = box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks)
                 if active < seen + ranges.count, let span = box.spans(ranges[active - seen]).first {
                     let area = box.contentArea(at: ranges[active - seen].location, baseline: MarkdownTextBox.snappedBaseline(origin.y + span.baseline))
                     var x = origin.x + span.x0
@@ -1895,7 +1916,7 @@ public final class MarkdownView: DSView {
         for item in layout(forWidth: bounds.width).items {
             switch item {
             case .text(let box, let origin):
-                for range in box.findRanges(threadFindQuery) {
+                for range in box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks) {
                     out.append(box.spans(range).last.map { origin.y + box.lineTop(baseline: $0.baseline) + box.lineHeight(baseline: $0.baseline) })
                 }
             case .hiddenText(let code, _): out += Array(repeating: nil, count: ThreadFindText.count(code, threadFindQuery))
@@ -1910,7 +1931,7 @@ public final class MarkdownView: DSView {
         guard !threadFindQuery.isEmpty, bounds.width > 0 else { return 0 }
         return layout(forWidth: bounds.width).items.reduce(0) { sum, item in
             switch item {
-            case .text(let box, _): sum + box.findRanges(threadFindQuery).count
+            case .text(let box, _): sum + box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks).count
             case .hiddenText(let code, _): sum + ThreadFindText.count(code, threadFindQuery)
             default: sum
             }
@@ -1976,7 +1997,7 @@ public final class MarkdownView: DSView {
                 let visible = origin.y <= dirtyRect.maxY && origin.y + box.height >= dirtyRect.minY
                 if visible { box.draw(in: ctx, at: origin, clip: dirtyRect) }
                 if !threadFindQuery.isEmpty {
-                    for range in box.findRanges(threadFindQuery) {
+                    for range in box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks) {
                         let active = findOccurrence == threadFindOccurrence
                         findOccurrence += 1
                         guard visible else { continue }

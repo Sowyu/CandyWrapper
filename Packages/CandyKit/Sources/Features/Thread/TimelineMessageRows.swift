@@ -325,6 +325,7 @@ final class UserMessageRowView: TimelineRowView {
         markdown.windowsDrivePaths = context.model?.windowsDrivePaths
         markdown.homeDirectory = context.model?.homeDirectory
         markdown.offersOpenInDiff = !context.guest
+        markdown.findStopsAtLineBreaks = true
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
         // `renderContextReference` (MessagesTimeline.tsx:2305-2345): context links draw as chips.
@@ -972,6 +973,16 @@ final class AssistantMetaContent: DSView, ReadAloudListener {
     /// `AssistantForkButton` (:2795-2838): `xs ghost`, a 12pt git-fork, "Fork from this response".
     private let forkButton = ButtonView(nil, icon: .gitFork, variant: .ghost, size: .xs)
     private var fork: (() -> Void)?
+    /// Tailwind's `animate-pulse`: opacity to 0.5 at the midpoint, 2 s, `cubic-bezier(0.4, 0, 0.6, 1)`, forever.
+    static func forkPulse() -> CAAnimation {
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
+        pulse.values = [1, 0.5, 1]
+        pulse.keyTimes = [0, 0.5, 1]
+        pulse.timingFunctions = Array(repeating: CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1), count: 2)
+        pulse.duration = 2
+        pulse.repeatCount = .infinity
+        return pulse
+    }
     /// `AssistantReplyButton` (TimelineAssistantRows.tsx:279-327 at 4928): `xs ghost-muted`, a 12pt reply, after Fork.
     private let replyButton = ButtonView(nil, icon: .reply, variant: .ghostMuted, size: .xs)
     private var reply: (() -> Void)?
@@ -998,8 +1009,13 @@ final class AssistantMetaContent: DSView, ReadAloudListener {
         _ = TooltipController.attach(to: forkButton, text: "Fork from this response", placement: PopupPlacement(side: .top, align: .center, sideOffset: 4))
         forkButton.action = { [weak self] in
             guard let self, let fork = self.fork else { return }
-            // `disabled={busy}` until the fork settles; the row is rebuilt after it.
+            // `disabled={busy}` until the fork settles; the row is rebuilt after it. The icon pulses meanwhile
+            // (`motion-safe:animate-pulse`, 6360 TimelineAssistantRows.tsx:235, #47983).
             self.forkButton.isEnabled = false
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                self.forkButton.wantsLayer = true
+                self.forkButton.layer?.add(Self.forkPulse(), forKey: "pulse")
+            }
             fork()
         }
         forkButton.isHidden = true
@@ -1050,6 +1066,7 @@ final class AssistantMetaContent: DSView, ReadAloudListener {
         replyButton.isHidden = reply == nil
         forkButton.isHidden = fork == nil
         forkButton.isEnabled = true
+        forkButton.layer?.removeAnimation(forKey: "pulse")
         text = m.text
         let status = projected?.item.status.rawValue
         pill.isHidden = status == nil || status == "completed"

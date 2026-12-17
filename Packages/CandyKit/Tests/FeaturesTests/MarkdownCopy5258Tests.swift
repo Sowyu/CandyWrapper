@@ -11,14 +11,13 @@ struct MarkdownCopy5258Tests {
         guard case .table(let table) = document.blocks.first else { Issue.record("Expected table"); return }
         let cell = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top"
         let head = cell + ";background-color:#f6f8fa;color:#1f2328;font-weight:600"
-        // Foundation reports an unaligned column as left, so its body cells say so too; a paste looks the same.
         #expect(MarkdownLayout.tableHTML(table) == """
         <table dir="ltr" style="border-collapse:collapse">
           <thead>
             <tr><th style="\(head);text-align:left">Name</th><th style="\(head);text-align:right">Cost</th></tr>
           </thead>
           <tbody>
-            <tr><td style="\(cell);text-align:left">a &lt; b &amp; &quot;c&quot;</td><td style="\(cell);text-align:right">$5</td></tr>
+            <tr><td style="\(cell)">a &lt; b &amp; &quot;c&quot;</td><td style="\(cell);text-align:right">$5</td></tr>
           </tbody>
         </table>
         """)

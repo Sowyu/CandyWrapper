@@ -142,6 +142,8 @@ public enum CodexDirectives {
                     emit(i, replacement)
                     copied = parsed.end
                 }
+                // A follow-up left as written keeps the citations in its label as written too (#47967).
+                if parsed == nil, found.name == followUpName, let label = found.label { i = label.upperBound + 1; continue }
                 i = parsed?.end ?? i + 1
             default:
                 i += 1
@@ -183,7 +185,9 @@ public enum CodexDirectives {
                 guard isSpace(c) || (punctuation && c != 45 && c != 95) else { return nil }
             }
             let tail = directiveTail(b, after, end: b.count)
-            return (name, tail?.label, tail.map { ($0.attributes, $0.end) })
+            // A label without attributes is still a directive, one that never resolves.
+            let label = tail?.label ?? (after < b.count && b[after] == 91 ? labelEnd(b, open: after).map { (after + 1)..<$0 } : nil)
+            return (name, label, tail.map { ($0.attributes, $0.end) })
         }
         return nil
     }
@@ -201,8 +205,25 @@ public enum CodexDirectives {
         return (label, attributes.values, attributes.end)
     }
 
+    /// Whether a label shows any text once parsed (`textOf` in wordsHast.ts): comments and citations without a label
+    /// of their own show none.
+    private static func showsText(_ label: String) -> Bool {
+        let b = Array(label.replacing(#/<!--[\s\S]*?-->/#, with: "").utf8)
+        var i = 0
+        while i < b.count {
+            if b[i] == 58, let found = textDirective(b, at: i), found.name == citationName, found.label == nil, let tail = found.tail {
+                i = tail.end
+                continue
+            }
+            if !isSpace(b[i]) { return true }
+            i += 1
+        }
+        return false
+    }
+
     /// The `]` that closes the label at `open`: brackets nest and `\` escapes; a blank line ends it unclosed. So does
-    /// 4 KB, so a text full of open labels isn't read to its end for each.
+    /// 4 KB, so a text full of open labels isn't read to its end for each. A nested link's `(destination)` is skipped
+    /// whole, since it may hold a `]` (#46155).
     private static func labelEnd(_ b: [UInt8], open: Int) -> Int? {
         var depth = 0, k = open
         let end = min(b.count, open + 4_096)
@@ -213,9 +234,36 @@ public enum CodexDirectives {
             case 93:
                 depth -= 1
                 if depth == 0 { return k }
+                if k + 1 < end, b[k + 1] == 40, let close = destinationEnd(b, open: k + 1, end: end) { k = close }
             case 10:
                 var m = k + 1; while m < b.count, b[m] == 32 || b[m] == 9 || b[m] == 13 { m += 1 }
                 if m >= b.count || b[m] == 10 { return nil }
+            default: break
+            }
+            k += 1
+        }
+        return nil
+    }
+
+    /// The `)` that closes an inline link's `(destination "title")` at `open`, nil when none does before `end` or a
+    /// line break: parentheses nest, `\` escapes, and `<…>` and quoted titles hold anything.
+    private static func destinationEnd(_ b: [UInt8], open: Int, end: Int) -> Int? {
+        var depth = 0, k = open + 1
+        while k < end {
+            switch b[k] {
+            case 92: k += 1
+            case 10: return nil
+            // `<destination>` right after the parenthesis, or a title after a space.
+            case 60 where k == open + 1, 34 where b[k - 1] == 32 || b[k - 1] == 9, 39 where b[k - 1] == 32 || b[k - 1] == 9:
+                let close: UInt8 = b[k] == 60 ? 62 : b[k]
+                var m = k + 1
+                while m < end, b[m] != close, b[m] != 10 { if b[m] == 92 { m += 1 }; m += 1 }
+                guard m < end, b[m] == close else { return nil }
+                k = m
+            case 40: depth += 1
+            case 41:
+                if depth == 0 { return k }
+                depth -= 1
             default: break
             }
             k += 1
@@ -274,7 +322,9 @@ public enum CodexDirectives {
         if name == citationName { return citationMarkdown(attributes) }
         // A follow-up shows its label, which may hold citations of its own.
         guard let label, attributes["prompt"].map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) == true,
-              !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              // A label that shows nothing, like a lone HTML comment or a citation without a label, keeps the
+              // directive as written (#43471).
+              showsText(label) else { return nil }
         let shown = depth < 8 ? String(rewrite(Substring(label), labelEscapes: labelEscapes, depth: depth + 1, template: template)) : label
         return labelEscapes ? escapingBlockStart(shown) : shown
     }

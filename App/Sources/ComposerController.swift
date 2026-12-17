@@ -129,6 +129,8 @@ final class ComposerController {
     private var dismissedProviderBannerKey: String?
     /// The move banner's buttons and X for the open thread, handled by `ThreadHandoffController`.
     var onHandoffAction: ((ThreadHandoffBanner.Action, ThreadId, ThreadHandoff?) -> Void)?
+    /// The departed handoff the client last followed, so a shell update doesn't follow it again.
+    private var followedHandoff: String?
     var handoffs: ThreadHandoffController?
     /// Opens a new thread in the open thread's project, leaving the thread (`handleNewThreadInActiveProject`).
     var onNewThread: (() -> Void)?
@@ -6539,6 +6541,13 @@ extension ComposerController {
 
     /// `useThreadHandoffBannerItem` (ThreadHandoffBanner.tsx:83-256 at 6316) for the open thread's shell.
     private func updateHandoffBanner() {
+        // `ThreadHandoffFollower` (6360 ThreadHandoffBanner.tsx:52-76): a departed thread takes the client to where it
+        // continues, once, unless the user switched that machine off (#54732): this copy then stays.
+        if case .thread(let id) = target, let handoff = shellThread?.handoff, handoff.state == .departed,
+           followedHandoff != handoff.handoffId, !environments.turnedOff(handoff.environmentId) {
+            followedHandoff = handoff.handoffId
+            DispatchQueue.main.async { [weak self] in self?.onHandoffAction?(.openThere, id, handoff) }
+        }
         guard case .thread(let id) = target, let shell = shellThread,
               let item = ThreadHandoffBanner.item(threadId: id.localId.rawValue, handoff: shell.handoff, linkOrigin: shell.linkOrigin,
                                                   canMove: handoffs?.canMove(id.environmentId) ?? false,

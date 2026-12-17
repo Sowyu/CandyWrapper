@@ -493,6 +493,15 @@ public final class ReadAloudController {
         }
     }
 
+    /// `pauseForMedia` (ReadAloudBar.tsx at 6360, #57292): a video or audio that starts in any window pauses reading.
+    /// The read-aloud player itself is never watched. Keep the observation while the player lives.
+    static func pausesReading(_ player: AVPlayer) -> NSKeyValueObservation {
+        player.observe(\.timeControlStatus, options: [.new]) { player, _ in
+            guard player.timeControlStatus == .playing else { return }
+            Task { @MainActor in ReadAloudController.shared.pause() }
+        }
+    }
+
     public func pause() {
         guard status == .playing || status == .loading, let speaker else { return }
         speaker.pause()

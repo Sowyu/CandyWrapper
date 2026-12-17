@@ -118,6 +118,8 @@ public final class FileSurfaceView: DSView {
     private var commentsPath: String?
     private var pendingReveal: Int?
     private var loadTask: Task<Void, Never>?
+    /// Pauses Read Aloud when the previewed audio or video starts playing.
+    private var pausesReading: NSKeyValueObservation?
 
     static let explorerKey = "t3code.fileExplorerOpen"
     static let renderMarkdownKey = "t3code.renderMarkdown"
@@ -523,7 +525,9 @@ public final class FileSurfaceView: DSView {
             return host
         case .audio, .video:
             let player = AVPlayerView()
-            player.player = AVPlayer(url: url)
+            let native = AVPlayer(url: url)
+            player.player = native
+            pausesReading = ReadAloudController.pausesReading(native)
             player.controlsStyle = kind == .audio ? .inline : .floating
             player.setAccessibilityLabel(path)
             return Centered(player, size: kind == .audio ? NSSize(width: 576, height: 54) : nil, padding: kind == .audio ? 24 : 16)

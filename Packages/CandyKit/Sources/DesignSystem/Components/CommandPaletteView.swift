@@ -621,9 +621,9 @@ final class CommandRowView: DSView {
         super.layout()
         var x: CGFloat = 8
         if let icon = customIcon ?? iconView {
-            // `CommandPaletteTitleIcon` (CommandPaletteResults.tsx:153-155): `h-5 self-start pt-0.5`, so the
-            // icon sits with the title line, 3pt into it, however many lines follow.
-            icon.frame = NSRect(x: x, y: 6 + 3, width: 16, height: 16)
+            // `PickerRowContent` (picker-row-content.tsx at 6360, #48079): the icon centers on the 20pt title line,
+            // however many lines follow. Redesign keeps the old `h-5 self-start pt-0.5`, 3pt into the line.
+            icon.frame = NSRect(x: x, y: 6 + (DesignGeometry.usesClassic(self) ? 3 : 2), width: 16, height: 16)
             x += 16 + 8
         }
         var right = bounds.width - 8

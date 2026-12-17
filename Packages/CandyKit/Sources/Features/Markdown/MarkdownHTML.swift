@@ -33,7 +33,8 @@ enum MarkdownHTML {
     }
 
     enum Token {
-        case start(String, [String: String], markdown: Int?)
+        /// `source` is the tag as written, kept for a bare `<a>` that may show as text.
+        case start(String, [String: String], markdown: Int?, source: String = "")
         case end(String)
         case text(InlineRun, raw: Bool)
         case block(MarkdownBlock)
@@ -147,12 +148,14 @@ enum MarkdownHTML {
             }
             // A tag cut off by the end of the text is dropped, as at the end of a document.
             guard j < b.count else { i = b.count; textStart = i; break }
+            let tagStart = i
             i = j + 1
             textStart = i
             if closing {
                 out.append(.end(name))
             } else {
-                out.append(.start(name, attributes, markdown: nil))
+                let source = name == "a" && attributes.isEmpty ? String(decoding: b[tagStart..<i], as: UTF8.self) : ""
+                out.append(.start(name, attributes, markdown: nil, source: source))
                 if rawTextElements.contains(name) { rawText = name }
             }
         }
@@ -286,14 +289,96 @@ enum MarkdownHTML {
             case .block(let block):
                 closeParagraph()
                 append(.block(block))
-            case .start(let name, let attributes, let markdown):
-                start(name, attributes, markdown: markdown)
+            case .start(let name, let attributes, let markdown, let source):
+                start(name, attributes, markdown: markdown, source: source)
+            case .end("a"):
+                endAnchor()
             case .end(let name):
                 end(name)
             }
         }
 
-        private mutating func start(_ rawName: String, _ attributes: [String: String], markdown: Int?) {
+        // MARK: Anchors (rehypePreserveBareAnchorPlaceholders, 6360 wordsHast.ts:205-410)
+        // A bare `<a>` that never closes shows its tag as text. One that does close also closes the attributed
+        // anchor it opened in (`nested`). An attributed `<a>` closes the attributed one opened before it, and the
+        // bare anchors opened inside that one stay text.
+
+        private struct OpenAnchor {
+            let element: Element
+            let parent: Element
+            let source: String
+            let nested: Bool
+        }
+        /// Open anchors in order; nil for an attributed one.
+        private var anchors: [OpenAnchor?] = []
+        /// Where `anchors` holds attributed ones, so finding the last isn't a scan.
+        private var links: [Int] = []
+        /// The attributed anchor opened last.
+        private var link: Element?
+        private var unclosed: [OpenAnchor] = []
+        private var unclosedSource: [ObjectIdentifier: String] = [:]
+
+        private mutating func popAnchor() -> OpenAnchor? {
+            guard let anchor = anchors.popLast() else { return nil }
+            if links.last == anchors.count { links.removeLast() }
+            return anchor
+        }
+
+        private mutating func markUnclosed(_ anchor: OpenAnchor) {
+            unclosed.append(anchor)
+            unclosedSource[ObjectIdentifier(anchor.element)] = anchor.source
+        }
+
+        /// What an attributed anchor's start does first: the attributed anchor open before it ends, with the bare
+        /// anchors inside it. A Markdown link, which renders as an anchor, does the same.
+        mutating func closeLink() {
+            guard let outer = links.popLast() else { return }
+            for anchor in anchors[outer...] { if let anchor { markUnclosed(anchor) } }
+            anchors.removeSubrange(outer...)
+            if let link, let at = stack.firstIndex(where: { $0 === link }), at > 0 { stack.removeSubrange(at...) }
+        }
+
+        private mutating func endAnchor() {
+            let anchor = popAnchor()
+            end("a")
+            guard let anchor, anchor.nested else { return }
+            _ = popAnchor()
+            guard let outer = stack.lastIndex(where: { $0.name == "a" }), outer > 0 else { return }
+            stack.removeSubrange(outer...)
+            if let at = anchor.parent.children.firstIndex(where: { if case .element(let e) = $0 { e === anchor.element } else { false } }) {
+                anchor.parent.children.remove(at: at)
+            }
+            current.children.append(.element(anchor.element))
+        }
+
+        /// Turns the bare anchors that never closed into their tag's text followed by their content. One pass per
+        /// outermost one, so a long chain moves each child once.
+        mutating func finish() {
+            for anchor in anchors { if let anchor { markUnclosed(anchor) } }
+            anchors.removeAll()
+            links.removeAll()
+            for anchor in unclosed where unclosedSource[ObjectIdentifier(anchor.parent)] == nil {
+                var flat: [Child] = [.text(InlineRun(text: anchor.source), raw: true)]
+                var pending = Array(anchor.element.children.reversed())
+                anchor.element.children = []
+                while let node = pending.popLast() {
+                    if case .element(let e) = node, let source = unclosedSource[ObjectIdentifier(e)] {
+                        flat.append(.text(InlineRun(text: source), raw: true))
+                        pending.append(contentsOf: e.children.reversed())
+                        e.children = []
+                    } else {
+                        flat.append(node)
+                    }
+                }
+                let siblings = anchor.parent.children
+                guard let at = siblings.firstIndex(where: { if case .element(let e) = $0 { e === anchor.element } else { false } }) else { continue }
+                anchor.parent.children = Array(siblings[..<at]) + flat + Array(siblings[(at + 1)...])
+            }
+            unclosed.removeAll()
+            unclosedSource.removeAll()
+        }
+
+        private mutating func start(_ rawName: String, _ attributes: [String: String], markdown: Int?, source: String) {
             let name = rawName == "image" ? "img" : rawName
             let element = Element(name, attributes: attributes, markdown: markdown)
             switch name {
@@ -334,8 +419,18 @@ enum MarkdownHTML {
                 closeParagraph()
                 push(element)
             case "a":
-                if inScope(["a"]) { popUntil(["a"]) }
+                let attributed = !attributes.isEmpty
+                if attributed { closeLink() }
+                let parent = current
                 push(element)
+                if attributed {
+                    link = element
+                    links.append(anchors.count)
+                    anchors.append(nil)
+                } else {
+                    let nested = if case .some(.none) = anchors.last { true } else { false }
+                    anchors.append(OpenAnchor(element: element, parent: parent, source: source, nested: nested))
+                }
             case "rb", "rtc":
                 if inScope(["ruby"]) { generateImpliedEnds() }
                 push(element)

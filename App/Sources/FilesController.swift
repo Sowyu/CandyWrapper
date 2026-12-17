@@ -1036,15 +1036,31 @@ final class FilesController {
         }
     }
 
-    private func reopenClosed() {
+    /// `found`: owners the shell doesn't list, by key, and whether their family read found them. The shell leaves older
+    /// settled threads out, so the next owner to restore that it doesn't list is read first (6360
+    /// ReopenClosedViewShortcut.tsx, #49321).
+    private func reopenClosed(found: [String: Bool] = [:]) {
         let snapshot = sidebar?.snapshot
         let current = threadId?.rawValue
         let pages = pagePanelState
-        let entry = closed.popNext(threadExists: { key in key.hasPrefix("page:") || snapshot?.threads.contains { $0.id.rawValue == key } ?? false },
-                                   gone: { [sideChatDeleted] e in e.surface.sideChatThreadId.map { sideChatDeleted?($0) ?? false } ?? false },
-                                   panel: { [states, panel] key in
-                                       key.hasPrefix("page:") ? pages?(key) ?? RightPanelState()
-                                           : key == current ? panel.panelState : states[key] ?? RightPanelState() })
+        let listed = { (key: String) in key.hasPrefix("page:") || snapshot?.threads.contains { $0.id.rawValue == key } ?? false }
+        let gone = { [sideChatDeleted] (e: ClosedPanelTabs.Entry) in e.surface.sideChatThreadId.map { sideChatDeleted?($0) ?? false } ?? false }
+        let panelOf = { [states, panel] (key: String) in
+            key.hasPrefix("page:") ? pages?(key) ?? RightPanelState() : key == current ? panel.panelState : states[key] ?? RightPanelState()
+        }
+        var peek = closed
+        if let next = peek.popNext(threadExists: { listed($0) || found[$0] ?? true }, gone: gone, panel: panelOf),
+           !listed(next.threadKey), found[next.threadKey] == nil {
+            let id = ThreadId(next.threadKey)
+            Task { @MainActor [weak self, environments] in
+                let family = await environments.threadFamily(id.environmentId ?? "", threadId: id)
+                var found = found
+                found[next.threadKey] = family?.contains { $0.id == id.localId } ?? false
+                self?.reopenClosed(found: found)
+            }
+            return
+        }
+        let entry = closed.popNext(threadExists: { listed($0) || found[$0] == true }, gone: gone, panel: panelOf)
         save()
         guard let entry else { return }
         if entry.threadKey.hasPrefix("page:") { onReopenPageTab?(entry.threadKey, entry.surface); return }

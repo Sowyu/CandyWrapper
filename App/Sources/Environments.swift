@@ -169,6 +169,8 @@ final class Environments {
         }
     }
     func isRegistered(_ environmentId: String) -> Bool { entries[environmentId] != nil }
+    /// `environmentTurnedOff` (6360 connections.ts): the user switched it off; one the catalog lacks is not off.
+    func turnedOff(_ environmentId: String) -> Bool { saved.first { $0.environmentId == environmentId }?.enabled == false }
     func label(_ environmentId: String) -> String? { entries[environmentId]?.label ?? saved.first { $0.environmentId == environmentId }?.label }
     /// `resolveEnvironmentMachineKind`: the `environmentIcon` setting, else the detected machine.
     func machine(_ environmentId: String) -> String? { entries[environmentId].flatMap { $0.iconOverride ?? $0.machine } }

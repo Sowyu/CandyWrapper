@@ -32,7 +32,9 @@ public struct MarkdownDocument: Sendable, Equatable {
         // and only loose lists need them.
         // Sent messages keep the numbers written on list items (#33820), which only source positions show.
         let keepsNumbers = preservesLineBreaks && mayHaveOrderedList(markdown)
-        let positions = keepsNumbers || mayHaveLooseList(markdown)
+        // A table delimiter with a colon in it may say `:---`, which only the source line tells apart from `---`.
+        let alignedTable = markdown.contains(":-") && markdown.contains("|")
+        let positions = keepsNumbers || alignedTable || mayHaveLooseList(markdown)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true, interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible,
             appliesSourcePositionAttributes: positions)
@@ -49,6 +51,9 @@ public struct MarkdownDocument: Sendable, Equatable {
             for (index, line) in markdown.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
             where line.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\r" }) { blank.insert(index + 1) }
             builder.root.markLooseLists(blank: blank)
+        }
+        if markdown.contains("|") {
+            builder.root.markUnalignedColumns(lines: alignedTable ? markdown.split(separator: "\n", omittingEmptySubsequences: false) : nil)
         }
         var blocks: [MarkdownBlock]
         if keepsNumbers {
@@ -85,7 +90,7 @@ public struct MarkdownDocument: Sendable, Equatable {
                 case .run(let run):
                     // A Markdown link renders as an anchor, so it closes a raw `<a>` left open before it
                     // (markdownPipeline.ts:88-110 at 6360).
-                    if run.link != nil, rawText == nil { tree.feed(.end("a")) }
+                    if run.link != nil, rawText == nil { tree.closeLink() }
                     tree.feed(.text(run, raw: false))
                 case .blocks(let blocks):
                     for block in blocks { tree.feed(.block(block)) }
@@ -106,6 +111,7 @@ public struct MarkdownDocument: Sendable, Equatable {
             }
         }
         emit(root)
+        tree.finish()
         let converter = HTMLConverter(stubs: stubs)
         return converter.group(converter.pieces(tree.root.children, style: .init(), depth: 0), mode: .anonymous)
     }
@@ -144,6 +150,7 @@ public struct MarkdownDocument: Sendable, Equatable {
                 e.sup = e.sup || extras.sup
                 e.kbd = e.kbd || extras.kbd
                 e.underline = e.underline || extras.underline
+                e.inAnchor = e.inAnchor || extras.inAnchor
                 run.extras = e
             }
             return run
@@ -370,6 +377,7 @@ public struct MarkdownDocument: Sendable, Equatable {
         private func anchor(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
             var s = style
             if let url = MarkdownHTML.safeURL(element.attributes["href"], schemes: MarkdownHTML.hrefSchemes) { s.link = url }
+            s.extras.inAnchor = true
             return Self.anchored(element, pieces(element.children, style: s, depth: depth))
         }
         private func paragraph(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
@@ -469,33 +477,55 @@ public struct MarkdownDocument: Sendable, Equatable {
         }
 
         private func table(_ element: Element, style: HTMLStyle, depth: Int) -> MarkdownBlock? {
-            var head: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
-            var body: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
-            func row(_ tr: Element) -> [(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)] {
-                tr.children.compactMap { child in
-                    guard case .element(let cell) = child, cell.name == "td" || cell.name == "th" else { return nil }
+            typealias Cell = (runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)
+            // Rows by section: thead, tbody and implicit rows, tfoot. A browser draws the footer last wherever it is written (#44731).
+            var sections: [[[Cell]]] = [[], [], []]
+            // A merged cell fills the columns and rows it spans with empty cells, so values stay under their headers
+            // as T3's copy puts them (#52427, #45056).
+            // ponytail: spans are copied, not drawn merged; draw them merged if a reply's table looks wrong
+            var spanned: [Int: Int] = [:]
+            func row(_ tr: Element) -> [Cell] {
+                var out: [Cell] = []
+                func fill() {
+                    while let left = spanned[out.count], left > 0 {
+                        spanned[out.count] = left - 1
+                        out.append(([], .none, false))
+                    }
+                }
+                for case .element(let cell) in tr.children where cell.name == "td" || cell.name == "th" {
+                    fill()
+                    guard out.count < 100 else { break }
                     let align: MarkdownTable.Alignment = switch cell.attributes["align"]?.lowercased() {
                     case "center": .center
                     case "right": .right
                     case "left": .left
                     default: .none
                     }
-                    return (inline(pieces(cell.children, style: style, depth: depth + 2)), align, cell.name == "th")
+                    func span(_ name: String, _ most: Int) -> Int {
+                        min(most, max(1, cell.attributes[name].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } ?? 1))
+                    }
+                    let columns = span("colspan", 100 - out.count), rows = span("rowspan", 1000)
+                    out.append((inline(pieces(cell.children, style: style, depth: depth + 2)), align, cell.name == "th"))
+                    out += Array(repeating: ([], .none, false), count: columns - 1)
+                    if rows > 1 { for c in out.count - columns..<out.count { spanned[c] = rows - 1 } }
                 }
+                fill()
+                return out
             }
-            func collect(_ parent: Element, inHead: Bool) {
+            func collect(_ parent: Element, section: Int) {
                 for case .element(let child) in parent.children {
                     switch child.name {
-                    case "tr": if inHead { head.append(row(child)) } else { body.append(row(child)) }
-                    case "thead": collect(child, inHead: true)
-                    case "tbody", "tfoot": collect(child, inHead: false)
+                    case "tr": sections[section].append(row(child))
+                    case "thead": spanned = [:]; collect(child, section: 0)
+                    case "tbody": spanned = [:]; collect(child, section: 1)
+                    case "tfoot": spanned = [:]; collect(child, section: 2)
                     default: break
                     }
                 }
             }
-            collect(element, inHead: false)
+            collect(element, section: 1)
             // ponytail: a table without a header row draws its first row as the header; add a headerless table if replies need it
-            var rows = head + body
+            var rows = sections.flatMap { $0 }
             guard !rows.isEmpty else { return nil }
             let header = rows.removeFirst()
             // ponytail: 100 columns, so one wide row and many short ones can't pad out to millions of cells; raise it if a reply needs more
@@ -1473,6 +1503,8 @@ public struct InlineExtras: Sendable, Hashable {
     public var anchor: String?
     /// A footnote call or back link (`a[data-footnote-ref]`, index.css:2360-2370).
     public var footnote = false
+    /// Text inside a raw `<a>`, which already belongs to a link, so a bare path in it stays text (markdownPipeline.ts, 09f27413eb).
+    var inAnchor = false
     /// An HTML checkbox (`<input type=checkbox>`, always disabled), checked or not.
     public var checkbox: Bool?
     /// An `<img>`'s `width` and `height` in CSS pixels.
@@ -1608,6 +1640,33 @@ private struct Node {
         for index in children.indices {
             if case .node(var child) = children[index] {
                 child.keepWrittenNumbers(lines: lines)
+                children[index] = .node(child)
+            }
+        }
+    }
+
+    /// Apple's parser reads GFM's `---` as left, as `:---` is. A column whose delimiter starts without a colon is
+    /// unaligned, so Copy as Markdown writes an explicit `:---` back as written (markdown-clipboard.ts, #53316).
+    /// `lines` nil means no delimiter row has a colon.
+    mutating func markUnalignedColumns(lines: [Substring]?) {
+        if case .table(var alignments) = kind {
+            if let lines {
+                // The header row is the table's first line (1-based), so the delimiter row sits at that index 0-based.
+                if let delimiter = self.lines?.lowerBound, lines.indices.contains(delimiter) {
+                    var row = lines[delimiter].drop { $0 == " " || $0 == "\t" || $0 == ">" }
+                    if row.first == "|" { row = row.dropFirst() }
+                    for (column, cell) in row.split(separator: "|", omittingEmptySubsequences: false).enumerated() where column < alignments.count {
+                        if alignments[column] == .left, cell.first(where: { $0 != " " && $0 != "\t" }) != ":" { alignments[column] = .none }
+                    }
+                }
+            } else {
+                alignments = alignments.map { $0 == .left ? .none : $0 }
+            }
+            kind = .table(alignments)
+        }
+        for index in children.indices {
+            if case .node(var child) = children[index] {
+                child.markUnalignedColumns(lines: lines)
                 children[index] = .node(child)
             }
         }
