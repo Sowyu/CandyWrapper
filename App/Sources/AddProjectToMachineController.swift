@@ -84,10 +84,11 @@ final class AddProjectToMachineController {
             workspaceRoot: project.workspaceRoot, displayName: project.repositoryIdentity?.displayName ?? project.title, remoteUrl: remote)
         let canList = composer.config(sourceEnv)?.capabilities.contains("ignoredFileListing") == true
         let environments = environments
-        let list: @MainActor () async throws -> (files: [AddProjectToMachine.IgnoredFile], truncated: Bool) = {
+        let canSearch = composer.config(sourceEnv)?.capabilities.contains("ignoredFileSearch") == true
+        let list: @MainActor (String?) async throws -> (files: [AddProjectToMachine.IgnoredFile], truncated: Bool) = { query in
             do {
                 let reply = try await environments.request(sourceEnv, "projects.listIgnoredFiles",
-                                                           AddProjectToMachine.listIgnoredFilesPayload(cwd: project.workspaceRoot))
+                                                           AddProjectToMachine.listIgnoredFilesPayload(cwd: project.workspaceRoot, query: query))
                 return AddProjectToMachine.ignoredFiles(reply)
             } catch {
                 throw AddProjectToMachineDialog.Failure(PaletteAddProjectFlow.message(error))
@@ -104,6 +105,7 @@ final class AddProjectToMachineController {
                     baseDirectory: self?.composer.config(target.environmentId)?.settings.raw["addProjectBaseDirectory"]?.stringValue, remoteUrl: remote)
             },
             listFiles: canList ? list : nil,
+            searchesFiles: canSearch,
             submit: { [weak self] submission in
                 guard let self else { return }
                 let (projectId, earlierStart) = try await self.add(project, submission: submission)

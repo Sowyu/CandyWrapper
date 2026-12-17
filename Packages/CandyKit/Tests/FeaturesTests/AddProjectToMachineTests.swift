@@ -78,12 +78,20 @@ struct AddProjectToMachineTests {
         #expect(picked == [".env", "apps/web/.env.local"])
         #expect(files[2].tooLarge && !files[0].tooLarge)
         #expect(A.IgnoredFile(path: "x", byteLength: A.copyableFileMaxBytes).tooLarge == false)
-        // All picks every copyable file, then None clears them.
-        let all = A.toggleAll(files, selected: picked)
-        #expect(all == [".env", "apps/web/.env.local", "notes.txt"])
-        #expect(A.toggleAll(files, selected: all).isEmpty)
-        #expect(A.selectionSummary(files, selected: picked) == "2 of 4 \u{00B7} 2.12 KB")
-        #expect(A.selectionSummary(files, selected: []) == "0 of 4")
+        let keyed = Dictionary(uniqueKeysWithValues: files.filter { picked.contains($0.path) }.map { ($0.path, $0) })
+        // All picks every shown copyable file, then None clears them.
+        let all = A.toggleShown(files, selected: keyed)
+        #expect(Set(all.keys) == [".env", "apps/web/.env.local", "notes.txt"])
+        #expect(A.toggleShown(files, selected: all).isEmpty)
+        // A pick from another search stays when the shown files are toggled (98f2a92fc1's search).
+        let other = A.IgnoredFile(path: "far/.env", byteLength: 1)
+        #expect(Set(A.toggleShown([files[3]], selected: [other.path: other]).keys) == ["far/.env", "notes.txt"])
+        #expect(A.toggleShown([files[3]], selected: [other.path: other, "notes.txt": files[3]]).keys.sorted() == ["far/.env"])
+        #expect(A.selectionSummary(keyed, total: 4) == "2 of 4 \u{00B7} 2.12 KB")
+        #expect(A.selectionSummary([:], total: 4) == "0 of 4")
+        // The cap of 200 picks.
+        let many = (0..<250).map { A.IgnoredFile(path: "f\($0)", byteLength: 1) }
+        #expect(A.toggleShown(many, selected: [:]).count == A.copiedFilesMaxCount)
         #expect(A.filesCaption(0) == "no files")
         #expect(A.filesCaption(1) == "+ 1 file")
         #expect(A.filesCaption(3) == "+ 3 files")
@@ -133,6 +141,11 @@ struct AddProjectToMachineTests {
 
     @Test func requestPayloads() {
         #expect(A.listIgnoredFilesPayload(cwd: "/r/repo") == .object(["cwd": .string("/r/repo")]))
+        #expect(A.listIgnoredFilesPayload(cwd: "/r/repo", query: "  ") == .object(["cwd": .string("/r/repo")]))
+        #expect(A.listIgnoredFilesPayload(cwd: "/r/repo", query: " .env ") == .object(["cwd": .string("/r/repo"), "query": .string(".env")]))
+        #expect(A.listIgnoredFilesPayload(cwd: "/r", query: String(repeating: "a", count: 300))["query"]?.stringValue?.count == 256)
+        // An unchecked byte length never traps.
+        #expect(A.ignoredFiles(.object(["files": .array([.object(["path": .string("x"), "byteLength": .number(1e300)])])])).files.isEmpty)
         #expect(A.readFilePayload(cwd: "/r/repo", relativePath: ".env") == .object(["cwd": .string("/r/repo"), "relativePath": .string(".env")]))
         #expect(A.cloneStartPayload(projectId: "p1", title: "Demo", createdAt: "2026-10-22T00:00:00.000Z",
                                     remoteUrl: "git@github.com:a/b.git", destinationPath: "~/b") == .object([
