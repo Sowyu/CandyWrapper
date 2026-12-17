@@ -142,11 +142,12 @@ final class FilesController {
 
     /// fileContextMenu.ts:85-170 for the host's items, then FileBrowserPanel.tsx:264-273 at 6316: `Open preview`
     /// for Markdown (#30027), `Download` (#43833), `Copy path` (#43360), `Copy mention` and `Add to chat`.
-    private func showFileMenu(_ path: String, from view: NSView, event: NSEvent) {
+    /// `hostOnly` keeps just the host items, as the Diff panel's file names do (DiffPanel.tsx:2012-2035 at 6347).
+    func showFileMenu(_ path: String, from view: NSView, event: NSEvent, hostOnly: Bool = false) {
         guard let workspace else { return }
         let config = serverConfig?(workspace.environmentId)
         let absolute = path.hasPrefix("/") ? path : (workspace.cwd as NSString).appendingPathComponent(path)
-        let isFile = panel.filesPanel.model.rows.first { $0.path == path }.map { !$0.isDirectory } ?? false
+        let isFile = !hostOnly && panel.filesPanel.model.rows.first { $0.path == path }.map { !$0.isDirectory } ?? false
         var items: [ThreadMenuItem] = []
         if isFile { items.append(ThreadMenuItem("open-in-new-tab", "Open in new tab")) } // #57771
         if isFile, FilePreviewKind.of(path) == .markdown { items.append(ThreadMenuItem("open-preview", "Open preview")) }
@@ -157,7 +158,7 @@ final class FilesController {
         let editors = OpenInEditors.options(available: config?.availableEditors ?? []).filter { $0.id != "file-manager" }
         if !editors.isEmpty { items.append(ThreadMenuItem("editors", "Open with", children: editors.map { ThreadMenuItem($0.id, $0.label) })) }
         if isFile { items.append(ThreadMenuItem("download", "Download")) }
-        items += [ThreadMenuItem("copy-path", "Copy path"), ThreadMenuItem("copy-mention", "Copy mention"), ThreadMenuItem("add-to-chat", "Add to chat")]
+        if !hostOnly { items += [ThreadMenuItem("copy-path", "Copy path"), ThreadMenuItem("copy-mention", "Copy mention"), ThreadMenuItem("add-to-chat", "Add to chat")] }
         let menu = SidebarCommands.nativeMenu(items) { [weak self] action in
             guard let self else { return }
             let mention = FileMentions.serialize(path) ?? path

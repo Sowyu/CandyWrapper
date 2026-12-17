@@ -288,6 +288,7 @@ public final class DiffPanelView: DSView {
     /// T3 shows refresh only for git sources; turn diffs never change.
     public var showsRefresh = false { didSet { refreshButton.isHidden = !showsRefresh; needsLayout = true } }
     public var onOpenFile: (@MainActor (String) -> Void)? { didSet { list.onOpenFile = onOpenFile } }
+    public var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)? { didSet { list.onFileMenu = onFileMenu } }
 
     public var onReviewComment: ((JSONValue) -> Void)?
     public var onDeleteReviewComment: ((String) -> Void)?
