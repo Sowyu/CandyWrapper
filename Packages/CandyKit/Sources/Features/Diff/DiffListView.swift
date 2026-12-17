@@ -342,6 +342,8 @@ public final class DiffListView: DSView {
     // MARK: Geometry
 
     private var viewportHeight: CGFloat { hostScrollView?.contentView.bounds.height ?? bounds.height }
+    /// Not `visibleRect`, which is empty while another tab hides the list.
+    private var scrollTop: CGFloat { max(0, hostScrollView?.contentView.bounds.minY ?? 0) }
 
     /// The scroll view this list is the document of. A list placed inside some other scrolling page (the
     /// settings font preview) sizes itself to its own bounds and mounts every row: it took that page's
@@ -405,7 +407,7 @@ public final class DiffListView: DSView {
     /// Keeps the first visible row at the same viewport offset through a relayout (a file above it
     /// folds, an annotation grows). If that row is gone, its file folded: show the file header.
     private func relayoutKeepingAnchor(previousDiff: UnifiedDiff? = nil) {
-        let top = visibleRect.minY
+        let top = scrollTop
         let anchor = rowLayout.rows.isEmpty ? nil : rowLayout.rows[rowLayout.rowIndex(at: top)]
         let offset = anchor.map { top - $0.top } ?? 0
         relayout()
@@ -444,7 +446,7 @@ public final class DiffListView: DSView {
 
     public var scrollPlace: ScrollPlace? {
         guard !rowLayout.rows.isEmpty, hostScrollView != nil else { return nil }
-        let top = visibleRect.minY
+        let top = scrollTop
         let row = rowLayout.rows[rowLayout.rowIndex(at: top)]
         guard diff.files.indices.contains(Int(row.file)) else { return nil }
         return ScrollPlace(path: diff.files[Int(row.file)].path, kind: row.kind, numbers: lineNumbers(row), offset: top - row.top, top: top)

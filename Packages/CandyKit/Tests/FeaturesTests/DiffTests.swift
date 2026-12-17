@@ -463,6 +463,8 @@ struct DiffTests {
         scroll.scroll(to: NSPoint(x: 0, y: 9_000))
         let place = try! #require(list.scrollPlace)
         #expect(place.path == "b.ts")
+        scroll.isHidden = true
+        #expect(list.scrollPlace == place, "another tab hides the list before the next pull request opens")
 
         let (only, _) = host(file("a.ts"))
         #expect(!only.restore(place))
