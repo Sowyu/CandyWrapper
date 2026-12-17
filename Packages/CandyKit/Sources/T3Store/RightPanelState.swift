@@ -414,8 +414,9 @@ public struct RightPanelState: Codable, Sendable, Equatable {
 
     /// `reconcileBrowserSurfaces` (rightPanelStore.ts:882-908): the server's tabs minus the ones an
     /// agent opened hidden. Tabs gone from the server drop out, as does the placeholder. It does not
-    /// open the panel.
-    public mutating func reconcileBrowser(tabIds: [String], hidden: Set<String>) {
+    /// open the panel. A closed active popup falls back to the tab that opened it (`openers`, 6347 #50431).
+    public mutating func reconcileBrowser(tabIds: [String], hidden: Set<String>, openers: [String: String] = [:]) {
+        let opener = surfaces.first { $0.id == activeSurfaceId }?.browserTabId.flatMap { openers[$0] }
         let valid = Set(tabIds.map { "browser:" + $0 })
         // Filtered in place, so browser tabs keep the order the user dragged them into (rightPanelStore.ts:917 in 2994).
         let kept = surfaces.filter { $0.kind != .browser || ($0.id != "browser:new" && valid.contains($0.id)) }
@@ -425,7 +426,8 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         guard next != surfaces else { return }
         surfaces = next
         if !surfaces.contains(where: { $0.id == activeSurfaceId }) {
-            activeSurfaceId = surfaces.first { $0.kind == .browser }?.id ?? surfaces.first?.id
+            activeSurfaceId = (opener.map { "browser:" + $0 }).flatMap { id in surfaces.first { $0.id == id }?.id }
+                ?? surfaces.first { $0.kind == .browser }?.id ?? surfaces.first?.id
         }
     }
 

@@ -225,11 +225,12 @@ public struct BrowserHistory: Codable, Sendable, Equatable {
         return s
     }
 
-    /// `visitLookupKey`: loopback, 0.0.0.0 and the environment's host read as `local`.
+    /// `visitLookupKey` (6347 browserHistoryStore.ts:85-95): loopback, the wildcards 0.0.0.0 and [::] and the
+    /// environment's host read as `localhost`, so a host really named `local` stays apart (#45915, #51752).
     static func visitKey(_ url: String, environmentHost: String? = nil) -> String {
         guard var c = URLComponents(string: url), let host = c.host?.lowercased() else { return url }
         let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if PreviewURL.isLoopbackHost(h) || h.hasPrefix("127.") || h == environmentHost?.lowercased() { c.host = "local" }
+        if PreviewURL.isLoopbackHost(h) || PreviewURL.isWildcardHost(h) || h.hasPrefix("127.") || h == environmentHost?.lowercased() { c.host = "localhost" }
         return c.string ?? url
     }
 

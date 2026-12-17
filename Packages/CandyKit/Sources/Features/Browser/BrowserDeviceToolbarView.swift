@@ -13,10 +13,26 @@ public final class BrowserDeviceToolbarView: DSView {
 
     /// The tab's fixed viewport (`freeform` or `preset`).
     public var setting: JSONValue = BrowserViewport.freeform(.init(width: 1024, height: 768)) {
-        didSet { if setting != oldValue { custom = nil; refresh() } }
+        didSet {
+            guard setting != oldValue else { return }
+            lockedRatio = Self.lockedRatio(lockedRatio, size)
+            custom = nil
+            refresh()
+        }
     }
-    /// `serverAspectRatioLocked`: the lock keeps the current ratio while it is on.
-    public var aspectLocked = false { didSet { refresh() } }
+    /// `serverAspectRatioLocked`: the lock keeps the ratio it had when it went on.
+    public var aspectLocked = false {
+        didSet { lockedRatio = aspectLocked ? lockedRatio ?? Double(size.width) / Double(size.height) : nil; refresh() }
+    }
+    private var lockedRatio: Double?
+
+    /// `lockedViewportAspectRatio` (6347 browserDeviceToolbarState.ts, #51343): the ratio chosen at lock time
+    /// stays while the viewport still rounds to it, so rounded sizes don't drift; another size brings its own.
+    static func lockedRatio(_ ratio: Double?, _ size: BrowserViewport.Size) -> Double? {
+        guard let ratio else { return nil }
+        let w = Double(size.width), h = Double(size.height)
+        return (w / ratio).rounded() == h || (h * ratio).rounded() == w ? ratio : w / h
+    }
 
     private let dimensions = LabelView("Dimensions", font: DSFont.ui(11, weight: .medium))
     let select = SelectView(options: ["Responsive"] + SettingsBrowserViewport.presets.map(\.label), selected: 0, variant: .ghost, size: .xs)
@@ -149,7 +165,7 @@ public final class BrowserDeviceToolbarView: DSView {
             let s = size
             let r = BrowserViewport.resize((Double(s.width), Double(s.height)), dx: isWidth ? Double(n - s.width) : 0,
                                            dy: isWidth ? 0 : Double(n - s.height), east: isWidth, south: !isWidth,
-                                           aspectRatio: Double(s.width) / Double(s.height))
+                                           aspectRatio: lockedRatio ?? Double(s.width) / Double(s.height))
             next = (String(r.width), String(r.height))
             syncing = true
             (isWidth ? heightField : widthField).text = isWidth ? next.height : next.width
