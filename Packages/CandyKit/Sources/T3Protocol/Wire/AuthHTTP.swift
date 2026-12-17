@@ -135,13 +135,39 @@ public struct EnvironmentHTTPErrorBody: Codable, Sendable, Equatable {
     public var requiredScope: String?
     public var requiredPermission: String?
     public var traceId: String?
+    /// Why `invalid_credential` failed, when the server could tell: `session_expired` or `session_revoked`
+    /// (environmentHttp.ts at 6347, #49759). Older servers leave it out.
+    public var credentialFailureReason: String?
 
     enum CodingKeys: String, CodingKey {
-        case tag = "_tag", code, reason, message, dpopFailureReason, requiredScope, requiredPermission, traceId
+        case tag = "_tag", code, reason, message, dpopFailureReason, requiredScope, requiredPermission, traceId, credentialFailureReason
     }
 }
 
 extension EnvironmentHTTPErrorBody {
+    public var isAuthInvalid: Bool { tag == "EnvironmentAuthInvalidError" || code == "auth_invalid" }
+
+    /// The diagnosis cause `mapEnvironmentAuthInvalidError` names for a 401 (connection/errors.ts at 6347). Unknown
+    /// `credentialFailureReason` values are ignored, as T3's forward-compatible schema drops them.
+    public var authInvalidCause: String? {
+        guard isAuthInvalid else { return nil }
+        if reason == "missing_credential" { return "missing_credential" }
+        if credentialFailureReason == "session_expired" || credentialFailureReason == "session_revoked" { return credentialFailureReason }
+        if dpopFailureReason == "time_window" { return "clock_skew" }
+        return dpopFailureReason == nil ? nil : "dpop_proof_rejected"
+    }
+
+    /// The detail `mapEnvironmentAuthInvalidError` gives the named causes; nil for a plain invalid credential.
+    public var authInvalidDetail: String? {
+        switch authInvalidCause {
+        case "missing_credential": "The environment did not receive credentials for this request."
+        case "session_expired": "The environment session has expired."
+        case "session_revoked": "The environment session was revoked."
+        default: nil
+        }
+    }
+
+
     /// `EnvironmentConnectApprovalPendingError` (4928 packages/contracts/src/environmentHttp.ts:216): the host
     /// requires device approval and nobody has approved this T3 Connect device yet. Sent as HTTP 403.
     public var isConnectApprovalPending: Bool {

@@ -47,7 +47,7 @@ public enum ConnectionFailure: Error, Sendable, Equatable {
             switch e {
             case .status(let code, let body):
                 switch code {
-                case 401: return .blocked(.authentication, "The environment credential is invalid.")
+                case 401: return .blocked(.authentication, body?.authInvalidDetail ?? "The environment credential is invalid.")
                 case 403: return .blocked(.permission, "The environment credential does not grant the required access.")
                 case 400: return .blocked(.configuration, body == nil ? "The environment rejected the request." : "The environment rejected the authentication request.")
                 case 404: return .blocked(.configuration, "The environment endpoint could not be found.")
@@ -84,9 +84,10 @@ public enum ConnectionFailure: Error, Sendable, Equatable {
         case let e as EnvironmentHTTPError:
             info.via = via
             switch e {
-            case .status(_, let body):
+            case .status(let code, let body):
                 info.hop = .server
                 info.traceId = body?.traceId
+                if code == 401 { info.cause = body?.authInvalidCause }
                 if case .transient = failure { info.reason = "remote-unavailable" }
             case .network: info.reason = "network"; info.hop = via == .relay ? .tunnel : .server
             case .timedOut: info.reason = "timeout"; info.hop = via == .relay ? .tunnel : .server

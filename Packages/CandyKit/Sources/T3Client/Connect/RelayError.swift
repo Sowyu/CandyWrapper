@@ -131,7 +131,9 @@ public struct RelayError: Error, Sendable, Equatable, CustomStringConvertible {
         if let body {
             switch body.tag {
             case "RelayAuthInvalidError":
-                return info("authentication", .relay, cause: body.dpopFailureReason == "time_window" ? "clock_skew" : nil)
+                // A refused proof other than the clock names itself (relayProtectedError, errors.ts at 6347, #49759).
+                let dpop = body.dpopFailureReason
+                return info("authentication", .relay, cause: dpop == "time_window" ? "clock_skew" : dpop == nil ? nil : "dpop_proof_rejected")
             case "RelayEnvironmentLinkProofExpiredError", "RelayAgentActivityPublishProofExpiredError", "RelayAgentActivityPublishProofInvalidError":
                 return info("authentication", .relay)
             case "RelayEnvironmentConnectNotAuthorizedError":
