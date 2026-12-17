@@ -105,7 +105,7 @@ enum BareFilePaths {
         var out: [InlineRun] = []
         out.reserveCapacity(runs.count)
         for run in runs {
-            guard run.link == nil, run.image == nil, !run.code, run.math == nil, !run.html, run.text.contains("/") else { out.append(run); continue }
+            guard run.link == nil, run.image == nil, !run.code, run.math == nil, !run.html, run.extras?.inAnchor != true, run.text.contains("/") else { out.append(run); continue }
             let found = matches(in: run.text)
             guard !found.isEmpty else { out.append(run); continue }
             let ns = run.text as NSString

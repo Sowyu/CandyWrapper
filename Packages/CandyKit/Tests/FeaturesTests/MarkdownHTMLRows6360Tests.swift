@@ -40,7 +40,6 @@ struct MarkdownHTMLRows6360Tests {
     }
 
     /// 0f995c7f71 (#48796), 4b6e4b425a (#48861): a path after a nested anchor is its own link, not part of the outer one.
-    // ponytail: bare `<a>` placeholders drop where T3 shows them as text (f37678d9ff); port wordsHast.ts:205-410's anchor stack if replies use them
     @Test(arguments: [
         "<a href=\"https://example.com/outer\">outer <a><a href=\"https://example.com/inner\">inner</a> /tmp/a.ts",
         "<a href=\"https://example.com/outer\">outer <a><a><a href=\"https://example.com/inner\">inner</a> /tmp/a.ts",

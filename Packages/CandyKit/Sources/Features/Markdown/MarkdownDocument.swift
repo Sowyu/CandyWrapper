@@ -85,7 +85,7 @@ public struct MarkdownDocument: Sendable, Equatable {
                 case .run(let run):
                     // A Markdown link renders as an anchor, so it closes a raw `<a>` left open before it
                     // (markdownPipeline.ts:88-110 at 6360).
-                    if run.link != nil, rawText == nil { tree.feed(.end("a")) }
+                    if run.link != nil, rawText == nil { tree.closeLink() }
                     tree.feed(.text(run, raw: false))
                 case .blocks(let blocks):
                     for block in blocks { tree.feed(.block(block)) }
@@ -106,6 +106,7 @@ public struct MarkdownDocument: Sendable, Equatable {
             }
         }
         emit(root)
+        tree.finish()
         let converter = HTMLConverter(stubs: stubs)
         return converter.group(converter.pieces(tree.root.children, style: .init(), depth: 0), mode: .anonymous)
     }
@@ -144,6 +145,7 @@ public struct MarkdownDocument: Sendable, Equatable {
                 e.sup = e.sup || extras.sup
                 e.kbd = e.kbd || extras.kbd
                 e.underline = e.underline || extras.underline
+                e.inAnchor = e.inAnchor || extras.inAnchor
                 run.extras = e
             }
             return run
@@ -370,6 +372,7 @@ public struct MarkdownDocument: Sendable, Equatable {
         private func anchor(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
             var s = style
             if let url = MarkdownHTML.safeURL(element.attributes["href"], schemes: MarkdownHTML.hrefSchemes) { s.link = url }
+            s.extras.inAnchor = true
             return Self.anchored(element, pieces(element.children, style: s, depth: depth))
         }
         private func paragraph(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
@@ -1495,6 +1498,8 @@ public struct InlineExtras: Sendable, Hashable {
     public var anchor: String?
     /// A footnote call or back link (`a[data-footnote-ref]`, index.css:2360-2370).
     public var footnote = false
+    /// Text inside a raw `<a>`, which already belongs to a link, so a bare path in it stays text (markdownPipeline.ts, 09f27413eb).
+    var inAnchor = false
     /// An HTML checkbox (`<input type=checkbox>`, always disabled), checked or not.
     public var checkbox: Bool?
     /// An `<img>`'s `width` and `height` in CSS pixels.
