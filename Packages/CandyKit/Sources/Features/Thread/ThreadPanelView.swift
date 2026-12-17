@@ -1463,7 +1463,11 @@ public final class ThreadPanelView: DSView {
         rightPanel.apply(state)
         header.toggles[2].isPressed = open
         placePanelToggles()
-        if focusLeaves { window?.makeFirstResponder(header.toggles[2]) }
+        if focusLeaves {
+            // A click on the toggle hands focus to the chat input instead (PanelLayoutControls.tsx, df1448ed36, ed2e9d9a8f).
+            let byPointer = [.leftMouseDown, .leftMouseUp].contains(NSApp.currentEvent?.type)
+            if byPointer { composer.focus() } else { window?.makeFirstResponder(header.toggles[2]) }
+        }
         // The panel asks for a diff only while it shows. Generic openings show the scope picked last
         // (`selectDefaultScope`, 6316 useRightPanelActions.ts:173-178); a timeline click opens its own turn instead.
         if open, state.active?.kind == .diff {

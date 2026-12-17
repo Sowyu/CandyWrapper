@@ -504,6 +504,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     /// the last remaining terminal takes over when the active one closed.
     public mutating func closeTerminal(_ surfaceId: String, terminalId: String) {
         guard let index = surfaces.firstIndex(where: { $0.id == surfaceId }), var t = surfaces[index].terminal else { return }
+        let closedAt = t.terminalIds.firstIndex(of: terminalId) ?? t.terminalIds.count
         t.terminalIds.removeAll { $0 == terminalId }
         if t.terminalIds.isEmpty {
             surfaces.remove(at: index)
@@ -511,7 +512,8 @@ public struct RightPanelState: Codable, Sendable, Equatable {
             if activeSurfaceId == surfaceId { activeSurfaceId = surfaces.isEmpty ? nil : surfaces[min(index, surfaces.count - 1)].id }
             return
         }
-        if t.activeTerminalId == terminalId { t.activeTerminalId = t.terminalIds.last ?? t.terminalIds[0] }
+        // The split beside the closed one takes focus, not the last (50464c16e0).
+        if t.activeTerminalId == terminalId { t.activeTerminalId = t.terminalIds[min(closedAt, t.terminalIds.count - 1)] }
         surfaces[index] = .terminal(t)
     }
 
@@ -661,10 +663,12 @@ public struct ClosedPanelTabs: Codable, Sendable, Equatable {
     /// `planNextReopen` (reopenClosedView.ts:28-56), simplified to known threads: entries whose
     /// thread is gone are dropped, entries already open are dropped, the first other one restores.
     /// Returns it after removing it and everything dropped on the way.
-    public mutating func popNext(threadExists: (String) -> Bool, panel: (String) -> RightPanelState) -> Entry? {
+    /// `gone` drops an entry whose own view no longer exists, like a side chat that closing deleted (7d13649477).
+    public mutating func popNext(threadExists: (String) -> Bool, gone: (Entry) -> Bool = { _ in false },
+                                 panel: (String) -> RightPanelState) -> Entry? {
         while let entry = entries.first {
             entries.removeFirst()
-            guard threadExists(entry.threadKey) else { continue }
+            guard threadExists(entry.threadKey), !gone(entry) else { continue }
             let state = panel(entry.threadKey)
             if state.isOpen, state.surfaces.contains(where: { $0.id == entry.surface.id }) { continue }
             return entry
