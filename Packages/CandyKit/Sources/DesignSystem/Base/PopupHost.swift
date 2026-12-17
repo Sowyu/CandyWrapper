@@ -527,7 +527,7 @@ public final class PopupHost: DSView {
         defer { departed = nil }
         guard var last = departed, !Motion.reduced else { return nil }
         let dither = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-        guard CACurrentMediaTime() - last.time < (dither ? 0.05 : Motion.Durations.default) else { return nil }
+        guard CACurrentMediaTime() - last.time < (dither ? RedesignTokens.Motion.handover : Motion.Durations.default) else { return nil }
         if let fading = exitingPassive.last?.layer?.presentation() { last.opacity = fading.opacity }
         return last
     }

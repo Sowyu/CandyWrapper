@@ -302,6 +302,8 @@ public enum RedesignTokens {
         public static let standard: CFTimeInterval = 0.15
         /// Modals and their backdrop, the right panel, toasts arriving.
         public static let large: CFTimeInterval = 0.2
+        /// How long after one tooltip closes the next still takes over its place: the pointer crossing to a neighbor.
+        public static let handover: CFTimeInterval = 0.05
         /// One cycle of a decorative loop: the skeleton's pulse, the waiting chip's dots. Loops run only while shown.
         public static let loop: CFTimeInterval = 1.2
         /// Earlier names, kept for the gallery and chart code that uses them.
