@@ -28,6 +28,18 @@ public final class ThreadHeaderView: TopbarDragView {
         }
     }
     public var onOpenParent: (@MainActor () -> Void)? { didSet { parentCrumb.action = onOpenParent } }
+    /// The environment a linked agent started this thread from, nil for any other thread: "From <name>" after the
+    /// title (ChatHeader.tsx:438-453 at 6360), and under Redesign in the pill.
+    public var linkOrigin: String? {
+        didSet {
+            guard linkOrigin != oldValue else { return }
+            originBadge.title = linkOrigin.map { "From \($0)" } ?? ""
+            originBadge.setTooltip(linkOrigin.map { "Started by an agent on \($0) through a linked environment." })
+            pill.linkOrigin = linkOrigin
+            needsLayout = true
+        }
+    }
+    private let originBadge = BadgeView("", variant: .info, size: .sm)
     /// The thread's guest link, nil while nobody shares it: `GuestShareIndicator` after the breadcrumb
     /// (ChatHeader.tsx:415 at 3669), and under Redesign a button in the pill.
     public var guestShare: ThreadGuestShare? {
@@ -217,6 +229,8 @@ public final class ThreadHeaderView: TopbarDragView {
         // The header lives as long as the window: the observer is never removed.
         ActiveKeymap.observe { [weak self] in self?.refreshToggleTooltips() }
         addSubview(titleHit)
+        originBadge.isHidden = true
+        addSubview(originBadge)
         breadcrumb.setAccessibilityRole(.group)
         breadcrumb.setAccessibilityLabel("Thread breadcrumb")
         breadcrumb.setAccessibilityParent(self)
@@ -276,6 +290,10 @@ public final class ThreadHeaderView: TopbarDragView {
             guestIndicator.frame = NSRect(x: right - size.width, y: midY - size.height / 2, width: size.width, height: size.height)
             titleRight = min(titleRight, guestIndicator.frame.minX - 12 - 18)
         }
+        // The From badge is `shrink-0` after the title button and its hidden chevron, and hides while renaming.
+        originBadge.isHidden = plain || !threadVisible || linkOrigin == nil || !titleEditor.isHidden
+        let badgeWidth = originBadge.isHidden ? 0 : originBadge.intrinsicContentSize.width
+        titleRight -= badgeWidth
         // The project crumb is `shrink` and middle-truncated beside the title's `min-w-10 flex-1`, so it keeps its
         // whole name until the title is down to 40pt (ChatHeader.tsx:266-284 at 4928, #30503).
         let slashWidth = slash.textWidth
@@ -300,6 +318,9 @@ public final class ThreadHeaderView: TopbarDragView {
         title.frame = NSRect(x: titleX, y: midY - 10, width: max(0, min(ceil(title.textWidth) + 1, titleRight - titleX)), height: 20)
         titleHit.frame = title.frame.insetBy(dx: 0, dy: 0)
         titleHit.frame.size.width += 18
+        if !originBadge.isHidden {
+            originBadge.frame = NSRect(x: titleHit.frame.maxX, y: midY - 8, width: badgeWidth, height: 16)
+        }
         titleEditor.frame = NSRect(x: title.frame.minX - 4, y: midY - 11, width: max(80, title.frame.width + 8), height: 22)
         var x = bounds.width - 12 - 1
         // While the right panel is open, the terminal and panel toggles live on its tab bar.

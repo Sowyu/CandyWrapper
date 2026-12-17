@@ -1327,6 +1327,7 @@ final class ThreadController {
             }
         }
         lineage.providers = { [weak composer] env in composer?.providers(env) ?? [] }
+        lineage.environmentLabel = { [weak self] env in self?.environments.label(env) }
         lineage.selectedModel = { [weak composer] in composer?.selectedModel }
         lineage.freshSessionArmed = { [weak composer] in composer?.freshSessionArmed ?? false }
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }

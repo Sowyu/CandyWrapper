@@ -141,6 +141,16 @@ public final class ThreadLineageController {
         sync()
     }
 
+    /// A connected environment's current name, by its id.
+    public var environmentLabel: ((String) -> String?)?
+
+    /// The header's From badge (6360 ChatView.tsx:4139-4143, #49993): a thread a linked agent delegated names the source
+    /// environment by its current name, else by the label it had at delegation.
+    static func linkOriginLabel(_ shell: ThreadShell?, environmentLabel: ((String) -> String?)?) -> String? {
+        guard let origin = shell?.linkOrigin else { return nil }
+        return shell?.delegatedFrom.flatMap { environmentLabel?($0.environmentId) } ?? origin.label
+    }
+
     /// Shells or providers changed.
     public func sync() {
         let card = panel.lazyDetailsCard
@@ -151,6 +161,7 @@ public final class ThreadLineageController {
             panel.timeline.setHeader(nil, height: 0)
             panel.timeline.setFooter(nil, height: 0)
             panel.header.parentThreadTitle = nil
+            panel.header.linkOrigin = nil
             panel.childInputKey = nil
             watchChildApprovals([])
             panel.showsSubagentStrip = false
@@ -160,6 +171,7 @@ public final class ThreadLineageController {
             return
         }
         let all = shells?() ?? []
+        panel.header.linkOrigin = Self.linkOriginLabel(all.first { $0.id == threadId }, environmentLabel: environmentLabel)
         let local = ThreadRelationships.unscoped(ThreadRelationships.related(all, to: threadId, projection: projection), environmentId: env)
         let parentId = neededParent(projection, shells: local)
         watchParent(parentId.map { $0.scoped(to: env) })
