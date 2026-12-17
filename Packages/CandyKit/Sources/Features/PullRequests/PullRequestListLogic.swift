@@ -591,6 +591,7 @@ public enum PullRequestListLogic {
         case "bitbucket": "Bitbucket"
         case "azure-devops": "Azure DevOps"
         case "forgejo": "Forgejo"
+        case "gitcafe": "GitCafe"
         default: "Source control"
         }
     }

@@ -615,7 +615,8 @@ final class WorkflowRunFeedView: DSView {
         }
         // `mt-4 flex flex-col gap-4 @2xl/feed:flex-row`.
         y += 16
-        let tlW = wide ? 384 : w
+        // `@2xl/feed:w-[max(24rem,40%)]` (WorkflowRunFeed.tsx:1223 at 6347).
+        let tlW = wide ? max(384, (w * 0.4).rounded()) : w
         let th2 = timeline.height(forWidth: tlW)
         set(timeline, NSRect(x: 0, y: y, width: tlW, height: th2))
         var px: CGFloat, py: CGFloat, pw: CGFloat

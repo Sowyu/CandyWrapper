@@ -208,12 +208,16 @@ public final class PullRequestsPageView: DSView {
         if let host = m.host, let hostOption {
             providerButton.title = nil
             providerButton.size = .icon
-            providerButton.icon = hostOption.kind.map(PullRequestStyle.providerIcon) ?? .plug2
+            // GitCafe's mark is not in the icon set, so it draws from its definition.
+            let mark = hostOption.kind == "gitcafe" ? SourceControlMarks.mark("gitcafe") : nil
+            providerButton.icon = mark == nil ? hostOption.kind.map(PullRequestStyle.providerIcon) ?? .plug2 : nil
+            providerButton.iconDefinition = mark
             providerButton.setTooltip("Filter by provider: \(hostOption.label)")
             _ = host
         } else {
             providerButton.size = .default
             providerButton.title = "All"
+            providerButton.iconDefinition = nil
             providerButton.icon = .plug2
             providerButton.setTooltip(nil)
         }

@@ -193,13 +193,8 @@ final class PublishBodyView: DSView {
     private var owned: [NSView] = []
 
     static func icon(_ kind: String) -> IconDefinition {
-        switch kind {
-        case "github": IconName.brandGitHub.definition
-        case "gitlab": IconName.brandGitLab.definition
-        case "forgejo": IconName.brandForgejo.definition
         // Bitbucket and Azure DevOps draw from their SVG (`SourceControlBrandGlyph`).
-        default: IconName.cloud.definition
-        }
+        SourceControlMarks.mark(kind) ?? IconName.cloud.definition
     }
 
     override init(frame frameRect: NSRect) {

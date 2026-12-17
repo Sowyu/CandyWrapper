@@ -779,8 +779,8 @@ final class WorkflowInboxView: DSView {
         let runFrame = runLayer ? decision.coverFrame : detailPane.bounds
         runScroll.frame = runFrame
         let rw = runFrame.width
-        // `mx-auto max-w-5xl px-5 pt-5 pb-10` with `embedded`.
-        let fw = min(rw, 1024)
+        // `w-full px-5 pt-5 pb-10` (WorkflowRunFeed.tsx:509 at 6347): a wide window gives the run its whole width (afa3003f7d).
+        let fw = rw
         feed.wide = rw >= 672
         let x = (rw - fw) / 2 + 20, inner = max(0, fw - 40)
         var y: CGFloat = 20
