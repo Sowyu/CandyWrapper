@@ -159,6 +159,7 @@ public struct ClientSettings: Equatable, Sendable {
         // Dictation (6316 contracts settings.ts:624-643).
         "voiceShortcutMode": SettingSpec(.literals(["auto", "hold", "toggle"]), .string("auto")),
         "voiceMicrophones": SettingSpec(.any, .array([])),
+        "voiceMicrophone": SettingSpec(.string(maxLength: 512), .string("")),  // legacy single choice, settings.ts:625
         "speechLanguage": SettingSpec(.string(maxLength: 16), .string("auto")),
         "speechTranslateToEnglish": SettingSpec(.bool, .bool(false)),
         "speechCustomWords": SettingSpec(.any, .array([])),
@@ -330,6 +331,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
             "mode": .string("repo_conventions"), "customInstructions": .string(""), "followChangeRequestTemplates": .bool(true),
         ])),
         "sourceControlWriterModelSelection": SettingSpec(.any, .null),
+        // Voice (6316 contracts settings.ts:1529-1533): the shared dictionary and the cleanup model.
+        "speechProjectCustomWords": SettingSpec(.any, .array([])),
+        "speechPostProcessingModelSelection": SettingSpec(.any, .null),
         // Review guides, a server beta (settings.ts:1286-1302).
         "reviewGuidesEnabled": SettingSpec(.bool, .bool(false)),
         "reviewGuideModelSelection": SettingSpec(.any, .null),

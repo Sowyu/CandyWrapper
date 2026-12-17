@@ -17,6 +17,7 @@ public enum ProjectSettings {
         "sourceControlWritingStyle", "removeAgentCreditsOnMerge",
         "branchNamingMode", "branchNamePrefix", "branchNameInstructions", "pullRequestMergeMethod", "sidebarAutoSettleOnMerge",
         "sidebarAutoSettleAfterDays", "sidebarAutoSettleKeepPullRequests", "continueThreadsAfterServerUpdate", "responseStreamingMode",
+        "speechProjectCustomWords",  // 6316 settings.ts:1287
     ]
     static let scopedSet = Set(scopedKeys)
 

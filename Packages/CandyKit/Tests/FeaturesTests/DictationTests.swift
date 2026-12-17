@@ -38,6 +38,76 @@ struct DictationTests {
         #expect(got.count == samples.count)
     }
 
+    /// The microphone's tap block runs on Core Audio's thread. Here an engine in offline manual rendering mode drives
+    /// the same block from a detached task, so a block that inherited the main actor would trap.
+    @Test func tapBlockRunsOffTheMainThread() async throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let engine = AVAudioEngine()
+        // Written inside this @MainActor test, the render block would itself trap on Core Audio's thread, which is
+        // the bug this test guards against.
+        let tone = Self.toneNode()
+        engine.attach(tone)
+        engine.connect(tone, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+        var got = 0
+        tone.installTap(onBus: 0, bufferSize: 4096, format: format,
+                        block: dictationTap(DictationResampler(from: format)!) { got += $0.count })
+        try engine.start()
+        let output = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096)!
+        let rendered = OfflineRender(engine: engine, output: output)
+        let offMain = await Task.detached {
+            for _ in 0..<24 { _ = try? rendered.engine.renderOffline(4096, to: rendered.output) }
+            return pthread_main_np() == 0
+        }.value
+        #expect(offMain)
+        // Each chunk hops to the main actor; give them a moment to land.
+        for _ in 0..<50 where got == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        tone.removeTap(onBus: 0)
+        engine.stop()
+        #expect(got > 0)
+
+        // The same block called from a plain thread, as Core Audio's I/O thread calls a live input's tap.
+        var direct = 0
+        let call = OfflineRender(engine: engine, output: output)
+        call.block = dictationTap(DictationResampler(from: format)!) { direct += $0.count }
+        output.frameLength = 4096
+        let thread = Thread { call.block?(call.output, AVAudioTime(sampleTime: 0, atRate: 48_000)) }
+        thread.start()
+        for _ in 0..<50 where direct == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(direct > 1_000)
+    }
+
+    nonisolated static func toneNode() -> AVAudioSourceNode {
+        AVAudioSourceNode { _, _, frames, list -> OSStatus in
+            for buffer in UnsafeMutableAudioBufferListPointer(list) {
+                let out = buffer.mData!.assumingMemoryBound(to: Float.self)
+                for i in 0..<Int(frames) { out[i] = 0.5 * sin(Float(i) * 0.06) }
+            }
+            return noErr
+        }
+    }
+
+    /// `shouldFinishDictationOnRelease`: Hold always, Auto after 300 ms, Toggle never; a chord modifier's release counts.
+    @Test func holdAndAutoStopOnRelease() {
+        let d: UInt16 = 2
+        var hold = DictationHold()
+        hold.begin(keyCode: d, modifiers: [.command, .shift], at: 10, mode: "auto")
+        let otherKey = hold.release(keyCode: 3, at: 11)
+        let stillHeld = hold.release(modifiers: [.command, .shift], at: 11)
+        #expect(!otherKey && !stillHeld && hold.press != nil)
+        let tap = hold.release(keyCode: d, at: 10.2)
+        #expect(!tap && hold.press == nil)
+        hold.begin(keyCode: d, modifiers: [.command, .shift], at: 10, mode: "auto")
+        let shiftUp = hold.release(modifiers: [.command], at: 10.5)
+        #expect(shiftUp)
+        hold.begin(keyCode: d, modifiers: [.command], at: 10, mode: "hold")
+        let blur = hold.release(at: 10.01)
+        #expect(blur)
+        hold.begin(keyCode: d, modifiers: [.command], at: 10, mode: "toggle")
+        let toggle = hold.release(keyCode: d, at: 20)
+        #expect(!toggle && hold.press == nil)
+    }
+
     @Test func transcriptLandsWhereTheCaretWas() {
         let composer = ComposerView(frame: NSRect(x: 0, y: 0, width: 600, height: 160))
         composer.text = "hello world"
@@ -99,6 +169,27 @@ struct DictationTests {
         #expect((label?.frame.width ?? 0) >= needed)
     }
 
+    /// Post-processing (ComposerSpeechButton.tsx:356-374): "Cleaning up…" fits, and Skip is the one thing to press.
+    @Test func cleaningPillOffersSkip() {
+        let button = ComposerDictationButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        button.phase = .cleaning
+        #expect(button.label == "Cleaning up…")
+        let pill = ComposerDictationPill(frame: .zero)
+        var skipped = 0
+        pill.onSkip = { skipped += 1 }
+        pill.content = .cleaning
+        pill.frame = NSRect(origin: .zero, size: pill.intrinsicContentSize)
+        pill.layoutSubtreeIfNeeded()
+        let label = pill.subviews.compactMap { $0 as? LabelView }.first { $0.text == "Cleaning up…" && !$0.isHidden }
+        #expect((label?.frame.width ?? 0) >= ("Cleaning up…" as NSString).size(withAttributes: [.font: DSFont.ui(14)]).width)
+        let skip = pill.subviews.compactMap { $0 as? ButtonView }.first { $0.title == "Skip" }
+        #expect(skip?.isHidden == false && (skip?.frame.maxX ?? 0) <= pill.bounds.width)
+        skip?.action?()
+        #expect(skipped == 1)
+        pill.content = .level(live: true)
+        #expect(skip?.isHidden == true)
+    }
+
     /// Going from a wide pill to a narrow one leaves spare bar layers; laying those out once trapped on an index.
     @Test func pillShrinksWithoutReadingPastTheLevels() {
         let pill = ComposerDictationPill(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
@@ -116,4 +207,12 @@ struct DictationTests {
         let next = SpeechDictionaryEditor.adding(" Effect, candywrapper ,, T3 ", to: start)
         #expect(next.arrayValue?.compactMap { $0["term"]?.stringValue } == ["CandyWrapper", "Effect", "T3"])
     }
+}
+
+/// An offline engine handed to a detached task; only that task touches it until it returns.
+private final class OfflineRender: @unchecked Sendable {
+    let engine: AVAudioEngine
+    let output: AVAudioPCMBuffer
+    var block: AVAudioNodeTapBlock?
+    init(engine: AVAudioEngine, output: AVAudioPCMBuffer) { self.engine = engine; self.output = output }
 }

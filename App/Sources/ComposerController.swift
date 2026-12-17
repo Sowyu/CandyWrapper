@@ -27,8 +27,6 @@ final class ComposerController {
     private weak var sidebar: SidebarContentView?
     var composer: ComposerView { panel.composer }
     let environments: Environments
-    /// `DictationSession` observer (Dictation.swift).
-    var dictationObserver: UUID?
     /// The dictation error pill's Settings: Settings, Voice.
     var openVoiceSettings: (() -> Void)?
     private var settingsWorkspaceTask: Task<Void, Never>?
@@ -352,6 +350,13 @@ final class ComposerController {
     fileprivate var browsingThreads = false
     fileprivate var supportsQuestionAttachments: Bool { targetEnvironmentId.flatMap { capabilities[$0]?.questionAttachments } ?? false }
     fileprivate var fileUploadLimit: Int? { targetEnvironmentId.flatMap { capabilities[$0]?.uploadLimit } }
+    /// `fileStagingLimit !== null` (ChatComposer.tsx:2285), for dictation's Raw audio.
+    var fileStagingKnown: Bool {
+        guard let env = targetEnvironmentId else { return false }
+        return ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit) != nil
+    }
+    var questionIsOpen: Bool { questionRequestId != nil }
+    var toasts: ToastViewport { panel.toasts }
     private var capabilityTasks: [String: Task<Void, Never>] = [:]
 
     /// Draft attachments by draft key (extension "Attachments" below), saved with the drafts

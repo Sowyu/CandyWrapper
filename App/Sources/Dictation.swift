@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import Features
 import T3Client
 import T3Protocol
@@ -9,13 +10,31 @@ import T3Protocol
 /// so at rest nothing runs.
 ///
 /// The environment does the recognition (`POST /api/voice/transcribe` with the framed samples, `Speech.request`);
-/// with Clean up transcripts on, it also polishes the text (`POST /api/voice/post-process`).
-// ponytail: buffered upload after Stop; T3's live stream over /ws/voice (partial text while speaking), the Hold and Auto
-// shortcut modes (all three toggle here), Raw audio attachments, Apple Speech and the cloud providers wait for a user who
-// needs them.
+/// with Clean up transcripts on, it also polishes the text (`POST /api/voice/post-process`). With Raw audio on and a
+/// model that takes audio, the recording is attached to the draft as a WAV instead.
 @MainActor
 final class DictationSession {
     static let shared = DictationSession()
+
+    /// The shortcut's press for Hold and Auto (`voiceShortcutMode`). One for the app, like T3's `held`, since the press
+    /// outlives a composer that a thread switch replaces.
+    var hold = DictationHold()
+    private var stopWhenRecording = false
+
+    private init() {
+        // Losing focus mid-press counts as letting go (`releaseHoldOnBlur`).
+        for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { DictationSession.shared.releaseHold(keyCode: nil, modifiers: nil) }
+            }
+        }
+    }
+
+    /// A key-up, a modifier change or focus loss while the shortcut is held.
+    func releaseHold(keyCode: UInt16?, modifiers: NSEvent.ModifierFlags?) {
+        guard hold.press != nil, hold.release(keyCode: keyCode, modifiers: modifiers, at: ProcessInfo.processInfo.systemUptime) else { return }
+        if phase == .recording { stop() } else if phase == .starting { stopWhenRecording = true }
+    }
 
     private(set) var phase: DictationPhase = .idle
     /// The draft the recording belongs to (`ownerKey`).
@@ -23,20 +42,28 @@ final class DictationSession {
     private weak var composer: ComposerView?
     private var mark: ComposerView.InsertionMark?
     private var environmentId: String?
+    private var attach: ((URL) -> Void)?
+    private var stream: SpeechStream?
+    private var locale = "auto"
+    /// The transcript as heard while the cleanup model works on it, for Skip.
+    private var rawTranscript: String?
     private var source: DictationAudioSource?
     private var samples: [Float] = []
     private var work: Task<Void, Never>?
     private var quietClear: DispatchWorkItem?
-    private var observers: [UUID: () -> Void] = [:]
-    var environments: (() -> Environments?)?
+    /// Each composer's observer lives as long as its controller: an entry whose owner is gone drops out on the next
+    /// change, so closed pop-outs and side chats leave nothing behind.
+    private var observers: [(owner: Weak, body: () -> Void)] = []
+    struct Weak { weak var object: AnyObject? }
+    /// Set once by the app delegate, which owns both, so no composer's lifetime decides whether dictation can reach
+    /// an environment or open Settings.
+    weak var environments: Environments?
     var openVoiceSettings: (() -> Void)?
 
-    func observe(_ body: @escaping () -> Void) -> UUID {
-        let id = UUID()
-        observers[id] = body
-        return id
+    func observe(owner: AnyObject, _ body: @escaping () -> Void) {
+        observers.removeAll { $0.owner.object == nil }
+        observers.append((Weak(object: owner), body))
     }
-    func removeObserver(_ id: UUID) { observers[id] = nil }
 
     private func set(_ next: DictationPhase) {
         phase = next
@@ -44,12 +71,14 @@ final class DictationSession {
         switch next {
         case .recording: composer?.setDictationPill(.level(live: true))
         case .transcribing: composer?.setDictationPill(.level(live: false))
+        case .cleaning: composer?.setDictationPill(.cleaning)
         case .error(let code, let message, let settings):
             composer?.setDictationPill(.error(label: Self.shortLabel(code), message: message,
                                               action: settings ? "Settings" : code == "transcription-failed" ? "Retry" : "Record again"))
         case .idle, .starting: composer?.setDictationPill(nil)
         }
-        observers.values.forEach { $0() }
+        observers.removeAll { $0.owner.object == nil }
+        observers.forEach { $0.body() }
     }
 
     /// `ERROR_LABELS` (VoiceInputErrorPill.tsx:11-25).
@@ -63,20 +92,34 @@ final class DictationSession {
 
     /// Where samples come from. Debug builds read `CANDY_DICTATION_AUDIO_FILE` instead of the microphone, so a check on
     /// screen never records this Mac.
-    private func makeSource() -> DictationAudioSource {
+    func makeSource() -> DictationAudioSource {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["CANDY_DICTATION_AUDIO_FILE"], !path.isEmpty {
             return FileDictationSource(url: URL(fileURLWithPath: path))
         }
         #endif
-        return MicrophoneDictationSource()
+        return MicrophoneDictationSource(deviceUID: Self.recordingMicrophone())
+    }
+
+    /// `chooseRecordingMicrophone` (browserMicrophones.ts:44-51): remembers microphones seen for the first time and
+    /// returns the first connected one in the saved order, nil for System default.
+    static func recordingMicrophone() -> String? {
+        let devices = DictationMicrophoneList.connected()
+        let store = ClientSettingsStore.shared
+        let saved = SpeechMicrophones.order(store.current)
+        let order = SpeechMicrophones.remember(saved, devices: devices)
+        if order != saved { store.update(SpeechMicrophones.patch(order)) }
+        if case .device(let id, _) = SpeechMicrophones.preferred(order, devices: devices) { return id }
+        return nil
     }
 
     // MARK: Start, stop, cancel
 
-    func start(owner: String, composer: ComposerView, environmentId: String, grantFirstUse: Bool) {
+    /// `attach` is set for Raw audio: the recording becomes a WAV attachment and no environment hears it
+    /// (`attachRecording`, useEnvironmentSpeechInput.ts:410-422).
+    func start(owner: String, composer: ComposerView, environmentId: String?, grantFirstUse: Bool, attach: ((URL) -> Void)? = nil) {
         // A failed transcription keeps its audio: the next press sends it again (ComposerSpeechButton.tsx:107-110).
-        if case .error(let code, _, _) = phase, code == "transcription-failed", ownerKey == owner, !samples.isEmpty {
+        if case .error(let code, _, _) = phase, code == "transcription-failed", ownerKey == owner, !samples.isEmpty, attach == nil {
             return transcribe()
         }
         if phase == .recording || phase.isBusyPhase { return }
@@ -84,18 +127,28 @@ final class DictationSession {
         ownerKey = owner
         self.composer = composer
         self.environmentId = environmentId
-        if grantFirstUse { ClientSettingsStore.shared.update(Speech.AudioChoice.environment(environmentId).patch) }
+        self.attach = attach
+        if grantFirstUse, let environmentId { ClientSettingsStore.shared.update(Speech.AudioChoice.environment(environmentId).patch) }
         set(.starting)
         work = Task { [weak self] in
             guard let self else { return }
-            // The environment's model must be on disk first; T3's setup dialog offers the download (VoiceInputSetup).
-            let status = try? await self.request("GET", Speech.statusPath).map(Speech.Status.init)
-            guard !Task.isCancelled, self.ownerKey == owner else { return }
-            guard let status, status.supported else {
-                return self.set(.error(code: "unavailable", message: "Voice transcription is not available.", settings: true))
-            }
-            if status.state == "missing-model" {
-                return self.set(.error(code: "unavailable", message: "Download the speech model in Settings → Voice first.", settings: true))
+            if attach == nil {
+                // The environment's model must be on disk first; T3's setup dialog offers the download (VoiceInputSetup).
+                let status = try? await self.request("GET", Speech.statusPath).map(Speech.Status.init)
+                guard !Task.isCancelled, self.ownerKey == owner else { return }
+                guard let status, status.supported else {
+                    return self.set(.error(code: "unavailable", message: "Voice transcription is not available.", settings: true))
+                }
+                if status.state == "missing-model" {
+                    return self.set(.error(code: "unavailable", message: "Download the speech model in Settings → Voice first.", settings: true))
+                }
+                let client = ClientSettingsStore.shared.current
+                let streamingOn = client["speechStreaming"].boolValue != false
+                self.locale = Speech.locale(status, client: client, nativeStream: status.supportsStreaming && streamingOn)
+                if status.streams(enabled: streamingOn) {
+                    self.stream = await self.openStream(options: Speech.options(client), pcm16: status.supportsStreamPcm16)
+                    guard !Task.isCancelled, self.ownerKey == owner else { self.stream?.cancel(); self.stream = nil; return }
+                }
             }
             let source = self.makeSource()
             self.source = source
@@ -117,13 +170,17 @@ final class DictationSession {
             self.mark = composer.markInsertionPoint()
             composer.dictationPill.resetLevels()
             self.set(.recording)
+            // A Hold or Auto press let go while the microphone was opening stops as soon as it records.
+            if self.stopWhenRecording { self.stopWhenRecording = false; self.stop() }
         }
     }
 
     private func received(_ chunk: [Float]) {
         guard phase == .recording else { return }
-        samples += chunk
+        samples += chunk.prefix(Speech.maxRecordingSamples - samples.count)
+        stream?.feed(chunk)
         composer?.dictationPill.push(level: chunk.dictationLevel)
+        if samples.count >= Speech.maxRecordingSamples { stop() }
     }
 
     private func interrupted() {
@@ -137,7 +194,26 @@ final class DictationSession {
         guard phase == .recording else { return }
         source?.stop()
         source = nil
+        if let attach { return attachRecording(attach) }
         transcribe()
+    }
+
+    /// Raw audio: the recording goes into the draft as `recording-<ms>.wav`, which the composer uploads like any file.
+    private func attachRecording(_ attach: (URL) -> Void) {
+        let wav = Speech.wav(samples: samples)
+        samples = []
+        if let mark { composer?.dropInsertionMark(mark) }
+        mark = nil
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cw-recordings", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let file = url.appendingPathComponent(Speech.recordingName())
+            try wav.write(to: file)
+            set(.idle)
+            attach(file)
+        } catch {
+            set(.error(code: "finish-failed", message: "Could not finish voice recording.", settings: false))
+        }
     }
 
     /// Escape, a new draft or a closed window: the recording and anything in flight are dropped.
@@ -151,6 +227,10 @@ final class DictationSession {
     private func reset() {
         work?.cancel()
         work = nil
+        attach = nil
+        rawTranscript = nil
+        stream?.cancel()
+        stream = nil
         source?.stop()
         source = nil
         samples = []
@@ -158,20 +238,41 @@ final class DictationSession {
         mark = nil
         quietClear?.cancel()
         quietClear = nil
+        stopWhenRecording = false
         composer?.setDictationPill(nil)
+    }
+
+    /// `/ws/voice` for this recording, or nil when the environment can't give a ticket (the upload after Stop does).
+    /// The composer asks for no partial text (`readsActivity: false`, ChatComposer.tsx:2305), so the stream only
+    /// moves recognition into the recording.
+    private func openStream(options: JSONValue, pcm16: Bool) async -> SpeechStream? {
+        guard let env = environmentId, let session = environments?.session(env),
+              let url = try? await session.http.speechStreamURL(token: session.token) else { return nil }
+        return SpeechStream(socket: URLSessionSpeechSocket(url: url), options: options, pcm16: pcm16, partialText: false)
     }
 
     private func transcribe() {
         let owner = ownerKey
         set(.transcribing)
+        let stream = self.stream
+        self.stream = nil
         let body = Speech.request(samples: samples, options: Speech.options(ClientSettingsStore.shared.current))
         work = Task { [weak self] in
             guard let self else { return }
             do {
-                var text = try await self.request("POST", Speech.transcribePath, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
+                // A stream that broke along the way falls back to the upload, which has the same samples.
+                var text: String
+                if let streamed = try? await stream?.finish() { text = streamed } else {
+                    text = try await self.request("POST", Speech.transcribePath, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
+                }
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
-                text = await self.cleanUp(text)
-                guard !Task.isCancelled, self.ownerKey == owner else { return }
+                if self.cleansUp(text) {
+                    self.rawTranscript = text
+                    self.set(.cleaning)
+                    text = await self.cleanUp(text)
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    self.rawTranscript = nil
+                }
                 self.finish(text)
             } catch {
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
@@ -184,12 +285,24 @@ final class DictationSession {
 
     /// Clean up transcripts (postProcessing.ts): the transcript and the draft around it, never audio. A failure keeps
     /// the raw transcript, as T3 does.
+    private func cleansUp(_ transcript: String) -> Bool {
+        ClientSettingsStore.shared.current["voiceCleanupGrant"] != .null && composer != nil
+            && !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Skip (`skipPostProcessing`, controller.ts:569-573): stop waiting for the cleanup and insert what was heard.
+    func skipCleanup() {
+        guard phase == .cleaning, let raw = rawTranscript else { return }
+        work?.cancel()
+        work = nil
+        rawTranscript = nil
+        finish(raw)
+    }
+
     private func cleanUp(_ transcript: String) async -> String {
         let client = ClientSettingsStore.shared.current
-        guard client["voiceCleanupGrant"] != .null, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let composer else { return transcript }
-        let draft = composer.text as NSString
-        let caret = min(composer.expandedCaret, draft.length)
+        guard let composer else { return transcript }
+        let context = Speech.cleanupContext(text: composer.text, selection: NSRange(location: composer.expandedCaret, length: 0))
         let payload: JSONValue = .object([
             "options": .object([
                 "speechCustomWords": client["speechCustomWords"],
@@ -197,8 +310,9 @@ final class DictationSession {
                 "speechCorrectionWord": client["speechCorrectionWord"],
             ]),
             "transcript": .string(String(transcript.prefix(100_000))),
-            "draft": .object(["text": .string(String((draft as String).prefix(100_000))),
-                              "selection": .object(["start": .number(Double(caret)), "end": .number(Double(caret))])]),
+            "draft": .object(["text": .string(context.text),
+                              "selection": .object(["start": .number(Double(context.selection.location)),
+                                                    "end": .number(Double(NSMaxRange(context.selection)))])]),
         ])
         let cleaned = try? await request("POST", Speech.postProcessPath, body: payload.utf8, contentType: "application/json", timeout: 60)
         return cleaned?["text"]?.stringValue ?? transcript
@@ -208,7 +322,7 @@ final class DictationSession {
         guard let composer, let mark else { return set(.idle) }
         self.mark = nil
         samples = []
-        if composer.insertTranscript(text, at: mark) {
+        if composer.insertTranscript(text, at: mark, locale: locale) {
             set(.idle)
             return
         }
@@ -230,16 +344,17 @@ final class DictationSession {
             openVoiceSettings?()
         } else if code == "transcription-failed", !samples.isEmpty {
             transcribe()
-        } else if let owner = ownerKey, let composer, let env = environmentId {
+        } else if let owner = ownerKey, let composer, environmentId != nil || attach != nil {
+            let env = environmentId, attach = attach
             reset()
             set(.idle)
-            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false)
+            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false, attach: attach)
         }
     }
 
     private func request(_ method: String, _ path: String, body: Data? = nil, contentType: String? = nil,
                          timeout: TimeInterval = 10) async throws -> JSONValue? {
-        guard let env = environmentId, let session = environments?()?.session(env) else { throw EnvironmentHTTPError.network("offline") }
+        guard let env = environmentId, let session = environments?.session(env) else { throw EnvironmentHTTPError.network("offline") }
         var http = session.http
         http.timeout = timeout
         return try await http.send(method, path, body: body, contentType: contentType, token: session.token)
@@ -247,7 +362,7 @@ final class DictationSession {
 }
 
 extension DictationPhase {
-    var isBusyPhase: Bool { self == .starting || self == .transcribing }
+    var isBusyPhase: Bool { isBusy }
 }
 
 // MARK: The composer's side
@@ -268,6 +383,20 @@ extension ComposerController {
         return (id, d.firstUse)
     }
 
+    /// The selected model takes recorded audio (`acceptsAudio`, ChatComposer.tsx:2283-2290): no open question, a known
+    /// upload limit, one model, and the provider lists it with `supportsAudioInput`.
+    var dictationAcceptsAudio: Bool {
+        guard questionIsOpen == false, pickers.currentMultiple == nil, let env = targetEnvironmentId, fileStagingKnown,
+              let selection = selectedModel,
+              let provider = config(env)?.providers.first(where: { $0.instanceId == selection.instanceId }) else { return false }
+        return provider.models.contains { $0.slug == selection.model && $0.supportsAudioInput }
+    }
+
+    /// Raw audio is on and the model takes it: the mic records an attachment instead of a transcript.
+    var dictationRawAudio: Bool {
+        ClientSettingsStore.shared.current["voiceRawAudio"].boolValue == true && dictationAcceptsAudio
+    }
+
     /// Shows the mic while dictation can start here, and the state of a recording this draft owns.
     func syncDictation() {
         let session = DictationSession.shared
@@ -275,7 +404,7 @@ extension ComposerController {
         let owns = owner != nil && session.ownerKey == owner && session.phase != .idle
         // A recording can't outlive its draft (ownerChanged): switching drafts drops it.
         if !owns, session.phase != .idle, session.ownerKey != nil, session.isComposer(composer) { session.cancel() }
-        composer.showsDictation = owns || dictationDestination != nil
+        composer.showsDictation = owns || dictationRawAudio || dictationDestination != nil
         composer.dictation.phase = owns ? session.phase : .idle
         composer.dictation.isDisabled = !owns && session.phase != .idle
         composer.dictation.shortcutLabel = ActiveKeymap.label(for: "composer.dictation")
@@ -293,19 +422,31 @@ extension ComposerController {
         let session = DictationSession.shared
         guard let owner = dictationOwnerKey else { return }
         if session.ownerKey == owner, session.phase == .recording { return session.stop() }
-        guard let destination = dictationDestination, !composer.dictation.isDisabled else { return }
+        guard !composer.dictation.isDisabled else { return }
+        if dictationRawAudio {
+            return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false,
+                                 attach: { [weak self] url in self?.attachDroppedFiles([url]) })
+        }
+        guard let destination = dictationDestination else { return }
+        // The first press with a model that takes audio records the choice as off and says where to turn it on
+        // (useEnvironmentSpeechInput.ts:615-626).
+        if ClientSettingsStore.shared.current["voiceRawAudio"] == .null, dictationAcceptsAudio {
+            ClientSettingsStore.shared.update(["voiceRawAudio": .bool(false)])
+            _ = toasts.show(ToastView(title: "This model accepts audio. You can turn on raw audio in Voice settings.", kind: .info,
+                                            actionTitle: "Voice settings", action: { DictationSession.shared.openVoiceSettings?() }),
+                                  timeout: 8)
+        }
         session.start(owner: owner, composer: composer, environmentId: destination.environmentId, grantFirstUse: destination.firstUse)
     }
 
     func setUpDictation() {
         let session = DictationSession.shared
-        session.environments = { [weak self] in self?.environments }
-        if let open = openVoiceSettings { session.openVoiceSettings = open }
         composer.dictation.onStart = { [weak self] in self?.toggleDictation() }
         composer.dictation.onStop = { DictationSession.shared.stop() }
         composer.dictationPill.onAction = { DictationSession.shared.errorAction() }
         composer.dictationPill.onDismiss = { DictationSession.shared.cancel() }
-        dictationObserver = session.observe { [weak self] in self?.syncDictation() }
+        composer.dictationPill.onSkip = { DictationSession.shared.skipCleanup() }
+        session.observe(owner: self) { [weak self] in self?.syncDictation() }
     }
 
     func registerDictationShortcuts(_ shortcuts: Shortcuts) {
@@ -313,13 +454,30 @@ extension ComposerController {
         // `composer.dictation` (shared/keybindings.ts:79): start or finish.
         shortcuts.on("composer.dictation") { [weak self] call in
             guard let self, self.isComposerActive else { return false }
-            if !call.isRepeat { self.toggleDictation() }
+            guard !call.isRepeat else { return true }
+            let wasRecording = session.phase == .recording && session.ownerKey == self.dictationOwnerKey
+            session.hold.cancel()
+            self.toggleDictation()
+            // A press that started a recording remembers its chord, so Hold and Auto can stop on release.
+            if !wasRecording, session.phase == .starting || session.phase == .recording,
+               let event = NSApp.currentEvent, event.type == .keyDown {
+                session.hold.begin(keyCode: event.keyCode, modifiers: event.modifierFlags, at: ProcessInfo.processInfo.systemUptime,
+                                   mode: ClientSettingsStore.shared.current["voiceShortcutMode"].stringValue ?? "auto")
+            }
             return true
+        }
+        shortcuts.onRelease { event in
+            switch event.type {
+            case .keyUp: session.releaseHold(keyCode: event.keyCode, modifiers: nil)
+            case .flagsChanged: session.releaseHold(keyCode: nil, modifiers: event.modifierFlags)
+            default: break
+            }
         }
         // Escape discards a recording, or dismisses its error, before Escape stops a turn.
         shortcuts.onKey { [weak self] event in
             guard let self, event.type == .keyDown, event.keyCode == 53, self.isComposerActive,
                   let owner = self.dictationOwnerKey, session.ownerKey == owner, session.phase != .idle else { return false }
+            session.hold.cancel()
             session.cancel()
             return true
         }

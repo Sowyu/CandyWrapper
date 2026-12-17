@@ -43,6 +43,59 @@ struct SpeechTests {
         #expect(Speech.commit(text: "x", selection: NSRange(location: 1, length: 0), transcript: "  ") == nil)
     }
 
+    /// controller.test.ts:224-275, case for case.
+    @Test func transcriptSpacingFollowsTheLanguage() {
+        let atEnd: [(String, String, String)] = [
+            ("Hello", "world", "Hello world"), ("আগে", "কোড দেখো", "আগে কোড দেখো"), ("पहले", "कोड देखो", "पहले कोड देखो"),
+            ("मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"), ("مرحبا", "كيف حالك", "مرحبا كيف حالك"),
+            ("كيف حالك؟", "أنا بخير", "كيف حالك؟ أنا بخير"), ("你好", "世界", "你好世界"),
+        ]
+        for (text, spoken, expected) in atEnd {
+            let caret = (text as NSString).length
+            #expect(Speech.commit(text: text, selection: NSRange(location: caret, length: 0), transcript: spoken)?.text == expected)
+        }
+        let cases: [(String, Int, String, String, String)] = [
+            ("코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"),
+            ("Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"),
+            ("কোডটা", 0, "আগে", "auto", "আগে কোডটা"),
+            ("कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"),
+            ("श्लोक॥", 6, "अगला", "hi-IN", "श्लोक॥ अगला"),
+            ("كيف حالك", 0, "مرحبا", "auto", "مرحبا كيف حالك"),
+            ("ٹھیک ہے۔", 8, "آپ کیسے ہیں", "ur-PK", "ٹھیک ہے۔ آپ کیسے ہیں"),
+            ("ٹھیک ۔", 5, "تھا", "auto", "ٹھیک تھا۔"),
+            ("ٹھیک ہے", 7, "۔", "auto", "ٹھیک ہے۔"),
+            ("He said “hi”", 12, "then", "en-US", "He said “hi” then"),
+            ("He said “hi”", 12, ".", "en-US", "He said “hi”."),
+            ("Han sa: ”", 9, "hej", "sv-SE", "Han sa: ”hej"),
+            ("Wait…", 5, "then", "auto", "Wait… then"),
+            ("“hi”", 0, "then", "auto", "then “hi”"),
+            ("«bonjour»", 9, "puis", "fr-FR", "«bonjour» puis"),
+            ("«bonjour»", 0, "puis", "auto", "puis «bonjour»"),
+            ("Il dit «", 8, "bonjour", "fr-FR", "Il dit « bonjour"),
+            ("Han sagde »", 11, "hej", "da-DK", "Han sagde »hej"),
+            ("„Hallo “", 7, "Welt", "de-DE", "„Hallo Welt“"),
+            ("修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"),
+        ]
+        for (text, caret, spoken, locale, expected) in cases {
+            #expect(Speech.commit(text: text, selection: NSRange(location: caret, length: 0), transcript: spoken, locale: locale)?.text == expected, "\(text) + \(spoken) in \(locale)")
+        }
+    }
+
+    /// The engine rows read `acceleration`, `gpuDevices` and `modelUnloadTimeout` (contracts speech.ts:302-306).
+    @Test func statusReadsTheEngineFields() {
+        var status = Speech.Status(.object([
+            "supported": .bool(true), "acceleration": .string("gpu:0"), "modelUnloadTimeout": .string("min_15"), "modelLoadState": .string("loaded"),
+            "gpuDevices": .array([.object(["id": .string("0"), "name": .string("Apple M4")])]),
+        ]))
+        #expect(status.accelerationLabel == "Apple M4")
+        #expect(status.modelUnloadTimeout == "min_15" && status.modelLoadState == "loaded")
+        status.acceleration = "gpu:9"
+        #expect(status.accelerationLabel == "Selected GPU")
+        #expect(Speech.Status(.object(["supported": .bool(true)])).accelerationLabel == "Auto")
+        #expect(Speech.sizeLabel(50_466_000) == "48 MB")
+        #expect(Speech.unloadTimeouts.map(\.value) == ["never", "immediately", "min_2", "min_5", "min_10", "min_15", "hour_1"])
+    }
+
     @Test func effectiveLanguageFollowsTheModel() {
         #expect(Speech.effectiveLanguage(languages: ["en"], detects: false, intent: "auto") == "en")
         #expect(Speech.effectiveLanguage(languages: ["en", "de"], detects: true, intent: "auto") == "auto")
@@ -79,5 +132,59 @@ struct SpeechTests {
         #expect(models.first?.active == true)
         #expect(Speech.downloadPercent(999, 1000) == 99)
         #expect(Speech.downloadPercent(1000, 1000) == 99)
+    }
+
+    /// Raw audio's attachment is `encodeSpeechWav`: a 44-byte header, then clamped little-endian PCM16.
+    @Test func wavHasT3sHeaderAndPcm16() {
+        let wav = Speech.wav(samples: [0, 1, -1, 2])
+        #expect(wav.count == 44 + 8)
+        #expect(String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+        #expect(String(decoding: wav[8..<16], as: UTF8.self) == "WAVEfmt ")
+        let u32 = { (at: Int) in wav[at..<at + 4].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian }
+        #expect(u32(4) == UInt32(wav.count - 8))
+        #expect(u32(24) == 16_000 && u32(28) == 32_000 && u32(40) == 8)
+        let pcm = wav[44...].withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        #expect(pcm == [0, 32767, -32768, 32767])
+        #expect(Speech.recordingName(at: Date(timeIntervalSince1970: 1_765_000_000.123)) == "recording-1765000000123.wav")
+    }
+
+    /// Cleanup sees 1,024 units either side of the caret (`cleanupContext`), and a recording stops at the body limit.
+    @Test func cleanupContextAndRecordingLimit() {
+        let text = String(repeating: "a", count: 2_000) + "|" + String(repeating: "b", count: 2_000)
+        let context = Speech.cleanupContext(text: text, selection: NSRange(location: 2_000, length: 1))
+        #expect(context.text.count == 1_024 + 1 + 1_024)
+        #expect(context.selection == NSRange(location: 1_024, length: 1))
+        #expect(Speech.cleanupContext(text: "hi", selection: NSRange(location: 9, length: 0)).selection == NSRange(location: 2, length: 0))
+        #expect(4 + 300_000 + Speech.maxRecordingSamples * 4 <= 1 << 30)
+    }
+
+    @Test func modelDecodesAudioInput() throws {
+        let json = #"{"slug":"m","name":"M","isCustom":false,"capabilities":null,"supportsAudioInput":true}"#
+        #expect(try JSONDecoder().decode(ServerProviderModel.self, from: Data(json.utf8)).supportsAudioInput)
+        let plain = #"{"slug":"m","name":"M","isCustom":false,"capabilities":null}"#
+        #expect(try !JSONDecoder().decode(ServerProviderModel.self, from: Data(plain.utf8)).supportsAudioInput)
+    }
+
+    /// microphoneOrder.ts: one System default, new devices below it, the first connected entry records.
+    @Test func microphoneOrderFollowsT3() {
+        typealias M = SpeechMicrophones
+        var client = ClientSettings.defaults
+        #expect(M.order(client) == [.systemDefault])
+        _ = client.apply(["voiceMicrophone": .string("old")])
+        #expect(M.order(client) == [.device(id: "old", label: ""), .systemDefault])
+
+        let usb = M.Device(id: "usb", label: "USB Mic"), built = M.Device(id: "built", label: "MacBook Microphone")
+        var order = M.remember([.systemDefault], devices: [usb, built])
+        #expect(order == [.systemDefault, .device(id: "usb", label: "USB Mic"), .device(id: "built", label: "MacBook Microphone")])
+        #expect(M.preferred(order, devices: [usb]) == .systemDefault)
+        order = M.move(order, key: "device:usb", steps: -1)
+        #expect(order.first == .device(id: "usb", label: "USB Mic"))
+        #expect(M.preferred(order, devices: [usb]).key == "device:usb")
+        #expect(M.preferred(order, devices: [built]) == .systemDefault)
+        #expect(M.forget(order, key: "default") == order)
+        #expect(M.forget(order, key: "device:usb").count == 2)
+
+        let saved = ClientSettings(decoding: .object(M.patch([.device(id: "usb", label: "USB Mic"), .device(id: "usb", label: "USB Mic")])))
+        #expect(M.order(saved) == [.device(id: "usb", label: "USB Mic"), .systemDefault])
     }
 }

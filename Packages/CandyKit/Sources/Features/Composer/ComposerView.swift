@@ -840,14 +840,14 @@ public final class ComposerView: DSView {
 
     /// Inserts a transcript where the caret was when recording started (`resolveTranscriptCommit`): the words typed
     /// meanwhile stay, and a space separates the transcript from the words beside it. False when it was only silence.
-    public func insertTranscript(_ transcript: String, at mark: InsertionMark) -> Bool {
+    public func insertTranscript(_ transcript: String, at mark: InsertionMark, locale: String = "auto") -> Bool {
         dropInsertionMark(mark)
         let ns = editor.string as NSString
         let unchanged = mark.location <= ns.length && ns.substring(to: mark.location) == mark.prefix
         let selection = unchanged && mark.selectionLength > 0 && NSMaxRange(mark.selection) <= ns.length
             && ns.substring(with: mark.selection) == mark.selected ? mark.selection
             : NSRange(location: unchanged ? mark.location : editor.selectedRange().location, length: 0)
-        guard let result = Speech.commit(text: editor.string, selection: selection, transcript: transcript) else { return false }
+        guard let result = Speech.commit(text: editor.string, selection: selection, transcript: transcript, locale: locale) else { return false }
         let inserted = ((result.text as NSString).length - ns.length) + selection.length
         let insertion = (result.text as NSString).substring(with: NSRange(location: selection.location, length: inserted))
         editor.insertText(insertion, replacementRange: selection)

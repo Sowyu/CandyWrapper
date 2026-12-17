@@ -248,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.environments = environments
         desktopManaged = DesktopManagedController(window: window, environments: environments)
         ScheduledTasksStore.shared.environments = environments
+        DictationSession.shared.environments = environments
         _ = environments.observe { ScheduledTasksStore.shared.environmentsChanged() }
         let t3Connect = T3ConnectController(environments: environments, fake: fakeConnect)
         self.t3Connect = t3Connect
