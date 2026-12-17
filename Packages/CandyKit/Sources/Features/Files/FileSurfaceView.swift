@@ -553,6 +553,8 @@ public final class FileSurfaceView: DSView {
             return ArchiveFileView(url: url, name: path)
         case .sqlite:
             return SQLiteFileView(url: url)
+        case .font:
+            return FontFileView(url: url)
         case .epub:
             return EpubFileView(url: url)
         case .office where path.lowercased().hasSuffix(".ods"):

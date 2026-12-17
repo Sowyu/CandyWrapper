@@ -34,6 +34,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case sqlite
     /// Word, Excel, PowerPoint and OpenDocument, drawn by Quick Look (`officePreviewKind` docx to odp).
     case office
+    /// A font specimen (`isWorkspaceFontPreviewPath`, packages/shared/src/filePreview.ts at 6360).
+    case font
     /// An EPUB reader (`officePreviewKind` "epub").
     case epub
     case text
@@ -61,6 +63,7 @@ public enum FilePreviewKind: Equatable, Sendable {
         if lower.hasSuffix(".rtf") { return .rtf }
         if SQLitePreview.handles(lower) { return .sqlite }
         if lower.hasSuffix(".epub") { return .epub }
+        if [".ttf", ".otf", ".woff", ".woff2"].contains(ext) { return .font }
         if NativeFilePreviewView.isOffice(lower) { return .office }
         return .text
     }
@@ -86,7 +89,7 @@ public enum FilePreviewKind: Equatable, Sendable {
     ].map { try! NSRegularExpression(pattern: $0) }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office, .epub].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office, .epub, .font].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {
