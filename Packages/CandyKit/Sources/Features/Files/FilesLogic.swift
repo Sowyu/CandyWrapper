@@ -433,6 +433,10 @@ public final class FileSaveCoordinator {
     private var lastChangeAt = Date.distantPast
     private var saving = false
     private var disposed = false
+    private var flushing = false
+    /// Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once
+    /// (6347 fileSaveCoordinator.ts, #46896, #48140).
+    private var retryFailedWrite = false
 
     public init(debounce: TimeInterval = FileSaveCoordinator.debounce, canPersist: @escaping () -> Bool = { true },
                 persist: @escaping @MainActor (String) async -> Bool, onPendingChange: @escaping (Bool) -> Void,
@@ -458,7 +462,9 @@ public final class FileSaveCoordinator {
         guard !disposed else { return }
         timer?.cancel()
         timer = nil
-        if hasUnsaved { Task { await persistLatest() } }
+        flushing = true
+        retryFailedWrite = saving
+        Task { await persistLatest() }
     }
 
     /// Flushes the newest contents now (the tab closes or the thread changes).
@@ -466,6 +472,7 @@ public final class FileSaveCoordinator {
         disposed = true
         timer?.cancel()
         timer = nil
+        retryFailedWrite = saving
         if latestRevision > 0 { Task { await persistLatest() } }
     }
 
@@ -479,7 +486,8 @@ public final class FileSaveCoordinator {
     }
 
     func persistLatest() async {
-        guard !saving, latestRevision != confirmedRevision, canPersist() else { return }
+        guard !saving else { return }
+        guard latestRevision != confirmedRevision, canPersist() else { flushing = false; retryFailedWrite = false; return }
         saving = true
         let contents = latestContents, revision = latestRevision
         let succeeded = await persist(contents)
@@ -489,12 +497,17 @@ public final class FileSaveCoordinator {
             confirmed = onConfirmed(contents)
         }
         saving = false
-        if revision == latestRevision {
+        let wroteLatest = revision == latestRevision
+        let retry = retryFailedWrite && !succeeded && wroteLatest
+        // Keep the retry for the newest draft when an older write finished first.
+        if wroteLatest { retryFailedWrite = false }
+        if wroteLatest && !retry {
             if confirmed { onPendingChange(false) }
+            flushing = false
             return
         }
         let remaining = max(0, debounceInterval - Date().timeIntervalSince(lastChangeAt))
-        if disposed { await persistLatest() } else { schedule(remaining) }
+        if disposed || flushing { await persistLatest() } else { schedule(remaining) }
     }
 }
 
@@ -513,8 +526,15 @@ public enum FullFileText {
     public static let maxBytes = 64 * 1024 * 1024
     /// `RENDERED_MAX_LINES`.
     public static let maxLines = 1_200_000
-    /// Lines as `countNewlines` + 1 (fullFileText.ts:22-28).
+    /// Lines as `countLineBreaks` + 1: CR, LF and CRLF each end a line (6347 fullFileText.ts, #47453).
     public static func lineCount(_ data: Data) -> Int {
-        data.withUnsafeBytes { raw in raw.reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) } }
+        data.withUnsafeBytes { raw in
+            var lines = 1, prevCR = false
+            for byte in raw {
+                if byte == 0x0D || (byte == 0x0A && !prevCR) { lines += 1 }
+                prevCR = byte == 0x0D
+            }
+            return lines
+        }
     }
 }

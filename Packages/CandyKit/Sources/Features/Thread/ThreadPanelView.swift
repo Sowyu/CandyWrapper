@@ -1142,9 +1142,11 @@ public final class ThreadPanelView: DSView {
             self?.mutatePanel { $0.open(kind); return [] }
         }
         rightPanel.onKeepFile = { [weak self] id in self?.mutatePanel { $0.keepFile(id); return [] } }
-        rightPanel.onCopyPath = { path in
+        // The full path under the workspace (`copyRightPanelFilePath`, T3 #52550).
+        rightPanel.onCopyPath = { [weak self] path in
+            let root = self?.model.workspaceRoot
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(path, forType: .string)
+            NSPasteboard.general.setString(FileLinks.isAbsolutePath(path) ? path : root.map { $0 + "/" + path } ?? path, forType: .string)
         }
         model.onOpenToolDiff = { [weak self] target in
             guard let self else { return }

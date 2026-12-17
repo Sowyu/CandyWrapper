@@ -82,7 +82,7 @@ final class HtmlRenderDialogView: DSView {
         if window == nil { frameView.release() }
     }
 
-    /// Shows the dialog over `window`'s content with the close button focused (`initialFocus`).
+    /// Shows the dialog over `window`'s content with the page focused.
     func present(in window: NSWindow) {
         guard let content = window.contentView else { return }
         previousResponder = window.firstResponder
@@ -94,7 +94,9 @@ final class HtmlRenderDialogView: DSView {
         // The frame is as tall as the page, so the card scrolls, never the page.
         frameView.webView?.forwardsScroll = true
         frameView.webView?.pageZoom = zoom
-        window.makeFirstResponder(self)
+        // The page takes focus so its keys work at once; an Escape it leaves unhandled reaches
+        // `cancelOperation` here (HtmlRenderDialog.tsx `initialFocus={previewRef}`, T3 #49356).
+        window.makeFirstResponder(frameView.webView ?? self)
     }
 
     func dismiss() {

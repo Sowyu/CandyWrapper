@@ -600,7 +600,7 @@ public final class FileSurfaceView: DSView {
         let h: CGFloat = dialogHeader ? 40 : 28
         let buttonY = (h - 28) / 2
         var right = w - 12
-        for t in [closeButton, removeButton, attachButton, saveButton, explorerToggle, copyButton, wrapToggle, renderToggle] as [NSView] where !t.isHidden {
+        for t in [closeButton, removeButton, attachButton, saveButton, explorerToggle, copyButton, renderToggle, wrapToggle] as [NSView] where !t.isHidden {
             t.frame = NSRect(x: right - 28, y: buttonY, width: 28, height: 28)
             right -= 28 + 8
         }

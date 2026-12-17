@@ -14,7 +14,8 @@ import DesignSystem
 // ponytail: no word wrap and no horizontal scroll, lines clip at the pane's edge; add both when someone reads >64 MB files with long lines
 public final class LargeTextFileView: DSView {
     public static let rowHeight: CGFloat = 29
-    public static let gutterWidth: CGFloat = 56
+    /// `px-2` and about 8pt a digit; 56 holds five digits (VirtualTablePreview.tsx, T3 #54692).
+    public static func gutterWidth(rows: Int) -> CGFloat { max(56, 16 + 8 * CGFloat(String(rows).count)) }
     static let pageRows = 32
 
     private let file: URL?
@@ -191,7 +192,7 @@ public final class LargeTextFileView: DSView {
 
         override func draw(_ dirtyRect: NSRect) {
             guard let owner, count > 0 else { return }
-            let h = LargeTextFileView.rowHeight, gutter = LargeTextFileView.gutterWidth
+            let h = LargeTextFileView.rowHeight, gutter = LargeTextFileView.gutterWidth(rows: count)
             let first = max(0, Int(dirtyRect.minY / h)), last = min(count - 1, Int(dirtyRect.maxY / h))
             guard first <= last else { return }
             // Dynamic colors resolve against this view's appearance while it draws.

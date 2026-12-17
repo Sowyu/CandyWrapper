@@ -7,6 +7,7 @@ import Testing
 /// tree and the save coordinator.
 struct FilesLogicTests {
     @Test func previewKinds() {
+        #expect(LargeTextFileView.gutterWidth(rows: 99_999) == 56 && LargeTextFileView.gutterWidth(rows: 1_000_000) == 72)
         #expect(FilePreviewKind.of("a/b.PNG") == .image)
         #expect(FilePreviewKind.of("x.mp3") == .audio)
         #expect(FilePreviewKind.of("x.mov") == .video)
@@ -203,6 +204,27 @@ struct FilesLogicTests {
         #expect(writes.first == "edit-1")
         #expect(writes.last == "edit-3-newest")
         #expect(!writes.dropFirst().contains("edit-2") || writes.firstIndex(of: "edit-2")! < writes.lastIndex(of: "edit-3-newest")!)
+    }
+
+    /// Closing during a failing write retries the newest draft once, even when an older write finishes first
+    /// (6347 fileSaveCoordinator.ts, #46896, #48140).
+    @MainActor @Test func saveCoordinatorRetriesNewestDraftOnClose() async throws {
+        var writes: [String] = []
+        var gate: CheckedContinuation<Void, Never>?
+        let c = FileSaveCoordinator(debounce: 3600, persist: { text in
+            writes.append(text)
+            if writes.count == 1 { await withCheckedContinuation { gate = $0 } }
+            return writes.count > 1
+        }, onPendingChange: { _ in })
+        c.change("draft")
+        let first = Task { await c.persistLatest() }
+        try await Self.waitUntil { gate != nil }
+        c.dispose()
+        gate?.resume()
+        await first.value
+        #expect(writes == ["draft", "draft"])
+        #expect(!c.hasUnsaved)
+        #expect(FullFileText.lineCount(Data("a\rb\r\nc\nd".utf8)) == 4)
     }
 
     @MainActor @Test func saveCoordinatorKeepsPendingWhenNotConfirmed() async throws {
