@@ -408,9 +408,10 @@ final class ThemeEditorBodyView: DSView {
             return [(nil, [ThemeEditorFamily(id: "canvas", label: "Background", role: .canvas, roles: [.canvas]),
                            ThemeEditorFamily(id: "accent", label: "Accent", role: .accent, roles: [.accent])])]
         }
-        let q = c.roleQuery.trimmingCharacters(in: .whitespaces).lowercased()
+        // `foldSearchText` (#52320): names typed without accents still match.
+        let q = SearchFold.fold(c.roleQuery.trimmingCharacters(in: .whitespaces))
         return ThemeEditorFamily.groups.compactMap { g in
-            let f = g.families.filter { q.isEmpty || ([$0.label] + $0.roles.map(ThemeEditorFamily.roleLabel)).joined(separator: " ").lowercased().contains(q) }
+            let f = g.families.filter { q.isEmpty || SearchFold.fold(([$0.label] + $0.roles.map(ThemeEditorFamily.roleLabel)).joined(separator: " ")).contains(q) }
             return f.isEmpty ? nil : (g.title, f)
         }
     }

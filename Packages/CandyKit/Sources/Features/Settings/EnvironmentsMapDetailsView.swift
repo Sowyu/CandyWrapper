@@ -59,10 +59,13 @@ enum FleetTimestamp {
         return f
     }()
 
-    @MainActor static func format(_ iso: String) -> String {
+    /// `format`: the `timestampFormat` setting, whose 12 or 24 hours win over the locale's cycle (#45332).
+    @MainActor static func format(_ iso: String, format: String = ClientSettingsStore.shared.current.string("timestampFormat")) -> String {
         guard let ms = T3Timestamp.parseEpochMs(iso) else { return iso }
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
         // ICU joins a medium date and a short time with ", " in en; Foundation's glue says " at ".
-        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)).replacingOccurrences(of: " at ", with: ", ")
+        let text = format == "12-hour" || format == "24-hour" ? AccessTime.absolute(date, format: format) : formatter.string(from: date)
+        return text.replacingOccurrences(of: " at ", with: ", ")
     }
 }
 
@@ -1022,6 +1025,7 @@ final class FleetMemberListView: DSView, SettingsGroupRow {
             field.text = query
             field.setAccessibilityLabel("Filter these machines by name")
             field.onChange = { [weak self] text in self?.apply(text) }
+            field.escapeClears = true  // #43149: Esc clears the filter and leaves Settings open.
             count.setAccessibilityRole(.staticText)
             addSubview(field)
             addSubview(count)
@@ -1033,7 +1037,7 @@ final class FleetMemberListView: DSView, SettingsGroupRow {
 
     var filters: Bool { members.count > Self.visibleRows }
     var needle: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
-    var shown: [FleetStackMember] { needle.isEmpty ? members : members.filter { $0.label.lowercased().contains(needle) } }
+    var shown: [FleetStackMember] { needle.isEmpty ? members : members.filter { fleetNameMatches($0.label, query) } }
 
     func apply(_ text: String) {
         query = text

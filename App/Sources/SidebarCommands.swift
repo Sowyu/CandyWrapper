@@ -513,9 +513,10 @@ final class SidebarCommands {
         }
         // `thread.settle` settles the open thread and moves to the next one like the sidebar's Settle button, or
         // unsettles a settled one (ChatView.tsx:8104-8116, settleAndAdvance.ts, T3 3105 6edd44f40).
-        shortcuts.on("thread.settle") { [weak self] _ in
+        // A held key acts on the first press only, or it would toggle back on every repeat (6347 #46602).
+        shortcuts.on("thread.settle") { [weak self] call in
             guard let self, self.threads.panel.window != nil else { return false }
-            if let id = self.threads.openThreadId, let thread = self.shell(id) {
+            if !call.isRepeat, let id = self.threads.openThreadId, let thread = self.shell(id) {
                 if thread.settledOverride == .settled { self.unsettle(id) } else { self.settle(id) }
             }
             return true
@@ -527,9 +528,9 @@ final class SidebarCommands {
             return true
         }
         // `thread.pin` pins the open thread, or unpins a pinned one.
-        shortcuts.on("thread.pin") { [weak self] _ in
+        shortcuts.on("thread.pin") { [weak self] call in
             guard let self, self.threads.panel.window != nil else { return false }
-            if let id = self.threads.openThreadId, let thread = self.shell(id) {
+            if !call.isRepeat, let id = self.threads.openThreadId, let thread = self.shell(id) {
                 if thread.pinnedAt != nil { self.unpin(id) } else { self.pin(id) }
             }
             return true
@@ -558,10 +559,12 @@ final class SidebarCommands {
             if call.isRepeat { return true }
             if self.isUsagePageOpen {
                 guard !modelPickerOpen(), !Shortcuts.editableFocused(in: self.window), self.window?.attachedSheet == nil else { return true }
-                self.closeUtilityPage()
+                self.closeUtilityPage(byKeyboard: true)
                 return true
             }
             self.closePalette()
+            // A picker open when the shortcut fired would stay drawn over Usage (AppRouteModal.tsx at 6347, #45435).
+            if let window = self.window { PopupHost.host(for: window).closeAll() }
             self.openUtilityPage(.usage)
             return true
         }
@@ -1844,6 +1847,12 @@ final class SidebarCommands {
         usageModal?.close(animated: false)
     }
 
+    /// A usage limit row opens Usage on Limits (#54608).
+    func openUsageOnLimits() {
+        usage.openOnLimits()
+        openUtilityPage(.usage)
+    }
+
     /// Pull Requests and Issues replace the thread panel; Usage floats above the current route.
     func openUtilityPage(_ page: UtilityPage) {
         guard let layout, let sidebar else { return }
@@ -1938,8 +1947,8 @@ final class SidebarCommands {
         layout?.setOpen(true)
     }
 
-    func closeUtilityPage(record: Bool = true) {
-        if let usageModal { recordUsageModalClose = record; usageModal.close(animated: record); return }
+    func closeUtilityPage(record: Bool = true, byKeyboard: Bool = false) {
+        if let usageModal { recordUsageModalClose = record; usageModal.close(animated: record, byKeyboard: byKeyboard); return }
         guard let layout, let page = utilityPage else { return }
         if utilityKind == .pullRequests { pullRequestsPage.didHide() }
         if utilityKind == .issues { issuesPage.didHide() }

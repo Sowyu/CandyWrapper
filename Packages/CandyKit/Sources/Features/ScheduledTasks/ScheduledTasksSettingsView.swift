@@ -766,7 +766,7 @@ final class ScheduledTaskFormView: DSView {
         let project = SelectView(options: projects.map(\.title), selected: projects.firstIndex { $0.projectId == e.selectedProjectId }, placeholder: "Select a project", size: .sm)
         project.onChange = { [weak e] i in
             guard let e else { return }
-            e.draft = ScheduledTaskLogic.changeProject(e.draft, to: projects[i].projectId)
+            e.draft = ScheduledTaskLogic.changeProject(e.draft, to: projects[i].projectId, saved: e.task)
             e.changed()
         }
         let modes: [ScheduledTaskDraft.WorkspaceMode] = [.worktree, .root, .existingWorktree]

@@ -79,18 +79,18 @@ public enum DeviceSourcesLogic {
     public static func group(_ envs: [(environmentId: String, label: String, hosts: [JSONValue])]) -> [(host: JSONValue, members: [(environmentId: String, host: JSONValue)])]? {
         func s(_ v: JSONValue?) -> String { v?.stringValue ?? v?.doubleValue.map { String(Int($0)) } ?? "" }
         var order: [String] = [], groups: [String: (host: JSONValue, members: [(environmentId: String, host: JSONValue)])] = [:]
-        var identities: [String: String] = [:], configurations: [String: String] = [:]
+        var identities: [String: String] = [:]
         for env in envs {
             var destinations: Set<String> = []
             for host in env.hosts {
                 let destination = [s(host["target"]), s(host["port"]), s(host["identityFile"])].joined(separator: "\u{1}")
                 let configuration = [s(host["label"]), destination].joined(separator: "\u{1}")
-                let id = s(host["id"]), target = s(host["target"])
+                let id = s(host["id"])
+                // Hosts group by the whole SSH destination, so one target behind two ports stays two rows (#51537).
                 if destinations.contains(destination) || identities[id].map({ $0 != configuration }) == true
-                    || configurations[target].map({ $0 != configuration }) == true { return nil }
+                    || groups[destination].map({ s($0.host["label"]) != s(host["label"]) }) == true { return nil }
                 destinations.insert(destination)
                 identities[id] = configuration
-                configurations[target] = configuration
                 if groups[destination] == nil { order.append(destination); groups[destination] = (host, []) }
                 groups[destination]!.members.append((env.environmentId, host))
             }
@@ -386,7 +386,7 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
     private let title: LabelView
     private let badge: LabelView?
     private let detail: LabelView
-    private var problemViews: [(McpText, NSView?)] = []
+    private var problemViews: [(McpText, [McpTextButton])] = []
     private var trailing: [NSView] = []
     private var actionViews: [NSView] = []
     private let border = CALayer()
@@ -416,14 +416,32 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
             let text = (several ? "\(e.label): " : "") + (s.tone == .error && !several && s.detail != nil ? s.detail! : s.label)
             let line = McpText(text, size: 12, color: Themed.color(s.tone == .error ? \.destructive : \.warning))
             line.setAccessibilityRole(.staticText)
-            var action: NSView?
+            var actions: [McpTextButton] = []
+            // Details shows the copyable error where the line shows only a label (#48002).
+            if let detail = s.detail, several || s.tone == .warning {
+                let details = McpTextButton("Details", size: 12) {}
+                details.action = { [weak details] in
+                    guard let details else { return }
+                    let text = TextBlockView()
+                    text.font = DSFont.mono(12)
+                    text.lineHeight = 16
+                    text.color = Themed.color(\.mutedForeground)
+                    text.text = detail
+                    let width: CGFloat = 384 - 24
+                    text.frame = NSRect(x: 0, y: 0, width: width, height: text.height(forWidth: width))
+                    let box = DSView(frame: text.frame)
+                    box.addSubview(text)
+                    PopoverView(content: box, padding: .compact, width: .lg)
+                        .show(from: details, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4))
+                }
+                actions.append(details)
+            }
             if let a = s.action {
                 let env = e.environmentId
-                let b = McpTextButton(a.label, size: 12) { [weak self] in self?.onAction?(env, a.retryHostId) }
-                action = b
+                actions.append(McpTextButton(a.label, size: 12) { [weak self] in self?.onAction?(env, a.retryHostId) })
             }
-            problemViews.append((line, action))
-            addSubview(line); action.map(addSubview)
+            problemViews.append((line, actions))
+            addSubview(line); actions.forEach(addSubview)
         }
         if let pending = issues.first(where: { $0.status?.tone == .pending }) {
             trailing = [McpStatusLine(pending.status!.label)]
@@ -493,7 +511,7 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         let textWidth = max(0, width - 32 - trailingWidth - 12)
-        let problems = problemViews.reduce(CGFloat(0)) { $0 + 4 + $1.0.height(forWidth: textWidth - ($1.1 == nil ? 0 : 60)) }
+        let problems = problemViews.reduce(CGFloat(0)) { $0 + 4 + $1.0.height(forWidth: textWidth - CGFloat($1.1.count) * 60) }
         return 24 + 20 + 16 + problems + (topBorder ? 1 : 0)
     }
 
@@ -533,13 +551,15 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
         }
         detail.frame = NSRect(x: 16, y: top + 32, width: textWidth, height: 16)
         var y = top + 48
-        for (line, action) in problemViews {
-            let lw = textWidth - (action == nil ? 0 : 60)
+        for (line, actions) in problemViews {
+            let lw = textWidth - CGFloat(actions.count) * 60
             let h = line.height(forWidth: lw)
             y += 4
             line.frame = NSRect(x: 16, y: y, width: lw, height: h)
-            if let action = action as? McpTextButton {
-                action.frame = NSRect(x: 16 + min(lw, ceil(line.text.naturalWidth) + 1) + 6, y: y, width: action.naturalWidth, height: 16)
+            var x = 16 + min(lw, ceil(line.text.naturalWidth) + 1) + 6
+            for action in actions {
+                action.frame = NSRect(x: x, y: y, width: action.naturalWidth, height: 16)
+                x += action.naturalWidth + 6
             }
             y += h
         }

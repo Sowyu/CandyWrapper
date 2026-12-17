@@ -51,7 +51,7 @@ def field(label, control):
 # --- Bitbucket (BitbucketCredentialsSettings.tsx:132-222), nothing saved.
 def bitbucket(method):
     info = {"access": ("Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.", "Learn more"),
-            "api": ("Uses your Atlassian account, so it reaches every repository you can. Give it read and write access to repositories and pull requests, and read:user:bitbucket.",
+            "api": ("Reaches every repository your Atlassian account can.",  # 6347 ProviderSettingsForm.tsx:234
                     "Create an API token")}[method]
     fields = (field("Access token", text_input("sm", "Not set", password=True)) if method == "access" else
               field("Atlassian account email", text_input("sm", "you@example.com")) + field("API token", text_input("sm", "Not set", password=True)))

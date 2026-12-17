@@ -537,7 +537,7 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         styleSelect.setAccessibilityLabel("Source control writing style")
         let styleRow = row("source-control-writing-style", detail: "", control: styleSelect)
         let defaults = ServerSettingsValues.fields["sourceControlWritingStyle"]!.defaultValue
-        _ = bindServerRow(styleRow, keys: ["sourceControlWritingStyle"], reset: "source control writing style",
+        _ = bindServerRow(styleRow, keys: ["sourceControlWritingStyle"], reset: "source control writing style", fields: ["mode", "customInstructions"],
                           isDefault: { [weak self] in
                               guard let self else { return true }
                               let style = self.server["sourceControlWritingStyle"]
@@ -586,7 +586,7 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         templates.setAccessibilityLabel("Follow change request templates")
         let templatesRow = row("follow-change-request-templates", detail: "Use the repository's template for change request descriptions when available.",
                                control: templates)
-        _ = bindServerRow(templatesRow, keys: ["sourceControlWritingStyle"], reset: "change request templates",
+        _ = bindServerRow(templatesRow, keys: ["sourceControlWritingStyle"], reset: "change request templates", fields: ["followChangeRequestTemplates"],
                           isDefault: { [weak self] in
                               guard let self else { return true }
                               return !self.fieldMixed("followChangeRequestTemplates")
@@ -619,8 +619,11 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         binder.add { [weak self, weak writerSwitch, weak writerPicker, weak writerGroup] in
             guard let self, let writerSwitch, let writerPicker else { return }
             let uses = self.server["sourceControlWriterModelSelection"] != .null
-            writerSwitch.isOn = uses
-            writerPicker.isHidden = !uses
+            // #53845: environments that differ show a mixed switch and the picker.
+            let mixed = self.context.scope.isMixed(["sourceControlWriterModelSelection"])
+            writerSwitch.isMixed = mixed
+            writerSwitch.isOn = !mixed && uses
+            writerPicker.isHidden = !(uses || mixed)
             writerPicker.refresh()
             writerGroup?.invalidateIntrinsicContentSize()
         }

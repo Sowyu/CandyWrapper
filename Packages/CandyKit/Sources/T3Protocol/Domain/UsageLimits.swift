@@ -241,6 +241,8 @@ public struct UsageLimitPoolWindow: Equatable, Sendable {
     public var remainingPercent: Int
     public var usedPercent: Int
     public var pace: UsageLimitPace?
+    /// `paceRemainingPercent` (#44160): the share of the window still to run, for the even-pace tick.
+    public var paceRemainingPercent: Int? = nil
     public var resets: [Reset]
 }
 
@@ -505,7 +507,8 @@ public enum UsageLimitsLogic {
         let minutes = Int(r.truncatingRemainder(dividingBy: 3_600_000) / 60_000)
         if days > 0 { return "\(days)d \(hours)h" }
         if hours > 0 { return "\(hours)h \(minutes)m" }
-        return "\(minutes)m"
+        // Time left under a minute counts as a minute, so a countdown never reads "0m" early (#53822).
+        return "\(r > 0 ? max(1, minutes) : 0)m"
     }
 
     /// `formatResetsIn` (packages/shared/src/usageLimits.ts:606-613 in 2994): "Resets momentarily" in the
@@ -562,11 +565,10 @@ public enum UsageLimitsLogic {
         }
         return drivers.map { driver in
             let members = byDriver[driver]!
-            let orderWindow = members.flatMap(\.limits.windows).enumerated()
-                .min { l, r in (kindOrder[l.element.kind] ?? 3, l.offset) < (kindOrder[r.element.kind] ?? 3, r.offset) }?.element
+            let orderWindow = sortWindows(driver, members.flatMap(\.limits.windows), always: true) { ($0.id, $0.kind, $0.label) }.first
             // The next refill, which for an account out of weekly quota is when its session is usable again.
             func orderReset(_ a: UsageLimitAccount) -> Double {
-                guard let o = orderWindow, let w = a.limits.windows.first(where: { $0.kind == o.kind && $0.id == o.id }),
+                guard let o = orderWindow, let w = a.limits.windows.first(where: { poolKey(driver, $0) == poolKey(driver, o) }),
                       let at = poolMember(a, w, nowMs: nowMs).window.resetMs else {
                     return .infinity
                 }
@@ -618,13 +620,65 @@ public enum UsageLimitsLogic {
         return (window, refill)
     }
 
+    /// `poolKey` (6347 usageLimits.ts:774-779, #46206): Codex primary/secondary ids name slots, so they pool by kind;
+    /// its individual credit cap is a separate allowance.
+    static func poolKey(_ driver: String, _ w: UsageLimitWindow) -> String {
+        driver == "codex" && w.id != "individual" ? w.kind : "\(w.kind):\(w.id)"
+    }
+
+    /// `antigravityWindowGroup` (6347 usageLimits.ts:653-683, #49811, #55141): Gemini first, then Claude and GPT,
+    /// then the rest, each family's windows together. Older servers name the family before a dot; the primary
+    /// family's labels now omit it.
+    static func antigravityGroup(id: String, label rawLabel: String) -> (rank: Int, key: String) {
+        let label = rawLabel.trimmingCharacters(in: .whitespaces).lowercased()
+        let labelGroup = (try? /^(.+?)(?: · .+| session| weekly)$/.wholeMatch(in: label))?.output.1.trimmingCharacters(in: .whitespaces)
+        let idPrefix = (try? /^(.+)-[^-]+$/.wholeMatch(in: id))?.output.1.lowercased()
+        let key = idPrefix ?? (labelGroup != "antigravity" ? labelGroup : nil) ?? id.lowercased()
+        if idPrefix == "gemini" || idPrefix?.hasPrefix("gemini-") == true || label == "session" || label == "weekly"
+            || label.hasPrefix("gemini ") || labelGroup?.hasPrefix("gemini") == true {
+            return (0, idPrefix ?? "gemini")
+        }
+        if idPrefix == "3p" || idPrefix?.hasPrefix("3p-") == true || label.hasPrefix("claude and gpt ")
+            || labelGroup?.contains("claude") == true || labelGroup?.contains("gpt") == true {
+            return (1, idPrefix ?? "3p")
+        }
+        return (2, key)
+    }
+
+    /// `compareUsageWindows` as a stable sort: Antigravity by family, then kind, then id; others by kind.
+    /// `always` sorts other drivers too (`.sort(compareUsageWindows)[0]`); `sortUsageWindows` leaves them as is.
+    static func sortWindows<W>(_ driver: String?, _ windows: [W], always: Bool = false,
+                               _ fields: (W) -> (id: String, kind: String, label: String)) -> [W] {
+        guard windows.count > 1, driver == "antigravity" || always else { return windows }
+        return windows.enumerated().sorted { l, r in
+            let a = fields(l.element), b = fields(r.element)
+            if driver == "antigravity" {
+                let ga = antigravityGroup(id: a.id, label: a.label), gb = antigravityGroup(id: b.id, label: b.label)
+                if ga.rank != gb.rank { return ga.rank < gb.rank }
+                if ga.key != gb.key { return ga.key.localizedCompare(gb.key) == .orderedAscending }
+                if a.kind != b.kind { return (kindOrder[a.kind] ?? 3) < (kindOrder[b.kind] ?? 3) }
+                if a.id != b.id { return a.id.localizedCompare(b.id) == .orderedAscending }
+                return l.offset < r.offset
+            }
+            let ka = kindOrder[a.kind] ?? 3, kb = kindOrder[b.kind] ?? 3
+            return ka != kb ? ka < kb : l.offset < r.offset
+        }.map(\.element)
+    }
+
+    /// `withOrderedWindows`: an account's windows in `sortUsageWindows` order.
+    static func orderedWindows(_ driver: String, _ limits: ProviderUsageLimits) -> ProviderUsageLimits {
+        var l = limits
+        l.windows = sortWindows(driver, limits.windows) { ($0.id, $0.kind, $0.label) }
+        return l
+    }
+
     static func poolWindows(_ accounts: [UsageLimitAccount], nowMs: Int64) -> [UsageLimitPoolWindow] {
         var keys: [String] = []
         var byKey: [String: [(account: UsageLimitAccount, window: UsageLimitWindow, refill: Double)]] = [:]
         for a in accounts {
             for reported in a.limits.windows {
                 let (w, refill) = poolMember(a, reported, nowMs: nowMs)
-                let key = "\(w.kind):\(w.id)"
+                let key = poolKey(a.driver, w)
                 if byKey[key] == nil { keys.append(key) }
                 byKey[key, default: []].append((a, w, refill))
             }
@@ -648,11 +702,10 @@ public enum UsageLimitsLogic {
                     return .init(account: a, window: m?.window, refillPercent: m?.refill ?? 0)
                 },
                 remainingPercent: Int(UsageFormat.jsRound(100 - used)), usedPercent: Int(UsageFormat.jsRound(used)),
-                pace: meanElapsed.map { pace(used: timedUsed, elapsed: $0) }, resets: resets)
+                pace: meanElapsed.map { pace(used: timedUsed, elapsed: $0) },
+                paceRemainingPercent: meanElapsed.map { Int(UsageFormat.jsRound((1 - $0) * 100)) }, resets: resets)
         }
-        return pools.enumerated().sorted { l, r in
-            (kindOrder[l.element.kind] ?? 3, l.offset) < (kindOrder[r.element.kind] ?? 3, r.offset)
-        }.map(\.element)
+        return sortWindows(accounts.first?.driver, pools, always: true) { ($0.id, $0.kind, $0.label) }
     }
 
     /// `displayLimitWindows`: Cursor's two pools instead of the combined figure when both are there.
@@ -668,8 +721,12 @@ public enum UsageLimitsLogic {
     /// `hasProviderUsageLimits`: whether Limits has anything to say about this driver.
     public static func hasLimits(driver: String, providers: [ServerProvider], sources: [UsageLimitSourceSnapshot]) -> Bool {
         providersWithLimits(providers).contains { $0.driver == driver }
-            || sources.contains { s in s.accounts.contains { $0.driver == driver } || (s.error != nil && s.accounts.isEmpty) }
+            || sources.contains { s in s.accounts.contains { $0.driver == driver } || unreadableHub(s) }
     }
+
+    /// A hub that could not be read may route any driver. An HTTP quota source never lists accounts here, so its
+    /// failure says nothing about which providers have limits (6347 usageLimits.ts, #43740).
+    static func unreadableHub(_ s: UsageLimitSourceSnapshot) -> Bool { s.kind == "cliproxy" && s.error != nil && s.accounts.isEmpty }
 
     /// `isUsageLimitsCommand`.
     public static func isUsageLimitsCommand(_ prompt: String) -> Bool {
@@ -719,7 +776,7 @@ public enum UsageLimitsLogic {
             let hubCreditId = hub?.account.usageLimits.resetCredits?.nextCreditId
             let showHubCredits = hub.map { h in credits.map { h.account.usageLimits.checkedMs > $0.limits.checkedMs } ?? true } ?? false
             let display = p.displayName?.trimmingCharacters(in: .whitespaces)
-            var shown = limits
+            var shown = orderedWindows(p.driver, limits)
             if let c = showHubCredits ? hub?.account.usageLimits.resetCredits : credits?.limits.resetCredits { shown.resetCredits = c }
             accounts.append(.init(
                 id: p.instanceId.rawValue, driver: p.driver,
@@ -737,7 +794,7 @@ public enum UsageLimitsLogic {
                     id: "\(s.id):\(a.id)", driver: a.driver, label: "\(s.label) · \(a.id)", plan: a.plan, email: a.email, sourceLabel: "CLI Proxy",
                     instanceId: nil,
                     resetCreditTarget: a.usageLimits.resetCredits?.nextCreditId.map { .hub(sourceId: s.id, accountId: a.id, creditId: $0) },
-                    displayName: nil, accentColor: nil, limits: a.usageLimits))
+                    displayName: nil, accentColor: nil, limits: orderedWindows(a.driver, a.usageLimits)))
             }
             if let error = s.error, !matching.isEmpty || s.accounts.isEmpty { notices.append("\(s.label): \(error)") }
         }
@@ -805,7 +862,8 @@ extension UsageLimitsLogic {
         // ponytail: the report keeps 4928's driver match, not 5258's hub routing (usageLimits.ts:941-1070); the card
         // reads only this instance's entry, so routing changes nothing here. Port it with the Usage page's hub view.
         let report = UsageLimitsLogic.report(instanceId: provider.instanceId.rawValue, providers: providers, sources: sources, nowMs: nowMs)
-        guard let own = report?.accounts.first(where: { $0.instanceId == provider.instanceId.rawValue })?.limits ?? provider.usageLimits else {
+        guard let own = report?.accounts.first(where: { $0.instanceId == provider.instanceId.rawValue })?.limits
+                ?? provider.usageLimits.map({ orderedWindows(provider.driver, $0) }) else {
             return nil
         }
         let hubs = instanceHubs(provider, sources)

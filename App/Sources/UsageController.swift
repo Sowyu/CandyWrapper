@@ -210,6 +210,13 @@ final class UsageController {
 
     // MARK: Choices
 
+    /// A usage limit row opens Usage on Limits (6347 ThreadDetailsUsage, #54608).
+    func openOnLimits() {
+        guard preferences.metric != "limits" else { return }
+        preferences.metric = "limits"
+        savePreferences()
+    }
+
     private func selectMetric(_ m: String) {
         if m == "limits" { limitsNowMs = TimestampFormat.nowMs() }
         preferences.metric = m

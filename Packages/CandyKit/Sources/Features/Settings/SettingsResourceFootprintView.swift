@@ -335,8 +335,9 @@ final class SettingsHostCollectionView: DSView, SettingsGroupRow {
             if s.hasSuffix(".00") { s.removeLast(3) }
             return s
         }
-        if value < 1_000 { return "\(Int(value.rounded())) µs" }
-        if value < 1_000_000 { return trim(value / 1_000) + " ms" }
+        // The unit is picked after rounding, so 999,995 µs reads "1 s", not "1000 ms" (6347 #57883).
+        if value.rounded() < 1_000 { return "\(Int(value.rounded())) µs" }
+        if Double(String(format: "%.2f", value / 1_000))! < 1_000 { return trim(value / 1_000) + " ms" }
         return trim(value / 1_000_000) + " s"
     }
 

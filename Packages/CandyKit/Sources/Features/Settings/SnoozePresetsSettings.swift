@@ -82,10 +82,23 @@ final class SnoozePresetsEditor: DSView, SettingsGroupRow {
     }
 
     private func rebuild() {
-        while rows.count > presets.count { rows.removeLast().removeFromSuperview() }
+        // `carrySnoozeRowKeys` (#52335): an option equal to one already shown keeps that row, so a half-typed field
+        // in it survives a change made elsewhere. The rest reuse leftover rows or get new ones.
+        var unclaimed = rows
+        var carried: [SnoozePresetFields?] = presets.map { preset in
+            guard let i = unclaimed.firstIndex(where: { $0.setting == preset }) else { return nil }
+            return unclaimed.remove(at: i)
+        }
+        for i in carried.indices where carried[i] == nil {
+            if !unclaimed.isEmpty { carried[i] = unclaimed.removeFirst(); continue }
+            let row = SnoozePresetFields()
+            addSubview(row)
+            carried[i] = row
+        }
+        unclaimed.forEach { $0.removeFromSuperview() }
+        rows = carried.map { $0! }
         for i in presets.indices {
-            if i == rows.count { let row = SnoozePresetFields(); rows.append(row); addSubview(row) }
-            rows[i].set(presets[i])
+            if rows[i].setting != presets[i] { rows[i].set(presets[i]) }
             rows[i].onChange = { [weak self] next in
                 guard let self, self.presets.indices.contains(i) else { return }
                 var values = self.presets; values[i] = next; self.save(values)
@@ -122,7 +135,7 @@ private final class SnoozePresetFields: DSView {
     private let time = InputView(placeholder: "09:00", text: "09:00", size: .sm)
     private let remove = ButtonView(nil, icon: .x, variant: .ghostMuted, size: .iconSm)
     private let preview = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private var setting = SnoozePresetSetting.after(minutes: 60)
+    private(set) var setting = SnoozePresetSetting.after(minutes: 60)
     private var minutes = 60
     private var clock = "09:00"
     private var multiplier = 60

@@ -18,21 +18,42 @@ public enum DeviceHostEditing {
         }
         return .object(result)
     }
-    public static func update(_ hosts: [JSONValue], host: JSONValue, original: JSONValue, remove: Bool) throws -> [JSONValue] {
+    static func sameDestination(_ a: JSONValue, _ b: JSONValue) -> Bool {
+        a["target"] == b["target"] && a["port"] == b["port"] && a["identityFile"] == b["identityFile"]
+    }
+
+    /// `deviceHostRemoved` (6347, #52417, #52916): saving an edit to a host no list holds would add it back or
+    /// overwrite its replacement. Another machine holds the same host under its own id only with the same name.
+    public static func removed(_ lists: [[JSONValue]], original: JSONValue) -> Bool {
+        !lists.isEmpty && !lists.contains { hosts in
+            hosts.contains { $0["id"] == original["id"] || ($0["label"] == original["label"] && sameDestination($0, original)) }
+        }
+    }
+
+    /// `edited`: the host being edited, which a host found only by destination under another name has replaced.
+    public static func update(_ hosts: [JSONValue], host: JSONValue, original: JSONValue, remove: Bool, edited: Bool = false) throws -> [JSONValue] {
         func destination(_ value: JSONValue) throws -> JSONValue? {
-            let matches = hosts.filter { $0["target"] == value["target"] && $0["port"] == value["port"] && $0["identityFile"] == value["identityFile"] }
+            let matches = hosts.filter { sameDestination($0, value) }
             guard matches.count <= 1 else { throw DeviceHostEditError.ambiguous }
             return matches.first
         }
-        let existing = try hosts.first { $0["id"] == original["id"] } ?? destination(original) ?? (remove ? nil : destination(host))
+        let byId = hosts.first { $0["id"] == original["id"] }
+        let byOriginalDestination = byId == nil ? try destination(original) : nil
+        if edited, let replaced = byOriginalDestination, replaced["label"] != original["label"] { throw DeviceHostEditError.removed }
+        let existing = try byId ?? byOriginalDestination ?? (remove ? nil : destination(host))
         if remove { return hosts.filter { $0["id"] != existing?["id"] } }
         guard let existing else { return hosts + [host] }
         var fields = host.objectValue ?? [:]; fields["id"] = existing["id"]
         return hosts.map { $0["id"] == existing["id"] ? .object(fields) : $0 }
     }
     public enum DeviceHostEditError: Error, CustomStringConvertible {
-        case ambiguous
-        public var description: String { "Multiple hosts match this SSH destination. Select the environment to edit its hosts." }
+        case ambiguous, removed
+        public var description: String {
+            switch self {
+            case .ambiguous: "Multiple hosts match this SSH destination. Select the environment to edit its hosts."
+            case .removed: "This device host no longer exists."
+            }
+        }
     }
 }
 
@@ -46,11 +67,13 @@ final class DeviceHostEditor {
     private weak var host: ModalHost?
     private let context: SettingsPageContext
     private let original: JSONValue
+    private let isNew: Bool
     private var task: Task<Void, Never>?
     private var busy = false { didSet { save.isEnabled = !busy && validDraft != nil; cancel.isEnabled = !busy; form.test.isEnabled = !busy && validDraft != nil; form.inputs.forEach { $0.isEnabled = !busy } } }
     init(context: SettingsPageContext, original: JSONValue?) {
         self.context = context
         self.original = original ?? .object(["id": .string(UUID().uuidString), "label": .string(""), "target": .string("")])
+        isNew = original == nil
         dialog = DialogView(title: original == nil ? "Add device host" : "Edit device host", message: "Connect from \(context.scope.targets.count) selected environments. Hosts on the same machine are skipped.")
         for (input, key) in zip(form.inputs, ["label", "target", "identityFile", "port"]) {
             input.text = self.original[key]?.stringValue ?? self.original[key]?.doubleValue.map { String(Int($0)) } ?? ""
@@ -80,6 +103,11 @@ final class DeviceHostEditor {
             form.status.text = "Enter a name, SSH target and valid port (1–65535)."; return
         }
         let targets = context.scope.targets
+        // Another client or an agent removed the host being edited, and saving would add it back (#52417).
+        if !check, !isNew, DeviceHostEditing.removed(targets.map { $0.settings["deviceHosts"].arrayValue ?? [] }, original: original) {
+            form.status.text = DeviceHostEditing.DeviceHostEditError.removed.description
+            return
+        }
         busy = true; form.status.text = check ? "Checking environments…" : "Saving…"
         task = Task { [weak self] in
             guard let self else { return }
@@ -92,7 +120,7 @@ final class DeviceHostEditor {
                         messages.append("\(target.label): \(result["kind"]?.stringValue == "local" ? "Already available locally" : "Connected")")
                     } else {
                         let current = context.scope.targets.first { $0.environmentId == target.environmentId }?.settings["deviceHosts"].arrayValue ?? []
-                        let hosts = try DeviceHostEditing.update(current, host: draft, original: original, remove: false)
+                        let hosts = try DeviceHostEditing.update(current, host: draft, original: original, remove: false, edited: !isNew)
                         let result = try await request(target.environmentId, "server.updateSettings", .object(["patch": .object(["deviceHosts": .array(hosts)])]))
                         context.applySettings?(target.environmentId, result)
                     }

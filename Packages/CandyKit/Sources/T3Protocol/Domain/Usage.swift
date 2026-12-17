@@ -652,6 +652,9 @@ public enum UsageFormat {
         let p = share * 100
         let smallest = pow(10, Double(-digits))
         if p > 0 && p < smallest { return "<" + String(format: "%.\(digits)f", smallest) + "%" }
+        // A share short of the whole must not round up to 100%, as a nonzero one must not read 0% (#44246).
+        let largest = 100 - smallest
+        if p < 100 && p > largest { return ">" + String(format: "%.\(digits)f", largest) + "%" }
         return String(format: "%.\(digits)f", p) + "%"
     }
 
@@ -741,6 +744,16 @@ public enum UsageFormat {
         let w = wall.string(from: d)
         let repeated = [-3600.0, 3600.0].contains { wall.string(from: d.addingTimeInterval($0)) == w }
         return formatter(hourPattern(hour12) + (repeated ? " zzz" : ""), timeZone).string(from: d)
+    }
+
+    /// `breakdownHourLabel` (6347 usageBreakdown.ts:15-31, #45932): a 24-hour window across spring-forward opens
+    /// and closes on the same wall hour, so those two rows carry their dates.
+    public static func breakdownHourLabel(_ hourStart: String, hours: [String], timeZone: String?, hour12: Bool = true) -> String {
+        let label = { (hour: String) in hourShort(hour, timeZone: timeZone, hour12: hour12) }
+        if let first = hours.first, let last = hours.last, first != last, hourStart == first || hourStart == last, label(first) == label(last) {
+            return dateTimeShort(hourStart, timeZone: timeZone, hour12: hour12)
+        }
+        return label(hourStart)
     }
 
     /// `formatDateTimeShort`: `Aug 11, 2 PM` or `Aug 11, 14:00`.

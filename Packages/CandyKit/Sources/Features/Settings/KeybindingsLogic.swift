@@ -12,10 +12,12 @@ public struct KeybindingRow: Equatable, Sendable {
     public let source: Source
     public let defaultKey: String?
     public let defaultWhen: String
-    public let binding: ResolvedKeybindingRule
+    /// Nil for a command with no shortcut at all, listed so search finds it (6347 #56164).
+    public let binding: ResolvedKeybindingRule?
     public var conflicts: [String]
-    /// A default shortcut turned off with `when: "false"` (4928 KeybindingsSettings.logic.ts:275-278, #28687).
-    public var isUnassigned: Bool { when == "false" && defaultKey != nil && key == defaultKey }
+    /// A default shortcut turned off with `when: "false"` (4928 KeybindingsSettings.logic.ts:275-278, #28687),
+    /// or a command with no shortcut.
+    public var isUnassigned: Bool { binding == nil || (when == "false" && defaultKey != nil && key == defaultKey) }
 }
 
 public struct KeybindingGroup: Equatable, Sendable {
@@ -243,13 +245,14 @@ public enum KeybindingsLogic {
 
     static func conflictsWithWhen(_ l: String, _ r: String) -> Bool {
         if l == "false" || r == "false" { return false }  // an unassigned shortcut never fires (logic.ts:187)
-        return l.isEmpty || r.isEmpty || l == r
+        // An empty condition and "true" are both always active (#43316).
+        return l.isEmpty || r.isEmpty || l == "true" || r == "true" || l == r
     }
 
     /// `keybindingConflictLabels`: commands on the same keys whose conditions can both hold.
     public static func conflictLabels(_ rows: [KeybindingRow], rowId: String, key: String, when: String) -> [String] {
         guard !key.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        let labels = rows.filter { $0.id != rowId && $0.key == key && conflictsWithWhen($0.when, when) }.map { commandLabel($0.command) }
+        let labels = rows.filter { $0.id != rowId && $0.binding != nil && $0.key == key && conflictsWithWhen($0.when, when) }.map { commandLabel($0.command) }
         return Array(Set(labels)).sorted()
     }
 
@@ -261,6 +264,12 @@ public enum KeybindingsLogic {
             return KeybindingRow(id: "\(b.command)\u{0}\(key)\u{0}\(when)\u{0}\(index)", command: b.command, key: key, when: when,
                                  source: source(b), defaultKey: d?.key, defaultWhen: d?.when ?? "", binding: b, conflicts: [])
         }
+        // Commands with no shortcut get a row, so search finds them and they can be assigned in place.
+        let bound = Set(keybindings.map(\.command))
+        for command in staticCommands where !bound.contains(command) {
+            rows.append(KeybindingRow(id: "\(command)\u{0}\u{0}\u{0}unbound", command: command, key: "", when: "", source: .default,
+                                      defaultKey: nil, defaultWhen: "", binding: nil, conflicts: []))
+        }
         let snapshot = rows
         for i in rows.indices { rows[i].conflicts = conflictLabels(snapshot, rowId: rows[i].id, key: rows[i].key, when: rows[i].when) }
         rows.sort { l, r in
@@ -271,13 +280,49 @@ public enum KeybindingsLogic {
     }
 
     /// Searching does not rebuild rows or scan their shortcut conflicts.
+    /// `filterKeybindingRows` (6347 KeybindingsSettings.logic.ts:420-491): accents folded, the shown label
+    /// (`⌘⇧K`) and modifier words in any order (`shift cmd k`, `⌘+k`) find a shortcut (#56382, #51665, #44066).
     public static func filter(_ rows: [KeybindingRow], query: String) -> [KeybindingRow] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = SettingsScopeAxis.fold(query.trimmingCharacters(in: .whitespaces))
         guard !q.isEmpty else { return rows }
-        return rows.filter {
-            $0.command.lowercased().contains(q) || commandLabel($0.command).lowercased().contains(q) || $0.key.lowercased().contains(q)
-                || $0.when.lowercased().contains(q) || $0.source.rawValue.lowercased().contains(q)
+        if q == "+" { return rows.filter { $0.binding?.shortcut.key == "+" } }
+        var tokens = q.replacing(/[⌘⌃⌥⇧]/) { " \($0.output) " }.split(whereSeparator: { $0 == "+" || $0.isWhitespace })
+            .map { shortcutSearchToken(String($0)) }
+        // A leading +, a doubled separator (cmd++) or a trailing + in ⌘+ names the key itself.
+        if q.contains(/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/) { tokens.append("+") }
+        let matches = { (text: String) in SettingsScopeAxis.fold(text).contains(q) }
+        return rows.filter { row in
+            if matches(row.command) || matches(commandLabel(row.command)) || matches(row.key) { return true }
+            if let s = row.binding?.shortcut, matches(s.label) || shortcutMatches(s, tokens: tokens) { return true }
+            return matches(row.when) || matches(row.source.rawValue)
         }
+    }
+
+    static let shortcutSearchAliases = ["cmd": "meta", "command": "meta", "⌘": "meta", "control": "ctrl", "⌃": "ctrl",
+                                        "option": "alt", "⌥": "alt", "⇧": "shift", "escape": "esc"]
+
+    static func shortcutSearchToken(_ part: String) -> String {
+        let token = SettingsScopeAxis.fold(part)
+        return shortcutSearchAliases[token] ?? token
+    }
+
+    /// `shortcutMatchesQuery`: every query token names a part of the config form or the shown label.
+    static func shortcutMatches(_ s: KeybindingShortcut, tokens: [String]) -> Bool {
+        guard !tokens.isEmpty else { return false }
+        var parts: [String] = []
+        if s.modKey { parts.append("mod") }
+        if s.metaKey { parts.append("meta") }
+        if s.ctrlKey { parts.append("ctrl") }
+        if s.altKey { parts.append("alt") }
+        if s.shiftKey { parts.append("shift") }
+        parts.append(s.key == " " ? "space" : s.key == "escape" ? "esc" : s.key)
+        if s.ctrlKey { parts.append("⌃") }
+        if s.altKey { parts.append("⌥") }
+        if s.shiftKey { parts.append("⇧") }
+        if s.meta { parts.append("⌘") }
+        parts.append(KeybindingShortcut.keyLabel(s.key))
+        let folded = Set(parts.map(shortcutSearchToken))
+        return tokens.allSatisfy(folded.contains)
     }
 
     /// `KEYBINDING_GROUPS`: a command joins the first group listing its prefix.
@@ -324,7 +369,8 @@ public enum KeybindingsLogic {
         for requiresModifier in modes {
             var later = Set<String>()
             for row in ordered where row.when != "false" {
-                let key = Keymap.shortcut(row.binding, KeybindingContext(["composerRequiresModifier": requiresModifier])).label
+                guard let binding = row.binding else { continue }
+                let key = Keymap.shortcut(binding, KeybindingContext(["composerRequiresModifier": requiresModifier])).label
                 let condition = "\(key):\(row.when == "true" ? "" : row.when)"
                 if !later.contains("\(key):"), !later.contains(condition), out[row.id]?.contains(key) != true {
                     out[row.id, default: []].append(key)
@@ -384,7 +430,7 @@ public enum KeybindingsLogic {
         if k == "escape" { return "esc" }
         if k.count == 1 { return k }
         if k.range(of: "^f\\d{1,2}$", options: .regularExpression) != nil { return k }
-        let named: Set<String> = ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter", "tab", "backspace", "delete", "home", "end", "pageup", "pagedown"]
+        let named: Set<String> = ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter", "tab", "backspace", "delete", "home", "end", "insert", "pageup", "pagedown"]
         return named.contains(k) ? k : nil
     }
 
@@ -409,6 +455,11 @@ public enum KeybindingsLogic {
         let physical = isLetter ? stroke.key : stroke.physicalKey.flatMap { $0.count == 1 && $0.first!.isLetter ? nil : $0 } ?? stroke.key
         let layout = stroke.key.lowercased()
         if stroke.alt || layout.count != 1 { return physical }
+        // A non-Latin letter (Cyrillic, Greek) stops matching once the user switches to a Latin layout, so it
+        // records the key's letter (6347 KeybindingsSettings.logic.ts:690-692).
+        if layout.wholeMatch(of: /\p{L}/) != nil, layout.wholeMatch(of: /\p{Script=Latin}/) == nil {
+            return stroke.physicalKey.flatMap { $0.first!.isLetter ? $0 : nil } ?? physical
+        }
         let unshifted = stroke.shift ? usShiftedToUnshifted[layout] : nil
         return unshifted == physical ? physical : layout
     }
@@ -451,7 +502,7 @@ public enum KeybindingsLogic {
     public static func saveInput(row: KeybindingRow, key: String, when: String) -> (KeybindingTarget, replace: KeybindingTarget?) {
         let trimmed = when.trimmingCharacters(in: .whitespaces)
         return (KeybindingTarget(command: row.command, key: key.trimmingCharacters(in: .whitespaces), when: trimmed.isEmpty ? nil : trimmed),
-                removeInput(row))
+                row.binding == nil ? nil : removeInput(row))
     }
 
     /// `rowKeybindingTarget`.
@@ -461,7 +512,7 @@ public enum KeybindingsLogic {
 
     /// `unassignKeybinding` (KeybindingsSettings.tsx, #28687): the default's keys under `when: "false"`.
     public static func unassignInput(_ row: KeybindingRow) -> (KeybindingTarget, replace: KeybindingTarget?)? {
-        guard row.source == .default else { return nil }
+        guard row.source == .default, row.binding != nil else { return nil }
         return (KeybindingTarget(command: row.command, key: row.key, when: "false"), removeInput(row))
     }
 

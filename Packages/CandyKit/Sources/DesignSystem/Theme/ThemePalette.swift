@@ -129,17 +129,41 @@ public enum ThemePalette {
         return !t.isEmpty && t.count <= 48
     }
 
-    /// `themeIdFromName` (themePalette.ts:1220-1237). A name with no ASCII letters or digits gets a stable
-    /// FNV-1a id over its UTF-16 units (#23162), so two such names don't share "custom-theme".
+    static func normalizedThemeName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    static func themeNameSlug(_ label: String) -> String {
+        label.replacing(#/[^a-z0-9]+/#, with: "-").replacing(#/^-+|-+$/#, with: "")
+    }
+
+    /// `themeIdFromName` (6347 themePalette.ts, #23162, #54839). A name with letters or digits outside Latin
+    /// hashes its UTF-16 units with FNV-1a, since the slug drops them; the slug's end follows so numbered
+    /// copies stay apart.
     public static func themeId(fromName name: String) -> String {
-        let label = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var s = label.replacing(#/[^a-z0-9]+/#, with: "-")
-        s = s.replacing(#/^-+|-+$/#, with: "")
-        s = String(s.prefix(48))
-        if !s.isEmpty || label.isEmpty { return s.isEmpty ? "custom-theme" : s }
+        let label = normalizedThemeName(name)
+        if label.isEmpty { return "custom-theme" }
+        let slug = themeNameSlug(label)
+        if !slug.isEmpty && label.firstMatch(of: #/(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/#) == nil { return String(slug.prefix(48)) }
         var hash: UInt32 = 2_166_136_261
         for unit in label.utf16 { hash = (hash ^ UInt32(unit)) &* 16_777_619 }
-        return "theme-" + String(hash, radix: 36)
+        let hashed = "theme-" + String(hash, radix: 36)
+        let tail = String(slug.suffix(max(0, 48 - hashed.count - 1))).replacing(#/^-+/#, with: "")
+        return tail.isEmpty ? hashed : "\(hashed)-\(tail)"
+    }
+
+    /// `withInstalledThemeId` (#54839): a mixed-script name used to derive its bare slug, or `<slug>-vscode`
+    /// when reserved. An import that derives the newer id for a theme installed under the old one keeps it.
+    public static func withInstalledThemeId(_ theme: ThemeDefinition, installed: [ThemeDefinition]) -> ThemeDefinition {
+        let label = normalizedThemeName(theme.label)
+        let slug = String(themeNameSlug(label).prefix(48))
+        let earlierId = reservedIds.contains(slug) ? "\(slug)-vscode" : slug
+        guard !earlierId.isEmpty, earlierId != theme.id, theme.id == themeId(fromName: label),
+              !installed.contains(where: { $0.id == theme.id }),
+              let earlier = installed.first(where: { $0.id == earlierId && normalizedThemeName($0.label) == label }) else { return theme }
+        var t = theme
+        t.id = earlier.id
+        return t
     }
 
     // MARK: Colors (363-468)

@@ -48,9 +48,10 @@ public enum ProjectActionsLogic {
         public var bindings: [BindingOp]
     }
 
-    /// `keybindingValueForCommand`: the config form of the last rule bound to `command`.
+    /// `keybindingValueForCommand`: the config form of the last rule bound to `command`. A conditional rule is
+    /// skipped, since the editor can't write its `when` back (6347 #51646).
     public static func keybindingValue(_ rules: [ResolvedKeybindingRule], command: String?) -> String? {
-        guard let command, let rule = rules.last(where: { $0.command == command }) else { return nil }
+        guard let command, let rule = rules.last(where: { $0.command == command && $0.whenAst == nil }) else { return nil }
         return KeybindingsLogic.input(rule.shortcut)
     }
 
@@ -58,7 +59,12 @@ public enum ProjectActionsLogic {
     /// environment's list". An absent or empty keybinding removes the prior shortcut unless retained elsewhere.
     public static func plan(_ targets: [Target], transform: ([ProjectScript]) -> [ProjectScript]?, scriptId: String?,
                             keybinding: String?) -> [Write] {
-        targets.map { t in
+        // Two checkouts on one environment: the second plans over the first's saved change, so a script both
+        // dropped is not "retained" by the other and its shortcut goes (#52594).
+        var saved: [String: ServerSettingsValues] = [:]
+        return targets.map { original in
+            var t = original
+            if let s = saved[t.environmentId] { t.settings = s }
             let current = t.current
             let next = transform(current)
             let defaults = ProjectScript.list(t.settings["defaultProjectScripts"])
@@ -99,6 +105,14 @@ public enum ProjectActionsLogic {
                     bindings.append(.remove(previous))
                 }
             }
+            var after = t.settings
+            for (key, value) in patch {
+                guard key == "projectSettingsOverrides", case .object(let entries) = value else { after.raw[key] = value; continue }
+                var overrides = after["projectSettingsOverrides"].objectValue ?? [:]
+                for (pid, entry) in entries { overrides[pid] = entry == .null ? nil : entry }
+                after.raw[key] = .object(overrides)
+            }
+            saved[t.environmentId] = after
             return Write(environmentId: t.environmentId, patch: patch, bindings: bindings)
         }
     }

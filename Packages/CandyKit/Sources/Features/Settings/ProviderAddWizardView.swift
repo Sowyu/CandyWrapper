@@ -50,6 +50,7 @@ public final class ProviderAddWizardView: DialogView {
         }
         steps.frame.size.height = 52
         var body: [NSView] = [steps]
+        var identityInputs: [InputView] = []
         if step == 0 {
             let choices = ProvidersLogic.addableDrivers(providers: context.configs[environment]?.providers ?? [])
             let modern = !ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
@@ -94,6 +95,7 @@ public final class ProviderAddWizardView: DialogView {
                 if self.ids[self.driver] == nil { instanceID?.text = self.id }
             }
             instanceID.onChange = { [weak self] text in guard let self else { return }; self.ids[self.driver] = text }
+            identityInputs = [name, instanceID]
             body.append(row("Label", "Shown in the provider list.", input: name))
             body.append(row("Instance ID", "Unique identifier for this provider instance.", input: instanceID))
             let color = InputView(placeholder: "#2563eb", text: accent[driver] ?? "", size: .sm)
@@ -153,6 +155,8 @@ public final class ProviderAddWizardView: DialogView {
             }
             if finish { self.save() } else { self.step += 1; self.error = nil; self.rebuild() }
         }
+        // `handleIdentityKeyDown` (#45541): Enter in Label or Instance ID goes on like Next.
+        for input in identityInputs { input.onSubmit = { [weak next] in next?.action?() } }
         if step == 0 && driver == "codex" {
             // AddProviderInstanceDialog.tsx:663-686: Cancel is `ghost-muted` on the first step; Codex offers
             // "Configure manually" (the next step) and Continue with ChatGPT (the managed account dialog).

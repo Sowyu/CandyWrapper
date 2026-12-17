@@ -94,6 +94,8 @@ final class ProjectCloneController {
     // MARK: Add to another machine
 
     func silenceToasts(_ scopedProjectId: String) { silenced.insert(scopedProjectId) }
+    /// A clone whose dialog was dismissed before it started toasts like any other (#43412).
+    func releaseToasts(_ scopedProjectId: String) { silenced.remove(scopedProjectId) }
 
     func setFileCopy(_ scopedProjectId: String, _ copy: FileCopy?) {
         fileCopies[scopedProjectId] = copy

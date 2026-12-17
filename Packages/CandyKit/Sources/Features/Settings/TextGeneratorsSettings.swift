@@ -65,7 +65,10 @@ final class TextGeneratorsSection {
         toggle.onChange = { [weak self] on in
             var c = config
             c.enabled = on
-            self?.write([id: c.json])
+            // #52921: `{ update }` changes a generator only if it still exists, so a toggle never brings back one
+            // removed meanwhile. Older servers reject it and keep the plain upsert.
+            let updates = self?.env?.capabilities.contains("textGeneratorUpdates") == true
+            self?.write([id: updates ? .object(["update": c.json]) : c.json])
         }
         r.control = SettingsControlGroup([more, toggle])
         return r

@@ -72,6 +72,7 @@ public enum ProjectIconPickerDialog {
             host?.close()
             save(value)
         }
+        body.onEnter = { [weak ok] in ok?.action?() }
         body.onChange = { [weak dialog, weak body, weak ok] in
             ok?.isEnabled = body?.choice != nil
             dialog?.needsLayout = true
@@ -84,8 +85,12 @@ public enum ProjectIconPickerDialog {
 final class ProjectIconPickerBody: DSView {
     enum Mode: Int { case lucide, emoji, monogram }
     var onChange: (@MainActor () -> Void)?
+    /// Enter in the letters or custom emoji field saves (#56374).
+    var onEnter: (@MainActor () -> Void)?
     private(set) var mode: Mode
     private var iconName: String
+    /// The saved Lucide icon, kept first in the grid while the search is empty (#52803, #52913).
+    private let savedIcon: String?
     private var color: String
     private var letters: String
     private var emoji: String
@@ -111,6 +116,7 @@ final class ProjectIconPickerBody: DSView {
         let kind = current?["kind"]?.stringValue
         mode = kind == "emoji" ? .emoji : kind == "monogram" ? .monogram : .lucide
         iconName = kind == "lucide" ? current?["name"]?.stringValue ?? "folder-code" : "folder-code"
+        savedIcon = kind == "lucide" ? current?["name"]?.stringValue : nil
         color = kind != nil && kind != "emoji" ? current?["color"]?.stringValue ?? automatic.color : automatic.color
         letters = kind == "monogram" ? current?["text"]?.stringValue ?? automatic.monogram : automatic.monogram
         emoji = kind == "emoji" ? current?["emoji"]?.stringValue ?? "💻" : "💻"
@@ -136,9 +142,14 @@ final class ProjectIconPickerBody: DSView {
         lettersInput.text = letters
         lettersInput.onChange = { [weak self] text in self?.letters = text; self?.refresh() }
         pasteInput.setAccessibilityLabel("Custom emoji")
+        // A saved emoji that is no preset shows in the custom field (#52870).
+        if kind == "emoji", !ProjectIconPickerDialog.emojis.contains(where: { $0.emoji == emoji }) { pasteInput.text = emoji }
         pasteInput.onChange = { [weak self] text in
-            if let e = ProjectIconPickerDialog.firstEmoji(text) { self?.emoji = e; self?.refresh() }
+            if let e = ProjectIconPickerDialog.firstEmoji(text) { self?.emoji = e }
+            self?.refresh()
         }
+        lettersInput.onSubmit = { [weak self] in self?.onEnter?() }
+        pasteInput.onSubmit = { [weak self] in self?.onEnter?() }
         noIcons.alignment = .center
         noIcons.lineHeight = 20
         lettersHint.lineHeight = 16
@@ -166,7 +177,11 @@ final class ProjectIconPickerBody: DSView {
             guard ProjectIconPickerDialog.isValidMonogram(monogramText) else { return nil }
             return .object(["kind": .string("monogram"), "text": .string(monogramText), "color": .string(color)])
         case .lucide: return .object(["kind": .string("lucide"), "name": .string(iconName), "color": .string(color)])
-        case .emoji: return .object(["kind": .string("emoji"), "emoji": .string(emoji)])
+        case .emoji:
+            // `canSave` (#52870): typed text must hold an emoji; otherwise a preset must be picked.
+            let typed = pasteInput.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosen = typed.isEmpty ? ProjectIconPickerDialog.emojis.contains { $0.emoji == emoji } : ProjectIconPickerDialog.firstEmoji(typed) != nil
+            return chosen ? .object(["kind": .string("emoji"), "emoji": .string(emoji)]) : nil
         }
     }
 
@@ -175,7 +190,12 @@ final class ProjectIconPickerBody: DSView {
         cells = []
         switch mode {
         case .lucide:
-            for name in ProjectIconPickerDialog.filterIcons(search.text) {
+            let matches = ProjectIconPickerDialog.filterIcons(search.text)
+            var pinned: [String] = []
+            if search.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                for name in [iconName, savedIcon].compactMap({ $0 }) where !matches.contains(name) && !pinned.contains(name) { pinned.append(name) }
+            }
+            for name in pinned + matches {
                 let cell = ProjectIconCell(glyph: IconName.allCases.first { $0.lucideName == name }, emoji: nil)
                 cell.setAccessibilityLabel(ProjectIconPickerDialog.label(name))
                 cell.action = { [weak self] in self?.iconName = name; self?.refresh() }
@@ -186,7 +206,7 @@ final class ProjectIconPickerBody: DSView {
             for e in ProjectIconPickerDialog.emojis {
                 let cell = ProjectIconCell(glyph: nil, emoji: e.emoji)
                 cell.setAccessibilityLabel(e.label)
-                cell.action = { [weak self] in self?.emoji = e.emoji; self?.refresh() }
+                cell.action = { [weak self] in self?.emoji = e.emoji; self?.pasteInput.text = ""; self?.refresh() }
                 cell.value = e.emoji
                 cells.append(cell)
             }
@@ -211,6 +231,8 @@ final class ProjectIconPickerBody: DSView {
         monogram.source = ProjectIconSource(title: automatic.monogram, workspaceRoot: "", faviconPath: nil,
                                             override: .monogram(text: valid ? monogramText : automatic.monogram, color: color))
         lettersInput.isInvalid = !valid
+        let typed = pasteInput.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        pasteInput.isInvalid = !typed.isEmpty && ProjectIconPickerDialog.firstEmoji(typed) == nil
         colorLabel.color = Themed.color(\.mutedForeground)
         lettersHint.color = Themed.color(\.mutedForeground)
         pasteLabel.color = Themed.color(\.mutedForeground)

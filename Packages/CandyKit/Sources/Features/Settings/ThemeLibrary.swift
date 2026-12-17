@@ -40,7 +40,15 @@ public final class ThemeLibrary {
     private let defaults: UserDefaults
     private var observers: [(id: Int, block: @MainActor () -> Void)] = []
     private var nextObserver = 0
-    public var preview: Preview? { didSet { if preview != oldValue { apply() } } }
+    /// A draft's colors. Observers hear only when a draft starts or ends: the stored theme's wallpaper hides under
+    /// a draft (#45426), and each keystroke must not refetch it.
+    public var preview: Preview? {
+        didSet {
+            guard preview != oldValue else { return }
+            apply()
+            if (preview == nil) != (oldValue == nil) { for o in observers { o.block() } }
+        }
+    }
     /// Off while a development flag pins the window appearance (`--appearance`).
     public var controlsAppearance = true
 

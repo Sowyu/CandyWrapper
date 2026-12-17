@@ -26,6 +26,9 @@ public final class AppRouteModalView: DSView {
     /// Where focus goes back on close. Settings sets none, so the opener's focus ring stays off; the image gallery
     /// returns it to the view that had it.
     public weak var finalFocus: NSResponder?
+    /// What had focus when the modal opened. Only a keyboard close (Esc or the shortcut that opened it) returns
+    /// focus there, since after a pointer close it would light a focus ring (AppRouteModal.tsx at 6347, #45577).
+    private weak var opener: NSView?
 
     /// Static construction also serves offscreen fidelity renders. Presenting adds the blur and focus guard.
     public init(label: String, content: NSView, navigation: NSView? = nil) {
@@ -71,6 +74,9 @@ public final class AppRouteModalView: DSView {
         container.addSubview(host)
         if let popups = container.subviews.first(where: { $0 is PopupHost }) { container.addSubview(popups, positioned: .above, relativeTo: host) }
         host.layoutSubtreeIfNeeded()
+        var opener = window.firstResponder as? NSView
+        if let text = opener as? NSTextView, text.isFieldEditor { opener = text.delegate as? NSView }
+        host.opener = opener === container ? nil : opener
         // AppRouteModal focuses the surface rather than a control, leaving every focus ring off.
         window.makeFirstResponder(host)
         host.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak host] event in
@@ -81,7 +87,7 @@ public final class AppRouteModalView: DSView {
                 if event.keyCode == 53 {
                     // An Escape that ends an IME composition belongs to the input method (5258 1.3).
                     if let text = host.window?.firstResponder as? NSTextView, text.hasMarkedText() { return false }
-                    if !event.isARepeat, !host.escapeTaken(), (host.navigation as? SettingsSidebarView)?.consumeSearchEscape() != true { host.close() }
+                    if !event.isARepeat, !host.escapeTaken(), (host.navigation as? SettingsSidebarView)?.consumeSearchEscape() != true { host.close(byKeyboard: true) }
                     return true
                 }
                 if event.keyCode == 48 {
@@ -215,7 +221,11 @@ public final class AppRouteModalView: DSView {
         navigationBackground.backgroundColor = Themed.color(\.sidebar).cgColor(in: self)
     }
 
-    public func close(animated: Bool = true) {
+    public func close(animated: Bool = true, byKeyboard: Bool = false) {
+        // A popup that opened the modal and closed with it leaves no opener (#45812): the window keeps the keys.
+        if byKeyboard, finalFocus == nil, let opener, opener.window === window, !opener.isHiddenOrHasHiddenAncestor {
+            finalFocus = opener
+        }
         if isClosing {
             if !animated {
                 removeFromSuperview()

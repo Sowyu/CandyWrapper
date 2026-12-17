@@ -60,7 +60,7 @@ public final class SettingsPageContext {
     /// Opens a modal dialog (the background activity dialog).
     public var presentDialog: ((DialogView) -> ModalHost?)?
     /// Drops the keys' project overrides at a project scope (`useClearScopedSettings`).
-    public var clearServer: (([String]) -> Void)?
+    public var clearServer: ((_ keys: [String], _ fields: [String]?) -> Void)?
     /// One RPC on an environment's socket (environment id, method, payload).
     public var subscribeProviderAuth: ((String, String, @escaping @MainActor @Sendable (JSONValue) -> Void) -> Task<Void, Never>?)?
     public var subscribeResourceTelemetry: ((String, @escaping @MainActor @Sendable (JSONValue) -> Void) -> Task<Void, Never>?)?
@@ -107,6 +107,8 @@ public final class SettingsPageContext {
     public var deleteProjects: ((_ members: [SettingsScopeProject.Member], _ leave: Bool, _ done: (@MainActor (Bool) -> Void)?) -> Void)?
     /// Active threads of a project on an environment (environment id, project id), for the removal prompt.
     public var threadCount: ((String, String) -> Int)?
+    /// The server ids of an environment's unarchived threads, so the archive drops one unarchived elsewhere.
+    public var liveThreadIds: ((String) -> Set<String>)?
     /// Listed, unarchived threads of an environment, for a scheduled task's Destination (4928 #31379).
     public var schedulableThreads: ((String) -> [ScheduledTaskThreadOption])?
     /// Leaves Settings for a thread (environment id, the server's thread id).

@@ -28,7 +28,7 @@ enum BackgroundActivityDialog {
         private var rows: [(title: LabelView, detail: TextBlockView, control: NSView)] = []
         private var toggles: [(label: LabelView, sw: SwitchView, key: String)] = []
         private let policy = settingsSelect(["Balanced", "Performance", "Battery saver"], width: 160)
-        private var fields: [(field: NumberFieldView, key: String, minimum: Double)] = []
+        private var fields: [(field: NumberFieldView, key: String, minimum: Double, unit: LabelView)] = []
         private var dividers: [CALayer] = []
 
         init(context: SettingsPageContext) {
@@ -101,7 +101,7 @@ enum BackgroundActivityDialog {
             unit.lineHeight = 16
             unit.frame.size = NSSize(width: ceil(unit.textWidth) + 1, height: 16)
             addRow(title, detail, SettingsControlGroup([field, unit]))
-            fields.append((field, key, minimum))
+            fields.append((field, key, minimum, unit))
         }
 
         func refresh() {
@@ -109,7 +109,13 @@ enum BackgroundActivityDialog {
             policy.selectedIndex = BackgroundActivity.profiles.firstIndex(of: r.profile)
             let ms: [String: Double] = ["automaticGitFetchInterval": r.automaticGitFetchInterval, "providerHealthRefreshInterval": r.providerHealthRefreshInterval,
                                         "hostPowerMonitorActiveInterval": r.hostPowerMonitorActiveInterval, "hostPowerMonitorIdleInterval": r.hostPowerMonitorIdleInterval]
-            for f in fields { f.field.value = ((ms[f.key] ?? 0) / 1000).rounded() }
+            for f in fields {
+                let seconds = ((ms[f.key] ?? 0) / 1000).rounded()
+                f.field.value = seconds
+                // #53372: "1 second".
+                f.unit.text = seconds == 1 ? "second" : "seconds"
+                f.unit.frame.size.width = ceil(f.unit.textWidth) + 1
+            }
             let flags: [String: Bool] = ["pauseWhenHostLocked": r.pauseWhenHostLocked, "pauseWhenHostLowPower": r.pauseWhenHostLowPower,
                                          "pauseWhenClientLowPower": r.pauseWhenClientLowPower, "pauseWhenOnBattery": r.pauseWhenOnBattery]
             for t in toggles { t.sw.isOn = flags[t.key] ?? false }

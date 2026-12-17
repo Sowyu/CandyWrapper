@@ -445,7 +445,7 @@ public enum BackgroundActivity {
                                    "hostPowerMonitorIdleInterval", "idleClientTtl"]
         static let boolKeys = ["pauseWhenHostLocked", "pauseWhenHostLowPower", "pauseWhenClientLowPower", "pauseWhenOnBattery"]
 
-        var fields: [String: JSONValue] {
+        public var fields: [String: JSONValue] {
             ["automaticGitFetchInterval": .number(automaticGitFetchInterval), "providerHealthRefreshInterval": .number(providerHealthRefreshInterval),
              "hostPowerMonitorActiveInterval": .number(hostPowerMonitorActiveInterval), "hostPowerMonitorIdleInterval": .number(hostPowerMonitorIdleInterval),
              "idleClientTtl": .number(idleClientTtl), "pauseWhenHostLocked": .bool(pauseWhenHostLocked),

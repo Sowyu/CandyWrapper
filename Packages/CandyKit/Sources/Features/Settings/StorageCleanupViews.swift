@@ -51,7 +51,9 @@ final class CleanupLastRunView: DSView, SettingsGroupRow {
             n.paddingY = 10
             return n
         }
-        if report.omittedCount > 0 { rows.append(note("\(DiagnosticsFormat.count(Double(report.omittedCount))) more results.")) }
+        if report.omittedCount > 0 {
+            rows.append(note("\(DiagnosticsFormat.count(Double(report.omittedCount))) more \(report.omittedCount == 1 ? "result" : "results")."))
+        }
         if report.entries.isEmpty && report.omittedCount == 0 { rows.append(note("Nothing needed cleanup.")) }
         return rows
     }
