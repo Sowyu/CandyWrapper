@@ -1674,7 +1674,6 @@ final class ThreadPullRequestsController {
         DispatchQueue.main.async { window.makeFirstResponder(dialog.input); (window.firstResponder as? NSTextView)?.selectAll(nil) }
     }
 
-    /// `changeLink` (usePullRequestLinking.ts:84-111) through the command the server advertises.
     /// `linkCheckoutPullRequest` (ChatView.tsx:1559-1563 at 6360): a draft's checked-out pull request links to the
     /// thread its first send started. A failure only logs, as T3's does.
     func linkCheckout(_ url: String, to threadId: ThreadId) {
@@ -1687,6 +1686,7 @@ final class ThreadPullRequestsController {
         change(threadId: thread.id, resolved: resolved, link: link, done: done)
     }
 
+    /// `changeLink` (usePullRequestLinking.ts:84-111) through the command the server advertises.
     private func change(threadId scoped: ThreadId, resolved: LinkPullRequestLogic.Resolved, link: Bool, done: @escaping (String?) -> Void) {
         guard let env = scoped.environmentId else { return }
         let key = ThreadPullRequestKey(host: resolved.host, repository: resolved.repository, number: resolved.number).normalized

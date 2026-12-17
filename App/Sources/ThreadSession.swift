@@ -749,7 +749,6 @@ final class ThreadController {
     /// `claimWorkspaceBasenameLookup`: only the latest clicked link opens.
     private var fileLookupSequence = 0
 
-    /// Opens a chat file link, first finding the file the agent cited (#33943, #35036).
     /// The other projects' roots to search for a link naming only a file, or nil when the link needs no lookup.
     private func citedFileRoots(_ meta: FileLinkMeta) -> [String]? {
         guard meta.workspaceRelativePath.map({ WorkspaceLinkLookup.query($0, cwd: "") != nil }) == true,
@@ -758,6 +757,7 @@ final class ThreadController {
         return (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == env && $0.id != threadProject }.map(\.workspaceRoot)
     }
 
+    /// Opens a chat file link, first finding the file the agent cited (#33943, #35036).
     func openCitedFile(_ meta: FileLinkMeta, open: @escaping (FileLinkMeta) -> Void) {
         fileLookupSequence += 1
         let claimed = fileLookupSequence
