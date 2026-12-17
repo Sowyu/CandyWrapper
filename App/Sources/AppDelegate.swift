@@ -304,6 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return await settings.saveActions(writes)
         }
         threads.composer.openProviderSetup = { [weak settings] in settings?.open(.providers) }
+        threads.composer.openVoiceSettings = { [weak settings] in settings?.open(.voice) }
+        DictationSession.shared.openVoiceSettings = threads.composer.openVoiceSettings
         // The model picker's Add provider: Settings' wizard over the chat, writing through Settings' context.
         threads.composer.presentAddProvider = { [weak settings, weak threads] env, label, existing, window in
             guard let settings else { return }

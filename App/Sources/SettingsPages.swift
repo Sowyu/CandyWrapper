@@ -103,6 +103,13 @@ extension SettingsController {
         c.saveActions = { [weak self] writes in await self?.saveActions(writes) }
         c.watchScheduledTasks = { [weak self] _ in self?.updateScheduledTaskWatch() }
         c.httpBaseURL = { [weak self] env in self?.environments.routeInUse(env) }
+        c.voiceRequest = { [weak self] env, method, path, body in
+            guard let session = self?.environments.session(env) else { throw EnvironmentHTTPError.network("offline") }
+            return try await session.http.send(method, path, body: body?.utf8, contentType: body == nil ? nil : "application/json", token: session.token)
+        }
+        c.isClientHost = { [weak self] env in
+            ["127.0.0.1", "localhost", "::1"].contains(self?.environments.routeInUse(env)?.host ?? "")
+        }
         _ = ScheduledTasksStore.shared.observe { [weak self] in
             guard let self, self.isOpen, self.section == .scheduledTasks else { return }
             self.refreshPages()

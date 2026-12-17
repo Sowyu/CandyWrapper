@@ -114,6 +114,10 @@ public final class SettingsPageContext {
     public var watchScheduledTasks: ((Bool) -> Void)?
     /// The address this client reaches an environment at, for webhook URLs without T3 Connect.
     public var httpBaseURL: ((String) -> URL?)?
+    /// An environment's `/api/voice/*` route: method, path and JSON body (nil sends none).
+    public var voiceRequest: ((_ environmentId: String, _ method: String, _ path: String, _ body: JSONValue?) async throws -> JSONValue)?
+    /// The environment runs on this Mac (`useIsClientHostEnvironment`), so dictation audio stays here.
+    public var isClientHost: ((String) -> Bool)?
     /// `desktopBridge.receiveProviderAuthCallback` (apps/desktop/src/ipc/methods/providerAuth.ts:16-38): opens
     /// ChatGPT's sign-in page, catches its loopback callback on this computer and returns the callback URL.
     public var receiveProviderAuthCallback: ((String) async throws -> String)?

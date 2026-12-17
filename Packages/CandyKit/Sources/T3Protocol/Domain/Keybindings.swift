@@ -353,6 +353,8 @@ public struct Keymap: Sendable, Equatable {
         ("mod+t", "rightPanel.new", "rightPanelOpen && !terminalFocus"),
         ("mod+d", "terminal.split", "terminalFocus"),
         ("mod+shift+d", "terminal.splitVertical", "terminalFocus"),
+        // 6316 shared/keybindings.ts:79.
+        ("mod+shift+d", "composer.dictation", "!terminalFocus"),
         ("mod+n", "terminal.new", "terminalFocus"),
         ("mod+w", "terminal.close", "terminalFocus"),
         ("mod+w", "rightPanel.close", "!terminalFocus"),

@@ -21,7 +21,12 @@ extension SettingsPageBase {
         let providerSelect = settingsSelect(providers.map(\.1), width: 160)
         providerSelect.setAccessibilityLabel("Speech provider")
         providerSelect.onChange = { i in write { $0.provider = providers[i].0 } }
-        let provider = row(nil, title: "Speech provider", detail: "Read completed replies with the play button beside Copy.",
+        // `SpeechProviderIcon`: VolumeX for Off, Volume2 for system voices, in the menu and before the value.
+        let providerGlyphs = [DictationIcons.volumeX, IconName.volume2.definition]
+        providerSelect.optionGlyphs = providerGlyphs
+        var shownGlyph: Int?
+        let provider = row(nil, title: "Speech provider",
+                           detail: "Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.",
                            control: providerSelect)
 
         // The voice list is read once the section is built with read aloud on, never before.
@@ -57,7 +62,12 @@ extension SettingsPageBase {
         binder.add { [weak self] in
             guard let self else { return }
             let s = ReadAloudSettings(decoding: self.client["readAloud"])
-            providerSelect.selectedIndex = providers.firstIndex { $0.0 == s.provider } ?? 0
+            let index = providers.firstIndex { $0.0 == s.provider } ?? 0
+            providerSelect.selectedIndex = index
+            if shownGlyph != index {
+                shownGlyph = index
+                providerSelect.leading = IconView(definition: providerGlyphs[index], size: 16, color: Themed.color(\.foreground))
+            }
             for r in [voice, speed, skip, preview] { r.isHidden = !s.speaks }
             if s.speaks, voices == nil {
                 voices = SystemReadAloudSpeaker.voices()

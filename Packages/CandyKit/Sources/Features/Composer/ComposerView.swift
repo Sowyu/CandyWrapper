@@ -330,6 +330,11 @@ public final class ComposerView: DSView {
     /// Attach files; Redesign's "+", which the app turns into a menu.
     public let attach = ButtonView(nil, icon: .paperclip, variant: .ghost, size: .iconSm)
     let primary = ComposerPrimaryButton()
+    /// The dictation mic beside send (ChatComposer.tsx:2450-2480), shown while dictation can start here.
+    public let dictation = ComposerDictationButton()
+    /// The level meter or error floating centered above the composer (`dictationPill`, ChatComposer.tsx:2433-2447).
+    public let dictationPill = ComposerDictationPill()
+    public var showsDictation = false { didSet { if showsDictation != oldValue { needsLayout = true } } }
     let compactPill = ComposerCompactPill()
     /// Redesign with Settings > Redesign > Legacy > Compact and send button on: T3's first compact-before-send control
     /// (655dfbe8, ComposerPrimaryActions.tsx before 0647c481) instead of the chip, a "Compact and send" button with a
@@ -447,6 +452,10 @@ public final class ComposerView: DSView {
         contextWindowMeter.isHidden = true
         primary.action = { [weak self] in self?.primaryPressed() }
         addSubview(primary)
+        dictation.isHidden = true
+        addSubview(dictation)
+        dictationPill.isHidden = true
+        addSubview(dictationPill)
         compactPill.isHidden = true
         compactPill.action = { [weak self] in self?.onToggleKeepFullHistory?() }
         addSubview(compactPill)
@@ -765,6 +774,10 @@ public final class ComposerView: DSView {
         fileprivate var location: Int
         fileprivate var prefix: String
         fileprivate let order: Int
+        /// The selection when the mark was made, which a transcript replaces if it is still there.
+        fileprivate var selection = NSRange(location: 0, length: 0)
+        fileprivate var selected = ""
+        fileprivate var selectionLength: Int { selection.length }
         fileprivate init(location: Int, prefix: String, order: Int) { self.location = location; self.prefix = prefix; self.order = order }
     }
     private var insertionMarks: [InsertionMark] = []
@@ -774,6 +787,8 @@ public final class ComposerView: DSView {
     public func markInsertionPoint() -> InsertionMark {
         let location = editor.selectedRange().location
         let mark = InsertionMark(location: location, prefix: (editor.string as NSString).substring(to: location), order: nextInsertionOrder)
+        mark.selection = editor.selectedRange()
+        mark.selected = (editor.string as NSString).substring(with: mark.selection)
         nextInsertionOrder += 1
         insertionMarks.append(mark)
         return mark
@@ -800,6 +815,44 @@ public final class ComposerView: DSView {
             other.location = min(next.length, other.location + added)
             other.prefix = next.substring(to: other.location)
         }
+    }
+
+    /// Centered 8pt above the composer (`absolute inset-x-0 bottom-full mb-2`), outside its bounds.
+    private func layoutDictationPill() {
+        dictationPill.isHidden = dictationPill.content == nil
+        dictationPill.redesign = capy
+        guard !dictationPill.isHidden else { return }
+        let size = dictationPill.intrinsicContentSize
+        let width = min(size.width, bounds.width)
+        dictationPill.frame = NSRect(x: (bounds.width - width) / 2, y: -8 - size.height, width: width, height: size.height)
+    }
+
+    /// Shows the level meter or an error over the composer, or nothing.
+    public func setDictationPill(_ content: ComposerDictationPill.Content?) {
+        dictationPill.content = content
+        layoutDictationPill()
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        if !dictationPill.isHidden, let hit = dictationPill.hitTest(point) { return hit }
+        return super.hitTest(point)
+    }
+
+    /// Inserts a transcript where the caret was when recording started (`resolveTranscriptCommit`): the words typed
+    /// meanwhile stay, and a space separates the transcript from the words beside it. False when it was only silence.
+    public func insertTranscript(_ transcript: String, at mark: InsertionMark) -> Bool {
+        dropInsertionMark(mark)
+        let ns = editor.string as NSString
+        let unchanged = mark.location <= ns.length && ns.substring(to: mark.location) == mark.prefix
+        let selection = unchanged && mark.selectionLength > 0 && NSMaxRange(mark.selection) <= ns.length
+            && ns.substring(with: mark.selection) == mark.selected ? mark.selection
+            : NSRange(location: unchanged ? mark.location : editor.selectedRange().location, length: 0)
+        guard let result = Speech.commit(text: editor.string, selection: selection, transcript: transcript) else { return false }
+        let inserted = ((result.text as NSString).length - ns.length) + selection.length
+        let insertion = (result.text as NSString).substring(with: NSRange(location: selection.location, length: inserted))
+        editor.insertText(insertion, replacementRange: selection)
+        editor.setSelectedRange(NSRange(location: result.caret, length: 0))
+        return true
     }
 
     /// The composer's target changed (thread, draft, queued edit): a recall from the old one is not active here.
@@ -1188,6 +1241,13 @@ public final class ComposerView: DSView {
             compactSend.frame = NSRect(x: compactSendMenu.frame.minX - w, y: midY - 16, width: w, height: 32)
             actionsLeft = compactSend.frame.minX
         }
+        // The mic sits right before send, after the compact toggle (ComposerPrimaryActions.tsx:536-590, `gap-2`).
+        dictation.isHidden = !showsDictation || (planFollowUp && questionFooter == nil)
+        if !dictation.isHidden {
+            dictation.frame = NSRect(x: actionsLeft - 8 - 28, y: midY - 14, width: 28, height: 28)
+            actionsLeft = dictation.frame.minX
+        }
+        layoutDictationPill()
         compactPill.isHidden = !showsCompactPill || splitCompact
         if !compactPill.isHidden {
             // `flex items-center gap-2` with the send button.

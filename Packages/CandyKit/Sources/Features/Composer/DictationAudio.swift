@@ -1,0 +1,156 @@
+import AVFoundation
+
+/// Where dictation's samples come from. The microphone in the app; a sound file in tests and on-screen checks, so
+/// nothing ever records this Mac's microphone or answers its permission prompt.
+@MainActor
+public protocol DictationAudioSource: AnyObject {
+    /// Starts delivering 16 kHz mono Float32 chunks on the main actor. `onEnd` runs if the source stops by itself.
+    func start(onSamples: @escaping @MainActor ([Float]) -> Void, onEnd: @escaping @MainActor (Error?) -> Void) async throws
+    func stop()
+}
+
+public enum DictationAudioError: Error, Equatable {
+    /// "Microphone access is required for voice input." (`microphone-blocked`)
+    case microphoneBlocked
+    /// "No microphone found." (`microphone-missing`)
+    case microphoneMissing
+    /// "Could not start voice recording." (`start-failed`)
+    case startFailed
+}
+
+/// 16 kHz mono Float32, what speech models read (`SPEECH_SAMPLE_RATE`, contracts speech.ts:394).
+nonisolated let dictationFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+
+/// Resamples any PCM buffer to `dictationFormat`. One per input format; it keeps its filter state between chunks.
+nonisolated final class DictationResampler {
+    private let converter: AVAudioConverter
+    private let ratio: Double
+
+    init?(from input: AVAudioFormat) {
+        guard let converter = AVAudioConverter(from: input, to: dictationFormat) else { return nil }
+        self.converter = converter
+        ratio = dictationFormat.sampleRate / input.sampleRate
+    }
+
+    func convert(_ buffer: AVAudioPCMBuffer, last: Bool = false) -> [Float] {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: dictationFormat, frameCapacity: capacity) else { return [] }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given {
+                status.pointee = last ? .endOfStream : .noDataNow
+                return nil
+            }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let data = out.floatChannelData else { return [] }
+        return Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+    }
+}
+
+/// The default input device through AVAudioEngine. Nothing is created before `start`, and `stop` releases the
+/// engine, so the microphone is open only while the user records.
+@MainActor
+public final class MicrophoneDictationSource: DictationAudioSource {
+    private var engine: AVAudioEngine?
+    private var observer: NSObjectProtocol?
+
+    public init() {}
+
+    public func start(onSamples: @escaping @MainActor ([Float]) -> Void, onEnd: @escaping @MainActor (Error?) -> Void) async throws {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: break
+        case .notDetermined:
+            // Asked on the first press only, never earlier (requestMicrophone.ts).
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw DictationAudioError.microphoneBlocked }
+        default: throw DictationAudioError.microphoneBlocked
+        }
+        guard AVCaptureDevice.default(for: .audio) != nil else { throw DictationAudioError.microphoneMissing }
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0, let resampler = DictationResampler(from: format) else {
+            throw DictationAudioError.microphoneMissing
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            let samples = resampler.convert(buffer)
+            guard !samples.isEmpty else { return }
+            Task { @MainActor in onSamples(samples) }
+        }
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            throw DictationAudioError.startFailed
+        }
+        self.engine = engine
+        // A device that goes away mid-recording ends it ("Voice recording was interrupted.").
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.engine != nil else { return }
+                self.stop()
+                onEnd(DictationAudioError.startFailed)
+            }
+        }
+    }
+
+    public func stop() {
+        observer.map(NotificationCenter.default.removeObserver)
+        observer = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+}
+
+/// A sound file played as if spoken, at real time in 100 ms chunks, for tests (`paced: false`) and on-screen checks.
+@MainActor
+public final class FileDictationSource: DictationAudioSource {
+    private let url: URL
+    private let paced: Bool
+    private var timer: Timer?
+
+    public init(url: URL, paced: Bool = true) {
+        self.url = url
+        self.paced = paced
+    }
+
+    /// The whole file as 16 kHz mono samples.
+    public nonisolated static func samples(of url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return [] }
+        try file.read(into: buffer)
+        guard let resampler = DictationResampler(from: file.processingFormat) else { throw DictationAudioError.startFailed }
+        return resampler.convert(buffer, last: true)
+    }
+
+    public func start(onSamples: @escaping @MainActor ([Float]) -> Void, onEnd: @escaping @MainActor (Error?) -> Void) async throws {
+        let all = try Self.samples(of: url)
+        guard paced else { onSamples(all); return }
+        var offset = 0
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let end = min(all.count, offset + 1600)
+                if offset < end { onSamples(Array(all[offset..<end])) }
+                offset = end
+                // The file ran out: the recording holds silence until the user stops it.
+                if offset >= all.count { self?.timer?.invalidate(); self?.timer = nil }
+            }
+        }
+    }
+
+    public func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+extension Array where Element == Float {
+    /// The chunk's loudness for the level meter, 0 to 1 (`lift` of an RMS level, VoiceLevelLine.tsx).
+    public var dictationLevel: Double {
+        guard !isEmpty else { return 0 }
+        let rms = (reduce(0) { $0 + Double($1 * $1) } / Double(count)).squareRoot()
+        return Swift.min(1, rms * 6).squareRoot()
+    }
+}
