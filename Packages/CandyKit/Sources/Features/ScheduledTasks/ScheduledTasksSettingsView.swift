@@ -454,16 +454,22 @@ final class ScheduledTaskEditor {
     /// The bound thread's title, else what the first run does (ScheduledTasksSettings.tsx:1320-1325).
     var destinationLabel: String {
         if !draft.threadId.isEmpty {
-            let title = context.schedulableThreads?(environmentId).first { $0.id == draft.threadId }?.title.trimmingCharacters(in: .whitespaces) ?? ""
+            let title = ((context.schedulableThreads?(environmentId) ?? []) + olderThreads)
+                .first { $0.id == draft.threadId }?.title.trimmingCharacters(in: .whitespaces) ?? ""
             return title.isEmpty ? "Thread \(draft.threadId)" : title
         }
         return draft.threadMode == "new_thread" ? "New thread each run" : "Started by the first run"
     }
 
+    /// Older settled threads the title search found while this editor is open (ScheduledTasksSettings.tsx:1524).
+    var olderThreads: [ScheduledTaskThreadOption] = []
+
     /// `scheduledTaskDestinationThreads` (logic.ts:402-423): the project's other listed, unarchived threads, newest first.
     var destinationThreads: [ScheduledTaskThreadOption] {
         let project = selectedProjectId
-        return (context.schedulableThreads?(environmentId) ?? [])
+        let listed = context.schedulableThreads?(environmentId) ?? []
+        let ids = Set(listed.map(\.id))
+        return (listed + olderThreads.filter { !ids.contains($0.id) })
             .filter { $0.projectId == project && $0.id != draft.threadId }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -1038,7 +1044,6 @@ final class ScheduledTaskPairView: DSView {
 /// A fixed-width control in an inline row.
 /// `ScheduledTaskDestination`: the mode select, a thread trigger that opens the project's threads (New
 /// thread each run first, then the current one, then by update), and the notes.
-// ponytail: the thread menu has no search field and lists the loaded shells only; T3 searches older settled threads too (useThreadSearch)
 final class ScheduledTaskDestinationField: DSView {
     private weak var editor: ScheduledTaskEditor?
     private let label = FormLabel.make("Destination")
@@ -1116,9 +1121,33 @@ final class ScheduledTaskDestinationField: DSView {
         }
         items += rows("")
         let menu = MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4))
-        // ponytail: filters the listed threads only; T3 also mounts older settled threads from the server's title search
-        menu?.search = MenuSearch(placeholder: "Search all threads...") { query in
-            query.trimmingCharacters(in: .whitespaces).isEmpty ? items : rows(query)
+        // Typing also asks the server for older settled threads by title, which the shell leaves out
+        // (`useThreadSearch` with `titlesOnly`, ScheduledTasksSettings.tsx:1524-1530), after T3's 200 ms debounce.
+        let reload = MenuSearchReload()
+        menu?.search = MenuSearch(placeholder: "Search all threads...", reload: reload) { [weak self] query in
+            self?.searchOlder(query, reload: reload)
+            return query.trimmingCharacters(in: .whitespaces).isEmpty ? items : rows(query)
+        }
+    }
+
+    private var olderSearch: Task<Void, Never>?
+    private var olderQuery = ""
+
+    private func searchOlder(_ query: String, reload: MenuSearchReload) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != olderQuery else { return }
+        olderQuery = trimmed
+        olderSearch?.cancel()
+        guard let e = editor, let search = e.context.searchOlderThreadTitles,
+              trimmed.utf16.count >= SidebarModel.threadSearchMinLength else { return }
+        let env = e.environmentId, project = e.selectedProjectId
+        olderSearch = Task { [weak self, weak e] in
+            try? await Task.sleep(for: .milliseconds(SidebarModel.threadSearchDebounceMs))
+            guard !Task.isCancelled, let found = await search(env, project, trimmed), !Task.isCancelled,
+                  let e, e.environmentId == env else { return }
+            let known = Set(e.olderThreads.map(\.id))
+            e.olderThreads += found.filter { !known.contains($0.id) }.prefix(max(0, 1000 - e.olderThreads.count))
+            if self?.olderQuery == trimmed { reload.run() }
         }
     }
 

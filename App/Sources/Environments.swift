@@ -1079,6 +1079,20 @@ final class Environments {
         return matches.map { EnvironmentScope.scope($0, id) }
     }
 
+    /// One project's older settled threads whose titles match `query`, which the shell leaves out
+    /// (`titlesOnly` with `projectIds`, threadSearch.ts:126-151). Empty when the shell omits none; nil on failure.
+    func searchOlderTitles(_ query: String, environmentId id: String, projectId: String) async -> [ThreadShell]? {
+        guard let session = session(id) else { return nil }
+        guard session.omissions.omitOlderSettled, let cut = await session.store.snapshot?.olderSettled else { return [] }
+        let payload: [String: JSONValue] = [
+            "query": .string(query), "titlesOnly": .bool(true), "olderSettledBefore": .string(cut.before),
+            "environmentLabel": .string(entries[id]?.label ?? ""), "projectIds": .array([.string(projectId)]),
+        ]
+        guard let json = try? await session.supervisor.request("orchestration.searchThreads", payload: .object(payload)),
+              let result = try? json.decode(as: ThreadSearchResult.self) else { return nil }
+        return result.threads ?? []
+    }
+
     func clearShellSearch() {
         shellSearchGeneration += 1
         for entry in entries.values {

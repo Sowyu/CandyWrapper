@@ -96,6 +96,13 @@ extension SettingsController {
                                           model: ($0.modelSelection.instanceId.rawValue, $0.modelSelection.model))
             }
         }
+        c.searchOlderThreadTitles = { [weak self] env, projectId, query in
+            await self?.environments.searchOlderTitles(query, environmentId: env, projectId: projectId)?
+                .filter { $0.archivedAt == nil && $0.lineage.isListed }.map {
+                    ScheduledTaskThreadOption(id: $0.id.rawValue, projectId: $0.projectId.rawValue, title: $0.title, updatedAt: $0.updatedAt.raw,
+                                              model: ($0.modelSelection.instanceId.rawValue, $0.modelSelection.model))
+                }
+        }
         c.subscribeProviderAuth = { [weak self] env, instance, receive in
             guard let supervisor = self?.environments.session(env)?.supervisor else { return nil }
             return supervisor.subscribe("provider.auth.subscribe", payload: { .object(["instanceId": .string(instance)]) }) { event in
