@@ -13,6 +13,10 @@ struct PullRequestCommentPreviewTests {
         ("```md\n[!TIP]\n> [!WARNING]\n```\n\n    [!NOTE]", "[!TIP] > [!WARNING] [!NOTE]"),
         ("Review :codex-file-citation{purpose='output'} safely.", "Review :codex-file-citation{purpose='output'} safely."),
         (":codex-followup[Prepare **print** version]", ":codex-followup[Prepare **print** version]"),
+        // 288b0ebb0a (#52438), 2f1355926e (#53926) at 6360.
+        ("Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."),
+        ("Linux<img src=\"linux.svg\">Windows", "Linux Windows"),
+        ("Fixed.<img alt=\"Screenshot\" src=\"a.png\">Done", "Fixed. Screenshot Done"),
     ])
     func readableText(_ body: String, _ expected: String) {
         #expect(PullRequestDetailLogic.collapsedSummary(body) == expected)

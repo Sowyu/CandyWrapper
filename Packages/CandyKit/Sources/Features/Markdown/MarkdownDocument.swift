@@ -469,33 +469,55 @@ public struct MarkdownDocument: Sendable, Equatable {
         }
 
         private func table(_ element: Element, style: HTMLStyle, depth: Int) -> MarkdownBlock? {
-            var head: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
-            var body: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
-            func row(_ tr: Element) -> [(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)] {
-                tr.children.compactMap { child in
-                    guard case .element(let cell) = child, cell.name == "td" || cell.name == "th" else { return nil }
+            typealias Cell = (runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)
+            // Rows by section: thead, tbody and implicit rows, tfoot. A browser draws the footer last wherever it is written (#44731).
+            var sections: [[[Cell]]] = [[], [], []]
+            // A merged cell fills the columns and rows it spans with empty cells, so values stay under their headers
+            // as T3's copy puts them (#52427, #45056).
+            // ponytail: spans are copied, not drawn merged; draw them merged if a reply's table looks wrong
+            var spanned: [Int: Int] = [:]
+            func row(_ tr: Element) -> [Cell] {
+                var out: [Cell] = []
+                func fill() {
+                    while let left = spanned[out.count], left > 0 {
+                        spanned[out.count] = left - 1
+                        out.append(([], .none, false))
+                    }
+                }
+                for case .element(let cell) in tr.children where cell.name == "td" || cell.name == "th" {
+                    fill()
+                    guard out.count < 100 else { break }
                     let align: MarkdownTable.Alignment = switch cell.attributes["align"]?.lowercased() {
                     case "center": .center
                     case "right": .right
                     case "left": .left
                     default: .none
                     }
-                    return (inline(pieces(cell.children, style: style, depth: depth + 2)), align, cell.name == "th")
+                    func span(_ name: String, _ most: Int) -> Int {
+                        min(most, max(1, cell.attributes[name].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } ?? 1))
+                    }
+                    let columns = span("colspan", 100 - out.count), rows = span("rowspan", 1000)
+                    out.append((inline(pieces(cell.children, style: style, depth: depth + 2)), align, cell.name == "th"))
+                    out += Array(repeating: ([], .none, false), count: columns - 1)
+                    if rows > 1 { for c in out.count - columns..<out.count { spanned[c] = rows - 1 } }
                 }
+                fill()
+                return out
             }
-            func collect(_ parent: Element, inHead: Bool) {
+            func collect(_ parent: Element, section: Int) {
                 for case .element(let child) in parent.children {
                     switch child.name {
-                    case "tr": if inHead { head.append(row(child)) } else { body.append(row(child)) }
-                    case "thead": collect(child, inHead: true)
-                    case "tbody", "tfoot": collect(child, inHead: false)
+                    case "tr": sections[section].append(row(child))
+                    case "thead": spanned = [:]; collect(child, section: 0)
+                    case "tbody": spanned = [:]; collect(child, section: 1)
+                    case "tfoot": spanned = [:]; collect(child, section: 2)
                     default: break
                     }
                 }
             }
-            collect(element, inHead: false)
+            collect(element, section: 1)
             // ponytail: a table without a header row draws its first row as the header; add a headerless table if replies need it
-            var rows = head + body
+            var rows = sections.flatMap { $0 }
             guard !rows.isEmpty else { return nil }
             let header = rows.removeFirst()
             // ponytail: 100 columns, so one wide row and many short ones can't pad out to millions of cells; raise it if a reply needs more

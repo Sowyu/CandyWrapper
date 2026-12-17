@@ -1546,14 +1546,15 @@ public final class MarkdownView: DSView {
     }
 
     func copiedMarkdown(_ range: NSRange) -> String {
-        // A nil box is a table cut from the selected cells, copied as it is.
-        var pieces: [(text: String, box: MarkdownTextBox?)] = []
+        // A table piece is cut from the selected cells; its box is the first cell's, for the quotes around it.
+        var pieces: [(text: String, box: MarkdownTextBox?, table: Bool)] = []
         var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
         // Cells selected in one table, two or more, copy as a table of those cells.
         func flushCells() {
             if let table = MarkdownSelectionCopy.table(cells) {
+                let first = pieces[pieces.count - cells.count].box
                 pieces.removeLast(cells.count)
-                pieces.append((MarkdownLayout.tableMarkdown(table), nil))
+                pieces.append((MarkdownLayout.tableMarkdown(table), first, true))
             }
             cells = []
         }
@@ -1568,31 +1569,47 @@ public final class MarkdownView: DSView {
             } else {
                 flushCells()
             }
-            pieces.append((box.copyMarkdown(local), box))
+            pieces.append((box.copyMarkdown(local), box, false))
         }
         flushCells()
-        guard pieces.count > 1 else {
+        // A callout's title copies as the callout's opening line, which the first block inside it writes.
+        if pieces.count > 1 { pieces.removeAll { $0.box?.copyCalloutTitle == true } }
+        // A table keeps the quotes around it even alone (#56683).
+        guard pieces.count > 1 || pieces.first?.table == true else {
             guard let only = pieces.first else { return "" }
-            return only.box.map { $0.copyFence == nil } ?? false ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+            return only.table || only.box.map { $0.copyFence != nil } ?? true ? only.text : MarkdownSelectionCopy.escapeBlockStarts(only.text)
         }
+        // A selection that starts inside a nested list or a list item's later block drops the indent above it
+        // (#56595, #56683): the indent every piece shares after its quotes goes.
+        func split(_ marker: String) -> (quote: String, rest: Substring) {
+            guard let last = marker.lastIndex(of: ">") else { return ("", marker[...]) }
+            let end = marker.index(after: last)
+            let quote = end < marker.endIndex && marker[end] == " " ? marker.index(after: end) : end
+            return (String(marker[..<quote]), marker[quote...])
+        }
+        let shared = pieces.compactMap { $0.box.map { split($0.copyMarker ?? "").rest.prefix { $0 == " " }.count } }.min() ?? 0
         var out = ""
         var previousQuote: String?
         var previousList = false
-        for (index, (text, box)) in pieces.enumerated() {
-            let marker = box?.copyMarker ?? ""
+        var previousCallout: String?
+        for (index, (text, box, table)) in pieces.enumerated() {
+            let parts = split(box?.copyMarker ?? "")
+            let marker = parts.quote + parts.rest.dropFirst(shared)
             let quote = String(marker.prefix { $0 == ">" || $0 == " " })
-            let block: String
-            if box == nil || box?.copyFence != nil {
-                // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
-                block = text
+            var block: String
+            if table || box?.copyFence != nil {
+                // Code copies as shown, without fences (markdown-clipboard.ts:88-91), under its quotes and indent.
+                block = text.split(separator: "\n", omittingEmptySubsequences: false).map { quote + $0 }.joined(separator: "\n")
             } else if marker.hasPrefix("#") {
                 // A trailing `#` run would close the ATX heading.
                 block = marker + text.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/[ \t]*\n[ \t]*/#, with: " ")
                     .replacing(#/(^|[ \t])(#+)$/#) { $0.1 + "\\" + $0.2 }
             } else {
                 let body = MarkdownSelectionCopy.escapeBlockStarts(text.trimmingCharacters(in: .whitespaces))
-                block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
+                block = marker + (quote.isEmpty ? body : body.replacingOccurrences(of: "\n", with: "\n" + quote))
             }
+            if let callout = box?.copyCallout, callout != previousCallout { block = callout + "\n" + block }
+            previousCallout = box?.copyCallout
             if index > 0 {
                 if previousList, box?.copyListItem == true { out += "\n" }
                 else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
@@ -1601,7 +1618,7 @@ public final class MarkdownView: DSView {
             }
             out += block
             previousQuote = quote
-            previousList = box?.copyListItem ?? false
+            previousList = !table && box?.copyListItem == true
         }
         return out
     }

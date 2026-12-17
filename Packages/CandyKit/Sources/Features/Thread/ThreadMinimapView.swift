@@ -32,7 +32,6 @@ public struct ThreadMinimapItem: Equatable, Sendable {
 
     /// `resolveTimelineMinimapPreview` (timelineMinimapItems.ts:94-110): whitespace compacted, and the answer
     /// read as plain text from its first 1,500 characters, so the tooltip never shows markdown source.
-    // ponytail: inline HTML stays as its source text; strip tags like `markdownNodeText` (:67-79) if replies with HTML show it.
     var resolvedPreview: (user: String?, assistant: String?) {
         resolvePreview()
     }
@@ -66,7 +65,8 @@ public struct ThreadMinimapItem: Equatable, Sendable {
     /// `markdownNodeText` (:60-86): inline content joins as is, blocks with a space; images give their alt.
     static func text(_ block: MarkdownBlock, threadTitle: (String) -> String? = { _ in nil }) -> String {
         func text(_ block: MarkdownBlock) -> String { Self.text(block, threadTitle: threadTitle) }
-        func runs(_ r: [InlineRun]) -> String { r.map { $0.threadLinkText(title: threadTitle) }.joined() }
+        // Footnote calls and the notes stay out of the tooltip (6360 timelineMinimapItems.ts, #44457).
+        func runs(_ r: [InlineRun]) -> String { r.filter { $0.extras?.footnote != true }.map { $0.threadLinkText(title: threadTitle) }.joined() }
         switch block {
         case .paragraph(let r), .heading(_, let r): return runs(r)
         case .list(let list): return list.items.map { $0.blocks.map(text).joined(separator: " ") }.joined(separator: " ")
@@ -76,6 +76,7 @@ public struct ThreadMinimapItem: Equatable, Sendable {
         case .rule: return ""
         case .image(let alt, _): return alt
         case .math(let math): return math.copySource
+        case .container(let c) where c.kind == .footnotes: return ""
         case .container(let c): return ([runs(c.summaryRuns)] + c.blocks.map(text)).filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
