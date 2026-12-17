@@ -1362,6 +1362,8 @@ final class ThreadController {
         ports = PortForwardController(environments: environments, config: { [weak self] env in self?.composer.config(env) },
                                       toasts: { [weak self] in self?.panel.toasts })
         browser.ports = ports
+        browser.hostedSideChat = { [weak self] in self?.sideChats?.shownThread }
+        sideChats.onShownChange = { [weak self] in self?.browser?.sync() }
         panel.timeline.worktreeSetup.onOpenTerminal = { [weak self] in
             guard let self, let id = self.panel.timeline.worktreeSetup.snapshot?.terminalId else { return }
             self.terminal.openExistingSetupTerminal(id)

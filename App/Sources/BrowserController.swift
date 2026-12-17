@@ -67,7 +67,15 @@ final class BrowserController {
     private var panelFramed = false
 
     /// The floating player's tab per thread key, and where it was dragged.
-    private var miniTab: [String: String] = [:]
+    private var miniTab: [String: String] = [:] {
+        didSet { miniThread = miniThread.filter { miniTab[$0.key] != nil } }
+    }
+    /// A floating tab that belongs to a side chat, by host key (`PreviewMiniPlayerSource.threadId`, 6360 #55300).
+    private var miniThread: [String: ThreadId] = [:]
+    /// The side chat this thread's panel shows (`rightPanelHostRef`): its agent's revealed tabs float over this chat.
+    var hostedSideChat: () -> ThreadId? = { nil }
+    private var sideThread: ThreadId?
+    private var sideListTask: Task<Void, Never>?
 
     private var discovery: (environmentId: String, configured: [String], task: Task<Void, Never>)?
     private var discovered: [String: DiscoveredLocalServerList] = [:]
@@ -107,7 +115,7 @@ final class BrowserController {
         wireViewer(view.viewer, mini: false)
         wireViewer(panel.miniPlayer.viewer, mini: true)
         panel.miniPlayer.onOpenInPanel = { [weak self] in
-            guard let self, let key = self.threadKey, let tab = self.miniTab[key] else { return }
+            guard let self, let key = self.threadKey, let tab = self.miniTab[key], self.miniThread[key] == nil else { return }
             self.miniTab[key] = nil
             self.panel.mutatePanel { $0.openBrowser(tab); return [] }
             self.render()
@@ -134,7 +142,24 @@ final class BrowserController {
     func sync() {
         let id = files?.currentThreadId
         if id != threadId { switchThread(id) }
+        syncSideChat()
         render()
+    }
+
+    /// `PreviewSessionSync` runs for a side chat too since 14bd0d33e4 (ChatView.tsx at 6360): its tab list follows
+    /// the same environment event stream as the host's.
+    private func syncSideChat() {
+        let side = hostedSideChat().flatMap { $0 != threadId && $0.environmentId != nil && $0.environmentId == threadId?.environmentId ? $0 : nil }
+        guard side != sideThread else { return }
+        if let old = sideThread {
+            for (host, thread) in miniThread where thread == old { miniTab[host] = nil }
+            states[old.rawValue] = nil
+            revealBaseline[old.rawValue] = nil
+        }
+        sideThread = side
+        sideListTask?.cancel()
+        sideListTask = nil
+        if let side, let env = side.environmentId, serverBrowser[env] == true { fetchList(side) }
     }
 
     private func switchThread(_ id: ThreadId?) {
@@ -169,6 +194,7 @@ final class BrowserController {
             if let id = self.threadId, id.environmentId == env {
                 self.panel.browserAvailable = supported
                 if supported { self.startSync(env, thread: id) }
+                if supported, let side = self.sideThread, side.environmentId == env { self.fetchList(side) }
                 self.render()
             }
         }
@@ -190,21 +216,23 @@ final class BrowserController {
 
     private func fetchList(_ thread: ThreadId) {
         guard let env = thread.environmentId, let shell = environments.session(env) else { return }
-        listTask?.cancel()
-        listTask = Task { [weak self] in
+        let side = thread == sideThread && thread != threadId
+        (side ? sideListTask : listTask)?.cancel()
+        let task = Task { [weak self] in
             guard let reply = try? await shell.supervisor.request(PreviewRPC.list, payload: .object(["threadId": .string(thread.localId.rawValue)])),
                   let list = try? JSONValueDecoder().decode(PreviewListResult.self, from: reply), !Task.isCancelled, let self else { return }
             self.mutateState(thread) { $0.reconcile(list) }
         }
+        if side { sideListTask = task } else { listTask = task }
     }
 
     private func apply(_ event: PreviewEvent, environmentId: String) {
         let key = EnvironmentScope.key(environmentId, event.threadId)
-        guard states[key] != nil || key == threadKey else { return }
+        guard states[key] != nil || key == threadKey || key == sideThread?.rawValue else { return }
         let thread = ThreadId(key)
         var refetch = false
         mutateState(thread) { refetch = !$0.apply(event) }
-        if refetch, thread == threadId { fetchList(thread) }
+        if refetch, thread == threadId || thread == sideThread { fetchList(thread) }
     }
 
     /// Applies a change to a thread's tabs and lets the panel follow (`reconcileBrowserSurfaces`
@@ -216,6 +244,11 @@ final class BrowserController {
         change(&state)
         guard state != before else { return }
         states[key] = state
+        if thread == sideThread, thread != threadId, let host = threadKey {
+            followSideChat(thread, before: before, state: state, host: host)
+            render()
+            return
+        }
         guard thread == threadId else { return }
         let surfacesBefore = panel.panelState.surfaces
         let panelTabBefore = panel.panelState.active?.browserTabId
@@ -236,7 +269,7 @@ final class BrowserController {
             states[key] = state
         }
         checkReveals(state, key: key, surfaces: surfacesBefore)
-        if let tab = miniTab[key], state.listLoaded, state.sessions[tab] == nil { miniTab[key] = openers[tab] }
+        if let tab = miniTab[key], miniThread[key] == nil, state.listLoaded, state.sessions[tab] == nil { miniTab[key] = openers[tab] }
         recordTitles(state, since: before)
         render()
     }
@@ -261,8 +294,35 @@ final class BrowserController {
                 states[key]?.setActive(session.tabId)
             } else if surface == nil || !panel.panelState.isOpen, ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview") {
                 miniTab[key] = session.tabId
+                miniThread[key] = nil
             }
         }
+    }
+
+    /// `revealServerTabs` and `followPreviewSessions` for the side chat in this thread's panel (agentOpenedPreviews.ts
+    /// at 6360, 14bd0d33e4): the host's panel can't hold another thread's browser, so a revealed tab floats over this
+    /// chat, and a closed one hands the float to its opener or closes it.
+    private func followSideChat(_ thread: ThreadId, before: ThreadPreviewState, state: ThreadPreviewState, host: String) {
+        guard state.listLoaded else { return }
+        let key = thread.rawValue
+        let server = state.sessions.values.filter(\.isServerTab)
+        let next = Dictionary(server.map { ($0.tabId, $0.revealRequest?.id ?? "") }, uniquingKeysWith: { a, _ in a })
+        let previous = revealBaseline[key]
+        revealBaseline[key] = next
+        if let previous {
+            let autoShow = ClientSettingsStore.shared.current.bool("browserAutoShowFloatingPreview")
+            for session in server {
+                let requested = session.revealRequest
+                let fresh = requested.map { previous[session.tabId] != $0.id } ?? (previous[session.tabId] == nil)
+                guard fresh, session.reveal == true, autoShow || requested?.force == true else { continue }
+                miniTab[host] = session.tabId
+                miniThread[host] = thread
+            }
+        }
+        guard miniThread[host] == thread, let tab = miniTab[host], state.sessions[tab] == nil else { return }
+        let opener = before.sessions[tab]?.openerTabId.flatMap { state.sessions[$0] != nil ? $0 : nil }
+        miniTab[host] = opener
+        if opener != nil { miniThread[host] = thread }
     }
 
     // MARK: Rendering
@@ -324,12 +384,16 @@ final class BrowserController {
         // The floating player: its tab unless the panel shows that tab right now.
         let key = threadKey
         // `dockFloatingPreviewInPanel` (agentOpenedPreviews.ts:347-358 at 6316): the float ends once the panel shows its tab.
-        if let key, let floating = miniTab[key], panel.panelState.isOpen, panelTab?.tabId == floating { miniTab[key] = nil }
+        // A side chat's float shows that chat's tab, which the host's panel never holds.
+        let source = key.flatMap { miniThread[$0] }
+        if source == nil, let key, let floating = miniTab[key], panel.panelState.isOpen, panelTab?.tabId == floating { miniTab[key] = nil }
         let tab = key.flatMap { miniTab[$0] }
-        let shownInPanel = panel.panelState.isOpen && panelTab?.tabId == tab
-        if let tab, let snapshot = state.sessions[tab], snapshot.isServerTab, !shownInPanel, windowVisible {
+        let floatState = source.flatMap { states[$0.rawValue] } ?? state
+        let shownInPanel = source == nil && panel.panelState.isOpen && panelTab?.tabId == tab
+        panel.miniPlayer.opensInPanel = source == nil
+        if let tab, let snapshot = floatState.sessions[tab], snapshot.isServerTab, !shownInPanel, windowVisible {
             panel.miniPlayerShown = true
-            ensureStream(mini: true, tabId: tab)
+            ensureStream(mini: true, tabId: tab, thread: source)
         } else {
             panel.miniPlayerShown = false
             stopStream(mini: true)
@@ -533,8 +597,8 @@ final class BrowserController {
 
     // MARK: Streams
 
-    private func ensureStream(mini: Bool, tabId: String) {
-        guard let id = threadId, let env = id.environmentId, let shell = environments.session(env) else { return stopStream(mini: mini) }
+    private func ensureStream(mini: Bool, tabId: String, thread: ThreadId? = nil) {
+        guard let id = thread ?? threadId, let env = id.environmentId, let shell = environments.session(env) else { return stopStream(mini: mini) }
         let key = "\(id.rawValue)\u{0}\(tabId)"
         // A replaced session (re-pairing) gets a new client on its own route and token.
         if let s = mini ? miniStream : panelStream, s.key == key, s.owner === shell { return }
@@ -641,9 +705,10 @@ final class BrowserController {
             if viewer.selectMenu?.id == id { viewer.selectMenu = nil }
         case .popup(let tabId):
             // `showPreviewPopup`: a floating opener floats the popup, else the panel switches to it.
-            whenKnown(tabId) { [weak self] in
+            let source = mini ? threadKey.flatMap { miniThread[$0] } : nil
+            whenKnown(tabId, in: source) { [weak self] in
                 guard let self, let key = self.threadKey else { return }
-                if mini { self.miniTab[key] = tabId } else { self.panel.mutatePanel { $0.openBrowser(tabId); return [] } }
+                if mini { self.miniTab[key] = tabId; self.miniThread[key] = source } else { self.panel.mutatePanel { $0.openBrowser(tabId); return [] } }
                 self.render()
             }
         case .pointer(let phase, let x, let y, let sequence):
@@ -654,12 +719,17 @@ final class BrowserController {
     }
 
     /// `whenPreviewTabKnown`: runs once the tab is in the thread's list.
-    private func whenKnown(_ tabId: String, attempts: Int = 20, _ body: @escaping () -> Void) {
-        if currentState?.sessions[tabId] != nil { body(); return }
+    private func whenKnown(_ tabId: String, in thread: ThreadId? = nil, attempts: Int = 20, _ body: @escaping () -> Void) {
+        if (thread ?? threadId).flatMap({ states[$0.rawValue] })?.sessions[tabId] != nil { body(); return }
         guard attempts > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            MainActor.assumeIsolated { self?.whenKnown(tabId, attempts: attempts - 1, body) }
+            MainActor.assumeIsolated { self?.whenKnown(tabId, in: thread, attempts: attempts - 1, body) }
         }
+    }
+
+    /// The thread a viewer's tab belongs to: a side chat's for its float, else the panel's thread.
+    private func streamThread(mini: Bool) -> ThreadId? {
+        (mini ? threadKey.flatMap { miniThread[$0] } : nil) ?? threadId
     }
 
     private func wireViewer(_ viewer: ServerBrowserView, mini: Bool) {
@@ -674,7 +744,7 @@ final class BrowserController {
             if !mini { s.client.send(.resize(width: Int(size.width), height: Int(size.height))) }
             let scale = self.panel.window?.backingScaleFactor ?? 2
             let need = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-            if need.width > s.cap.width || need.height > s.cap.height, let id = self.threadId, let env = id.environmentId,
+            if need.width > s.cap.width || need.height > s.cap.height, let id = self.streamThread(mini: mini), let env = id.environmentId,
                let shell = self.environments.session(env) {
                 // Outgrowing the cap raises it in place; a server without `frameCap` needs a reconnect, which drops
                 // control (#52822).
@@ -689,7 +759,7 @@ final class BrowserController {
     }
 
     private func restart(mini: Bool) {
-        guard let s = mini ? miniStream : panelStream, let id = threadId, let env = id.environmentId,
+        guard let s = mini ? miniStream : panelStream, let id = streamThread(mini: mini), let env = id.environmentId,
               let shell = environments.session(env) else { return }
         startClient(key: s.key, tabId: s.tabId, mini: mini, shell: shell, threadLocal: id.localId.rawValue, cap: s.cap)
     }
@@ -698,7 +768,7 @@ final class BrowserController {
 
     /// `uploadPreviewStreamFiles`: multipart `file` parts to the page's open picker; none cancels it.
     private func upload(_ urls: [URL], mini: Bool) {
-        guard let s = mini ? miniStream : panelStream, let chooser = s.chooser, let id = threadId, let env = id.environmentId,
+        guard let s = mini ? miniStream : panelStream, let chooser = s.chooser, let id = streamThread(mini: mini), let env = id.environmentId,
               let shell = environments.session(env) else { return }
         let http = shell.http, token = shell.token, tab = s.tabId, thread = id.localId.rawValue
         let viewer = mini ? panel.miniPlayer.viewer : view.viewer
