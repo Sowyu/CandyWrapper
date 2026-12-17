@@ -265,7 +265,8 @@ public struct Notebook: Equatable, Sendable {
                 guard i < chars.count, let final = chars[i].asciiValue, (0x40...0x7E).contains(final) else { break }
                 i += 1
                 guard !intermediates, params.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ";") }) else { break }
-                let first = Int(params.split(separator: ";", omittingEmptySubsequences: false).first ?? "") ?? 0
+                // Clamped: a huge count in a file must not overflow the column sums below.
+                let first = min(1 << 30, Int(params.split(separator: ";", omittingEmptySubsequences: false).first ?? "") ?? 0)
                 let n = max(1, first)
                 switch Character(UnicodeScalar(final)) {
                 case "K":

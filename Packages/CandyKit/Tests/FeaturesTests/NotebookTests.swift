@@ -195,5 +195,7 @@ struct NotebookTests {
         for s in ["\u{1B}", "\u{1B}[", "\u{1B}[12", "a\u{9B}", "\u{1B}\u{0}", "x\u{1B}]title", "\r\u{1B}[99999@"] {
             _ = Notebook.streamText(s)
         }
+        // Counts as large as Int.max stay clamped instead of overflowing the column.
+        for final in "@CDGKPXZ`ab" { _ = Notebook.streamText("ab\u{1B}[9223372036854775807\(final)c\u{8}") }
     }
 }

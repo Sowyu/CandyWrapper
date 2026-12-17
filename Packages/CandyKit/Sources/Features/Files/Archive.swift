@@ -315,7 +315,7 @@ public struct Archive: Sendable {
             if flags & 16 != 0 { while at < data.count, data[data.startIndex + at] != 0 { at += 1 }; at += 1 }
             if flags & 2 != 0 { at += 2 }
             guard at < data.count else { throw .damaged }
-            let (member, used) = try inflateMember(data.subdata(in: data.startIndex + at ..< data.endIndex), limit: limit - output.count)
+            let (member, used) = try inflateMember(data[(data.startIndex + at)...], limit: limit - output.count)
             output.append(member)
             // The CRC and size trailer.
             start = at + used + 8
@@ -352,7 +352,8 @@ public struct Archive: Sendable {
         return output
     }
 
-    /// One gzip member's raw DEFLATE data and how many input bytes it used. Compression's decoder reads past the
+    /// One gzip member's raw DEFLATE data and how many input bytes it used. `input` is a slice, since copying the rest
+    /// of the file for each member makes a file of many tiny ones take minutes. Compression's decoder reads past the
     /// stream's end, so this uses zlib, which stops there.
     private static func inflateMember(_ input: Data, limit: Int) throws(Failure) -> (Data, Int) {
         var stream = z_stream()
