@@ -146,12 +146,19 @@ public enum PromptLinks {
 
     /// `promptLinkSourceControl.repository` (client-runtime promptLinks.ts:75-101 at 6347): the repository a
     /// repository, page, commit or change request URL is in, on a host CandyWrapper knows.
-    // ponytail: hosts are the built-in ones below; TanStack Source, Cursor Origin pages and Bitbucket Data Center
-    // read as unknown, add them when T3's source control definitions get a Swift port.
+    // ponytail: hosts are the built-in ones below; Bitbucket Data Center reads as unknown, add it when T3's source
+    // control definitions get a Swift port.
     public static func readRepository(_ value: String) -> Repository? {
         guard let c = URLComponents(string: value), let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
               var host = c.host?.lowercased(), !host.isEmpty else { return nil }
         if host == "www.github.com" { host = "github.com" }
+        // Cursor Origin's `repositoryUrlFromPage` (6360 source-control-cursor-origin definition.ts, 90d52b9829): a
+        // cursor.com/codebase page is a repository on its git host.
+        if host == "cursor.com" || host == "www.cursor.com" {
+            guard let m = c.percentEncodedPath.firstMatch(of: /^\/codebase\/([^\/]+\/[^\/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/),
+                  !m.1.split(separator: "/").contains(where: { $0.allSatisfy { $0 == "." } }) else { return nil }
+            return Repository(host: "origin.cursor.com", path: String(m.1), url: "https://origin.cursor.com/\(m.1)")
+        }
         // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
         guard let kind = HostKind(host), c.percentEncodedPath.range(of: #"/issues/\d+(?:/|$)"#, options: .regularExpression) == nil,
               var path = kind.repositoryPath(c.percentEncodedPath, host: host) else { return nil }
@@ -166,8 +173,12 @@ public enum PromptLinks {
 
     /// `promptLinkSourceControl.pullRequest`: the change request's repository and the host's own URL for it.
     public static func readPullRequest(_ value: String) -> PullRequest? {
-        guard let link = ChangeRequestURL.parse(value), let repository = readRepository(value), let kind = HostKind(repository.host) else { return nil }
-        return PullRequest(repository, number: link.number, url: repository.url + kind.changeRequestRoute + String(link.number))
+        guard let repository = readRepository(value), let kind = HostKind(repository.host) else { return nil }
+        let number = kind == .tanstack
+            ? URLComponents(string: value)?.percentEncodedPath.firstMatch(of: HostKind.tanstackPullRequest).flatMap { Int($0.2) }
+            : ChangeRequestURL.parse(value)?.number
+        guard let number, number > 0 else { return nil }
+        return PullRequest(repository, number: number, url: repository.url + kind.changeRequestRoute + String(number))
     }
 
     // MARK: Private
@@ -182,11 +193,15 @@ public enum PromptLinks {
 
     /// The built-in hosts `recognizeRemote` knows, with the routes `isRepositoryRoot` accepts below a repository.
     enum HostKind: Equatable {
-        case github, gitcafe, gitlab, bitbucket, azure, forgejo
+        case github, gitcafe, gitlab, bitbucket, azure, forgejo, tanstack
+
+        /// TanStack Source's `CHANGE_REQUEST_PATH`: the web spells the owner `@owner`, a clone URL may not.
+        nonisolated(unsafe) static let tanstackPullRequest = /^\/(?:@|%40)?([^\/@%]+\/[^\/]+)\/pull\/(\d+)(?:\/|$)/
 
         init?(_ host: String) {
             let labels = host.split(separator: ".")
-            if host == "git.cafe" || host == "staging.git.cafe" { self = .gitcafe }
+            if host == "source.tanstack.com" { self = .tanstack }
+            else if host == "git.cafe" || host == "staging.git.cafe" { self = .gitcafe }
             else if host == "github.com" || host.hasSuffix(".ghe.com") || labels.contains("github") { self = .github }
             else if host == "gitlab.com" || labels.contains("gitlab") { self = .gitlab }
             else if host == "bitbucket.org" { self = .bitbucket }
@@ -198,7 +213,7 @@ public enum PromptLinks {
         /// `changeRequestUrl`'s route below the repository URL.
         var changeRequestRoute: String {
             switch self {
-            case .github: "/pull/"
+            case .github, .tanstack: "/pull/"
             case .gitcafe, .forgejo: "/pulls/"
             case .gitlab: "/-/merge_requests/"
             case .bitbucket: "/pull-requests/"
@@ -224,6 +239,16 @@ public enum PromptLinks {
             case .gitcafe: return owned(["tree": any, "blob": any, "pulls": number])
             case .bitbucket: return owned(["src": any, "pull-requests": number, "commits": sha])
             case .azure: return group(/((?:[^\/]+\/)*_git\/[^\/]+)(?:\/pullrequest\/\d+(?:\/.*)?)?/)
+            case .tanstack:
+                // 27a4a4c80b: a pull request's repository is `@owner/name`, never the `.private` branch companion.
+                if let m = rawPath.firstMatch(of: Self.tanstackPullRequest) {
+                    return "@" + String(m.1).replacing(/(?i)\.private$/, with: "")
+                }
+                if let m = rawPath.firstMatch(of: /^\/(@[^\/@]+\/[^\/]+)\/(?:tree|blob)\/[^\/]/) { return String(m.1) }
+                // The root, as `@owner/name`; the companion has no page of its own.
+                guard segments.count == 2, segments[0].hasPrefix("@"), segments[1].range(of: #"(?i)\.private$"#, options: .regularExpression) == nil
+                else { return nil }
+                return path
             case .gitlab:
                 guard let dash = path.range(of: "/-/") else { return path }
                 let rest = path[dash.upperBound...].split(separator: "/").map(String.init)
