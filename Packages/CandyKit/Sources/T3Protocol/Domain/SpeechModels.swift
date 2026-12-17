@@ -78,6 +78,57 @@ extension Speech {
         return model.active ? "already-selected" : "needs-selection"
     }
 
+    /// `modelSortOrder` (speechModelBrowser.ts:6-11): the active model, installed, downloading, then the rest.
+    static func sortOrder(_ model: Model) -> Int {
+        if model.active { return 0 }
+        if model.state == "installed" { return 1 }
+        if model.state == "downloading" || model.state == "verifying" { return 2 }
+        return 3
+    }
+
+    /// `filterSpeechModels`: models that speak every chosen language, match the search in name or description and,
+    /// with `downloadedOnly`, are installed; sorted by "recommended", "size", "accuracy" or "speed".
+    public static func filterModels(_ models: [Model], search: String, languages: [String], downloadedOnly: Bool, sort: String,
+                                    accuracyLanguage: String, benchmarkTier: String?,
+                                    recommendations: [(id: String, role: Role)]? = nil) -> [Model] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let roles = recommendations ?? recommend(models, languages: languages, tier: benchmarkTier)
+        func score(_ m: Model) -> Double {
+            switch sort {
+            case "size": m.size
+            case "accuracy": m.errorPercent[accuracyLanguage] ?? .infinity
+            case "speed": benchmarkTier.flatMap { m.seconds($0) } ?? .infinity
+            default: Double(sortOrder(m) * 4 + (roles.firstIndex { $0.id == m.id } ?? 3))
+            }
+        }
+        let kept = models.filter { m in
+            languages.allSatisfy(m.languages.contains) && (!downloadedOnly || m.state == "installed")
+                && (query.isEmpty || (m.name + " " + m.description).lowercased().contains(query))
+        }
+        // A stable sort, like `toSorted`.
+        return kept.enumerated().sorted { a, b in
+            let (l, r) = (score(a.element), score(b.element))
+            if l != r { return l < r }
+            let (lo, ro) = (sortOrder(a.element), sortOrder(b.element))
+            return lo != ro ? lo < ro : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// `commonLanguages` (SpeechModelComparison.tsx:7-36).
+    static let commonLanguages = ["en", "zh", "hi", "es", "fr", "bn", "pt", "id", "ur", "ru", "de", "ja", "mr", "vi", "te", "sw",
+                                  "ha", "tr", "tl", "ta", "jw", "ko", "am", "th", "it", "gu", "kn", "yo"]
+
+    /// `orderSpeechLanguages`: the preferred languages, then the most spoken, then the rest by name.
+    public static func orderLanguages(_ languages: [String], preferred: [String], name: (String) -> String) -> [String] {
+        var order: [String] = []
+        for code in preferred + commonLanguages where !order.contains(code) { order.append(code) }
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return languages.sorted { l, r in
+            let (a, b) = (rank[l] ?? order.count, rank[r] ?? order.count)
+            return a != b ? a < b : name(l).localizedCompare(name(r)) == .orderedAscending
+        }
+    }
+
     /// `preferredSpeechLanguages`: the system's languages as bare codes, like ["en", "de"].
     public static func preferredLanguages(_ tags: [String] = Locale.preferredLanguages) -> [String] {
         tags.map { String($0.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "") }.filter { !$0.isEmpty }

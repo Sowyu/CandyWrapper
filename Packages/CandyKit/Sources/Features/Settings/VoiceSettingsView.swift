@@ -57,7 +57,8 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         if status?.environmentId != env { status = (env, nil) }
         Task { @MainActor [weak self] in
             let statusJSON = try? await request(env, "GET", Speech.statusPath, nil)
-            let modelsJSON = try? await request(env, "GET", Speech.modelsPath, nil)
+            // The browser ranks by benchmark, which only `?benchmarks=1` carries.
+            let modelsJSON = try? await request(env, "GET", Speech.modelsPath + "?benchmarks=1", nil)
             guard let self, self.loading == env else { return }
             self.loading = nil
             self.status = (env, statusJSON.map(Speech.Status.init) ?? Speech.Status(.object(["supported": .bool(false), "reason": .string("status unavailable")])))
@@ -137,18 +138,48 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         }
     }
 
-    private func run(_ failure: String, _ path: String, modelId: String) {
+    /// A run in flight disables the model controls (`busy`, VoiceSettingsPanel.tsx:760-790).
+    private var running = false
+    // ponytail: assumes settings write; read the auth session's scopes (`canManage`) if a viewer-only session hits it
+    private var controlsDisabled: Bool {
+        running || requestedDownload != nil || models.contains { $0.state == "downloading" || $0.state == "verifying" }
+    }
+
+    /// The browser's actions on the described environment.
+    private func browserActions() -> SpeechModelActions {
+        SpeechModelActions(
+            download: { [weak self] id in self?.run("Could not download the model", Speech.downloadPath, modelId: id) },
+            select: { [weak self] id in self?.run("Could not select the model", Speech.selectPath, modelId: id) },
+            cancel: { [weak self] id in self?.run("Could not cancel the download", Speech.cancelPath, modelId: id) },
+            remove: { [weak self] id in self?.run("Could not delete the model", Speech.removePath, modelId: id) },
+            link: { [weak self] path in self?.run("Could not use a model from that path", Speech.linkPath, body: .object(["path": .string(path)])) },
+            transcribe: { [weak self] samples in
+                guard let self, let env = self.describedEnvironment.id, let upload = self.context.voiceUpload else { throw CancellationError() }
+                // Cleanup is skipped, so the test shows exactly what the model heard.
+                let body = Speech.request(samples: samples, options: Speech.options(self.client))
+                return try await upload(env, Speech.transcribePath, body)["text"]?.stringValue ?? ""
+            },
+            makeSource: { [weak self] in self?.context.dictationSource?() ?? MicrophoneDictationSource() })
+    }
+
+    /// `install`: the summary row's Download also selects the model once it's on disk (`installEnvironmentSpeechModel`);
+    /// the browser's Download only downloads.
+    private func run(_ failure: String, _ path: String, modelId: String? = nil, body: JSONValue? = nil, install: Bool = false) {
         guard let env = describedEnvironment.id, let request = context.voiceRequest else { return }
         if path == Speech.downloadPath { requestedDownload = modelId }
+        running = true
         refresh()
+        pollWhileDownloading()
         Task { @MainActor [weak self] in
             do {
-                _ = try await request(env, "POST", path, .object(["modelId": .string(modelId)]))
-                // A finished download of a model that isn't the active one still needs selecting (`needs-selection`).
-                if path == Speech.downloadPath { _ = try? await request(env, "POST", Speech.selectPath, .object(["modelId": .string(modelId)])) }
+                let reply = try await request(env, "POST", path, body ?? .object(["modelId": .string(modelId ?? "")]))
+                if install, let modelId, Speech.downloadOutcome(reply, modelId: modelId) == "needs-selection" {
+                    _ = try await request(env, "POST", Speech.selectPath, .object(["modelId": .string(modelId)]))
+                }
             } catch {
                 self?.context.toast?(failure, "\(error)", .error)
             }
+            self?.running = false
             self?.requestedDownload = nil
             self?.loadStatus(force: true)
         }
@@ -258,7 +289,12 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                     model.detail = "This environment can’t transcribe audio: \(status.reason ?? "unknown reason")."
                     modelButton.isHidden = true
                 } else {
-                    let listed = self.models.first(where: \.active) ?? self.models.first { $0.id == status.modelId }
+                    // With nothing installed, offer what first-use setup would: a model that hears their language.
+                    let setupChoice = status.state == "missing-model"
+                        ? Speech.chooseSetupModel(self.models, selectedModelId: status.modelId, intent: self.client.string("speechLanguage"),
+                                                  preferred: Speech.preferredLanguages(), benchmarkTier: status.benchmarkTier)
+                        : nil
+                    let listed = self.models.first(where: \.active) ?? setupChoice?.model ?? self.models.first { $0.id == status.modelId }
                     let id = listed?.id ?? status.modelId
                     let name = listed?.name ?? status.model, size = listed?.size ?? status.size
                     var state = listed?.state ?? (status.state == "missing-model" ? "downloadable" : "installed")
@@ -274,10 +310,10 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                     modelButton.isHidden = state != "downloadable" && !needsSelection
                     modelButton.title = needsSelection ? "Use model" : "Download"
                     modelButton.icon = needsSelection ? nil : .download
-                    modelButton.isEnabled = self.requestedDownload == nil
+                    modelButton.isEnabled = !self.controlsDisabled
                     modelButton.action = { [weak self] in
                         if needsSelection { self?.run("Could not select the model", Speech.selectPath, modelId: id) }
-                        else { self?.run("Could not download the model", Speech.downloadPath, modelId: id) }
+                        else { self?.run("Could not download the model", Speech.downloadPath, modelId: id, install: true) }
                     }
                 }
             }
@@ -388,6 +424,15 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         memoryRow = (memory, unloadNow)
         let engineRows: [NSView] = [streaming, hardware, unload, memory]
 
+        // `SpeechModelBrowser` under its own heading, once the environment's status is in (VoiceSettingsPanel.tsx:1955-1968).
+        let modelsHeader = SettingsAdvancedGroupHeader("Models")
+        let browser = SpeechModelBrowserView()
+        browser.actions = browserActions()
+        browser.onHeightChange = { [weak self] in self?.onHeightChange?() }
+        let modelsRow = row("speech-models", title: "Models", detail: "")
+        modelsRow.footer = browser
+        anchors["transcription-test"] = modelsRow
+
         // `ProjectDictionaryRow` (VoiceSettingsPanel.tsx:516-547): the environment's words, per project at a project scope.
         let dictionaryHeader = SettingsAdvancedGroupHeader("Dictionary")
         let shared = row("speech-project-dictionary", title: "Shared dictionary", detail: "Used by everyone who dictates on this environment.")
@@ -435,7 +480,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         let correction = row("speech-correction-word", title: "Correction cue", detail: "The phrase you say to fix a mistake, like “scratch that”.", control: cue)
 
         let rows: [any SettingsGroupRow] = [micHeader, microphone, testRow, shortcut, recognitionHeader, translate, silence, filler,
-                                              streaming, hardware, unload, memory, dictionaryHeader, shared,
+                                              streaming, hardware, unload, memory, modelsHeader, modelsRow, dictionaryHeader, shared,
                                               cleanupHeader, instructions, cleanupModel, correction]
         let refresh = { [weak self] in
             guard let self else { return }
@@ -458,6 +503,19 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                 if self.memoryPoll == nil { self.memoryState = status.modelLoadState }
             }
             self.syncMemoryPoll()
+            modelsHeader.isHidden = status == nil
+            modelsRow.isHidden = status == nil
+            if let status {
+                modelsRow.detail = status.supported
+                    ? "Grades and seconds per 30 s use Handy’s reference \(status.benchmarkTier == "cpu" ? "CPU" : "GPU"), not your hardware. Select languages for balanced recommendations."
+                    : "This environment can’t transcribe audio: \(status.reason ?? "unknown reason")."
+                browser.isHidden = !status.supported
+                browser.status = status
+                browser.models = self.models
+                browser.requestedDownload = self.requestedDownload
+                browser.busy = self.controlsDisabled
+                browser.canLink = status.supportsModelLinking
+            }
             let on = cleanupOn()
             for r in [cleanupHeader, instructions, cleanupModel, correction] as [NSView] { r.isHidden = !on }
             let project = self.context.scope.isProjectScope
@@ -483,7 +541,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     /// Search targets under Advanced open it first (`advancedTargetIds`, VoiceSettingsPanel.tsx:1508-1523).
     public override func anchor(_ id: String) -> NSView? {
         if ["voice-input", "voice-microphone", "microphone-test", "dictation-shortcut-mode", "speech-silence-filtering", "remove-filler-words",
-            "speech-streaming", "speech-hardware", "speech-project-dictionary", "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
+            "speech-streaming", "speech-hardware", "speech-models", "transcription-test", "speech-project-dictionary", "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
         return super.anchor(id)
     }
 

@@ -108,6 +108,12 @@ extension SettingsController {
             guard let session = self?.environments.session(env) else { throw EnvironmentHTTPError.network("offline") }
             return try await session.http.send(method, path, body: body?.utf8, contentType: body == nil ? nil : "application/json", token: session.token)
         }
+        c.voiceUpload = { [weak self] env, path, body in
+            guard let session = self?.environments.session(env) else { throw EnvironmentHTTPError.network("offline") }
+            var http = session.http
+            http.timeout = 130
+            return try await http.send("POST", path, body: body, contentType: "application/octet-stream", token: session.token)
+        }
         c.dictationSource = { DictationSession.shared.makeSource() }
         c.isClientHost = { [weak self] env in
             ["127.0.0.1", "localhost", "::1"].contains(self?.environments.routeInUse(env)?.host ?? "")

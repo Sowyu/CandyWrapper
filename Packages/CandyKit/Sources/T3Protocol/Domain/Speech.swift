@@ -12,6 +12,9 @@ public enum Speech {
     public static let downloadPath = "api/voice/models/download"
     public static let selectPath = "api/voice/models/select"
     public static let cancelPath = "api/voice/models/cancel"
+    public static let removePath = "api/voice/models/remove"
+    /// `{path}`: a model file, or a folder to search, on the environment's disk (`supportsModelLinking`).
+    public static let linkPath = "api/voice/models/link"
     public static let unloadPath = "api/voice/models/unload"
     public static let accelerationPath = "api/voice/acceleration"
     public static let unloadTimeoutPath = "api/voice/model-unload-timeout"

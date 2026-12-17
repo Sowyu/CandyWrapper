@@ -62,6 +62,35 @@ struct SpeechModelsTests {
         #expect(choice.map { "\($0.model.id)/\($0.language ?? "")" } ?? "none" == expected)
     }
 
+    /// speechModelBrowser.test.ts: text, every chosen language and completed downloads, without keeping the active model.
+    @Test func filterCombinesSearchLanguagesAndDownloads() {
+        func m(_ id: String, size: Double, state: String = "installed", active: Bool = false, languages: [String] = ["en", "fr"],
+               errors: [String: Double] = [:], wait: Double? = nil, cpu: Double? = nil) -> Speech.Model {
+            var json: [String: JSONValue] = ["id": .string(id), "name": .string(id.capitalized), "description": .string("Local transcription"),
+                                             "size": .number(size), "state": .string(state), "active": .bool(active),
+                                             "languages": .array(languages.map(JSONValue.string))]
+            if !errors.isEmpty || wait != nil {
+                json["benchmark"] = .object(["accuracy": .object(errors.mapValues { .object(["grade": .string("A"), "errorPercent": .number($0)]) }),
+                                             "secondsPer30s": .object(["accelerated": wait.map(JSONValue.number) ?? .null, "cpu": cpu.map(JSONValue.number) ?? .null])])
+            }
+            return Speech.Model(.object(json))
+        }
+        let models = [
+            m("active", size: 300, active: true),
+            m("small", size: 100, state: "downloadable", errors: ["en": 3.8, "fr": 7], wait: 2, cpu: 1),
+            m("fast", size: 200, errors: ["en": 3.2, "fr": 9], wait: 1, cpu: 3),
+            m("pending", size: 400, state: "verifying", languages: ["en"]),
+        ]
+        func ids(_ search: String) -> [String] {
+            Speech.filterModels(models, search: search, languages: ["en", "fr"], downloadedOnly: true, sort: "size", accuracyLanguage: "en",
+                                benchmarkTier: "accelerated").map(\.id)
+        }
+        #expect(ids("  LOCAL  ") == ["fast", "active"])
+        #expect(ids("fast") == ["fast"])
+        #expect(ids("small") == [])
+        #expect(Speech.orderLanguages(["sw", "de", "xx", "en", "aa"], preferred: ["de"], name: { $0 }) == ["de", "en", "sw", "aa", "xx"])
+    }
+
     @Test func downloadOutcomeAndOlderWireShapes() {
         let installed: JSONValue = .object(["models": .array([.object(["id": .string("m"), "state": .string("installed"), "active": .bool(false)])])])
         #expect(Speech.downloadOutcome(installed, modelId: "m") == "needs-selection")
