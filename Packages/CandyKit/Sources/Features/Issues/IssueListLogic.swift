@@ -214,6 +214,7 @@ public enum IssueListLogic {
         case "bitbucket": "Bitbucket"
         case "forgejo": "Forgejo"
         case "linear": "Linear"
+        case "jira": "Jira"
         default: tracker
         }
     }
@@ -222,6 +223,7 @@ public enum IssueListLogic {
         switch tracker {
         case "github", "gitlab", "forgejo": PullRequestStyle.providerIcon(tracker)
         case "linear": .brandLinear
+        case "jira": .brandJira
         case "azure-devops", "bitbucket": .gitBranch
         default: .ticket
         }

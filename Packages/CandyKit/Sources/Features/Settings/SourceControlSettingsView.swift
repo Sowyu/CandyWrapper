@@ -128,6 +128,8 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
     private var pendingBinding: String?
     /// First-account rows whose "Add account" was pressed (`AddAccountRow` `adding`).
     private var addingAccount: Set<String> = []
+    /// Typed `credential.fields` per tracker row, kept across row rebuilds (`drafts`, IssueTrackerSettings.tsx:144, 6347).
+    private var trackerFieldDrafts: [String: [String: String]] = [:]
 
     public init(context: SettingsPageContext, discoveryEnabled: Bool = true) {
         self.discoveryEnabled = discoveryEnabled
@@ -160,7 +162,7 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         if discoveryEnabled, environmentId != scannedEnvironment { discovery = nil; discoveryError = nil; scannedEnvironment = environmentId; scan() }
         if discoveryEnabled, environmentId != trackersEnvironment {
             trackers = nil; trackersError = nil; trackersEnvironment = environmentId
-            expandedTrackers = []; busyTrackers = []; trackerFailures = [:]; addingAccount = []
+            expandedTrackers = []; busyTrackers = []; trackerFailures = [:]; addingAccount = []; trackerFieldDrafts = [:]
             loadTrackers()
         }
         super.refresh()
@@ -246,6 +248,8 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
             let details = IssueTrackerDetailsView(
                 tracker: t, bindings: bindings, projects: projects, canEdit: env.canWrite, busy: busy,
                 failure: trackerFailures[key], openURL: context.openURL, addAccount: addAccount,
+                fieldValues: trackerFieldDrafts[key] ?? t.fields ?? [:],
+                onField: { [weak self] field, value in self?.trackerFieldDrafts[key, default: t.fields ?? [:]][field] = value },
                 submit: { [weak self] token in self?.connectTracker(t, token: token) },
                 bind: { [weak self] project, scopes in self?.bindProject(project, tracker: t, scopes: scopes) })
             details.pickers.forEach { $0.isEnabled = $0.isEnabled && pendingBinding == nil }
@@ -268,12 +272,18 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
     private func connectTracker(_ t: IssueTrackerConnectionList.Connection, token: String?, addAccount: Bool = false) {
         let key = IssueTrackerSettingsLogic.key(t)
         guard let env = trackersEnvironment, let request = context.request, !busyTrackers.contains(key) else { return }
+        let fields = trackerFieldDrafts[key] ?? t.fields ?? [:]
+        if token != nil, let missing = IssueTrackerSettingsLogic.missingField(t, values: fields) {
+            trackerFailures[key] = missing
+            updateTrackers()
+            return
+        }
         busyTrackers.insert(key)
         trackerFailures[key] = nil
         updateTrackers()
         Task { [weak self] in
             do {
-                let result = try await request(env, "issueTrackers.connect", IssueTrackerSettingsLogic.connect(t, token: token, addAccount: addAccount))
+                let result = try await request(env, "issueTrackers.connect", IssueTrackerSettingsLogic.connect(t, token: token, addAccount: addAccount, fields: fields))
                 let updated = try result.decode(as: IssueTrackerConnectionList.Connection.self)
                 guard let self, self.trackersEnvironment == env else { return }
                 if addAccount {
