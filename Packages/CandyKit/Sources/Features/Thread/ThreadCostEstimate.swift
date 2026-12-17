@@ -13,13 +13,17 @@ public enum ThreadCostEstimate {
         public init(input: Double, cachedInput: Double, cacheWrite: Double? = nil, output: Double) {
             self.input = input; self.cachedInput = cachedInput; self.cacheWrite = cacheWrite ?? input * 1.25; self.output = output
         }
+
+        /// Writes to Claude's 1-hour cache cost twice the input price, 5-minute ones 1.25 times.
+        func withHourCache() -> Price { Price(input: input, cachedInput: cachedInput, cacheWrite: input * 2, output: output) }
+        func doubled() -> Price { Price(input: input * 2, cachedInput: cachedInput * 2, cacheWrite: cacheWrite * 2, output: output * 2) }
     }
 
     // ponytail: a fixed table of the Claude and GPT models in use on 2026-10-22, from LiteLLM's
     // model_prices_and_context_window.json (the list T3's usage page prices from); turns on unknown models count nothing and mark the figure a lower bound.
     // Read the server's price table (usagePricing.ts) once the wire exposes it, or when prices change.
     static let prices: [String: Price] = [
-        // platform.claude.com/docs/en/about-claude/pricing, read 2026-11-20.
+        // platform.claude.com/docs/en/about-claude/pricing, read 2026-12-17.
         "claude-fable-5-2": Price(input: 8, cachedInput: 0.2, output: 40),
         "claude-fable-5-1": Price(input: 10, cachedInput: 0.25, output: 50),
         "claude-opus-5-5": Price(input: 4, cachedInput: 0.2, output: 20),
@@ -29,6 +33,7 @@ public enum ThreadCostEstimate {
         "claude-sonnet-5": Price(input: 2, cachedInput: 0.2, output: 10),
         "claude-opus-4-8": Price(input: 5, cachedInput: 0.5, output: 25),
         "claude-opus-4-7": Price(input: 5, cachedInput: 0.5, output: 25),
+        // ponytail: requests with over 100K prompt tokens cost five times this, and a turn's totals don't say which; price them once the wire splits requests
         "claude-haiku-5-5": Price(input: 0.1, cachedInput: 0.01, output: 0.5),
         "claude-opus-4-6": Price(input: 5, cachedInput: 0.5, output: 25),
         "claude-sonnet-4-6": Price(input: 3, cachedInput: 0.3, output: 15),
@@ -47,11 +52,24 @@ public enum ThreadCostEstimate {
     ]
 
     /// The price of `model`, ignoring a `[1m]` context tag and a date suffix such as `-20251001`.
-    public static func price(_ model: String) -> Price? {
+    public static func price(_ model: String) -> Price? { prices[key(model)] }
+
+    private static func key(_ model: String) -> String {
         var key = model.lowercased()
         if let bracket = key.firstIndex(of: "[") { key = String(key[..<bracket]) }
-        key = key.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
-        return prices[key]
+        return key.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
+    }
+
+    /// Models whose fast mode costs twice every price (Fast mode pricing, same page).
+    private static let doubledWhenFast: Set<String> = ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5"]
+
+    /// One turn's price: the model's, for the cache lifetime its requests wrote with (`promptCacheTtlMs`,
+    /// orchestrationV2.ts:322 at 6360) and the run's fast mode.
+    static func price(_ model: String, cacheTtlMs: Double?, fast: Bool) -> Price? {
+        let key = key(model)
+        guard var p = prices[key] else { return nil }
+        if key.hasPrefix("claude-"), let cacheTtlMs, cacheTtlMs >= 3_600_000 { p = p.withHourCache() }
+        return fast && doubledWhenFast.contains(key) ? p.doubled() : p
     }
 
     public struct Tokens: Equatable, Sendable {
@@ -81,15 +99,38 @@ public enum ThreadCostEstimate {
         public var unpricedModels: [String] = []
         /// Ended turns without totals, counted from their latest request alone.
         public var partialTurns = 0
+        /// Turns still running, this thread's and its subagents'. They count once they end.
+        public var runningTurns = 0
+        /// The server's list of finished subagents couldn't be read, so some may be missing.
+        public var subagentListUnread = false
+        /// What Claude's own subagents and compaction used in this thread's turns (`otherUsage`, providerRuntime.ts:67-70).
+        /// Their threads hold no totals, and the server doesn't say how much of the input was cached.
+        public var other = Tokens(input: 0, output: 0)
+        public var otherUSD = 0.0
+        /// Some of `other` came from subagents.
+        public var otherHasSubagents = false
+        /// Part of the figure is a guess: this thread's `other`, or a subagent's.
+        public var isEstimated = false
         /// The figure leaves something out, so the real cost is at least `usd`.
-        public var isLowerBound: Bool { !unpricedModels.isEmpty || partialTurns > 0 || subagentsUnread > 0 }
-        /// "$1.23", or "≥ $1.23" when it is a lower bound.
-        public var label: String { (isLowerBound ? "≥ " : "") + ThreadCostEstimate.label(usd) }
+        public var isLowerBound: Bool { !unpricedModels.isEmpty || partialTurns > 0 || subagentsUnread > 0 || subagentListUnread }
+        /// "$1.23", "≥ $1.23" when it is a lower bound, or "≈ $1.23" when part of it is a guess.
+        public var label: String { (isEstimated ? "≈ " : isLowerBound ? "≥ " : "") + ThreadCostEstimate.label(usd) }
         /// This thread's own turns.
         public var ownUSD: Double { inputUSD + cachedUSD + cacheWriteUSD + outputUSD }
         public var subagentsUSD: Double { subagents.reduce(0) { $0 + $1.usd } }
-        public var usd: Double { ownUSD + subagentsUSD }
+        public var usd: Double { ownUSD + otherUSD + subagentsUSD }
         public init() {}
+        /// Counts a turn's `otherUsage` at `p`, its input cached and written as the turn's own input `t` was.
+        /// ponytail: one mix for all of it; price the real split once the server sends one.
+        mutating func addOther(input: Double, output: Double, like t: Tokens, _ p: Price, subagents: Bool) {
+            guard input > 0 || output > 0 else { return }
+            let share = t.input > 0 ? input / t.input : 0
+            let tokens = Tokens(input: input, cached: t.cached * share, cacheWrite: t.cacheWrite * share, output: output)
+            other.input += input; other.cached += tokens.cached; other.cacheWrite += tokens.cacheWrite; other.output += output
+            otherUSD += tokens.cost(p)
+            if subagents { otherHasSubagents = true }
+            isEstimated = true
+        }
         mutating func add(_ t: Tokens, _ p: Price, model: String) {
             tokens.input += t.input; tokens.cached += t.cached; tokens.cacheWrite += t.cacheWrite; tokens.output += t.output
             inputUSD += max(0, t.input - t.cached - t.cacheWrite) * p.input / 1_000_000
@@ -138,7 +179,13 @@ public enum ThreadCostEstimate {
                 if let b = child.own {
                     for m in b.unpricedModels where !result.unpricedModels.contains(m) { result.unpricedModels.append(m) }
                     result.partialTurns += b.partialTurns
-                    if !b.models.isEmpty { result.subagents.append(Subagent(title: child.title, models: b.models, tokens: b.tokens, usd: b.ownUSD)) }
+                    result.runningTurns += b.runningTurns
+                    if b.isEstimated { result.isEstimated = true }
+                    if !b.models.isEmpty {
+                        let tokens = Tokens(input: b.tokens.input + b.other.input, cached: b.tokens.cached + b.other.cached,
+                                            cacheWrite: b.tokens.cacheWrite + b.other.cacheWrite, output: b.tokens.output + b.other.output)
+                        result.subagents.append(Subagent(title: child.title, models: b.models, tokens: tokens, usd: b.ownUSD + b.otherUSD))
+                    }
                 } else if child.reading {
                     reading = true
                 } else {
@@ -182,25 +229,46 @@ public enum ThreadCostEstimate {
     /// The thread's own turns, no models when it has none. Turns on a model without a price only add to `unpricedModels`.
     public static func own(_ projection: ThreadProjection) -> Breakdown {
         let runByAttempt = Dictionary(projection.attempts.map { ($0.id.rawValue, $0.runId) }, uniquingKeysWith: { a, _ in a })
-        let modelByRun = Dictionary(projection.runs.compactMap { run in run.modelSelection.map { (run.id, $0.model) } }, uniquingKeysWith: { a, _ in a })
+        let selectionByRun = Dictionary(projection.runs.compactMap { run in run.modelSelection.map { (run.id, $0) } }, uniquingKeysWith: { a, _ in a })
         let runByNode = Dictionary(projection.nodes.compactMap { node in node.runId.map { (node.id.rawValue, $0) } }, uniquingKeysWith: { a, _ in a })
         // A turn with no run of its own, like a Codex subagent's turn in its child thread (CodexAdapterV2.ts:2648-2656),
         // takes the latest run's model, else the thread's (orchestrationV2.ts:378).
         let fallback = projection.runs.max { $0.ordinal < $1.ordinal }?.modelSelection?.model
             ?? projection.thread.raw["modelSelection"]?["model"]?.stringValue
+        func ttl(_ turn: JSONValue) -> Double? { turn["tokenUsage"]?["promptCacheTtlMs"]?.doubleValue }
+        // A turn whose last request wrote nothing has no lifetime; the thread's other turns wrote with the same one.
+        let threadTtl = projection.providerTurns.lazy.compactMap(ttl).first
         var result = Breakdown()
         for turn in projection.providerTurns {
-            guard let tokens = tokens(turn) else { continue }
+            guard let tokens = tokens(turn) else {
+                if turn["status"]?.stringValue == "running" { result.runningTurns += 1 }
+                continue
+            }
             let run = turn["runAttemptId"]?.stringValue.flatMap { runByAttempt[$0] } ?? turn["nodeId"]?.stringValue.flatMap { runByNode[$0] }
-            let model = run.flatMap { modelByRun[$0] } ?? fallback ?? "an unknown model"
-            guard let price = price(model) else {
+            let selection = run.flatMap { selectionByRun[$0] }
+            let model = selection?.model ?? fallback ?? "an unknown model"
+            let fast = selection?.optionSelections.contains { $0.id == "fastMode" && $0.value == .bool(true) } ?? false
+            guard let price = price(model, cacheTtlMs: ttl(turn) ?? threadTtl, fast: fast) else {
                 if !result.unpricedModels.contains(model) { result.unpricedModels.append(model) }
                 continue
             }
             if turn["turnTokenUsage"]?["inputTokens"]?.doubleValue == nil { result.partialTurns += 1 }
             result.add(tokens, price, model: model)
+            if let usage = turn["turnTokenUsage"], let other = usage["otherUsage"] {
+                // Claude's own subagents write to the 5-minute cache, at their own models' prices where the thread names them.
+                let native = projection.subagents.filter { $0["origin"]?.stringValue == "provider_native" && $0["runId"]?.stringValue == run?.rawValue }
+                let prices = native.compactMap { $0["model"]?.stringValue.flatMap { Self.price($0, cacheTtlMs: nil, fast: fast) } }
+                result.addOther(input: other["inputTokens"]?.doubleValue ?? 0, output: other["outputTokens"]?.doubleValue ?? 0, like: tokens,
+                                mean(prices) ?? Self.price(model, cacheTtlMs: nil, fast: fast) ?? price, subagents: usage["hasSubagents"]?.boolValue == true)
+            }
         }
         return result
+    }
+
+    private static func mean(_ prices: [Price]) -> Price? {
+        guard !prices.isEmpty else { return nil }
+        func mean(_ key: KeyPath<Price, Double>) -> Double { prices.reduce(0) { $0 + $1[keyPath: key] } / Double(prices.count) }
+        return Price(input: mean(\.input), cachedInput: mean(\.cachedInput), cacheWrite: mean(\.cacheWrite), output: mean(\.output))
     }
 
     /// A turn's totals, else its latest request once it has ended. Nil while it runs.
