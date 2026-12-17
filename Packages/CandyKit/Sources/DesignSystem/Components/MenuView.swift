@@ -72,6 +72,9 @@ public struct MenuItem {
     /// The title and glyph at 55% until the row is highlighted or its submenu is open ("Add to another machine",
     /// `ADD_TO_MACHINE_LABEL_CLASS`, BranchToolbar.logic.ts:25-27).
     public var mutedUntilHighlighted = false
+    /// A checked radio row also gets a trailing check at its very end in every theme (`MenuRadioItemIndicator`, or the
+    /// `CheckIcon` a combobox row draws itself, SettingsScopeSentence.tsx:391-393, 444-447).
+    public var checkMark = false
 
     public init(_ title: String, icon: IconName? = nil, shortcut: String? = nil, kind: Kind = .item, destructive: Bool = false,
                 disabled: Bool = false, inset: Bool = false, action: (@MainActor () -> Void)? = nil) {
@@ -157,7 +160,11 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
     /// `width="content"`: drops the menu's 10rem floor so the popup is as wide as its rows.
     public var fitsContent = false { didSet { invalidateIntrinsicContentSize() } }
     /// Combobox and Autocomplete cap the list at 23rem.
-    var maximumHeight: CGFloat = .greatestFiniteMagnitude
+    public var maximumHeight: CGFloat = .greatestFiniteMagnitude
+    /// The search field's text highlights the first matching row (base-ui Combobox `autoHighlight`).
+    public var autoHighlight = false
+    /// A fixed popup width (`w-72`, `w-80`): rows cut their text short instead of widening it.
+    public var fixedWidth: CGFloat? { didSet { invalidateIntrinsicContentSize() } }
     /// Text shown when there are no items (ComboboxEmpty).
     public var emptyText: String? { didSet { rebuild() } }
     /// Called after an item is chosen; Select and Combobox use it.
@@ -203,7 +210,8 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
         input.onChange = { [weak self] text in
             guard let self, let search = self.search else { return }
             self.setItems(search.filter(text))
-            self.highlightedIndex = nil
+            // base-ui `autoHighlight`: typing highlights the first match, so Return picks it.
+            self.highlightedIndex = self.autoHighlight && !text.isEmpty ? self.selectable.first : nil
             self.hostPopup.map { ($0.container.superview as? PopupHost)?.reposition($0) }
         }
         input.onStateChange = { [weak self] _ in self?.styleSearch() }
@@ -275,6 +283,11 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
     /// Row `i`'s view, for hit tests.
     public func rowView(at i: Int) -> NSView? { i < rows.count ? rows[i] : nil }
 
+    /// Places the open popup again after its rows changed size.
+    public func reposition() {
+        hostPopup.map { ($0.container.superview as? PopupHost)?.reposition($0) }
+    }
+
     public func setItems(_ items: [MenuItem]) {
         self.items = items
         highlightedIndex = nil
@@ -311,7 +324,7 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
     // MARK: Size and layout
 
     /// List padding 4 plus the 1px border.
-    static let inset: CGFloat = 5
+    public static let inset: CGFloat = 5
 
     var contentHeight: CGFloat {
         if let emptyLabel { return headerHeight + emptyLabel.intrinsicContentSize.height + 16 }
@@ -323,7 +336,7 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
         if let emptyLabel { width = max(width, emptyLabel.intrinsicContentSize.width + 16) }
         // `min-w-[min(10rem,...)]` for menus unless `width="content"`; the anchor width for the others.
         let floor = style == .menu && !fitsContent ? max(160, minimumWidth) : minimumWidth
-        let w = max(floor, width + 2 * Self.inset)
+        let w = fixedWidth ?? max(floor, width + 2 * Self.inset)
         let h = min(contentHeight + 2 * Self.inset, maximumHeight)
         return NSSize(width: (w * 2).rounded(.up) / 2, height: h)
     }
@@ -700,6 +713,8 @@ final class MenuRowView: DSView {
     /// A checked radio row, which Redesign marks with a trailing check instead of a fill.
     var isChosen: Bool { item.isChecked && !isCheckbox }
     var marksChosenWithCheck: Bool { isChosen && ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
+    /// The trailing check shows: Redesign's mark, or a row that asks for one in every theme.
+    var showsChosenMark: Bool { marksChosenWithCheck || (isChosen && item.checkMark) }
     /// The width a note wraps at.
     var wrapWidth: CGFloat = 256
     private var note: TextBlockView?
@@ -739,7 +754,7 @@ final class MenuRowView: DSView {
         if badgeView != nil { w += 8 + 14 }
         if let shortcut { w += (item.detail != nil ? 16 : item.trailingDetail != nil ? 20 : 8) + shortcut.intrinsicContentSize.width }
         if trailing != nil { w += 8 + 14 }
-        if marksChosenWithCheck { w += 8 + 14 }
+        if showsChosenMark { w += 8 + 14 }
         if accessoryView != nil { w += 8 + item.accessoryWidth }
         return w
     }
@@ -901,7 +916,7 @@ final class MenuRowView: DSView {
         iconView?.alphaValue = item.iconColor == nil ? 0.8 : 1
         trailing?.strokeColor = Themed.color(\.contrastMutedForeground)
         trailing?.alphaValue = 0.8
-        chosenMark?.isHidden = !marksChosenWithCheck
+        chosenMark?.isHidden = !showsChosenMark
         chosenMark?.strokeColor = Themed.color(\.contrastMutedForeground)
         chosenMark?.alphaValue = 0.8
         glyphView?.strokeColor = Themed.color(\.contrastMutedForeground)
@@ -965,6 +980,11 @@ final class MenuRowView: DSView {
             glyphView.frame = NSRect(x: x, y: gy, width: 12, height: 12)
             x += 12 + 6
         }
+        if item.checkMark, let chosenMark, !chosenMark.isHidden {
+            // `size-3.5` at the row's end, after the pin.
+            chosenMark.frame = NSRect(x: trailingX - 14, y: (bounds.height - item.extraBottom - 14) / 2, width: 14, height: 14)
+            trailingX -= 14 + 8
+        }
         if let accessoryView {
             let w = item.accessoryWidth
             accessoryView.frame = NSRect(x: trailingX - w, y: (bounds.height - 24) / 2, width: w, height: 24)
@@ -978,7 +998,7 @@ final class MenuRowView: DSView {
             trailing.frame = NSRect(x: trailingX + 2 - 16, y: (bounds.height - 16) / 2, width: 16, height: 16)
             trailingX -= 14 + 8
         }
-        if let chosenMark, !chosenMark.isHidden {
+        if !item.checkMark, let chosenMark, !chosenMark.isHidden {
             chosenMark.frame = NSRect(x: trailingX + 2 - 16, y: (bounds.height - item.extraBottom - 16) / 2, width: 16, height: 16)
             trailingX -= 14 + 8
         }

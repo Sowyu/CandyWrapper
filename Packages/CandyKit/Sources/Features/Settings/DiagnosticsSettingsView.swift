@@ -373,11 +373,9 @@ public final class DiagnosticsSettingsView: ScopedSettingsPage {
             section = SettingsSectionView(title: "OpenTelemetry export", rows: [exportForm!])
         } else {
             exportForm = nil
-            let choices = context.scope.environments.filter(\.connected).map { e in
-                (e.label, { [weak self] in self?.context.selectScope?(SettingsScopeSelection(machine: e.id, project: nil)) } as @MainActor () -> Void)
-            }
+            // `SettingsScopeNotice target="environment"` (6316 TelemetryExportSettings.tsx:103-110): every environment.
             section = SettingsSectionView(title: "OpenTelemetry export", rows: [
-                SettingsScopeNoticeView("Choose one environment to configure its telemetry exports.", choices: choices),
+                SettingsProjectChoicesView(environmentsIn: context, message: "Choose one environment to configure its telemetry exports."),
             ], variant: .plain)
         }
         anchors["telemetry-export"] = section

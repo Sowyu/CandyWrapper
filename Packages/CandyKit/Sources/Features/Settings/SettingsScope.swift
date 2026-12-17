@@ -12,11 +12,17 @@ public struct SettingsScopeEnvironment: Equatable, Sendable {
     public var settings: ServerSettingsValues?
     public var capabilities: Set<String>
     public var canWrite: Bool
+    /// Pinned on this device (`EnvironmentPresentation.pinned`, the catalog's `pinned`).
+    public var pinned: Bool
+    /// A saved environment, which the catalog can pin. The app's own server isn't one, so it gets no pin button.
+    public var pinnable: Bool
 
     public init(id: String, label: String, displayURL: String? = nil, machine: String = "server", connected: Bool = true,
-                settings: ServerSettingsValues? = nil, capabilities: Set<String> = [], canWrite: Bool = true) {
+                settings: ServerSettingsValues? = nil, capabilities: Set<String> = [], canWrite: Bool = true, pinned: Bool = false,
+                pinnable: Bool = false) {
         self.id = id; self.label = label; self.displayURL = displayURL; self.machine = machine; self.connected = connected
-        self.settings = settings; self.capabilities = capabilities; self.canWrite = canWrite
+        self.settings = settings; self.capabilities = capabilities; self.canWrite = canWrite; self.pinned = pinned
+        self.pinnable = pinnable
     }
 }
 
@@ -62,18 +68,27 @@ public struct SettingsScopeProject: Equatable, Sendable {
     public var pinned: Bool
     /// The group is an environment's scratch folder, the sidebar's "No project" (`isScratchProject`).
     public var isScratch: Bool
+    /// Every member is archived (`SidebarProjectSnapshot.archived`).
+    public var archived: Bool
+    /// The representative checkout's folder (`SidebarProjectSnapshot.workspaceRoot`).
+    public var workspaceRoot: String
     public init(key: String, displayName: String, members: [Member] = [], icon: ProjectIconSource? = nil,
-                threadCount: Int = 0, pinned: Bool = false, isScratch: Bool = false) {
+                threadCount: Int = 0, pinned: Bool = false, isScratch: Bool = false, archived: Bool = false, workspaceRoot: String? = nil) {
         self.key = key; self.displayName = displayName; self.members = members; self.icon = icon
-        self.threadCount = threadCount; self.pinned = pinned; self.isScratch = isScratch
+        self.threadCount = threadCount; self.pinned = pinned; self.isScratch = isScratch; self.archived = archived
+        self.workspaceRoot = workspaceRoot ?? members.first?.workspaceRoot ?? ""
     }
 }
 
-/// The URL search the settings route keeps (`SettingsScopeSearch`): absent means all.
+/// The URL search the settings route keeps (`SettingsScopeSearch`): absent means all. `checkout` is a member's
+/// `physicalKey` (settingsScope.ts:11-15).
 public struct SettingsScopeSelection: Equatable, Sendable {
     public var machine: String?
     public var project: String?
-    public init(machine: String? = nil, project: String? = nil) { self.machine = machine; self.project = project }
+    public var checkout: String?
+    public init(machine: String? = nil, project: String? = nil, checkout: String? = nil) {
+        self.machine = machine; self.project = project; self.checkout = checkout
+    }
 }
 
 /// Where a row's value comes from (`SettingInheritanceState`).
@@ -82,7 +97,8 @@ public enum SettingInheritanceState: Equatable, Sendable { case `default`, envir
 /// The resolved scope (settingsScope.ts `resolveSettingsScope`, scopedSettings.ts target resolution, mixed
 /// detection and write planning) on both axes: environments and projects.
 public struct SettingsScopeState: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case all, environment(String), project(String), unavailable(String) }
+    /// `.checkout(group key)` is a project scope narrowed to the one member `selection.checkout` names.
+    public enum Kind: Equatable, Sendable { case all, environment(String), project(String), checkout(String), unavailable(String) }
 
     /// One (environment, project) pair the scope writes to, with that project's effective settings
     /// (`ScopedSettingsTarget`). Environment scopes have no project.
@@ -113,33 +129,57 @@ public struct SettingsScopeState: Equatable, Sendable {
         self.projectFiles = projectFiles
     }
 
+    /// `resolveSettingsScope` (settingsScope.ts:62-163). An unavailable selection never broadens a write.
     public var kind: Kind {
+        if selection.checkout != nil, selection.project == nil {
+            return .unavailable("Select a project to choose one of its checkouts.")
+        }
         if let machine = selection.machine, !environments.contains(where: { $0.id == machine }) {
             return .unavailable("This environment is no longer available.")
         }
         if let key = selection.project {
             guard let group = projects.first(where: { $0.key == key }) else { return .unavailable("This project is no longer available.") }
-            if members(of: group).isEmpty { return .unavailable("This project has no checkout on this environment.") }
-            return .project(key)
+            let chosen = members(of: group)
+            if chosen.isEmpty {
+                return .unavailable(selection.checkout != nil ? "This checkout is no longer available in the selected project and environment."
+                                    : "This project has no checkout on this environment.")
+            }
+            guard selection.checkout != nil else { return .project(key) }
+            guard environments.contains(where: { $0.id == chosen[0].environmentId }) else {
+                return .unavailable("This checkout's environment is no longer available.")
+            }
+            return .checkout(key)
         }
         if let machine = selection.machine { return .environment(machine) }
         return .all
     }
 
-    public var isProjectScope: Bool { if case .project = kind { true } else { false } }
+    /// A project or checkout scope: both write into the selected members' override entries.
+    public var isProjectScope: Bool {
+        switch kind { case .project, .checkout: true; default: false }
+    }
 
-    /// The selected project group, at a project scope.
+    /// The selected project group, at a project or checkout scope.
     public var group: SettingsScopeProject? {
-        guard case .project(let key) = kind else { return nil }
-        return projects.first { $0.key == key }
+        switch kind {
+        case .project(let key), .checkout(let key): return projects.first { $0.key == key }
+        default: return nil
+        }
     }
 
     private func members(of group: SettingsScopeProject) -> [SettingsScopeProject.Member] {
-        group.members.filter { selection.machine == nil || $0.environmentId == selection.machine }
+        group.members.filter {
+            (selection.machine == nil || $0.environmentId == selection.machine) && (selection.checkout == nil || $0.physicalKey == selection.checkout)
+        }
     }
 
-    /// The selected checkouts (`scope.members`).
-    public var members: [SettingsScopeProject.Member] { group.map(members(of:)) ?? [] }
+    /// The selected checkouts (`scope.members`); one at a checkout scope.
+    public var members: [SettingsScopeProject.Member] {
+        guard let group else { return [] }
+        let all = members(of: group)
+        if case .checkout = kind { return Array(all.prefix(1)) }
+        return all
+    }
 
     public var label: String {
         switch kind {
@@ -148,6 +188,11 @@ public struct SettingsScopeState: Equatable, Sendable {
         case .project:
             let env = selection.machine.flatMap { id in environments.first { $0.id == id } }
             return "\(group?.displayName ?? "") / \(env?.label ?? "All checkouts")"
+        case .checkout:
+            guard let group, let checkout = members.first else { return "" }
+            let env = environments.first { $0.id == checkout.environmentId }
+            let shares = group.members.contains { $0.environmentId == checkout.environmentId && $0.physicalKey != checkout.physicalKey }
+            return "\(group.displayName) / \(env?.label ?? "")" + (shares ? " · \(checkout.workspaceRoot)" : "")
         case .unavailable: return "Unavailable selection"
         }
     }
@@ -157,7 +202,7 @@ public struct SettingsScopeState: Equatable, Sendable {
         switch kind {
         case .all: return environments.map(\.id)
         case .environment(let id): return [id]
-        case .project:
+        case .project, .checkout:
             var seen = Set<String>()
             return members.compactMap { seen.insert($0.environmentId).inserted ? $0.environmentId : nil }
         case .unavailable: return []
@@ -236,9 +281,9 @@ public struct SettingsScopeState: Equatable, Sendable {
     /// The single environment for per-machine tuning (`isEnvironmentScope`).
     public var isEnvironmentScope: Bool { environmentIds.count == 1 && representative != nil }
 
-    /// `settingsScopeEnvironmentLabel`: a duplicate label gets its URL.
+    /// `settingsScopeEnvironmentLabel`: a duplicate label gets its address.
     public func environmentLabel(_ e: SettingsScopeEnvironment) -> String {
-        environments.contains { $0.id != e.id && $0.label == e.label } ? "\(e.label) · \(e.displayURL ?? e.id)" : e.label
+        SettingsScopeAxis.environmentLabel(e, environments)
     }
 
     /// The row's inheritance indicator (settingsLayout.tsx `inheritance`).
