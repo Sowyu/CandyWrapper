@@ -1,21 +1,31 @@
 #!/usr/bin/python3
-"""Reject the previous private identity before commits and pushes."""
+"""Reject the user's private names and e-mails before commits and pushes.
+
+The patterns are in $(git rev-parse --git-common-dir)/info/secret-patterns, one regex per line, the file
+scripts/secretscan reads too. They stay out of the repo, because the repo is public."""
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-BLOCKED = re.compile(rb"zz[.]private@example[.]com", re.I)
-
-
 def run(*args):
     return subprocess.check_output(args, stderr=subprocess.PIPE)
 
 
+def blocked():
+    path = Path(os.fsdecode(run("git", "rev-parse", "--git-common-dir").strip())) / "info/secret-patterns"
+    if not path.is_file():
+        sys.exit(f"identity-guard: {path} is missing; ask the user for the private patterns")
+    lines = [line for line in path.read_bytes().splitlines() if line.strip() and not line.startswith(b"#")]
+    if not lines:
+        sys.exit(f"identity-guard: {path} holds no patterns")
+    return re.compile(b"|".join(lines), re.I)
+
+
 def check(data, context):
     if BLOCKED.search(data):
-        sys.exit("identity-guard: blocked the previous private identity in " + context)
+        sys.exit("identity-guard: blocked a private name or e-mail in " + context)
 
 
 def main():
@@ -71,6 +81,7 @@ def main():
 
 if __name__ == "__main__":
     try:
+        BLOCKED = blocked()
         main()
-    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError, re.error):
         sys.exit("identity-guard: could not complete the check; stopping")

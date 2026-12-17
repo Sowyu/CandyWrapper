@@ -20,6 +20,8 @@ class IdentityGuardTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q")
+        self.patterns = self.repo / ".git/info/secret-patterns"
+        self.patterns.write_text("# private\nzz\\.private@example\\.com\n")
         self.git("config", "user.name", "Sowyu")
         self.git("config", "user.email", PUBLIC)
         hooks = self.root / "hooks"
@@ -106,6 +108,11 @@ class IdentityGuardTests(unittest.TestCase):
         self.git("commit", "-qm", "chained", "--allow-empty")
         self.assertTrue(marker.exists())
 
+    def test_missing_or_empty_patterns_stop_a_commit(self):
+        self.patterns.write_text("# nothing yet\n")
+        self.git("commit", "-qm", "empty", "--allow-empty", ok=False)
+        self.patterns.unlink()
+        self.git("commit", "-qm", "missing", "--allow-empty", ok=False)
 
 
 if __name__ == "__main__":

@@ -542,7 +542,6 @@ The code marks known shortcuts with `// ponytail:`, each naming when to fix it (
 
 ## Waiting on the user
 
-- The third Mac has no `.git/info/secret-patterns`, so nothing is pushed from it (asked 2026-12-16).
 - A release from the third Mac needs a new free signing certificate, which can revoke the old one, so it's made only when the user says to release (`docs/release.md`, 2026-12-16).
 - Redesign, light, Picture background: pale picture ink sits behind the text in the reading column. Holding the column to plain ground removes the picture from light threads in an 1100pt window, so it stays as it is. Both are pictured in ~/CandyWrapper-research/sandbox/redesign-audit-2026-11-26/choice-light-column/ (asked 2026-11-26).
 - Redesign, light: the image preview keeps T3's black backdrop and white controls, so it reads as a dark lightbox. Left alone because the gallery was asked for as a dark page (asked 2026-11-26).
