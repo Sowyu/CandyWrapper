@@ -179,4 +179,25 @@ import Testing
         input.entries[3] = Self.wake("wake", run: next, second: 20, tasks: ["other"])
         #expect(TimelineRows.derive(input).contains { $0.id == "wake" })
     }
+
+    /// `groupTimelineEntriesByTurn` (MessagesTimeline.logic.ts:1208-1268 at 6316): the run a subagent's wake starts
+    /// folds into the turn that launched it, so the thread shows one "Worked for" row and the last answer.
+    @Test func aWakeRunFoldsIntoTheLaunchingTurn() {
+        let next: RunId = "wake-run"
+        let entries = [Self.prompt(), Self.child("task-1", 3, "completed"), Self.answer("interim", second: 10),
+                       Self.wake("wake", run: next, second: 20, tasks: ["task-1"]), Self.command("later", run: next, second: 22),
+                       Self.answer("after", run: next, second: 25)]
+        var input = TimelineRowsInput(entries: entries)
+        input.latestRun = TimelineLatestRun(runId: next, status: .completed, startedAt: Self.at(20), completedAt: Self.at(25))
+        let rows = TimelineRows.derive(input)
+        let folds = rows.compactMap { row -> String? in if case .turnFold(_, let label, _, _) = row.kind { return label }; return nil }
+        #expect(folds == ["Worked for 25s"])
+        #expect(!rows.contains { $0.id == "interim" })
+        #expect(rows.contains { $0.id == "after" })
+        // While the wake's run is live it stays its own turn.
+        input.latestRun = TimelineLatestRun(runId: next, status: .running, startedAt: Self.at(20))
+        input.runningRunId = next
+        input.isWorking = true
+        #expect(TimelineRows.derive(input).contains { $0.id == "interim" })
+    }
 }

@@ -539,7 +539,13 @@ public final class DiffTotalsView: DSView {
 public final class ThreadDetailsCardView: DSView {
     public static let width: CGFloat = 264
 
+    /// The machine row (`RunContextSelector mode="machine"`, BranchToolbar.tsx:857-880 at 6316).
     public let runContext = DetailsRowControl(kind: .select).menuTrigger()
+    /// The workspace row under it: "Current checkout", "New worktree", "Local checkout" or the worktree's folder
+    /// (`mode="workspace"`). It shows when the folder offers workspace modes, or when the machine row doesn't.
+    public let workspace = DetailsRowControl(kind: .select).menuTrigger()
+    public var showsMachineRow = true { didSet { if showsMachineRow != oldValue { updateRows() } } }
+    public var showsWorkspaceRow = false { didSet { if showsWorkspaceRow != oldValue { updateRows() } } }
     /// `OpenInPicker` with `displayMode="panel"` (ThreadDetailsPanel.tsx:121-128): open the workspace in the
     /// preferred editor, the chevron picks another.
     public let openIn = DetailsSplitControl()
@@ -758,6 +764,8 @@ public final class ThreadDetailsCardView: DSView {
         content.addSubview(chooseItems)
         lineage.onResize = { [weak self] in self?.relayout() }
         runContext.setAccessibilityLabel("Run context")
+        workspace.setAccessibilityLabel("Workspace")
+        workspace.isHidden = true
         branch.icons = [IconName.gitBranch.definition]
         branch.middleTruncates = true
         branch.setAccessibilityLabel("Branch")
@@ -773,7 +781,7 @@ public final class ThreadDetailsCardView: DSView {
         addScript.isHidden = true
         addScript.icons = [IconName.plus.definition]
         addScript.text = "Add project script"
-        for v in [runContext, openIn, scripts, addScript, branch, gitActions, changes, initGit] as [NSView] { content.addSubview(v) }
+        for v in [runContext, workspace, openIn, scripts, addScript, branch, gitActions, changes, initGit] as [NSView] { content.addSubview(v) }
         // Compact shows the git actions only while one runs or reports success (GitActionsControl.tsx:1824).
         gitActions.primary.onStateChange = { [weak self] in self?.updateRows() }
         setAccessibilityRole(.group)
@@ -827,9 +835,12 @@ public final class ThreadDetailsCardView: DSView {
     private func updateRows() {
         lineage.showsLineagePart = on("lineage")
         lineage.showsSideChats = on("sideChats")
-        // ponytail: one row holds the environment and the worktree, so either item shows it; split it in two like
-        // 6316's machine and workspace rows (ThreadDetailsPanel.tsx:219-233) if someone hides only one
-        runContext.isHidden = density != .full || relationsOnly || !(on("environment") || on("workspace"))
+        // ThreadDetailsPanel.tsx:191-233 and BranchToolbar.tsx:857-866 at 6316: the workspace row also takes over
+        // when the machine row is hidden.
+        // ponytail: hiding only the workspace item drops it, T3 badges the machine icon with it (`badgeWorkspaceMode`); add if asked
+        let full = density == .full && !relationsOnly
+        runContext.isHidden = !full || !showsMachineRow || !on("environment")
+        workspace.isHidden = !full || !on("workspace") || !(showsWorkspaceRow || runContext.isHidden)
         openIn.isHidden = !showsOpenIn || density == .essential || relationsOnly || !on("openIn")
         let repo = showsVersionControl && offersGit && isRepo
         branch.isHidden = !repo || relationsOnly || !on("branch")
@@ -847,7 +858,9 @@ public final class ThreadDetailsCardView: DSView {
 
     /// The Workspace section's rows at a density: environment, Open in and scripts (ThreadDetailsPanel.tsx:170-226).
     private func workspaceRows(_ density: Density) -> Int {
-        (density == .full && (on("environment") || on("workspace")) ? 1 : 0) + (showsOpenIn && density != .essential && on("openIn") ? 1 : 0) + (scriptsView != nil ? 1 : 0)
+        let machine = density == .full && showsMachineRow && on("environment")
+        let workspaceRow = density == .full && on("workspace") && (showsWorkspaceRow || !machine)
+        return (machine ? 1 : 0) + (workspaceRow ? 1 : 0) + (showsOpenIn && density != .essential && on("openIn") ? 1 : 0) + (scriptsView != nil ? 1 : 0)
     }
 
     private func versionRows(_ density: Density) -> [NSView] {
@@ -975,8 +988,8 @@ public final class ThreadDetailsCardView: DSView {
             for v in [context, chooseItems] as [NSView] { v.isHidden = true }
             return
         }
-        if !runContext.isHidden {
-            runContext.frame = NSRect(x: 8, y: y, width: inner, height: 32)
+        for row in [runContext, workspace] where !row.isHidden {
+            row.frame = NSRect(x: 8, y: y, width: inner, height: 32)
             y += 32
         }
         if !openIn.isHidden {

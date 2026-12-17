@@ -48,6 +48,8 @@ public final class ButtonView: ControlView {
     /// A leading glyph outside the generated set (T3's inline SVG components), used when `icon` is nil.
     public var iconDefinition: IconDefinition? { didSet { updateIcons() } }
     public var trailingIcon: IconName? { didSet { updateIcons() } }
+    /// A trailing icon with its own `size-*` class, like `ChevronDownIcon className="size-3"`; nil takes the button's.
+    public var trailingIconSize: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
     /// `justify-between`: the label at the start, the trailing icon at the end.
     public var justifiesBetween = false { didSet { needsLayout = true } }
     /// A width class such as `sm:w-44`, which beats the content width outside Redesign.
@@ -147,7 +149,7 @@ public final class ButtonView: ControlView {
         var width = 2 * (m.padding + 1) + labelSlotWidth - joined
         let icons = [leadingIconView, trailingIconView].compactMap { $0 }
         // Icons carry `-mx-0.5`, so each takes its size minus 4px of inline space.
-        width += icons.reduce(0) { total, _ in total + m.icon - 4 + m.gap }
+        width += icons.reduce(0) { total, view in total + (view === trailingIconView ? trailingIconSize ?? m.icon : m.icon) - 4 + m.gap }
         if let accessory { width += accessory.intrinsicContentSize.width + m.gap }
         if title?.isEmpty ?? true, !icons.isEmpty { width -= m.gap }
         // ponytail: Chromium snaps the border box to device pixels; this assumes a 2x backing store, use the window's scale if 1x screens matter
@@ -173,7 +175,8 @@ public final class ButtonView: ControlView {
         if slotWidth > 0 { parts.append(slotWidth) }
         let accessoryWidth = accessory?.intrinsicContentSize.width ?? 0
         if accessory != nil { parts.append(accessoryWidth) }
-        if trailingIconView != nil { parts.append(m.icon - 4) }
+        let trailingSize = trailingIconSize ?? m.icon
+        if trailingIconView != nil { parts.append(trailingSize - 4) }
         let total = parts.reduce(0, +) + m.gap * CGFloat(max(0, parts.count - 1))
         var x = (bounds.width - total) / 2 + CGFloat((joinedSides.leading ? 0 : 1) - (joinedSides.trailing ? 0 : 1)) / 2
         if let leading = leadingIconView {
@@ -188,7 +191,7 @@ public final class ButtonView: ControlView {
             accessory.frame = NSRect(x: x, y: ((bounds.height - h) / 2).rounded(), width: accessoryWidth, height: h)
             x += accessoryWidth + m.gap
         }
-        trailingIconView?.frame = NSRect(x: x - 2, y: iconY, width: m.icon, height: m.icon)
+        trailingIconView?.frame = NSRect(x: x - 2, y: (bounds.height - trailingSize) / 2, width: trailingSize, height: trailingSize)
         if justifiesBetween {
             var start = m.padding + 1
             if let leading = leadingIconView {
@@ -196,7 +199,7 @@ public final class ButtonView: ControlView {
                 start += m.icon - 4 + m.gap
             }
             label.frame.origin.x = start
-            trailingIconView?.frame.origin.x = bounds.width - m.padding - 1 - m.icon + 2
+            trailingIconView?.frame.origin.x = bounds.width - m.padding - 1 - trailingSize + 2
         }
     }
 

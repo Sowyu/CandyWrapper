@@ -96,6 +96,8 @@ public final class SavedViewsMenuController {
         self.kind = kind
         views = SavedViews.load(kind)
         button.trailingIcon = .chevronDown
+        // `ChevronDownIcon className="size-3 shrink-0"` (SavedViewsMenu.tsx:170 at 6316).
+        button.trailingIconSize = 12
         button.action = { [weak self] in self?.showMenu() }
         refresh()
     }

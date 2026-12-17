@@ -447,15 +447,10 @@ public enum TimelineRows {
         var order: [RunId] = []
         var agents: [RunId: [TimelineEntry]] = [:]
         var runlessKey: RunId?, responseKey: RunId?, previousKey: RunId?
-        var wakeTarget: [RunId: RunId] = [:]
-        var taskRuns: [String: RunId] = [:], threadRuns: [String: RunId] = [:]
+        var wakes = WakeMatcher(separateRunIds: separateWakeRunIds)
         var completedWakeIds = Set<String>()
         for (index, entry) in entries.enumerated() {
-            if let wake = entry.work, wake.itemType == .notification, let wakeRun = wake.runId, let previous = previousKey,
-               wakeRun != previous, !separateWakeRunIds.contains(wakeRun),
-               let item = wake.projectedItem?.item, wakeMatches(item, run: previous, taskRuns: taskRuns, threadRuns: threadRuns)
-            {
-                wakeTarget[wakeRun] = previous
+            if let previous = previousKey, let item = wakes.match(entry, previous: previous) {
                 if item.string("outcome") == "completed", NotificationSource.kind(item["source"]) == "delegated_task" {
                     completedWakeIds.insert(entry.id)
                 }
@@ -469,15 +464,44 @@ public enum TimelineRows {
             if let m = entry.message, m.role == .user { continue }
             guard let ownRunId = foldRunId(entry, runlessKey: runlessKey) else { continue }
             let resolved = responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId
-            let runId = wakeTarget[resolved] ?? resolved
+            let runId = wakes.target(resolved)
             previousKey = runId
             guard let item = entry.eventItem?.item, item.type == .subagent else { continue }
-            if let task = item.string("subagentId") { taskRuns[task] = runId }
-            if let child = item.string("childThreadId") { threadRuns[child] = runId }
+            wakes.record(item, run: runId)
             if agents[runId] == nil { order.append(runId) }
             agents[runId, default: []].append(entry)
         }
         return (order.map { ($0, agents[$0] ?? []) }, runlessKey, completedWakeIds)
+    }
+
+    /// The wake half of `groupTimelineEntriesByTurn` (MessagesTimeline.logic.ts:1205-1231 at 6316): a notification
+    /// that settles subagents the previous turn launched moves its own run into that turn, so the launching turn and
+    /// its continuation fold as one "Worked for" row. Runs in `separateRunIds` (the live one) keep their wakes apart.
+    struct WakeMatcher {
+        let separateRunIds: Set<RunId>
+        var taskRuns: [String: RunId] = [:], threadRuns: [String: RunId] = [:]
+        var targets: [RunId: RunId] = [:]
+
+        init(separateRunIds: Set<RunId>) { self.separateRunIds = separateRunIds }
+
+        /// The wake's item when `entry` is a wake for `previous`, after pointing its run at `previous`.
+        mutating func match(_ entry: TimelineEntry, previous: RunId) -> TurnItem? {
+            guard let wake = entry.work, wake.itemType == .notification, let run = wake.runId, run != previous,
+                  !separateRunIds.contains(run), let item = wake.projectedItem?.item,
+                  TimelineRows.wakeMatches(item, run: previous, taskRuns: taskRuns, threadRuns: threadRuns)
+            else { return nil }
+            targets[run] = previous
+            return item
+        }
+
+        func target(_ run: RunId) -> RunId { targets[run] ?? run }
+
+        /// `createSubagentWakeMatcher().record`.
+        mutating func record(_ item: TurnItem, run: RunId) {
+            guard item.type == .subagent else { return }
+            if let task = item.string("subagentId") { taskRuns[task] = run }
+            if let child = item.string("childThreadId") { threadRuns[child] = run }
+        }
     }
 
     /// `createSubagentWakeMatcher().matches` (client-runtime state/subagentRuntime.ts:107-137 at 6316): a settled
@@ -682,7 +706,8 @@ public enum TimelineRows {
     /// still running or failed stays as its own rows instead of grouping.
     static func turnFolds(
         _ entries: [TimelineEntry], terminalIds: Set<MessageId>, latestRun: TimelineLatestRun?, unfoldedRunIds: Set<RunId>,
-        runlessWorkActive: Bool, liveSubagentEntryIds: Set<String>, completeSupersededReplyEntryIds: Set<String> = []
+        runlessWorkActive: Bool, liveSubagentEntryIds: Set<String>, completeSupersededReplyEntryIds: Set<String> = [],
+        separateWakeRunIds: Set<RunId> = []
     ) -> (folds: [String: TurnFold], standaloneTrailing: Set<String>, retainedReplies: Set<String>) {
         var interruptedRunIds = Set<RunId>()
         // A stopped turn ran until its stop landed.
@@ -715,17 +740,22 @@ public enum TimelineRows {
         var runlessKey: RunId?
         var responseKey: RunId?
         var pendingBoundary: (createdAt: T3Timestamp, anchorEntryId: String)?
+        var wakes = WakeMatcher(separateRunIds: separateWakeRunIds)
+        var previousKey: RunId?
         for (index, entry) in entries.enumerated() {
-            if startsResponse(entry) {
+            if let previous = previousKey, wakes.match(entry, previous: previous) != nil {
+                // The wake joins the turn that launched its subagents, below.
+            } else if startsResponse(entry) {
                 pendingBoundary = index + 1 < entries.count ? (entry.createdAt, entries[index + 1].id) : nil
                 let boundaryRunId = entry.message?.runId ?? entry.work?.runId
                 runlessKey = boundaryRunId == nil ? RunId("runless:\(entry.id)") : nil
                 responseKey = boundaryRunId ?? runlessKey
+                previousKey = responseKey
                 continue
             }
             if let m = entry.message, m.role == .user, m.inputIntent == .steer || m.inputIntent == .promotedQueuedToSteer {
                 // L:1064-1075. Back-to-back steers split once, after the last of them.
-                if let steerRunId = m.runId ?? responseKey, let count = groups[steerRunId]?.entries.count, count > 0 {
+                if let steerRunId = (m.runId ?? responseKey).map(wakes.target), let count = groups[steerRunId]?.entries.count, count > 0 {
                     if groups[steerRunId]!.steerSegments.last?.startIndex == count { groups[steerRunId]!.steerSegments.removeLast() }
                     groups[steerRunId]!.steerSegments.append((count, entry))
                 }
@@ -734,7 +764,9 @@ public enum TimelineRows {
             guard let ownRunId = foldRunId(entry, runlessKey: runlessKey) else { continue }
             // Resuming a subagent moves its item to the resuming run, but the item keeps its place in the turn that
             // started it. It folds with that turn, so the later run's fold still opens under its own prompt.
-            let runId = responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId
+            let runId = wakes.target(responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId)
+            if let item = entry.eventItem?.item { wakes.record(item, run: runId) }
+            previousKey = runId
             if groups[runId] == nil {
                 order.append(runId)
                 // Each prompt starts at most one turn; a second turn after it uses its own first entry.
@@ -897,8 +929,10 @@ public enum TimelineRows {
         let steerAnswers = inFlightSteerAnswerIds(entries)
         let retained = completeSupersededReplyEntryIds(entries)
         // Replies a folded turn keeps also show in Zen once the turn settled (MessagesTimeline.logic.ts:1808-1821 at 6316).
+        let separateWakeRunIds: Set<RunId> = input?.latestRun.flatMap { $0.status != .completed ? [$0.runId] : nil } ?? []
         let foldRetained = turnFolds(entries, terminalIds: terminalIds, latestRun: input?.latestRun, unfoldedRunIds: [],
-                                     runlessWorkActive: false, liveSubagentEntryIds: []).retainedReplies
+                                     runlessWorkActive: false, liveSubagentEntryIds: [],
+                                     separateWakeRunIds: separateWakeRunIds).retainedReplies
         let pending = Set(input?.pendingApprovals.map(\.requestId) ?? [])
         return entries.enumerated().filter { index, entry in
             guard let message = entry.message else { return shownAsFinalAnswerOnly(entry, pendingApprovalRequestIds: pending) }
@@ -1004,10 +1038,13 @@ public enum TimelineRows {
         let runlessWorkActive = input.isWorking && input.runlessWorkActive
         // Live runless work keeps only the last prompt's runless turn open, and that prompt is later.
         // Only the live response stays unfolded; a failed run folds like the rest (MessagesTimeline.logic.ts:1962 at 6316).
+        // `separateSubagentWakeRunIds` (L:1355-1361): the live run's wakes stay their own turn.
+        var separateWakeRunIds = activeResponseRunIds
+        if let latest = input.latestRun, latest.status != .completed { separateWakeRunIds.insert(latest.runId) }
         let (folds, standaloneTrailing, _) = input.zen ? ([:], [], []) : turnFolds(
             entries, terminalIds: terminalIds, latestRun: input.latestRun, unfoldedRunIds: activeResponseRunIds,
             runlessWorkActive: runlessWorkActive && !head, liveSubagentEntryIds: liveSubagents,
-            completeSupersededReplyEntryIds: completeReplies)
+            completeSupersededReplyEntryIds: completeReplies, separateWakeRunIds: separateWakeRunIds)
         var collapsed = Set<String>()
         for fold in folds.values where !input.expandedRunIds.contains(fold.runId) { collapsed.formUnion(fold.hiddenEntryIds) }
         // Anchors a superseded attempt fold loads stay out of the turn fold's list (L:1661 at 4928).
@@ -1039,8 +1076,6 @@ public enum TimelineRows {
         // Each subagent is its own row in its turn's work (MessagesTimeline.logic.ts:2023-2083 at 6316, #54172): at most
         // three, running first, then "Show N more". Failed, waiting and needs-your-input ones always show, also in a
         // folded turn. The working row folds the live turn's work and agents together, and a fold row counts the live ones.
-        var separateWakeRunIds = activeResponseRunIds
-        if let latest = input.latestRun, latest.status != .completed { separateWakeRunIds.insert(latest.runId) }
         let agentTurns = Self.subagentTurns(entries, separateWakeRunIds: separateWakeRunIds)
         collapsed.formUnion(agentTurns.completedWakeIds)
         var agentDisclosures: [String: TimelineRow.AgentDisclosure] = [:]

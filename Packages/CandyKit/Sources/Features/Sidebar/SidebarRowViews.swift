@@ -1605,8 +1605,8 @@ final class SidebarSlimRowView: SidebarRowBase {
     private var glimmer: SidebarTitleGlimmer?
     private var typing: TitleTypingOverlay?
     private let surface = CALayer()
-    private let monogram = ProjectMonogramView()
-    private let title = LabelView()
+    let monogram = ProjectMonogramView()
+    let title = LabelView()
     let pin = PinButton()
     let terminal = TerminalStatusGlyph()
     let prBadge = PullRequestBadgeView()
@@ -1677,8 +1677,9 @@ final class SidebarSlimRowView: SidebarRowBase {
         applyLift(surface)
         CATransaction.commit()
         let unsettle = r.action == .unsettle
-        // Dimmed favicon at rest, restored on hover.
-        let dim = (!r.isActive || unsettle) && !hovered
+        // Dimmed favicon at rest, restored on hover. A group member (`outline`) dims it only when settled
+        // (6316 SidebarThreadRow.tsx:1552-1562).
+        let dim = (isOutline ? unsettle : !r.isActive || unsettle) && !hovered
         monogram.projectTitle = r.projectTitle ?? r.projectLabel ?? ""
         monogram.source = r.projectIcon
         monogram.isHidden = r.inProjectSection
@@ -1686,8 +1687,9 @@ final class SidebarSlimRowView: SidebarRowBase {
         HoverReveal.fade(monogram, to: dim ? 0.4 : 1) // `transition-opacity` (Sidebar.tsx:1827-1830)
         title.text = r.title
         title.font = SB.font(14, r.recedes ? .regular : .medium)
-        if r.inProjectSection {
-            // A folder row is not `slim`, so its title takes the card's colors (SidebarThreadRow.tsx:1086-1094 at 4928).
+        if r.inProjectSection || isOutline {
+            // Folder and outline rows are not `slim`, so their titles take the card's colors
+            // (SidebarThreadRow.tsx:1086-1094 at 4928, 1396-1405 at 6316).
             title.color = r.recedes && !hovered ? SB.c(\.foreground, 0.75)
                 : r.status == .failed && !r.isUnread && !r.isWoke ? SB.c(\.foreground, 0.95) : SB.c(\.foreground)
         } else if hovered {
