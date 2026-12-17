@@ -42,6 +42,23 @@ struct DiskImageTests {
         await #expect(throws: DiskImage.Failure.entryUnavailable) { try await listing.readFile("Missing", limit: 1024) }
     }
 
+    /// Two quick clicks on entries leave the first read running while the second starts: both share the cache.
+    @Test func concurrentReadsShareTheCache() async throws {
+        let listing = try await Self.list(Self.fixture("demo.dmg")).get()
+        let results = await withTaskGroup(of: String.self) { group in
+            for index in 0..<32 {
+                group.addTask {
+                    let path = index % 2 == 0 ? "Demo.app/Contents/MacOS/Demo" : ".background/readme.txt"
+                    return (try? await listing.readFile(path, limit: 1 << 20)).map { "\(path):\($0.count)" } ?? "\(path):failed"
+                }
+            }
+            return await group.reduce(into: Set<String>()) { $0.insert($1) }
+        }
+        #expect(results.count == 2)
+        #expect(results.contains("Demo.app/Contents/MacOS/Demo:20"))
+        #expect(!results.contains { $0.hasSuffix(":failed") })
+    }
+
     @Test func partitionLabelsWithoutATypeAreProbed() async throws {
         let image = try Self.fixture("demo.dmg")
         for name in ["Embrace 10 (Apple_HFS : 4)", "OS Patches (Apple_HFS : 4)", "Apple_APFS Guide (Apple_HFS : 4)", "DDM Backup",

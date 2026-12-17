@@ -2,6 +2,21 @@ import AppKit
 import DesignSystem
 import WebKit
 
+/// A thread with room for the document parsers' recursion: the XML may nest 100 levels, and in a Debug build
+/// `Odf.Renderer.html` needs more than the 512 KB a background thread or a task gets.
+enum ParseThread {
+    static let stackSize = 16 * 1024 * 1024
+
+    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { (done: CheckedContinuation<T, Never>) in
+            let thread = Thread { done.resume(returning: work()) }
+            thread.stackSize = stackSize
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+}
+
 /// A document preview read by our own parsers (OfficeViewer.tsx:288-374 and DocumentPages.tsx at 6360): Previous,
 /// "Page 2 of 3" or "Slide 2 of 3" and Next when there is more than one page, the notice, the details line with the
 /// reading size buttons, then the page's sanitized HTML in a frame with JavaScript off that loads nothing but data
@@ -75,16 +90,20 @@ final class DocumentPagesView: DSView, WKNavigationDelegate {
         run(url: url, allowLarge: allowLarge) {
             switch await ArchiveFileView.fetch(url, limit: limit) {
             case .failure(let failure): .fetch(failure)
-            case .success(let data): Self.outcome(parse, data, allowLarge: allowLarge, password: nil)
+            case .success(let data): await ParseThread.run { Self.outcome(parse, data, allowLarge: allowLarge, password: nil) }
             }
         }
     }
 
     private nonisolated static func outcome(_ parse: Parse, _ data: Data, allowLarge: Bool, password: String?) -> Outcome {
         switch parse(data, allowLarge, password) {
-        case .success(let document): .opened(document, data.count)
+        case .success(var document):
+            // Up to 16 MB of markup: sanitize it here, off the main thread and once, not on each zoom step.
+            document.pages = document.pages.map { ($0.title, DocumentHTML.sanitize($0.html)) }
+            return .opened(document, data.count)
         case .failure(let failure):
-            if let incorrect = failure.passwordIncorrect { .locked(data, incorrect: incorrect) } else { .failed(failure.message) }
+            if let incorrect = failure.passwordIncorrect { return .locked(data, incorrect: incorrect) }
+            return .failed(failure.message)
         }
     }
 
@@ -106,7 +125,9 @@ final class DocumentPagesView: DSView, WKNavigationDelegate {
                 let prompt = FilePasswordPromptView(incorrect: incorrect)
                 let parse = self.parse
                 prompt.onSubmit = { [weak self] password in
-                    self?.run(url: url, allowLarge: allowLarge) { Self.outcome(parse, data, allowLarge: allowLarge, password: password) }
+                    self?.run(url: url, allowLarge: allowLarge) {
+                        await ParseThread.run { Self.outcome(parse, data, allowLarge: allowLarge, password: password) }
+                    }
                 }
                 self.show(overlay: prompt)
             }
@@ -171,7 +192,7 @@ final class DocumentPagesView: DSView, WKNavigationDelegate {
             colors = [Themed.color(\.background), Themed.color(\.foreground), Themed.color(\.card), Themed.color(\.border)]
                 .map(NotebookHTMLOutput.css)
         }
-        return DocumentHTML.page(document.pages[page].html, colors: colors, dark: effectiveAppearance.isDark, output: false, zoom: zoom)
+        return DocumentHTML.page(sanitized: document.pages[page].html, colors: colors, dark: effectiveAppearance.isDark, output: false, zoom: zoom)
     }
 
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); sync() }

@@ -312,8 +312,9 @@ enum DiskImage {
         return partitions
     }
 
-    /// A partition's decompressed bytes, read chunk by chunk with batched range requests and a 96 MB cache.
-    final class PartitionReader: @unchecked Sendable {
+    /// A partition's decompressed bytes, read chunk by chunk with batched range requests and a 96 MB cache. An actor,
+    /// since a cancelled entry read can still be running when the next one starts.
+    actor PartitionReader {
         let source: any Source
         let partition: Partition
         let size: Int
@@ -332,7 +333,19 @@ enum DiskImage {
             guard offset >= 0, length >= 0, offset <= size - length else { throw .damaged }
             var output = [UInt8](repeating: 0, count: length)
             let end = offset + length
-            let chunks = partition.chunks.filter { $0.start < end && $0.start + $0.length > offset }
+            // The chunks are sorted and never overlap, so the first one this read needs is a binary search away; a
+            // linear filter per read would let 300,000 chunks times 100,000 extents spin for minutes.
+            let all = partition.chunks
+            var low = 0, high = all.count
+            while low < high {
+                let mid = (low + high) / 2
+                if all[mid].start + all[mid].length <= offset { low = mid + 1 } else { high = mid }
+            }
+            var chunks: [Chunk] = []
+            while low < all.count, all[low].start < end {
+                chunks.append(all[low])
+                low += 1
+            }
             // Hold this read's chunks: loading the rest may evict cached ones before the copy.
             var held: [Chunk: [UInt8]] = [:]
             for chunk in chunks { if let bytes = cache[chunk] { held[chunk] = bytes } }
@@ -418,14 +431,15 @@ enum DiskImage {
     static let hiddenRootNames: Set<String> = [privateFiles, ".HFS+ Private Directory Data\r", ".journal", ".journal_info_block"]
     static let rootFolder = 2
 
-    final class Volume: @unchecked Sendable {
+    final class Volume: Sendable {
         let disk: PartitionReader
         let blockSize: Int
-        var overflow: [String: [Extent]] = [:]
+        let overflow: [String: [Extent]]
 
-        init(disk: PartitionReader, blockSize: Int) {
+        init(disk: PartitionReader, blockSize: Int, overflow: [String: [Extent]] = [:]) {
             self.disk = disk
             self.blockSize = blockSize
+            self.overflow = overflow
         }
 
         static func open(_ disk: PartitionReader) async throws(Failure) -> (Volume, catalog: Fork)? {
@@ -434,15 +448,16 @@ enum DiskImage {
             guard signature == "H+" || signature == "HX" else { return nil }
             let blockSize = try u32(header, 40)
             guard blockSize >= 512, blockSize <= 1 << 20, blockSize & (blockSize - 1) == 0 else { throw .damaged }
-            let volume = Volume(disk: disk, blockSize: blockSize)
             let extentsFork = try parseFork(header, 192)
+            var overflow: [String: [Extent]] = [:]
             var overflowExtents = 0
             if extentsFork.size > 0 {
-                try await volume.walkLeaves(extentsFork) { node, offset throws(Failure) in
+                // The extents file itself never overflows, so a volume without overflow extents can read it.
+                try await Volume(disk: disk, blockSize: blockSize).walkLeaves(extentsFork) { node, offset throws(Failure) in
                     guard try u16(node, offset) == 10, offset + 76 <= node.count else { return }
                     let forkType = Int(node[offset + 2])
                     let key = "\(try u32(node, offset + 4)):\(forkType)"
-                    var extents = volume.overflow[key] ?? []
+                    var extents = overflow[key] ?? []
                     for index in 0..<8 {
                         let count = try u32(node, offset + 12 + index * 8 + 4)
                         if count == 0 { break }
@@ -450,10 +465,10 @@ enum DiskImage {
                         guard overflowExtents <= DiskImage.maxOverflowExtents else { throw .damaged }
                         extents.append(Extent(start: try u32(node, offset + 12 + index * 8), count: count))
                     }
-                    volume.overflow[key] = extents
+                    overflow[key] = extents
                 }
             }
-            return (volume, try parseFork(header, 272))
+            return (Volume(disk: disk, blockSize: blockSize, overflow: overflow), try parseFork(header, 272))
         }
 
         func extents(_ fileId: Int, _ fork: Fork) -> [Extent] {

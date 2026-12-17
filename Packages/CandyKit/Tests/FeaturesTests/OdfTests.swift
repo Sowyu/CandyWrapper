@@ -4,12 +4,12 @@ import Testing
 
 /// T3's ODT and ODP cases for `openDocument` (6360 FilePreviewPanel.test.ts:522-821).
 @MainActor struct OdfTests {
-    static let office = #"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0""#
-    static let text = #"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0""#
+    nonisolated static let office = #"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0""#
+    nonisolated static let text = #"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0""#
     static let draw = #"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0""#
     static let style = #"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0""#
     static let fo = #"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0""#
-    static let table = #"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#
+    nonisolated static let table = #"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#
     static let presentation = #"xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0""#
     static let svg = #"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#
     static let xlink = #"xmlns:xlink="http://www.w3.org/1999/xlink""#
@@ -20,6 +20,45 @@ import Testing
         if let styles { files.append(("styles.xml", Data(styles.utf8))) }
         return try Odf.open(ThemeImportTests.zip(files), slides: slides).pages.map(\.html)
     }
+    /// Runs `work` on a thread with `stack` bytes of stack, by default the 512 KB of a background thread or task.
+    nonisolated static func onStack(_ stack: Int = 512 * 1024, _ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let thread = Thread {
+                work()
+                done.resume()
+            }
+            thread.stackSize = stack
+            thread.start()
+        }
+    }
+
+    /// Content nested to the XML depth limit: spans in a paragraph, and tables in table cells.
+    nonisolated static var deepContent: [String] {
+        let ns = "\(office) \(text) \(table)"
+        let spans = String(repeating: "<text:span>", count: 96) + "deep" + String(repeating: "</text:span>", count: 96)
+        let paragraph = "<office:document-content \(ns)><office:body><office:text><text:p>\(spans)</text:p></office:text></office:body></office:document-content>"
+        var cells = "<text:p>core</text:p>"
+        for _ in 0..<32 { cells = "<table:table><table:table-row><table:table-cell>\(cells)</table:table-cell></table:table-row></table:table>" }
+        let tables = "<office:document-content \(ns)><office:body><office:text>\(cells)</office:text></office:body></office:document-content>"
+        return [paragraph, tables]
+    }
+
+    /// EPUB reads SMIL and TTML with `XNode` on ordinary background threads, so the tree must fit 512 KB.
+    @Test(arguments: deepContent) func deepXMLFitsABackgroundStack(_ content: String) async {
+        let xml = Data(content.utf8)
+        nonisolated(unsafe) var text = ""
+        await Self.onStack { text = (try? XNode.parse(xml).plainText) ?? "failed" }
+        #expect(text == "deep" || text == "core")
+    }
+
+    /// The document renderer recurses deeper per level, so `DocumentPagesView` runs it on `ParseThread`.
+    @Test(arguments: deepContent) func deepDocumentFitsTheParseThread(_ content: String) async {
+        let data = ThemeImportTests.zip([("content.xml", Data(content.utf8))])
+        nonisolated(unsafe) var html = ""
+        await Self.onStack(ParseThread.stackSize) { html = (try? Odf.open(data, slides: false).pages.first?.html) ?? "failed" }
+        #expect(html.contains("deep") || html.contains("core"), "\(html.prefix(200))")
+    }
+
     private func squeeze(_ xml: String) -> String { xml.replacingOccurrences(of: #">\s+<"#, with: "><", options: .regularExpression) }
 
     @Test func hiddenLayers() throws {

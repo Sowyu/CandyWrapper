@@ -282,6 +282,17 @@ enum Odf {
 
         /// `odfStyleHidden`: Writer hides text whose style chain sets `text:display="none"`.
         func styleHidden(_ family: String, _ name: String) -> Bool? {
+            let key = "\(family)\n\(name)"
+            if let known = hiddenCache[key] { return known }
+            let hidden = walkHidden(family, name)
+            hiddenCache[key] = .some(hidden)
+            return hidden
+        }
+        /// Each styled span asks again; the answers are kept per family and name.
+        private var hiddenCache: [String: Bool?] = [:]
+        private var marksCache: [String: Marks] = [:]
+
+        private func walkHidden(_ family: String, _ name: String) -> Bool? {
             var current = style(family, name)
             var seen = 0
             while let s = current, seen < 64 {
@@ -297,6 +308,14 @@ enum Odf {
 
         /// `odfStyleMarks`. The parent chain stops after 64 styles, which also ends a loop T3 stops by identity.
         func styleMarks(_ family: String, _ name: String) -> Marks {
+            let key = "\(family)\n\(name)"
+            if let known = marksCache[key] { return known }
+            let marks = walkMarks(family, name)
+            marksCache[key] = marks
+            return marks
+        }
+
+        private func walkMarks(_ family: String, _ name: String) -> Marks {
             let keys = ["fo:font-weight", "fo:font-style", "style:text-underline-style", "style:text-line-through-style", "style:text-position"]
             var found: [String: String] = [:]
             var current = style(family, name)

@@ -323,6 +323,8 @@ final class NotebookOutputText: NSTextView {
 /// while the output is wanted and on screen; until it reports its height the output holds T3's 80 px estimate.
 final class NotebookHTMLOutput: DSView, WKNavigationDelegate {
     private let html: String
+    private var clean: String?
+    private var cleaning: Task<Void, Never>?
     private let name: String
     private var web: NotebookHTMLWebView?
     private var measuredWidth: CGFloat = 0
@@ -370,11 +372,24 @@ final class NotebookHTMLOutput: DSView, WKNavigationDelegate {
 
     private func load() {
         guard let web else { return }
+        // The output is sanitized once, off the main thread; appearance changes only rewrap it.
+        guard let clean else {
+            guard cleaning == nil else { return }
+            let html = html
+            cleaning = Task { [weak self] in
+                let clean = await Task.detached(priority: .userInitiated) { DocumentHTML.sanitize(html) }.value
+                guard let self else { return }
+                self.clean = clean
+                self.cleaning = nil
+                self.load()
+            }
+            return
+        }
         var colors: [String] = []
         effectiveAppearance.performAsCurrentDrawingAppearance {
             colors = [Themed.color(\.background), Themed.color(\.foreground), Themed.color(\.card), Themed.color(\.border)].map(Self.css)
         }
-        web.loadHTMLString(DocumentHTML.page(html, colors: colors, dark: effectiveAppearance.isDark, output: true), baseURL: nil)
+        web.loadHTMLString(DocumentHTML.page(sanitized: clean, colors: colors, dark: effectiveAppearance.isDark, output: true), baseURL: nil)
     }
 
     static func css(_ color: NSColor) -> String {
