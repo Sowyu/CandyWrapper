@@ -708,6 +708,7 @@ public final class PullRequestDetailView: DSView {
         let variant: ButtonView.Variant = primaryControl == "merge" || primaryControl == "enable-auto-merge" || stackLeadsWithAutoMerge
             ? .outline : .default
         let key = reviewKey ?? d.url
+        let advisory = d.viewerPermissions.approvalAdvisory == true
         let store = PullRequestReviewStore.shared
         if !store.comments(key).isEmpty || !store.summary(key).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // A started draft is finished in the composer, so one-click approve never leaves it behind.
@@ -719,6 +720,8 @@ public final class PullRequestDetailView: DSView {
         } else if review == "approved" || approvedHead != nil {
             let badge = BadgeView("You approved", variant: .outline, size: .control, icon: .check)
             badge.setAccessibilityLabel("You approved")
+            // Without write access the approval only advises, and the tooltip says so (fdb7477d59).
+            if advisory { badge.setTooltip("You approved\n" + PullRequestWriteLogic.approvalNote) }
             approveControl = badge
         } else {
             let isArmed = !approvePending && inlineConfirm.isArmed("approve-review", slot: "header")
@@ -728,7 +731,7 @@ public final class PullRequestDetailView: DSView {
             b.reservedTitles = ["Approve"]
             b.isEnabled = !approvePending
             b.setAccessibilityLabel(label)
-            b.setTooltip(label)
+            b.setTooltip(advisory ? label + "\n" + PullRequestWriteLogic.approvalNote : label)
             let head = d.headSha
             b.action = { [weak self, weak b] in
                 guard let self else { return }

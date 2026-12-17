@@ -627,7 +627,7 @@ final class PullRequestDetailBinding {
     private func review(_ verdict: String, body: String, comments: [PullRequestReviewCommentDraft],
                         done: (@MainActor (Bool) -> Void)? = nil) {
         guard let shell, let ref = reference else { done?(false); return }
-        let provider = view.detail?.provider, shown = showing, composer = view.composer, head = view.shownHeadSha
+        let shown = showing, composer = view.composer, head = view.shownHeadSha
         Task { [weak self] in
             do {
                 _ = try await shell.supervisor.request("pullRequests.submitReview", payload: PullRequestPayloads.submitReview(ref, verdict: verdict, body: body, comments: comments,
@@ -636,7 +636,7 @@ final class PullRequestDetailBinding {
                 done?(true)
                 guard let self else { return }
                 if let composer, self.view.composer === composer { self.view.closeComposer() }
-                self.toast(PullRequestWriteLogic.reviewSent(verdict, provider: provider), nil, .success)
+                self.toast(PullRequestWriteLogic.reviewSent(verdict), nil, .success)
                 if self.stillShows(shown) { self.reload(invalidate: false) }
             } catch {
                 // The draft is kept.
@@ -1363,16 +1363,17 @@ final class ThreadPullRequestsController {
             rows.append(row(number: current.number, title: current.snapshot?.title, state: current.snapshot?.state, isDraft: current.snapshot?.isDraft ?? false, link: current) { [weak self] in self?.open(current) })
             let rest = ThreadPullRequests.lines(links).map(\.link).filter { $0.key.id != current.key.id }
             if !rest.isEmpty {
-                if expanded {
-                    for link in rest {
-                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
-                    }
-                }
+                // The toggle stays above the rows it reveals, so it folds them without a scroll (f0378d9fbf).
                 rows.append(moreToggle(expanded: expanded, remaining: rest.count) { [weak self] in
                     guard let self else { return }
                     if self.expandedCards.contains(thread.id) { self.expandedCards.remove(thread.id) } else { self.expandedCards.insert(thread.id) }
                     self.sync()
                 })
+                if expanded {
+                    for link in rest {
+                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
+                    }
+                }
             }
         } else if let legacy = thread.linkedPullRequest {
             rows.append(row(number: legacy.number, title: nil, state: nil, isDraft: false) { [weak self] in self?.openCurrentPullRequest() })
