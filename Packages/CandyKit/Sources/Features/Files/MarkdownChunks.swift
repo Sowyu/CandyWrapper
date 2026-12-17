@@ -28,7 +28,7 @@ enum MarkdownChunks {
     nonisolated(unsafe) private static let blockStart = re(#"^[\p{L}\p{N}`\[!|>]"#)
     nonisolated(unsafe) private static let orderedItem = re(#"^\d{1,9}[.)](?:[ \t]|\r?$)"#)
     nonisolated(unsafe) private static let spanning: [(NSRegularExpression, NSRegularExpression)] = [
-        (re(#"^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)"#, .caseInsensitive), re(#"</(?:script|pre|style|textarea)>"#, .caseInsensitive)),
+        (re(#"^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)"#, .caseInsensitive), re(#"</(?:script|pre|style|textarea)>"#, .caseInsensitive)),
         // "<!-->" and "<!--->" close themselves, so the closer is searched from just after "<!".
         (re(#"^ {0,3}<!(?=--)"#), re(#"-->"#)),
         (re(#"^ {0,3}<\?"#), re(#"\?>"#)),
@@ -36,7 +36,7 @@ enum MarkdownChunks {
         (re(#"^ {0,3}<![A-Za-z]"#), re(#">"#)),
         (re(#"^ {0,3}\$\$"#), re(#"\$\$"#)),
     ]
-    nonisolated(unsafe) private static let htmlBlockStart = re(#"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$)"#)
+    nonisolated(unsafe) private static let htmlBlockStart = re(#"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>]|\r?$)"#)
     nonisolated(unsafe) private static let wrapperTag = re(#"<(/?)(?:details|table)(?=[\s/>]|$)"#, .caseInsensitive)
     nonisolated(unsafe) private static let frontmatterOpen = re(#"^\x{FEFF}?---[ \t]*\r?$"#)
     nonisolated(unsafe) private static let frontmatterClose = re(#"^(?:---|\.\.\.)[ \t]*\r?$"#)
