@@ -3260,7 +3260,7 @@ final class ComposerController {
         if let draft, target == .draft(draft) || target == nil {
             // Back to the draft page with its text.
             if let project = sidebar?.snapshot?.projects.first(where: { $0.id.rawValue == draft.projectId }) {
-                panel.setDraft(projectTitle: project.title, isScratch: isScratch(project))
+                panel.setDraft(projectTitle: ThreadSession.crumbTitle(project, sidebar: sidebar), isScratch: isScratch(project))
             }
         }
         // The text goes back to the thread or draft it was sent from, and only if that one has no newer

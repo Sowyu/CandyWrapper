@@ -149,6 +149,57 @@ struct EnvironmentScopeTests {
         #expect(paths.map(\.label) == ["Design docs", "t3code"])
     }
 
+    /// projectGrouping.test.ts "labels a renamed group by its rename after a checkout with a folder title joins it" (#44281)
+    /// and `resolveProjectDisplayTitle` (#49026), at 6347.
+    @Test func aRenameNamesTheGroupAndLaterCheckouts() {
+        typealias ProjectGrouping = SidebarModel.ProjectGrouping
+        var repo = identity("github.com/pingdotgg/t3code")
+        repo.name = "t3code"; repo.displayName = "T3 Code"
+        func rooted(_ root: String) -> RepositoryIdentity { var r = repo; r.rootPath = root; return r }
+        func checkout(_ id: String, _ root: String, env: String = "local", _ edit: (inout ProjectShell) -> Void = { _ in }) -> ProjectShell {
+            EnvironmentScope.scope(project(id) { $0.title = "t3code"; $0.workspaceRoot = root; $0.repositoryIdentity = rooted(root); edit(&$0) }, env)
+        }
+        let renamed = checkout("renamed", "/work/t3code") { $0.title = "T3"; $0.hasCustomTitle = true }
+        let otherRename = checkout("other-rename", "/work/t3code-other") { $0.title = "Other"; $0.hasCustomTitle = true }
+        let joined = checkout("joined", "/remote/t3code", env: "remote")
+        let renamedSubfolder = checkout("web", "/remote/t3code/apps/web", env: "remote") {
+            $0.title = "Web"; $0.hasCustomTitle = true; $0.repositoryIdentity = rooted("/remote/t3code")
+        }
+        let joinedSubfolder = checkout("web", "/work/t3code/apps/web") { $0.title = "web"; $0.repositoryIdentity = rooted("/work/t3code") }
+        let repository = ProjectGrouping(mode: .repository), paths = ProjectGrouping(mode: .repositoryPath)
+        func label(_ projects: [ProjectShell], _ grouping: ProjectGrouping = .init(mode: .repository)) -> String? {
+            SidebarModel.buildProjectGroups(projects, grouping: grouping).first?.label
+        }
+        #expect(label([renamed, joined]) == "T3")
+        #expect(label([joined, renamedSubfolder]) == "T3 Code")
+        // An older server may not send the repository root; like grouping, read that as the root.
+        var rootless = renamed
+        rootless.repositoryIdentity = repo
+        #expect(label([rootless, joined]) == "T3")
+        #expect(label([renamedSubfolder, joinedSubfolder], paths) == "Web")
+
+        func title(_ p: ProjectShell, _ projects: [ProjectShell], _ grouping: ProjectGrouping) -> String {
+            SidebarModel.resolveProjectDisplayTitle(p, projects: projects, grouping: grouping)
+        }
+        #expect(title(joined, [renamed, joined], repository) == "T3")
+        #expect(title(joinedSubfolder, [renamedSubfolder, joinedSubfolder], paths) == "Web")
+        let unrenamed = checkout("unrenamed", "/work/alt-folder") { $0.title = "alt-folder" }
+        #expect(title(joined, [unrenamed, joined], repository) == "t3code")
+        let identitylessSubfolder = checkout("web-newer", "/work/t3code/apps/web") {
+            $0.title = "web"; $0.repositoryIdentity = nil; $0.updatedAt = "2026-07-02T00:00:00.000Z"
+        }
+        #expect(title(identitylessSubfolder, [renamed, joinedSubfolder, identitylessSubfolder], repository) == "web")
+        let identitylessRenamedSubfolder = checkout("web-renamed-newer", "/remote/t3code/apps/web", env: "remote") {
+            $0.title = "Web"; $0.hasCustomTitle = true; $0.repositoryIdentity = nil; $0.updatedAt = "2026-07-02T00:00:00.000Z"
+        }
+        let subfolderRenameGroup = [joined, renamedSubfolder, identitylessRenamedSubfolder]
+        #expect(title(joined, subfolderRenameGroup, repository) == "t3code")
+        #expect(label(subfolderRenameGroup) == "T3 Code")
+        let staleDuplicate = checkout("stale", "/work/t3code") { $0.updatedAt = "2025-12-31T00:00:00.000Z" }
+        #expect(title(staleDuplicate, [staleDuplicate, renamed], ProjectGrouping(mode: .separate)) == "t3code")
+        #expect(title(joined, [renamed, otherRename, joined], repository) == "t3code")
+    }
+
     @Test func samePathOnTwoEnvironmentsDoesNotCollapse() {
         // No repository identity: the physical key `env:path` decides, so two machines stay two groups.
         let a = EnvironmentScope.scope(project("p") { $0.workspaceRoot = "/w/demo" }, "a")

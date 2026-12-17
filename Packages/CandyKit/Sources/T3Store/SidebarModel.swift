@@ -870,6 +870,9 @@ public enum SidebarModel {
         public var members: [ProjectShell]
         /// Every project id that maps to this group, duplicates included. Threads join on these.
         public var memberProjectIds: [ProjectId]
+        /// `members` with the repository identity each physical project's freshest identified copy has
+        /// (`memberWithResolvedIdentity`, projectGrouping.ts at 6347), which the label reads.
+        public var labelMembers: [ProjectShell] = []
         public var id: String { key }
     }
 
@@ -920,14 +923,56 @@ public enum SidebarModel {
         guard let canonical = project.repositoryIdentity?.groupingKey else { return physical }
         if mode == .repository { return canonical }
         // `deriveRepositoryScopedKey` for `repository_path`: the folder's path inside the repository.
-        guard let root = project.repositoryIdentity?.rootPath?.trimmingCharacters(in: .whitespacesAndNewlines), !root.isEmpty else { return canonical }
+        guard let relative = repositoryRelativePath(project), !relative.isEmpty else { return canonical }
+        return "\(canonical)::\(relative)"
+    }
+
+    /// `deriveRepositoryRelativeProjectPath` (projectGrouping.ts:49-80 at 6347): the folder's path inside its
+    /// repository, "" at the repository root, nil when unknown or outside it.
+    static func repositoryRelativePath(_ project: ProjectShell) -> String? {
+        guard let root = project.repositoryIdentity?.rootPath?.trimmingCharacters(in: .whitespacesAndNewlines), !root.isEmpty else { return nil }
         let path = normalizeProjectPath(project.workspaceRoot), base = normalizeProjectPath(root)
-        guard !path.isEmpty, !base.isEmpty else { return canonical }
-        if path == base { return canonical }
+        guard !path.isEmpty, !base.isEmpty else { return nil }
+        if path == base { return "" }
         let separator = base.contains("\\") ? "\\" : "/"
-        guard path.hasPrefix(base + separator) else { return canonical }
-        let relative = String(path.dropFirst(base.count + 1)).replacingOccurrences(of: "\\", with: "/")
-        return relative.isEmpty ? canonical : "\(canonical)::\(relative)"
+        let prefix = base.hasSuffix(separator) ? base : base + separator
+        guard path.hasPrefix(prefix) else { return nil }
+        return String(path.dropFirst(prefix.count)).replacingOccurrences(of: "\\", with: "/")
+    }
+
+    /// `isSubfolderOfRepositoryGroup` (projectGrouping.ts at 6347): a renamed subfolder doesn't name its repository's group.
+    static func isSubfolderOfRepositoryGroup(_ groupKey: String, _ member: ProjectShell) -> Bool {
+        guard let identity = member.repositoryIdentity, groupKey == identity.groupingKey else { return false }
+        return repositoryRelativePath(member)?.isEmpty == false
+    }
+
+    /// `singleGroupRenameTitle` (projectGrouping.ts at 6347, #44281): a rename reaches only the checkouts that exist at
+    /// that moment, so one added later keeps its folder title. The one title the user gave names the whole group.
+    static func singleGroupRenameTitle(_ groupKey: String, _ members: [ProjectShell]) -> String? {
+        var seen = Set<String>(), renamed: [String] = []
+        for member in members where member.hasCustomTitle == true && !isSubfolderOfRepositoryGroup(groupKey, member) {
+            let t = member.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty, seen.insert(t).inserted { renamed.append(t) }
+        }
+        return renamed.count == 1 ? renamed[0] : nil
+    }
+
+    /// `resolveProjectDisplayTitle` (projectGrouping.ts at 6347, #49026): the name thread headers and the draft hero
+    /// show, the group's rename when another checkout of it was renamed.
+    /// Pass the sidebar's grouping and primary environment so the grouping cache hits; headers ask on every update.
+    public static func resolveProjectDisplayTitle(_ project: ProjectShell, projects: [ProjectShell], grouping: ProjectGrouping = .current,
+                                                  preferredEnvironmentId: String? = nil) -> String {
+        // A scratch folder is its own group (no `groupScratchProjects` here), so it keeps its title below.
+        if project.hasCustomTitle == true || projects.count <= 1 || !projects.contains(where: { $0.hasCustomTitle == true }) {
+            return project.title
+        }
+        let key = physicalProjectKey(project)
+        guard let group = buildProjectGroups(projects, grouping: grouping, preferredEnvironmentId: preferredEnvironmentId)
+                .first(where: { g in g.members.contains { physicalProjectKey($0) == key } }),
+              group.labelMembers.count > 1,
+              let target = group.labelMembers.first(where: { physicalProjectKey($0) == key }),
+              !isSubfolderOfRepositoryGroup(group.key, target) else { return project.title }
+        return singleGroupRenameTitle(group.key, group.labelMembers) ?? project.title
     }
 
     /// `isRepositoryRootProject` (projectGrouping.ts at 5258): the workspace root is its repository's top level.
@@ -944,6 +989,7 @@ public enum SidebarModel {
 
     /// Port of `deriveProjectGroupLabel` (client-runtime projectGrouping.ts:201-248 at 4928).
     public static func deriveProjectGroupLabel(groupKey: String, representative: ProjectShell, members: [ProjectShell]) -> String {
+        if let renamed = singleGroupRenameTitle(groupKey, members) { return renamed }
         func unique(_ values: [String?]) -> [String] {
             var seen = Set<String>(), out: [String] = []
             for case let value? in values {
@@ -1010,6 +1056,7 @@ public enum SidebarModel {
         }
         var groupOrder: [String] = []
         var members: [String: [ProjectShell]] = [:]
+        var labelMembers: [String: [ProjectShell]] = [:]
         var logicalByPhysical: [String: String] = [:]
         for physical in physicalOrder {
             let candidates = byPhysical[physical]!
@@ -1023,6 +1070,9 @@ public enum SidebarModel {
             logicalByPhysical[physical] = key
             if members[key] == nil { groupOrder.append(key) }
             members[key, default: []].append(winner)
+            var labelMember = winner
+            labelMember.repositoryIdentity = identitySource.repositoryIdentity
+            labelMembers[key, default: []].append(labelMember)
         }
         var ids: [String: [ProjectId]] = [:]
         var seen = Set<ProjectId>()
@@ -1039,11 +1089,12 @@ public enum SidebarModel {
             let candidates = pickable.isEmpty ? group : pickable
             let representative = preferredEnvironmentId.flatMap { env in selectGroupDefaultProject(candidates.filter { $0.id.environmentId == env }) }
                 ?? selectGroupDefaultProject(candidates)!
+            let labelGroup = labelMembers[key]!
             return ProjectGroup(
                 key: key,
                 label: group.count > 1
-                    ? deriveProjectGroupLabel(groupKey: key, representative: representative, members: group) : representative.title,
-                representative: representative, members: group, memberProjectIds: ids[key] ?? [])
+                    ? deriveProjectGroupLabel(groupKey: key, representative: representative, members: labelGroup) : representative.title,
+                representative: representative, members: group, memberProjectIds: ids[key] ?? [], labelMembers: labelGroup)
         }
     }
 
