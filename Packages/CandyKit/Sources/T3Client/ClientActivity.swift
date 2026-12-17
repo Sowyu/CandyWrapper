@@ -8,8 +8,8 @@ import T3Protocol
 ///
 /// T3's web client reports on focus, blur, visibility, the first input after two quiet minutes, scope and connection
 /// changes, and every 75 s (web lib/backgroundActivityReporter.ts at 6360). CandyWrapper sends the same reports but
-/// renews every 75 s only while it is the active app; once it resigns it sends one report and stops, and the lease
-/// lapses after 120 s.
+/// renews every 75 s only while it is the active app with a window in view; once that ends it sends one report and
+/// stops, and the lease lapses after 120 s.
 // ponytail: no renewals while inactive, so the server's "performance" profile stops scoped work for us 120 s after we
 // resign, where T3's web client keeps it alive; renew while visible too if a user on that profile misses it.
 struct ClientActivityState {
@@ -154,9 +154,9 @@ extension ConnectionSupervisor {
         }
     }
 
-    /// Renews the lease every 75 s while the app is active and connected; nothing runs otherwise.
+    /// Renews the lease every 75 s while the app is active, in view and connected; nothing runs otherwise.
     func updateRenewal() {
-        let wanted = activity.enabled && appActive && connection != nil && activity.refusedGeneration != state.generation
+        let wanted = activity.enabled && appActive && activity.visible && connection != nil && activity.refusedGeneration != state.generation
         if !wanted { activity.renewal?.cancel(); activity.renewal = nil; return }
         guard activity.renewal == nil else { return }
         let sleep = deps.sleep
