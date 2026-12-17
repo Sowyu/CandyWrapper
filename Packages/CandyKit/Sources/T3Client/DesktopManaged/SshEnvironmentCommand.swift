@@ -247,11 +247,36 @@ exit 1
     static func isAgentSigningFailure(_ message: String) -> Bool {
         message.range(of: #"sign_and_send_pubkey: signing failed(?: for [^\n]* from agent:|: (?:agent refused operation|communication with agent failed))"#, options: .regularExpression) != nil
     }
-    /// The last non-empty stdout line as JSON (`getLastNonEmptyOutputLine`, command.ts:117-125); login banners come first.
-    public static func lastJSON<T: Decodable>(_ output: String, as: T.Type) throws -> T {
-        guard let line = output.split(whereSeparator: \.isNewline).last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
-              let data = String(line).data(using: .utf8), let value = try? JSONDecoder().decode(T.self, from: data) else { throw SshEnvironmentError("SSH returned unparseable output.") }
-        return value
+    /// `decodeRemoteJsonOutput` (tunnel.ts:228-246) with `extractJsonObject` (schemaJson.ts:87-115): the output as JSON,
+    /// else the first object in it that decodes, since login banners come first and the pairing answer spans lines.
+    public static func decodeJSON<T: Decodable>(_ output: String, as: T.Type) throws -> T {
+        let bytes = Array(output.utf8)
+        func decode(_ part: ArraySlice<UInt8>) -> T? { try? JSONDecoder().decode(T.self, from: Data(part)) }
+        if let value = decode(bytes[...]) { return value }
+        // A brace quoted in a banner can shift the string state, so each opener gets its own scan.
+        // ponytail: 200 openers at most, raise it if a host's banner holds more.
+        for start in bytes.indices.lazy.filter({ bytes[$0] == UInt8(ascii: "{") }).prefix(200) {
+            var depth = 0, inString = false, escaping = false
+            scan: for index in start..<bytes.count {
+                let byte = bytes[index]
+                if inString {
+                    if escaping { escaping = false } else if byte == UInt8(ascii: "\\") { escaping = true } else if byte == UInt8(ascii: "\"") { inString = false }
+                    continue
+                }
+                switch byte {
+                case UInt8(ascii: "\""): inString = true
+                case UInt8(ascii: "{"): depth += 1
+                case UInt8(ascii: "}"):
+                    depth -= 1
+                    if depth == 0 {
+                        if let value = decode(bytes[start...index]) { return value }
+                        break scan
+                    }
+                default: break
+                }
+            }
+        }
+        throw SshEnvironmentError("SSH returned unparseable output.")
     }
     /// `redactSshErrorOutput` (command.ts:139-147).
     public static func diagnostic(_ text: String) -> String {

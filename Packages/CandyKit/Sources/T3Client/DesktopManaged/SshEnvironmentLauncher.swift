@@ -105,7 +105,7 @@ public final class SshEnvironmentLauncher {
                                input: scripts.pairing, password: password, timeout: SshEnvironmentCommand.archivePairingTimeout, port: target.port)
         }
         let pair: Pair
-        do { pair = try SshEnvironmentCommand.lastJSON(output, as: Pair.self) } catch { throw SshEnvironmentError("SSH pairing returned unparseable output.") }
+        do { pair = try SshEnvironmentCommand.decodeJSON(output, as: Pair.self) } catch { throw SshEnvironmentError("SSH pairing returned unparseable output.") }
         guard !pair.credential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SshEnvironmentError("SSH pairing command returned an invalid credential.") }
         return Bootstrap(target: target, baseURL: baseURL, credential: pair.credential)
     }
@@ -132,7 +132,7 @@ public final class SshEnvironmentLauncher {
                                input: scripts.launch, password: password, timeout: SshEnvironmentCommand.archiveLaunchTimeout, port: target.port)
         }
         let launch: Launch
-        do { launch = try SshEnvironmentCommand.lastJSON(output, as: Launch.self) } catch { throw SshEnvironmentError("SSH launch returned unparseable output.") }
+        do { launch = try SshEnvironmentCommand.decodeJSON(output, as: Launch.self) } catch { throw SshEnvironmentError("SSH launch returned unparseable output.") }
         let remoteHost = launch.remoteHost ?? "127.0.0.1"
         guard remoteHost == "127.0.0.1" || remoteHost == "::1" else { throw SshEnvironmentError("SSH launch returned unparseable output.") }
         let localPort = try Self.reservePort(preferred: preferredPorts[key])

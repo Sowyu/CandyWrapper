@@ -156,7 +156,7 @@ struct DesktopManagedEnvironmentTests {
             while (my $c = $s->accept) { sysread($c, my $b, 4096); print $c "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"; close $c }
         }
         while (<STDIN>) {}
-        print "{\"remotePort\":3773,\"credential\":\"pair\"}\n";
+        print "{\n  \"remotePort\": 3773,\n  \"credential\": \"pair\"\n}\n";
         """#
         try Data(script.utf8).write(to: ssh)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
@@ -216,8 +216,11 @@ struct DesktopManagedEnvironmentTests {
     }
     @Test func bootstrapParsingAndErrors() throws {
         struct Pair: Decodable { let credential: String }
-        #expect(try SshEnvironmentCommand.lastJSON("login banner\n{\"credential\":\"fixture\"}\n", as: Pair.self).credential == "fixture")
-        #expect(throws: (any Error).self) { try SshEnvironmentCommand.lastJSON("banner only", as: Pair.self) }
+        #expect(try SshEnvironmentCommand.decodeJSON("login banner\n{\"credential\":\"fixture\"}\n", as: Pair.self).credential == "fixture")
+        // `auth pairing create --json` prints over several lines, after whatever the login shell says.
+        #expect(try SshEnvironmentCommand.decodeJSON("{\n  \"id\": \"a\",\n  \"credential\": \"}\\\"{\",\n  \"scopes\": [\n    \"relay:read\"\n  ]\n}\n", as: Pair.self).credential == "}\"{")
+        #expect(try SshEnvironmentCommand.decodeJSON("Use the \"{\" key {}\n{\n  \"credential\": \"fixture\"\n}\nbye\n", as: Pair.self).credential == "fixture")
+        #expect(throws: (any Error).self) { try SshEnvironmentCommand.decodeJSON("banner only", as: Pair.self) }
         #expect(SshEnvironmentCommand.failureMessage(stdout: "", stderr: " denied \n", destination: "a@b", status: 255) == "denied")
         #expect(SshEnvironmentCommand.failureMessage(stdout: #"{"token":"s3cret"}"#, stderr: "", destination: "a@b", status: 1) == #"{"token":"[redacted]"}"#)
         #expect(SshEnvironmentCommand.failureMessage(stdout: "", stderr: "", destination: "a@b", status: 7) == "SSH command failed for a@b (exit 7).")
