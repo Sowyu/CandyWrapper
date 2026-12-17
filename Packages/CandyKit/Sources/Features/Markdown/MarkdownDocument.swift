@@ -1034,12 +1034,12 @@ public struct MarkdownDocument: Sendable, Equatable {
     private static func blocks(from node: Node) -> [MarkdownBlock] {
         switch node.kind {
         case .paragraph:
-            let runs = breakingAroundImageLines(keepingBareLinkTails(node.runs))
+            let runs = breakingAroundImageLines(BareFilePaths.linking(keepingBareLinkTails(node.runs)))
             if runs.contains(where: { $0.math?.display == true }) { return splittingDisplayMath(runs) }
             if let image = standaloneImage(runs) { return [image] }
             return runs.isEmpty ? [] : [.paragraph(runs)]
         case .header(let level):
-            return [.heading(level: level, keepingBareLinkTails(node.runs))]
+            return [.heading(level: level, BareFilePaths.linking(keepingBareLinkTails(node.runs)))]
         case .orderedList, .unorderedList:
             var items = node.children.compactMap(\.node).map(listItem(from:))
             if case .orderedList = node.kind {
@@ -1076,7 +1076,7 @@ public struct MarkdownDocument: Sendable, Equatable {
             for row in node.children.compactMap(\.node) {
                 var cells: [[InlineRun]] = Array(repeating: [], count: alignments.count)
                 for cell in row.children.compactMap(\.node) {
-                    if case .tableCell(let column) = cell.kind, column < cells.count { cells[column] = cell.runs }
+                    if case .tableCell(let column) = cell.kind, column < cells.count { cells[column] = BareFilePaths.linking(cell.runs) }
                 }
                 if case .tableHeaderRow = row.kind { header = cells } else { rows.append(cells) }
             }
