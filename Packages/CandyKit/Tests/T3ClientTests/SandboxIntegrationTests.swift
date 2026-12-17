@@ -26,6 +26,26 @@ struct SandboxIntegrationTests {
         return (http, descriptor, token)
     }
 
+    /// The server decodes our activity report (contracts background.ts:67-80) and answers it.
+    @Test(.timeLimit(.minutes(1)))
+    func clientActivityReportIsAccepted() async throws {
+        let (http, descriptor, token) = try #require(await Self.sandbox(), "start scripts/sandbox-server first")
+        let supervisor = ConnectionSupervisor(dependencies: .init(connect: ConnectionSupervisor.directConnector(
+            http: http, environmentId: descriptor.environmentId,
+            identity: ClientIdentity(appVersion: "0.0.0-candykit-test"), token: { token })))
+        await supervisor.startActivityReports(environmentId: descriptor.environmentId, visible: true, active: true)
+        let status = supervisor.subscribe(VcsRPC.subscribeStatus, payload: { VcsRPC.cwd(NSHomeDirectory()) }) { _ in }
+        await supervisor.connect()
+        #expect(await eventually(seconds: 20) {
+            let activity = await supervisor.activity
+            return activity.lastSent != nil || activity.refusedGeneration != nil
+        })
+        #expect(await supervisor.activity.refusedGeneration == nil)
+        #expect(await supervisor.activity.scopes.count == 1)
+        status.cancel()
+        await supervisor.disconnect()
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func connectSubscribeInterruptAndReconnect() async throws {
         let (http, descriptor, token) = try #require(await Self.sandbox(), "start scripts/sandbox-server first")

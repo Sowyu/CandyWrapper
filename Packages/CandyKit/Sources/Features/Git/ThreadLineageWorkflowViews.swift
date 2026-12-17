@@ -85,7 +85,8 @@ final class ThreadLineageWorkflowMemberView: ControlView {
             elapsed.frame = NSRect(x: right - w, y: midY - 8, width: w, height: 16)
             right -= w + 10
         }
-        title.frame = NSRect(x: 37, y: midY - 8, width: max(0, right - 37), height: 16)
+        let titleX = 37 + icon.trailingRoom
+        title.frame = NSRect(x: titleX, y: midY - 8, width: max(0, right - titleX), height: 16)
     }
 }
 

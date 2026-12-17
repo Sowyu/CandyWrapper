@@ -725,6 +725,9 @@ final class WorkflowOpeningRowView: TimelineRowView {
             guard plan.providerInstanceId != nil else { return [] }
             return members.map { member in
                 let link = SubagentCardLinkView()
+                // `SubagentAvatar` in a card: the tab hangs off the disc's corner (V2LifecycleRow.tsx:270-295 at 6360).
+                link.badge = context.model?.providerBadge(instanceId: plan.providerInstanceId, ring: TL.c(\.card), placement: .corner)
+                link.dotOnTop = context.model?.anyInstanceBadge ?? false
                 link.configure(SubagentCardPresentation(member: member, driver: plan.driver))
                 link.action = { [weak self] in if let child = member.childThreadId { self?.context.model?.onOpenThread?(child) } }
                 addSubview(link)

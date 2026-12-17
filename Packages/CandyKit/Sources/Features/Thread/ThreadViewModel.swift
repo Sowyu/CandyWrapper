@@ -97,6 +97,8 @@ public final class ThreadViewModel {
     public var onOpenAttachment: ((JSONValue, _ download: Bool) -> Void)?
     public let audioPlayback = InlineAudioPlayback()
     public var attachmentMediaURL: (@Sendable (_ attachmentId: String) async -> URL?)?
+    /// A sent video's first frame at a pixel side.
+    public var attachmentVideoFrame: (@Sendable (_ attachmentId: String, _ side: Int) async -> CGImage?)?
     public var attachmentImage: (@Sendable (_ attachmentId: String, _ side: Int, _ cover: Bool) async -> CGImage?)?
     /// A click on a sent image: the message's images and the one clicked.
     public var onExpandImage: (([ExpandedImagePreviewView.Item], Int) -> Void)?
@@ -209,9 +211,9 @@ public final class ThreadViewModel {
     private var providerCatalog = ProviderCatalog([])
     /// The account badge a subagent's provider glyph wears, when its instance shows one (#24833, #24898:
     /// `shouldShowInstanceBadge`, client-runtime providerInstanceDisplay.ts:79-104).
-    func providerBadge(instanceId: String?, ring: NSColor) -> ProviderBadge? {
+    func providerBadge(instanceId: String?, ring: NSColor, placement: ProviderBadge.Placement? = nil) -> ProviderBadge? {
         guard let instanceId, let entry = providerCatalog.entries.first(where: { $0.id.rawValue == instanceId }) else { return nil }
-        return ProviderBadge.make(entry, in: providerCatalog, size: .small, overhang: 3, ring: ring)
+        return ProviderBadge.make(entry, in: providerCatalog, size: .small, overhang: 3, ring: ring, placement: placement)
     }
     /// Some instance shows a badge, so status dots move to the top corner (`hasInstanceBadge`).
     var anyInstanceBadge: Bool { providerCatalog.entries.contains { ProviderBadge.shows($0, in: providerCatalog) } }

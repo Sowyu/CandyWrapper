@@ -313,8 +313,12 @@ public final class ComposerImageShelfView: DSView {
         public var source: JSONValue?
         /// False hides the remove button.
         public var removable = true
-        public init(id: String, name: String, status: ComposerFileRow.Status, fileURL: URL?, source: JSONValue? = nil, removable: Bool = true) {
+        /// A video: its first frame on black under a gradient, with a play glyph (ComposerAttachmentStrip.tsx at 6360).
+        public var video = false
+        public init(id: String, name: String, status: ComposerFileRow.Status, fileURL: URL?, source: JSONValue? = nil, removable: Bool = true,
+                    video: Bool = false) {
             self.id = id; self.name = name; self.status = status; self.fileURL = fileURL; self.source = source; self.removable = removable
+            self.video = video
         }
     }
 
@@ -366,7 +370,7 @@ public final class ComposerImageShelfView: DSView {
         for (view, frame) in zip(views, tileFrames(width: bounds.width)) { view.frame = frame }
     }
 
-    fileprivate final class TileView: DSView, FocusWithinObserver {
+    final class TileView: DSView, FocusWithinObserver {
         weak var owner: ComposerImageShelfView?
         /// Snap-shot frames reveal their remove button on hover or focus (ChatComposer.tsx:7198-7203):
         /// `opacity-0 transition-opacity group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100`.
@@ -398,6 +402,11 @@ public final class ComposerImageShelfView: DSView {
         private let progress = LabelView("", font: DSFont.ui(10), color: Themed.color(\.foreground))
         let remove = ButtonView(nil, icon: .x, variant: .mediaClose, size: .iconXs)
         let retry = ButtonView(nil, icon: .refreshCw, variant: .overlay, size: .iconXs)
+        private var video = false
+        /// `bg-gradient-to-t from-black/70 via-black/10 to-black/10` over the frame.
+        private let shade = GradientView()
+        /// `PlayIcon size-4 fill-current drop-shadow-md`, white.
+        let playGlyph = IconView(name: .play, size: 16, strokeColor: .white, fillColor: .white)
         private lazy var retryTip = TooltipController.attach(to: retry, text: "")
 
         override init(frame frameRect: NSRect) {
@@ -407,6 +416,15 @@ public final class ComposerImageShelfView: DSView {
             layer?.borderWidth = 1
             image.cacheable = true
             addSubview(image)
+            shade.isHidden = true
+            addSubview(shade)
+            playGlyph.isHidden = true
+            playGlyph.wantsLayer = true
+            playGlyph.layer?.shadowColor = NSColor.black.cgColor
+            playGlyph.layer?.shadowOpacity = 0.15
+            playGlyph.layer?.shadowOffset = CGSize(width: 0, height: -3)
+            playGlyph.layer?.shadowRadius = 3
+            addSubview(playGlyph)
             nameBlock.font = DSFont.ui(10)
             nameBlock.lineHeight = 14
             nameBlock.alignment = .center
@@ -437,7 +455,22 @@ public final class ComposerImageShelfView: DSView {
                 }
             }
             remove.isHidden = !tile.removable
-            if let url = tile.fileURL {
+            if video != tile.video {
+                video = tile.video
+                playGlyph.isHidden = !video
+                shade.isHidden = !video
+                needsDisplay = true
+            }
+            if tile.video {
+                nameBlock.isHidden = true
+                image.onContextMenu = nil
+                if let url = tile.fileURL {
+                    image.set(key: "video:" + url.path, fallbackText: "") { side in await ComposerImageIO.videoFrame(url, side: side) }
+                } else {
+                    image.set(key: "video:" + tile.id, fallbackText: "", loader: nil)
+                }
+                setAccessibilityLabel("Play \(tile.name)")
+            } else if let url = tile.fileURL {
                 nameBlock.isHidden = true
                 image.set(key: url.path, fallbackText: tile.name) { side in await ComposerImageIO.thumbnail(url, side: side, cover: true, measurementKey: url.path) }
                 image.onContextMenu = { event, view in
@@ -456,7 +489,7 @@ public final class ComposerImageShelfView: DSView {
             remove.setAccessibilityLabel("Remove \(tile.name)")
             TooltipController.redesign(remove, "Remove \(tile.name)")
             retry.setAccessibilityLabel("Retry upload for \(tile.name)")
-            setAccessibilityLabel("Preview \(tile.name)")
+            if !tile.video { setAccessibilityLabel("Preview \(tile.name)") }
             switch tile.status {
             case .uploading(let p):
                 progressStrip.isHidden = false
@@ -490,7 +523,7 @@ public final class ComposerImageShelfView: DSView {
                 needsLayout = true
             }
             layer?.cornerRadius = ComposerDesign.uses3814(dark: effectiveAppearance.isDark) ? 8 : 10
-            layer?.backgroundColor = Themed.color(\.background).cgColor(in: self)
+            layer?.backgroundColor = video ? NSColor.black.cgColor : Themed.color(\.background).cgColor(in: self)
             layer?.borderColor = (redesign && failed ? Themed.color(\.destructive) : Themed.color(\.border, 0.8)).cgColor(in: self)
             if failed { progressStrip.isHidden = !redesign }
             progressStrip.layer?.backgroundColor = Themed.color(\.background, 0.85).cgColor(in: self)
@@ -501,6 +534,8 @@ public final class ComposerImageShelfView: DSView {
             // Everything sits in the padding box, inside the 1px border.
             let inner = bounds.insetBy(dx: 1, dy: 1)
             image.frame = inner
+            shade.frame = inner
+            playGlyph.frame = NSRect(x: (inner.midX - 8).rounded(), y: (inner.midY - 8).rounded(), width: 16, height: 16)
             if !nameBlock.isHidden {
                 let width = max(0, inner.width - 8)
                 let height = nameBlock.height(forWidth: width)
@@ -527,6 +562,28 @@ public final class ComposerImageShelfView: DSView {
         }
         override func mouseDown(with event: NSEvent) {}
     }
+}
+
+/// A video tile's shade: black at 70% at the bottom, 10% from the middle up.
+private final class GradientView: NSView {
+    private let gradient = CAGradientLayer()
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        gradient.colors = [NSColor.black.withAlphaComponent(0.7).cgColor, NSColor.black.withAlphaComponent(0.1).cgColor,
+                           NSColor.black.withAlphaComponent(0.1).cgColor]
+        gradient.locations = [0, 0.5, 1]
+        layer = gradient
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func layout() {
+        super.layout()
+        // Bottom up in the flipped tile.
+        gradient.startPoint = CGPoint(x: 0.5, y: gradient.isGeometryFlipped ? 1 : 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: gradient.isGeometryFlipped ? 0 : 1)
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private extension NSCursor {

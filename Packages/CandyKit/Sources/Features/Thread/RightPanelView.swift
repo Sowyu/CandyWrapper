@@ -116,6 +116,7 @@ final class RightPanelView: DSView {
     var onClose: ((String) -> Void)?
     var onAdd: ((RightPanelSurface.Kind) -> Void)?
     var onCloseOthers: ((String) -> Void)?
+    var onDuplicateBrowser: ((String) -> Void)?
     var onCloseToRight: ((String) -> Void)?
     var onCloseAll: (() -> Void)?
     var onCopyPath: ((String) -> Void)?
@@ -375,6 +376,13 @@ final class RightPanelView: DSView {
             var copy = MenuItem("Copy path")
             copy.action = { [weak self] in self?.onCopyPath?(path) }
             items.append(copy)
+        }
+        // RightPanelTabs.tsx:1531-1536 at 6360. ponytail: no "Mute tab", whose overlay is the desktop app's own tab.
+        if surface.kind == .browser {
+            let tabId = surface.browserTabId
+            var duplicate = MenuItem("Duplicate", disabled: !browserAvailable || tabId == nil || onDuplicateBrowser == nil)
+            duplicate.action = { [weak self] in if let tabId { self?.onDuplicateBrowser?(tabId) } }
+            items.append(duplicate)
         }
         var close = MenuItem("Close"); close.action = { [weak self] in self?.onClose?(surface.id) }
         if selectedIds.contains(surface.id) {

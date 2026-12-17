@@ -1411,6 +1411,11 @@ public final class ThreadPanelView: DSView {
     }()
     public var devicePanel: DevicePanelView { rightPanel.device }
     public var browserPanel: BrowserPanelView { rightPanel.browser }
+    /// A browser tab's Duplicate, with its server tab id.
+    public var onDuplicateBrowser: ((String) -> Void)? {
+        get { rightPanel.onDuplicateBrowser }
+        set { rightPanel.onDuplicateBrowser = newValue }
+    }
     /// Whether the + menu and launcher offer "Browser" (`browserAvailable`).
     public var browserAvailable: Bool {
         get { rightPanel.browserAvailable }

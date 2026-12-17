@@ -78,15 +78,17 @@ public enum EnvironmentScope {
 
     /// `movedThreadCopyKeys` (6316 client-runtime state/threadShell.ts:86-119, #44774): the copy a move left
     /// behind hides from lists while the client also lists the unarchived thread it continues as; the two are
-    /// one conversation. A copy whose continuation isn't listed stays.
-    // ponytail: T3 also hides a copy whose continuation was archived or deleted (`continuationGoneAtom`, :1025-1044),
-    // which takes a fetch per copy; add it when moved copies pile up in real use.
+    /// one conversation. A copy whose continuation the shell holds archived hides too, so archiving the conversation
+    /// where it continues doesn't bring the copy back (`continuationGoneAtom`, 4ce65c3f72 at 6360). A copy whose
+    /// continuation isn't in the shell at all stays.
+    // ponytail: T3 also reads the continuation's thread family to hide a copy whose continuation was deleted before
+    // this session, a fetch per copy; add it when such copies pile up in real use.
     public static func markMovedCopies(_ snapshot: inout ShellSnapshot) {
         guard snapshot.threads.indices.contains(where: { snapshot.threads[$0].handoff?.state == .departed }) else { return }
-        let listed = Set(snapshot.threads.lazy.filter { $0.archivedAt == nil }.map(\.id))
+        let held = Set(snapshot.threads.lazy.map(\.id))
         for i in snapshot.threads.indices {
             guard let next = snapshot.threads[i].handoff?.continuation else { continue }
-            snapshot.threads[i].lineage.movedCopyOfListed = listed.contains(next.threadId)
+            snapshot.threads[i].lineage.movedCopyOfListed = held.contains(next.threadId)
         }
     }
 

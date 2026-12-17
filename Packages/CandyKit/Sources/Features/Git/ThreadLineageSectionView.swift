@@ -111,8 +111,12 @@ final class ThreadRelationshipIconView: DSView {
     override func layout() {
         super.layout()
         glyph?.frame = NSRect(x: 0, y: 0, width: 16, height: 16)
+        // `absolute left-3` (061c2f5bc0): the dot stays on the logo while an inline tab widens the icon.
         dot.frame = CGRect(x: 12, y: dotOnTop ? -4 : 12, width: 8, height: 8)
     }
+
+    /// `h-4 min-w-4`: the width an inline account tab adds after the 16pt logo.
+    var trailingRoom: CGFloat { ProviderIcon.trailingRoom(glyph) }
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
@@ -362,7 +366,8 @@ final class ThreadLineageRowView: ControlView {
             arrow.frame = NSRect(x: right - 12, y: midY - 6, width: 12, height: 12)
             right -= 12 + 10
         }
-        title.frame = NSRect(x: 37, y: midY - 8, width: max(0, right - 37), height: 16)
+        let titleX = 37 + icon.trailingRoom
+        title.frame = NSRect(x: titleX, y: midY - 8, width: max(0, right - titleX), height: 16)
         // A workflow's Stop sits `right-9` in the split group, left of the disclosure.
         stop?.frame = NSRect(x: bounds.width - (disclosure == nil ? 4 : 36) - 24, y: midY - 12, width: 24, height: 24)
     }

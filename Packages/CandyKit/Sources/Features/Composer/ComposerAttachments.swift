@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 import T3Protocol
@@ -28,6 +29,9 @@ public enum ComposerAttachmentRules {
 
     /// `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`.
     public static let maxAttachments = 100
+
+    /// A draft holding `draftCount` takes `adding` more without passing `maxAttachments`.
+    public static func hasRoom(draftCount: Int, adding: Int) -> Bool { draftCount + adding <= maxAttachments }
 
     /// `returnUnsentAnswersToThreadDraft` (questionAttachments.ts:186-215 at 5258, #39569): the files and screenshots of a
     /// question that closed unanswered join the thread's draft, which holds `draftCount` attachments, up to
@@ -441,6 +445,22 @@ public enum ComposerImageIO {
         // Keep the source's exact aspect ratio across differently rounded thumbnail sizes.
         if let measurementKey { await MarkdownImages.record(decoded.natural, for: measurementKey) }
         return decoded.image
+    }
+
+    /// A video's first frame (`ComposerVideoFrame` with `prepareVideoFirstFrame`, ComposerAttachmentStrip.tsx at 6360),
+    /// decoded by AVFoundation off the main thread at about `side` pixels on the short edge when `cover`. Nil for a file
+    /// AVFoundation can't read, which leaves the tile black with its play glyph, as a video that won't load does in T3.
+    public static func videoFrame(_ url: URL, side: Int, cover: Bool = true) async -> CGImage? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+        let edge = CGFloat(min(4096, max(1, side)))
+        // The short edge reaches `side` for a cover crop; the long one bounds a fit.
+        generator.maximumSize = cover ? CGSize(width: edge * 4, height: edge * 4) : CGSize(width: edge, height: edge)
+        guard let frame = try? await generator.image(at: .zero).image, !Task.isCancelled else { return nil }
+        return frame
     }
 
     public enum PrepareFailure: Error, Equatable { case tooLarge, unreadable }

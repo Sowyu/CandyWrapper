@@ -166,6 +166,18 @@ struct PreviewTests {
         #expect(PreviewRPC.steppedZoom(from: 1.05, direction: -1) == 0.9)
     }
 
+    /// ea8e968024: Duplicate keeps the page, profile, viewport, zoom and appearance.
+    @Test func duplicateCopiesTheTabsSettings() {
+        let source = PreviewSessionSnapshot(threadId: "t", tabId: "a", navStatus: .success(url: "http://a/", title: "A"),
+                                            viewport: .object(["_tag": .string("fill")]), colorScheme: "dark", zoomFactor: 1.5,
+                                            profileId: "work", updatedAt: "1")
+        let p = PreviewRPC.duplicatePayload(threadId: "t", source: source)
+        #expect(p["url"] == .string("http://a/") && p["profileId"] == .string("work") && p["zoomFactor"] == .number(1.5))
+        #expect(p["colorScheme"] == .string("dark") && p["viewport"] == .object(["_tag": .string("fill")]) && p["runtime"] == .string("server"))
+        let idle = PreviewRPC.duplicatePayload(threadId: "t", source: PreviewSessionSnapshot(threadId: "t", tabId: "b", updatedAt: "1"))
+        #expect(idle["url"] == nil && idle["zoomFactor"] == nil && idle["colorScheme"] == nil)
+    }
+
     @Test func snapshotDecoding() throws {
         let json = #"{"threadId":"t","tabId":"tab_1","navStatus":{"_tag":"LoadFailed","url":"http://x/","title":"","code":-102,"description":"ERR_CONNECTION_REFUSED"},"canGoBack":false,"canGoForward":true,"runtime":"server","updatedAt":"2026"}"#
         let snapshot = try JSONDecoder().decode(PreviewSessionSnapshot.self, from: Data(json.utf8))

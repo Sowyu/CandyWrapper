@@ -593,13 +593,15 @@ final class SubagentCardLinkView: ControlView {
             status.frame = NSRect(x: right - sw, y: 15 + dy, width: sw, height: 16); right -= sw + 10
         }
         let lead: CGFloat = dotGrid == nil ? 0 : 16
-        let available = max(0, right - 42)
+        // `mr-5`: room for the account tab hung off the avatar (9f0513b9e5).
+        let x: CGFloat = 42 + (badge != nil && !(presentation?.driver.isEmpty ?? true) ? 20 : 0)
+        let available = max(0, right - x)
         let tw = min(ceil(title.textWidth), max(0, available - lead))
         let lone = detail.isHidden && plainDetail.isHidden
         let titleY: CGFloat = lone ? (bounds.height - 16) / 2 : 6
-        dotGrid?.frame = NSRect(x: 40, y: titleY, width: 14, height: 16)
-        title.frame = NSRect(x: 42 + lead, y: titleY, width: tw, height: 16)
-        detail.frame = NSRect(x: 42, y: 22, width: available, height: 17.875)
+        dotGrid?.frame = NSRect(x: x - 2, y: titleY, width: 14, height: 16)
+        title.frame = NSRect(x: x + lead, y: titleY, width: tw, height: 16)
+        detail.frame = NSRect(x: x, y: 22, width: available, height: 17.875)
         plainDetail.frame = detail.frame
     }
 }

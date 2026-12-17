@@ -141,8 +141,10 @@ final class ShellSession {
         }
         startEarlyShellLoad()
         // `stop` can run before this task reaches the supervisor; its disconnect must win.
-        Task { [supervisor] in
+        let visible = NSApp.occlusionState.contains(.visible), active = NSApp.isActive
+        Task { [supervisor, environmentId] in
             await supervisor.observePlatform()
+            await supervisor.startActivityReports(environmentId: environmentId, visible: visible, active: active)
             await supervisor.connect(unlessStopped: { @MainActor [weak self] in self?.stopped ?? true })
         }
         subscribeShell()

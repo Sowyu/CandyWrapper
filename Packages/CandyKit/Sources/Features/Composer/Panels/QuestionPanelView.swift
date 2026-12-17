@@ -21,6 +21,8 @@ public final class QuestionPanelView: ComposerBannerView {
     /// Typed custom text an option pick replaced. T3 moves it into the thread's draft:
     /// `UserInputAnswers.carryDisplaced(draftPrompt, text)`.
     public var onDisplacedAnswer: ((String) -> Void)?
+    /// An option pick moves the question's attachments to the thread's draft first; false refuses the pick.
+    public var setAttachmentsAside: ((String) -> Bool)?
     public var onChange: (() -> Void)?
 
     public private(set) var session: UserInputSession?
@@ -211,6 +213,9 @@ public final class QuestionPanelView: ComposerBannerView {
         guard session != nil, !isResponding, let question = session!.progress.activeQuestion else { return }
         // A clicked option takes focus like a button, so digits work next.
         window?.makeFirstResponder(self)
+        // The option replaces the custom answer, which can be attachments alone; without room for them elsewhere
+        // the option is not taken, or they would be sent with it (usePendingThreadRequests.ts:572-588 at 6360).
+        guard setAttachmentsAside?(question.id) != false else { return }
         if let displaced = session!.select(value) { onDisplacedAnswer?(displaced) }
         refresh()
         guard !question.multiSelect else { return }
