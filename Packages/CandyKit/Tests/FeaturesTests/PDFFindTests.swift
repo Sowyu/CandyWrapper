@@ -33,6 +33,13 @@ struct PDFFindTests {
         #expect(PDFFind.includes(page, query) == expected, "\(page) / \(query)")
     }
 
+    /// 76531c91d5: the marks find a Greek word-final sigma whichever case the page and the query use, as
+    /// `pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")` does. `reveal` marks with this search.
+    @Test(arguments: [("ΟΣ", "οσ"), ("ΟΣ", "ΟΣ"), ("λόγος", "ΛΟΓΟΣ"), ("ΛΟΓΟΣ", "λογος")])
+    func greekMarks(_ page: String, _ query: String) {
+        #expect((page as NSString).range(of: query, options: [.caseInsensitive, .diacriticInsensitive]).location == 0, "\(page) / \(query)")
+    }
+
     /// Three pages, the query on the first and third: the count is pages, Enter steps through them and wraps,
     /// Shift+Enter goes back, and Esc empties the field and drops the page text.
     @MainActor @Test func findStepsThroughMatchingPages() async throws {
