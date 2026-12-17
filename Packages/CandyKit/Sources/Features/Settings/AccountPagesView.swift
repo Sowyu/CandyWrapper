@@ -561,7 +561,8 @@ public final class T3ChatAccountView: DSView {
             let dh = detail.height(forWidth: tw)
             detail.frame = NSRect(x: 44, y: 39, width: tw, height: dh)
             let ls = detailLink.intrinsicContentSize
-            detailLink.frame = NSRect(x: 44, y: 39 + dh, width: ls.width, height: 18)
+            // The micro button's 6pt side padding would push its text past the detail line's left edge.
+            detailLink.frame = NSRect(x: 38, y: 39 + dh, width: ls.width, height: 18)
         case .loading: break
         }
     }
