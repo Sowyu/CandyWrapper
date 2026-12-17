@@ -183,7 +183,7 @@ enum MarkdownStyle {
                                                                                 .kern: measured.size.width - space, .markdownFindText: "\u{0}"]))
                 contextChips.append((NSRange(location: start, length: 1), chip))
             }
-            if let url = run.link, let threadId = MarkdownContextChips.threadLinkId(url.absoluteString) {
+            if let url = run.link, let threadId = MarkdownContextChips.threadLinkId(url.absoluteString, appOrigins: contexts?.appOrigins ?? []) {
                 // `parseThreadLinkHref` before every other link kind (ChatMarkdown.tsx:1067-1074): a thread chip
                 // labelled with the link text, or the id when it has none.
                 var end = i
