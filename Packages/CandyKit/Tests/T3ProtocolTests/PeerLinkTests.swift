@@ -54,9 +54,9 @@ struct PeerLinkTests {
         // 6316 dropped the key: links are always on.
         #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:])))
         let denied: JSONValue = .object(["organization": .string("Acme"), "limits": .object(["linkedEnvironments": .bool(false)])])
-        #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), managedPolicy: denied))
-        let allowed: JSONValue = .object(["limits": .object(["linkedEnvironments": .bool(true)])])
-        #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), managedPolicy: allowed))
+        #expect(!PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), policy: ManagedPolicy(denied)))
+        let allowed: JSONValue = .object(["organization": .string("Acme"), "limits": .object(["linkedEnvironments": .bool(true)])])
+        #expect(PeerLinks.offered(capabilities: ["peerLinks"], settings: .object([:]), policy: ManagedPolicy(allowed)))
     }
 
     @Test func pairingScopesMatchMcpClientScopes() {

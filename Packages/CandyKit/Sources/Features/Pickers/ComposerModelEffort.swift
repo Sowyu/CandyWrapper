@@ -1134,8 +1134,8 @@ final class ComposerPermissionsMenu: DSView, PickerPopupBody {
     let permissions: ComposerPermissionsView
     var onClose: (() -> Void)?
     init(modes: [RuntimeMode], selected: RuntimeMode, unrestricted: UnrestrictedAccess.State? = nil,
-         onUnrestricted: ((Bool) -> Void)? = nil, onPick: @escaping (RuntimeMode) -> Void) {
-        permissions = ComposerPermissionsView(modes: modes, selected: selected, unrestricted: unrestricted)
+         denials: [RuntimeMode: String] = [:], onUnrestricted: ((Bool) -> Void)? = nil, onPick: @escaping (RuntimeMode) -> Void) {
+        permissions = ComposerPermissionsView(modes: modes, selected: selected, unrestricted: unrestricted, denials: denials)
         super.init(frame: .zero)
         addSubview(permissions)
         permissions.onPick = { [weak self] mode in onPick(mode); self?.onClose?() }

@@ -52,7 +52,10 @@ public final class ProviderAddWizardView: DialogView {
         var body: [NSView] = [steps]
         var identityInputs: [InputView] = []
         if step == 0 {
-            let choices = ProvidersLogic.addableDrivers(providers: context.configs[environment]?.providers ?? [])
+            // Drivers the administrator's policy leaves out are not offered at all (AddProviderInstanceDialog.tsx:176-190 at 6360).
+            let policy = context.configs[environment]?.policy
+            let choices = ProvidersLogic.addableDrivers(providers: context.configs[environment]?.providers ?? []).filter { policy.allowsDriver($0.driver) }
+            if !choices.contains(where: { $0.driver == driver }), let first = choices.first { driver = first.driver }
             let modern = !ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
             let featured = modern ? choices.filter { $0.driver != "fx" } : choices
             let grid = ProviderAddDriverGrid(choices: featured.map { ($0.0, $0.1) }, selected: driver)

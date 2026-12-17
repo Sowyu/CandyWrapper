@@ -144,8 +144,10 @@ public enum WelcomePageLogic {
         return fixable ? .open : .done
     }
 
-    /// `welcomeOffersPhone`, without the managed policy CandyWrapper does not read.
-    public static func offersPhone(isPrimary: Bool, cloud: Bool, canShare: Bool) -> Bool { isPrimary && cloud && canShare }
+    /// `welcomeOffersPhone` (welcomePage.logic.ts:135-149 at 6360): not where the policy keeps remote clients or T3 Connect out.
+    public static func offersPhone(isPrimary: Bool, cloud: Bool, canShare: Bool, policy: ManagedPolicy? = nil) -> Bool {
+        isPrimary && cloud && canShare && policy.denial(.remoteClients) == nil && policy.denial(.connect) == nil
+    }
 
     /// `codexCardProvider`: the instance the setup card shows, kept through a rebuild that drops it briefly.
     public static func codexCardProvider(_ providers: [ServerProvider]?, instanceId: String?, last: ServerProvider?,

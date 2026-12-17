@@ -588,8 +588,8 @@ final class ComposerController {
         pickers.onBlocked = { [weak self] reason in self?.report(.modelChangeBlocked(reason), key: nil) }
         // ponytail: Settings has no page per provider, so Manage lands on Providers; deep-link when it gets one
         pickers.onManageProvider = { [weak self] _ in self?.openProviderSetup?() }
-        // The rail's Add provider needs `providers:manage` (ChatComposer.tsx:1215-1226 at 6316). CandyWrapper has no
-        // managed policy, so T3's `allowedDrivers` gate has nothing to read.
+        // The rail's Add provider needs `providers:manage` (ChatComposer.tsx:1215-1226 at 6316). T3's `allowedDrivers`
+        // gate never closes, since the contract makes the list non-empty; the wizard offers only allowed drivers.
         pickers.onAddProvider = { [weak self] in self?.openAddProvider() }
         pickers.canAddProvider = { [weak self] in
             guard let self, presentAddProvider != nil, let env = targetEnvironmentId else { return false }
@@ -629,6 +629,8 @@ final class ComposerController {
                 self.cancelHeldSend(key)
             }
             self?.updateStripPermissions()
+            // A mode picked under the administrator's ceiling lifts its send block.
+            self?.syncSendBlock()
             self?.composer.needsLayout = true
             self?.onTargetChange?()
             self?.onModelChange?()
@@ -2467,13 +2469,14 @@ final class ComposerController {
         case nil: nil
         }
         let project = snapshot?.projects.first { $0.id == projectId }
-        let context = ComposerSelectionContext(
+        var context = ComposerSelectionContext(
             catalog: ProviderCatalog(serverConfig.providers.map { $0.resolved(cwd: menuCwd) }, settings: ServerSettingsValues(serverConfig.settings.raw),
                                      projectId: projectId?.localId.rawValue),
             thread: thread, projectDefaultModel: project.flatMap(visibleProjectDefault),
             serverDefaults: serverConfig.settings,
             hasStartedSession: ComposerLogic.QueueState.hasStartedSession(projection),
             supportsProviderHandoff: thread == nil || ComposerLogic.QueueState.supportsProviderHandoff(projection))
+        context.policy = serverConfig.policy
         // Shift-click fan-out: a new thread on a server that bootstraps worktrees (ChatView.tsx:11584-11587).
         if case .draft = target { pickers.supportsMultipleModels = serverConfig.capabilities.contains("requiredWorktreeBootstrap") } else { pickers.supportsMultipleModels = false }
         let strip = panel.contextStrip
@@ -2524,7 +2527,7 @@ final class ComposerController {
         let commands = all.filter { !$0.approved }
         guard !commands.isEmpty else { return .proceed }
         // An approval would change nothing; the server's refusal names the policy (worktreeLayoutApproval.ts:103-107).
-        if serverConfigs[env]?.managedCapabilityDenial("worktreeLayoutCommands", label: "project worktree layout commands") != nil { return .proceed }
+        if serverConfigs[env]?.policy.denial(.worktreeLayoutCommands) != nil { return .proceed }
         if let auth, !auth.grants(AuthScopes.terminalOperate) { return .blocked(WorktreeLayoutApprovalView.cannotApproveMessage) }
         guard let window = panel.window else { return .cancelled }
         let approved = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
@@ -4533,7 +4536,7 @@ extension ComposerController {
     /// Read the list on demand; no idle timer probes linked machines.
     private var composerOffersLinks: Bool {
         guard let env = targetEnvironmentId, let config = serverConfigs[env] else { return false }
-        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw, managedPolicy: config.managedPolicy)
+        return PeerLinks.offered(capabilities: config.capabilities, settings: config.settings.raw, policy: config.policy)
     }
 
     private var composerLinkedNames: [String: String] {
@@ -6529,6 +6532,8 @@ extension ComposerController {
         composer.sendDisabledReason = !environments.canOperate(targetEnvironmentId) ? "This connection cannot change threads." // ChatView.tsx:11619-11620
             : block.reason ?? (questionRequestId == nil
                 ? ComposerAttachmentRules.sendBlockReason(currentAttachments, redirectsApproval: !requests.approvals.isEmpty) : nil)
+                // A thread or draft above the administrator's ceiling would be refused (ChatComposer.tsx:1251-1270 at 6360).
+                ?? pickers.current.runtimeModeCeilingDenial
         updateHandoffBanner()
     }
 

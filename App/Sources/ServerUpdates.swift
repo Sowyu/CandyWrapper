@@ -221,9 +221,15 @@ final class ServerUpdates {
         return ServerVersionSkewLogic.serverIsBehind(server, client: target) ? (server, target) : nil
     }
 
-    /// `canUpdateServer`: an authenticated session granted `environment:maintain`.
+    /// The environment's managed policy, from its server config.
+    var policy: (String) -> ManagedPolicy? = { _ in nil }
+    /// "{organization} manages T3 Code updates." when the policy turns updates off (ServerUpdateAction.tsx:62-68, 361-370).
+    func updatesDenial(_ environmentId: String) -> String? { policy(environmentId).updatesDenial }
+
+    /// `canUpdateServer`: an authenticated session granted `environment:maintain`, and a policy that allows updates.
     func canUpdate(_ environmentId: String) -> Bool {
-        environments.authSession(environmentId)?.grants(AuthScopes.environmentMaintain) == true
+        updatesDenial(environmentId) == nil
+            && environments.authSession(environmentId)?.grants(AuthScopes.environmentMaintain) == true
             && (ownRuntimeState(environmentId) == nil || runtimeUpdater?.busy == false)
     }
 
@@ -258,7 +264,7 @@ final class ServerUpdates {
         environments.saved.compactMap { r in
             let id = r.environmentId
             guard r.enabled, environments.state(id)?.status == .connected, mismatch(id) != nil, !state(id).isRunning,
-                  capabilities(id).canUpdateRemotely else { return nil }
+                  capabilities(id).canUpdateRemotely, updatesDenial(id) == nil else { return nil }
             return id
         }
     }

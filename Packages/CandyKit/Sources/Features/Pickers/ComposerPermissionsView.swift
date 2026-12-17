@@ -37,9 +37,14 @@ final class ComposerPermissionsView: DSView {
         return 28 + CGFloat(buttons.count) * Self.rowHeight + 6 + detailHeight + (turnOff == nil ? 0 : 4 + 24) + 6
     }
 
-    init(modes: [RuntimeMode], selected: RuntimeMode, unrestricted: UnrestrictedAccess.State? = nil) {
-        self.modes = modes; self.selected = selected
-        self.unrestricted = modes.contains(.fullAccess) ? unrestricted : nil
+    /// Modes a managed policy puts above its ceiling: listed, disabled, the reason in place of the description
+    /// (ComposerFooterControls.tsx:155-189 at 6360).
+    private let denials: [RuntimeMode: String]
+
+    init(modes: [RuntimeMode], selected: RuntimeMode, unrestricted: UnrestrictedAccess.State? = nil, denials: [RuntimeMode: String] = [:]) {
+        self.modes = modes; self.selected = selected; self.denials = denials
+        // Unrestricted is Full access with more, so a ceiling below Full access takes it away too.
+        self.unrestricted = modes.contains(.fullAccess) && denials[.fullAccess] == nil ? unrestricted : nil
         choices = modes.map { $0 } + (self.unrestricted == nil ? [] : [nil])
         rows = ThemeRuntime.isDither(dark: NSApp?.effectiveAppearance.isDark ?? true)
         super.init(frame: .zero)
@@ -50,7 +55,8 @@ final class ComposerPermissionsView: DSView {
             let info = Self.info(mode, unrestricted: self.unrestricted)
             let choice = PermissionChoice(icon: mode == .fullAccess ? ComposerPickers.fullAccessIcon(dark: NSApp.effectiveAppearance.isDark) : info.icon.definition, checked: i == selectedIndex,
                                           label: rows ? info.label : nil)
-            choice.setAccessibilityLabel(info.label); choice.setAccessibilityHelp(info.description)
+            choice.setAccessibilityLabel(info.label); choice.setAccessibilityHelp(mode.flatMap { denials[$0] } ?? info.description)
+            choice.isEnabled = mode.flatMap { denials[$0] } == nil
             choice.action = { [weak self] in self?.pick(i) }
             choice.onPreview = { [weak self] lit in self?.preview(lit ? i : nil) }
             track.addSubview(choice); buttons.append(choice)
@@ -75,13 +81,14 @@ final class ComposerPermissionsView: DSView {
         return ComposerPickers.modes[mode]!
     }
     private func pick(_ index: Int) {
-        if let mode = choices[index] { onPick?(mode) } else { onUnrestricted?(true) }
+        if let mode = choices[index] { if denials[mode] == nil { onPick?(mode) } } else { onUnrestricted?(true) }
     }
     private func preview(_ index: Int?) {
         let shown = index ?? selectedIndex
-        let info = Self.info(shown.map { choices[$0] } ?? selected, unrestricted: unrestricted)
+        let mode = shown.map { choices[$0] } ?? selected
+        let info = Self.info(mode, unrestricted: unrestricted)
         title.text = info.label; title.color = Themed.color(index == nil || index == selectedIndex ? \.foreground : \.mutedForeground)
-        detail.text = info.description; needsLayout = true
+        detail.text = mode.flatMap { denials[$0] } ?? info.description; needsLayout = true
     }
     func handleKey(_ key: PopupKey) -> Bool {
         guard !choices.isEmpty else { return false }
@@ -209,10 +216,10 @@ final class ComposerOptionsMenu: DSView, PickerPopupBody {
     private let divider = DSView()
     private var permissionsFocused: Bool
     init(entries: [PickerMenuEntry]?, modes: [RuntimeMode], selected: RuntimeMode, unrestricted: UnrestrictedAccess.State? = nil,
-         onUnrestricted: ((Bool) -> Void)? = nil, onPick: @escaping (RuntimeMode) -> Void) {
+         denials: [RuntimeMode: String] = [:], onUnrestricted: ((Bool) -> Void)? = nil, onPick: @escaping (RuntimeMode) -> Void) {
         permissionsFocused = entries == nil
         traits = entries.map { PickerMenuView(entries: $0, style: .menu, minimumWidth: 294) }
-        permissions = ComposerPermissionsView(modes: modes, selected: selected, unrestricted: unrestricted)
+        permissions = ComposerPermissionsView(modes: modes, selected: selected, unrestricted: unrestricted, denials: denials)
         super.init(frame: .zero)
         if let traits { addSubview(traits); traits.onClose = { [weak self] in self?.onClose?() }; addSubview(divider) }
         addSubview(permissions)

@@ -75,10 +75,10 @@ public enum PeerLinks {
     /// and no managed policy turns them off. Servers before 3814 lack the capability. A 3814 to 5258 server still
     /// stores its Labs switch `linkedEnvironmentsEnabled` (default false); 6316 dropped the key, so only an explicit
     /// false from an older server keeps links off.
-    public static func offered(capabilities: Set<String>, settings: JSONValue, managedPolicy: JSONValue? = nil) -> Bool {
+    public static func offered(capabilities: Set<String>, settings: JSONValue, policy: ManagedPolicy? = nil) -> Bool {
         capabilities.contains("peerLinks")
             && settings["linkedEnvironmentsEnabled"] != .bool(false)
-            && managedPolicy?["limits"]?["linkedEnvironments"] != .bool(false)
+            && policy.denial(.linkedEnvironments) == nil
     }
 
     /// T3 3814, client-runtime/src/linkRequest.ts:29-46. An unreachable link still names a

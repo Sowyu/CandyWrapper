@@ -32,8 +32,10 @@ final class GuestShareController {
     /// without the setting (before 3669) never offers it.
     func canShare(_ environmentId: String?) -> Bool {
         guard let environmentId else { return false }
+        // Guests arrive through T3 Connect, so a policy that turns Connect off hides sharing too (guestShareAvailability.ts at 6360).
+        let config = threads?.composer.config(environmentId)
         return environments.canCreateGuestShare(environmentId)
-            && threads?.composer.config(environmentId)?.settings.raw["guestSharingEnabled"] == .bool(true)
+            && config?.settings.raw["guestSharingEnabled"] == .bool(true) && config?.policy.denial(.connect) == nil
     }
 
     /// `openGuestShareDialog` for a scoped thread id. The open thread's share shows at once; any thread's share,

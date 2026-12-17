@@ -79,7 +79,7 @@ final class PortForwardController {
               let config = config(environmentId), environments.canOperateTerminal(environmentId) else { return false }
         // `allowsPreviewTunnel` (contracts managedPolicy.ts:243-249).
         let setting = config.settings.raw["enablePreviewTunnel"]?.boolValue ?? true
-        return setting && config.managedPolicy?["limits"]?["previewTunnel"]?.boolValue != false
+        return setting && config.policy.denial(.previewTunnel) == nil
     }
 
     /// The environments that may forward right now.
