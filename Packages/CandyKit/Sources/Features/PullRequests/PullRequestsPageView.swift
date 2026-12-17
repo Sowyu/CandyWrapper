@@ -66,6 +66,11 @@ public final class PullRequestsPageView: DSView {
         public var host: String?
         public var menuFilters = PullRequestListFilters()
         public var hostOptions: [HostOption] = []
+        /// "All servers" then each environment that lists pull requests, `kind` its machine (6360 PullRequestsPage.tsx:1484).
+        public var serverOptions: [HostOption] = []
+        /// The environment the list reads, from the Server filter or the chosen project.
+        public var server: String?
+        var showsServerFilter: Bool { serverOptions.count > 2 }
         public var projects: [ProjectOption] = []
         public var projectKey: String?
         public var authors: [PullRequestListLogic.AuthorFacet] = []
@@ -78,7 +83,8 @@ public final class PullRequestsPageView: DSView {
 
         /// `filterCount` (PullRequestListFilters.tsx:425-436).
         public var filterCount: Int {
-            [state != "open", involvement != "all", host != nil, projectKey != nil].filter { $0 }.count
+            // A hidden Server filter is not counted (#53821).
+            [state != "open", involvement != "all", host != nil, showsServerFilter && server != nil, projectKey != nil].filter { $0 }.count
                 + [menuFilters.draft, menuFilters.review, menuFilters.checks, menuFilters.author].compactMap { $0 }.count
                 + (menuFilters.labels ?? []).flatMap { $0 }.count
         }
@@ -94,7 +100,10 @@ public final class PullRequestsPageView: DSView {
     public var onInvolvement: ((String) -> Void)?
     public var onHost: ((String?) -> Void)?
     public var onProject: ((String?) -> Void)?
+    public var onServer: ((String?) -> Void)?
     public var onFilters: ((PullRequestListFilters) -> Void)?
+    /// `pullRequests.filterOptions` for the Author and Labels searches: a kind and a trimmed query, empty for none.
+    public var filterOptionSearch: ((_ kind: String, _ query: String) async throws -> PullRequestFilterOptions)?
     public var onRefresh: (() -> Void)?
     public var onRetry: (() -> Void)?
     public var onLoadMore: (() -> Void)?
@@ -392,35 +401,67 @@ public final class PullRequestsPageView: DSView {
             radios("Involvement", PullRequestListLogic.involvementOptions, m.involvement) { [weak self] in self?.onInvolvement?($0) },
             .separator,
         ]
-        // Author.
-        var authorItems = [MenuItem.radio("Anyone", checked: f.author == nil) { _ in var n = f; n.author = nil; update(n) }]
-        authorItems[0].icon = .layers
-        authorItems[0].closesOnClick = true
-        for a in m.authors.prefix(10) {
-            var item = MenuItem.radio(a.actor.login, checked: f.author?.lowercased() == a.actor.login.lowercased()) { _ in var n = f; n.author = a.actor.login; update(n) }
-            item.trailingDetail = "\(a.mergedCount) \(a.mergedCount == 1 ? "merge" : "merges") loaded"  // #37651
-            item.closesOnClick = true
-            authorItems.append(item)
+        // Author and Labels search the loaded rows and the host as you type (6360 PullRequestListFilters.tsx:319-509).
+        let authorSearch = HostedFilterSearch(kind: "authors", search: filterOptionSearch)
+        let authorItems: @MainActor (String) -> [MenuItem] = { query in
+            let hosted = authorSearch.answer(for: query)
+            let login = f.author?.lowercased() ?? ""
+            let chosen = PullRequestListLogic.selectedAuthor(m.authors, hosted: authorSearch.seenAuthors, value: f.author)
+            let visible = ((chosen.map { [$0] } ?? []) + PullRequestListLogic.authorChoices(m.authors, hosted: hosted.authors, query: query)
+                .filter { $0.actor.login.lowercased() != login }).prefix(30)
+            var anyone = MenuItem.radio("Anyone", checked: f.author == nil) { _ in var n = f; n.author = nil; update(n) }
+            anyone.icon = .layers
+            anyone.closesOnClick = true
+            var rows = [anyone] + visible.map { a in
+                var item = MenuItem.radio(a.actor.login, checked: a.actor.login.lowercased() == login) { _ in
+                    guard a.actor.login.lowercased() != login else { return }
+                    var n = f; n.author = a.actor.login; update(n)
+                }
+                // `PullRequestActorAvatar`, `size-4`; a host author keeps the avatar its search found (#43918).
+                item.leading = { let v = PullRequestAvatarView(); v.actor = a.actor; return v }
+                item.leadingSize = 16
+                if a.mergedCount > 0 { item.trailingDetail = "\(a.mergedCount) \(a.mergedCount == 1 ? "merge" : "merges") loaded" }  // #37651
+                item.closesOnClick = true
+                return item
+            }
+            if visible.isEmpty, !hosted.pending {
+                rows.append(MenuItem(hosted.failed ? "Couldn't search authors on the host" : "No authors found", disabled: true))
+            }
+            return rows
         }
-        if m.authors.isEmpty { authorItems.append(MenuItem("No authors found", disabled: true)) }
-        var author = MenuItem.submenu("Author", icon: .userRound, authorItems)
+        var author = MenuItem.submenu("Author", icon: .userRound, [])
+        author.submenuSearch = MenuSearch(placeholder: "Search authors", reload: authorSearch.reload, filter: authorItems)
         author.trailingDetail = f.author ?? "Anyone"
         items.append(author)
-        // Labels.
+        let labelSearch = HostedFilterSearch(kind: "labels", search: filterOptionSearch)
         let selected = (f.labels ?? []).flatMap { $0 }
-        var labelItems: [MenuItem] = m.labels.map { l in
-            let on = selected.contains { $0.lowercased() == l.name.lowercased() }
-            var item = MenuItem.checkbox(l.name, checked: on) { next in
-                var names = selected.filter { $0.lowercased() != l.name.lowercased() }
-                if next { names.append(l.name) }
-                f.labels = names.isEmpty ? nil : names.prefix(10).map { [$0] }
-                update(f)
+        let labelItems: @MainActor (String) -> [MenuItem] = { query in
+            let hosted = labelSearch.answer(for: query)
+            let choices = PullRequestListLogic.labelChoices(m.labels, hosted: hosted.labels, query: query)
+            let held = PullRequestListLogic.selectedLabels(m.labels, hosted: labelSearch.seenLabels, values: selected)
+                .filter { l in !choices.contains { $0.name.lowercased() == l.name.lowercased() } }
+            var rows: [MenuItem] = (held + choices).map { l in
+                let on = selected.contains { $0.lowercased() == l.name.lowercased() }
+                var item = MenuItem.checkbox(l.name, checked: on) { next in
+                    var names = selected.filter { $0.lowercased() != l.name.lowercased() }
+                    if next { names.append(l.name) }
+                    var n = f
+                    n.labels = names.isEmpty ? nil : names.prefix(10).map { [$0] }
+                    update(n)
+                }
+                let dot = PullRequestListLogic.labelColor(l.color).flatMap(PullRequestStyle.hex)
+                item.leading = { LabelDotView(dot) }
+                item.leadingSize = 10
+                if l.count > 0 { item.trailingDetail = "\(l.count)" }
+                return item
             }
-            item.trailingDetail = "\(l.count)"
-            return item
+            if rows.isEmpty, !hosted.pending {
+                rows = [MenuItem(hosted.failed ? "Couldn't search labels on the host" : "No labels found", disabled: true)]
+            }
+            return rows
         }
-        if labelItems.isEmpty { labelItems = [MenuItem("No labels found", disabled: true)] }
-        var labels = MenuItem.submenu("Labels", icon: .tag, labelItems)
+        var labels = MenuItem.submenu("Labels", icon: .tag, [])
+        labels.submenuSearch = MenuSearch(placeholder: "Search labels", reload: labelSearch.reload, filter: labelItems)
         labels.trailingDetail = selected.isEmpty ? "Any" : "\(selected.count) selected"
         items.append(labels)
         items.append(radios("Draft", PullRequestListLogic.draftOptions, f.draft ?? "all") { v in var n = f; n.draft = v == "all" ? nil : v; update(n) })
@@ -439,6 +480,24 @@ public final class PullRequestsPageView: DSView {
             var host = MenuItem.submenu("Host", icon: .plug2, sub)
             host.trailingDetail = current?.label
             items.append(host)
+        }
+        // Server, with two or more servers (6360 PullRequestListFilters.tsx:721-737).
+        if m.showsServerFilter {
+            items.append(.separator)
+            let value = m.server ?? ""
+            var sub = [MenuItem.label("Server")]
+            sub += m.serverOptions.map { o in
+                var item = MenuItem.radio(o.label, checked: o.value == value) { [weak self] _ in self?.onServer?(o.value.isEmpty ? nil : o.value) }
+                if o.value.isEmpty { item.icon = .layers } else if let kind = o.kind { item.glyph = EnvironmentMachineIcon.definition(kind) }
+                item.closesOnClick = true
+                return item
+            }
+            // `PullRequestFilterRadioSubmenu` shows the current option's icon on its trigger.
+            let current = m.serverOptions.first { $0.value == value }
+            var server = MenuItem.submenu("Server", icon: value.isEmpty ? .layers : nil, sub)
+            if !value.isEmpty, let kind = current?.kind { server.glyph = EnvironmentMachineIcon.definition(kind) }
+            server.trailingDetail = current?.label
+            items.append(server)
         }
         items.append(.separator)
         var projectItems = [MenuItem.label("Project")]

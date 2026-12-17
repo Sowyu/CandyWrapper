@@ -10,6 +10,28 @@ public enum PullRequestDetailLogic {
         ["github", "forgejo", "azure-devops"].contains(provider ?? "")
     }
 
+    /// `authorProfileUrl` in each source control definition at 6360: GitHub and GitLab link `/{login}` on the
+    /// repository's origin, TanStack Source its `/@login`, other hosts nothing. GitHub bots have no profile, and
+    /// GraphQL reports their logins without `[bot]`, so `isBot` counts too (#45573).
+    public static func authorProfileURL(_ actor: PullRequestActor?, provider: String?, repositoryURL: String) -> String? {
+        guard let actor, !actor.login.isEmpty else { return nil }
+        var allowed = CharacterSet.alphanumerics.intersection(.init(charactersIn: Unicode.Scalar(0)..<Unicode.Scalar(128)))
+        allowed.insert(charactersIn: "-_.!~*'()")  // `encodeURIComponent`
+        guard let login = actor.login.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        switch provider {
+        case "github":
+            if actor.isBot == true || actor.login.hasSuffix("[bot]") { return nil }
+            fallthrough
+        case "gitlab":
+            guard let url = URL(string: repositoryURL), let scheme = url.scheme, let host = url.host else { return nil }
+            return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")/\(login)"
+        case "tanstack-source":
+            return actor.login.hasSuffix("[bot]") ? nil : "https://source.tanstack.com/@\(login)"
+        default:
+            return nil
+        }
+    }
+
     /// `PULL_REQUEST_MERGE_METHOD_LABELS`.
     public static func mergeMethodLabel(_ method: String) -> String {
         switch method {

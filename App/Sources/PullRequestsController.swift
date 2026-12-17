@@ -604,8 +604,10 @@ final class PullRequestDetailBinding {
             do {
                 // 4928 asks for the host's summary and shows it without a re-read (client-runtime
                 // state/pullRequests.ts:1134-1137, 895-931, #25761). A 3824 server answers nothing.
-                let reply = try await shell.supervisor.request("pullRequests.runAction", payload: PullRequestPayloads.action(ref, action: action, mergeMethod: mergeMethod,
-                                                                                                                 expectedHeadSha: pin, replyWithSummary: true))
+                // "update-branch" carries the base freshness popover's method (6360 PullRequestDetailPanel.tsx:2012).
+                let updating = action == "update-branch"
+                let reply = try await shell.supervisor.request("pullRequests.runAction", payload: PullRequestPayloads.action(ref, action: action,
+                    mergeMethod: updating ? nil : mergeMethod, updateMethod: updating ? mergeMethod : nil, expectedHeadSha: pin, replyWithSummary: true))
                 guard let self else { return }
                 self.runningActions[key] = nil
                 // 2994 shows the new state in the panel and toasts only a revert, which opens another
