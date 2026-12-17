@@ -563,6 +563,22 @@ public final class MarkdownLayout: @unchecked Sendable {
         var runsShell: Bool
         var body: MarkdownBody
         var toggledDetails: Set<Int>
+        /// Only for a document with a themed `picture`, so other messages keep their layout across a theme change.
+        var isDark: Bool?
+    }
+
+    /// Whether a raw `picture` with a dark or light source is anywhere in `blocks`.
+    static func hasThemedImage(_ blocks: [MarkdownBlock]) -> Bool {
+        blocks.contains { block in
+            switch block {
+            case .container(let c):
+                if case .image(_, _, let dark, let light) = c.kind, dark != nil || light != nil { return true }
+                return hasThemedImage(c.blocks)
+            case .blockquote(let c), .alert(_, let c): return hasThemedImage(c)
+            case .list(let l): return l.items.contains { hasThemedImage($0.blocks) }
+            default: return false
+            }
+        }
     }
 
     /// A `details` block's key in `toggledDetails`: its top-level block and its order among the `details` inside it.
@@ -593,7 +609,7 @@ public final class MarkdownLayout: @unchecked Sendable {
     public init(document: MarkdownDocument, width: CGFloat, wrapsCode: Bool = true, unwrappedCode: Set<Int> = [], bodyColor: NSColor? = nil, cwd: String? = nil,
                 diagrams: Diagrams? = nil, contexts: MarkdownContextChips? = nil, runsShell: Bool = false,
                 streaming: Bool = false, reusing previous: MarkdownLayout? = nil, parallel: Bool = false,
-                body: MarkdownBody = .chat, toggledDetails: Set<Int> = []) {
+                body: MarkdownBody = .chat, toggledDetails: Set<Int> = [], isDark: Bool = false) {
         self.width = width
         if streaming, case .code = document.blocks.last { plainRoot = document.blocks.count - 1 }
         let files = FileChipResolver(document: document, cwd: cwd)
@@ -606,8 +622,10 @@ public final class MarkdownLayout: @unchecked Sendable {
         builder.plainRoot = plainRoot
         builder.body = body
         let key = ReuseKey(unwrapped: unwrappedCode, wrapsCode: wrapsCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contexts, fileLabels: files.labelSuffixes,
-                           runsShell: runsShell, body: body, toggledDetails: toggledDetails)
+                           runsShell: runsShell, body: body, toggledDetails: toggledDetails,
+                           isDark: Self.hasThemedImage(document.blocks) ? isDark : nil)
         builder.toggledDetails = toggledDetails
+        builder.isDark = isDark
         if let previous, previous.width == width, previous.reuseKey == key { builder.previous = previous }
         let color = bodyColor ?? MarkdownStyle.body
         if parallel, builder.previous == nil, !Thread.isMainThread, document.blocks.count >= Builder.parallelBlocks {
@@ -733,6 +751,8 @@ private struct Builder {
     var detailsOrdinal = 0
     /// The `details` whose open state the reader flipped from their `open` attribute.
     var toggledDetails: Set<Int> = []
+    /// The view's appearance, which picks a `picture`'s dark or light source.
+    var isDark = false
 
     var boxes: TextBoxCache
     /// Root boxes laid out ahead, with the code, table and display formula counts after each (`rootBoxes`).
@@ -1033,7 +1053,7 @@ private struct Builder {
             return footnotes(c.blocks, width: width, context: context)
         case .image(let w, let h, let dark, let light):
             guard case .image(let alt, let url)? = c.blocks.first else { return flow(c.blocks, width: width, context: context, tight: tight) }
-            let themed = NSAppearance.currentDrawing().isDark ? dark : light
+            let themed = isDark ? dark : light
             return image(alt: alt, url: themed ?? url, width: width, context: context, tight: tight,
                          authored: (w.map { CGFloat($0) }, h.map { CGFloat($0) }))
         }

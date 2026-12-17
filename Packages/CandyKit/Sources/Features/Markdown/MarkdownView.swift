@@ -378,7 +378,8 @@ public final class MarkdownView: DSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if hasDiagrams { invalidate() }
+        // A `picture` picks its source by the view's appearance (markdownHast.ts:122-145).
+        if hasDiagrams || MarkdownLayout.hasThemedImage(document.blocks) { invalidate() }
     }
 
     // MARK: Background layout
@@ -499,12 +500,12 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
             let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd,
-                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails
+                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
                                wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
-                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails)
+                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark)
             }
             return standIn(width)
         }
@@ -512,7 +513,8 @@ public final class MarkdownView: DSView {
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
-                                  streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails)
+                                  streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails,
+                                  isDark: effectiveAppearance.isDark)
         if reuse != nil { reusable = nil }
         store(made, width)
         lastLayout = made

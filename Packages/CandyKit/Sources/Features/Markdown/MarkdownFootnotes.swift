@@ -172,7 +172,14 @@ enum MarkdownFootnotes {
             var rest = Substring(run.text)
             while let open = rest.range(of: "[^") {
                 let after = rest[open.upperBound...]
-                guard let close = after.firstIndex(of: "]") else { break }
+                // A label holds no bracket or space and stops at 999 characters, so each `[^` looks no further and
+                // "[^[^[^…" stays linear.
+                guard let close = after.utf8.prefix(1000).firstIndex(where: { $0 == 0x5D || $0 == 0x5B || $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }),
+                      after.utf8[close] == 0x5D else {
+                    var piece = run; piece.text = String(rest[..<after.startIndex]); out.append(piece)
+                    rest = after
+                    continue
+                }
                 let label = String(after[..<close])
                 let key = label.lowercased()
                 guard !label.isEmpty, !label.contains(where: \.isWhitespace), definitions[key] != nil else {

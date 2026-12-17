@@ -163,6 +163,39 @@ struct MarkdownHTML6316Tests {
     }
 
     /// The sanitizer: no script, no style, no handlers, safe schemes only, comments dropped, ids prefixed.
+    /// Numbers and sizes past what a layout can hold are clamped, and repeated `[^` stays linear.
+    @MainActor @Test func hostileSizesAreBounded() throws {
+        let list = MarkdownDocument(parsing: "<ol start=\"9223372036854775807\"><li>a<li>b</ol>").blocks
+        guard case .list(let l)? = list.first else { Issue.record("Expected a list: \(Self.describe(list))"); return }
+        #expect(l.items.map(\.number) == [Int(Int32.max), Int(Int32.max) + 1])
+        let huge = String(repeating: "9", count: 400)
+        let image = MarkdownDocument(parsing: "<img src=\"https://x.dev/a.png\" width=\"\(huge)\" height=\"\(huge)\">")
+        let layout = MarkdownLayout(document: image, width: 500)
+        #expect(layout.height.isFinite && layout.height <= 10_100)
+        let wide = "<table><tr>" + String(repeating: "<td>x</td>", count: 13_000) + "</tr>" + String(repeating: "<tr><td>y</td></tr>", count: 2_000) + "</table>"
+        guard case .table(let t)? = MarkdownDocument(parsing: wide).blocks.first else { Issue.record("Expected a table"); return }
+        #expect(t.alignments.count == 100 && t.rows.allSatisfy { $0.count == 100 })
+        // The footnote pass adds little to Foundation's own parse of the same text.
+        let calls = String(repeating: "[^", count: 50_000)
+        var clock = ContinuousClock.now
+        _ = MarkdownDocument(parsing: calls)
+        let bare = ContinuousClock.now - clock
+        clock = ContinuousClock.now
+        _ = MarkdownDocument(parsing: calls + "\n\n[^a]: x")
+        #expect(ContinuousClock.now - clock < bare * 3 + .seconds(1))
+    }
+
+    /// A `picture` follows the view's appearance, not the system's.
+    @MainActor @Test func pictureFollowsTheLayoutsAppearance() {
+        let doc = MarkdownDocument(parsing: "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"https://x.dev/d.png\">\n  <img src=\"https://x.dev/l.png\" width=\"40\">\n</picture>")
+        #expect(MarkdownLayout.hasThemedImage(doc.blocks))
+        func shown(_ dark: Bool) -> [String] {
+            MarkdownLayout(document: doc, width: 500, isDark: dark).items.compactMap { if case .remoteImage(let url, _, _) = $0 { url.lastPathComponent } else { nil } }
+        }
+        #expect(shown(true) == ["d.png"])
+        #expect(shown(false) == ["l.png"])
+    }
+
     @Test func hostileHTMLIsSanitized() {
         #expect(Self.html("a<script>alert(1)</script>b") == "p(ab)")
         #expect(Self.html("<script>\nalert(1)\n</script>\n\nafter") == "p(after)")

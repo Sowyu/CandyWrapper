@@ -398,7 +398,8 @@ public struct MarkdownDocument: Sendable, Equatable {
             var e = run.extras ?? InlineExtras()
             func pixels(_ value: String?) -> Double? {
                 guard let value = value?.trimmingCharacters(in: .whitespaces), !value.hasSuffix("%") else { return nil }
-                return Double(value.prefix { $0.isNumber || $0 == "." }).flatMap { $0 > 0 ? $0 : nil }
+                // 400 digits parse as infinity, which would reach the layout as NaN.
+                return Double(value.prefix { $0.isNumber || $0 == "." }).flatMap { $0 > 0 ? min($0, 10_000) : nil }
             }
             e.imageWidth = pixels(a["width"])
             e.imageHeight = pixels(a["height"])
@@ -428,7 +429,9 @@ public struct MarkdownDocument: Sendable, Equatable {
 
         private func list(_ element: Element, ordered: Bool, style: HTMLStyle, depth: Int) -> MarkdownBlock {
             var items: [MarkdownListItem] = []
-            let start = ordered ? Int(element.attributes["start"]?.trimmingCharacters(in: .whitespaces) ?? "") ?? 1 : 1
+            // Clamped so `start + items.count` can't overflow.
+            let written = Int(element.attributes["start"]?.trimmingCharacters(in: .whitespaces) ?? "") ?? 1
+            let start = ordered ? min(max(written, Int(Int32.min)), Int(Int32.max)) : 1
             for child in element.children {
                 if case .element(let item) = child, item.name == "li", item.markdown == nil {
                     let blocks = group(pieces(item.children, style: style, depth: depth + 1), mode: .paragraph)
@@ -489,7 +492,8 @@ public struct MarkdownDocument: Sendable, Equatable {
             var rows = head + body
             guard !rows.isEmpty else { return nil }
             let header = rows.removeFirst()
-            let columns = max(1, ([header] + rows).map(\.count).max() ?? 1)
+            // ponytail: 100 columns, so one wide row and many short ones can't pad out to millions of cells; raise it if a reply needs more
+            let columns = min(100, max(1, ([header] + rows).map(\.count).max() ?? 1))
             let alignments = (0..<columns).map { c in c < header.count ? header[c].align : .none }
             func cells(_ r: [(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]) -> [[InlineRun]] {
                 (0..<columns).map { c in c < r.count ? r[c].runs : [] }
