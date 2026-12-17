@@ -735,23 +735,28 @@ public enum PaletteScoring {
     /// `findForMessageMatch` (apps/web/src/components/chat/threadFindActionBus.ts:52-75): the text find opens on
     /// for a message match: the words as written together, else the longest word as the snippet writes it, a
     /// whole word first ("Café", not "Cafe" in "Cafeteria").
+    /// At 6347 (threadFindStore.ts:244-283): the longest word the snippet shows (#53011), and among its hits a whole
+    /// word, then a word start, then any (#52263, #51611).
+    // ponytail: no `quality` gate for phrases across paragraphs (#52366) or `near` context; add them with the field
     public static func findQuery(snippet: String, query: String) -> String {
         let ns = snippet as NSString
+        func text(_ r: SearchRange) -> String { ns.substring(with: NSRange(location: r.start, length: r.end - r.start)) }
         // An exact query finds its words as the snippet writes them together (threadFindStore.ts:192-195 at 5258).
-        if isExactQuery(query), let range = findSearchTokenRanges(snippet, query: query).first {
-            return ns.substring(with: NSRange(location: range.start, length: range.end - range.start))
-        }
+        if isExactQuery(query), let range = findSearchTokenRanges(snippet, query: query).first { return text(range) }
         let straight = replacing(curlyApostrophes, in: snippet, with: "'")
         if let phrase = messagePhrase(query),
            let together = phrase.firstMatch(in: straight, range: NSRange(location: 0, length: (straight as NSString).length)) {
             return ns.substring(with: together.range)
         }
-        let longest = messageSearchTokens(query).long.reduce("") { $1.utf16.count > $0.utf16.count ? $1 : $0 }
-        let word = longest.isEmpty ? query : longest
+        let long = messageSearchTokens(query).long.enumerated()
+            .sorted { $0.element.utf16.count != $1.element.utf16.count ? $0.element.utf16.count > $1.element.utf16.count : $0.offset < $1.offset }
+            .map(\.element)
+        let word = long.first { !findSearchTokenRanges(snippet, query: $0).isEmpty } ?? long.first ?? query
         let ranges = findSearchTokenRanges(snippet, query: word)
         let units = Units(snippet.utf16)
-        let shown = ranges.first { $0.end >= units.count || !unitIsAlnum(units[$0.end]) } ?? ranges.first
-        return shown.map { ns.substring(with: NSRange(location: $0.start, length: $0.end - $0.start)) } ?? word
+        let shown = ranges.first { startsWordAt(units, $0.start) && endsWordAt(units, $0.end) }
+            ?? ranges.first { startsWordAt(units, $0.start) } ?? ranges.first
+        return shown.map(text) ?? word
     }
 
     // MARK: Use (paletteSearch.ts:715-800)

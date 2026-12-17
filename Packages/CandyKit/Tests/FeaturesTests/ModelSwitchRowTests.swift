@@ -36,6 +36,8 @@ struct ModelSwitchRowTests {
         #expect(Self.label(Self.selection("opus", effort: "high"), Self.selection("opus", effort: "high")) == nil)
         // An unstated effort on one side is no effort change.
         #expect(Self.label(Self.selection("opus", effort: nil), Self.selection("opus", effort: "low")) == nil)
+        // OpenCode's no-variant choice reads Default (#51278).
+        #expect(Self.label(Self.selection("opus", effort: "t3:default"), Self.selection("opus", effort: "high")) == "Default → high")
     }
 
     /// The note shares the hover line under the bubble (TimelineUserMessageRow.tsx:1320-1326 at 6316): the row keeps its

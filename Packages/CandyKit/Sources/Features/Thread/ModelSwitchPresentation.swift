@@ -36,10 +36,9 @@ enum ModelSwitchPresentation {
         let stated = ((try? selection.options?.decode(as: [ProviderOptionSelection].self)) ?? nil) ?? []
         guard let model else {
             // Pi states its effort as `thinking`.
-            // OpenCode's "t3:default" sends no variant, so it names no effort (#27333, threadExecution.ts:373-388 at 5258).
             for id in ModelTraits.reasoningEffortIds + ["thinking"] {
-                if let value = stated.first(where: { $0.id == id })?.value.string, !value.isEmpty, value != ModelTraits.defaultVariantChoiceId {
-                    return (value, value)
+                if let value = stated.first(where: { $0.id == id })?.value.string, !value.isEmpty {
+                    return (value, statedLabel(value))
                 }
             }
             return nil
@@ -47,6 +46,9 @@ enum ModelSwitchPresentation {
         let resolved = ModelTraits.descriptors(model, selections: stated)
         guard let descriptor = resolved.first(where: { $0.type == .select && $0.isReasoningControl }),
               let value = ModelTraits.currentValue(descriptor)?.string else { return nil }
-        return (value, descriptor.options.first { $0.id == value }?.label ?? value)
+        return (value, descriptor.options.first { $0.id == value }?.label ?? statedLabel(value))
     }
+
+    /// OpenCode's "t3:default" reads "Default" (handoff.ts `statedEffortLabel` at 6347, #51278).
+    static func statedLabel(_ value: String) -> String { value == ModelTraits.defaultVariantChoiceId ? "Default" : value }
 }

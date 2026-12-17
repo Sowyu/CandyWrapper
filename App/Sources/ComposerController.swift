@@ -1031,6 +1031,9 @@ final class ComposerController {
     func registerShortcuts(_ shortcuts: Shortcuts) {
         registerDictationShortcuts(shortcuts)
         shortcuts.on("chat.find") { [weak self] _ in self?.openThreadFind() ?? false }
+        // Bindable, with no default keys (ChatView.tsx at 6347, #57270).
+        shortcuts.on("thread.previousTurn") { [weak self] _ in self.map { $0.isActive && $0.panel.timeline.stepTurn(-1) } ?? false }
+        shortcuts.on("thread.nextTurn") { [weak self] _ in self.map { $0.isActive && $0.panel.timeline.stepTurn(1) } ?? false }
 
         shortcuts.onKey { [weak self, weak shortcuts] event in
             guard let self, self.isActive else { return false }
@@ -3250,6 +3253,8 @@ final class ComposerController {
         freshSessionArms[key] = UUID()
         updateFreshSessionBanner()
         refresh()
+        // The pending handoff footer reads `freshSessionArmed` (handoff.ts at 6347, #51434).
+        onModelChange?()
     }
 
     /// With `arm`, clears only that arm, so a send never consumes one made while it was in flight.
@@ -3258,10 +3263,14 @@ final class ComposerController {
         freshSessionArms[key] = nil
         updateFreshSessionBanner()
         refresh()
+        onModelChange?()
     }
 
     /// `freshSessionBannerItem` (ComposerFreshSession.tsx at 4928); an approval's feedback goes to that approval, so
     /// the banner waits while one shows (ChatView.tsx:2691-2695).
+    /// `/clear` armed the next message on this thread: no context is handed off to its fresh session.
+    var freshSessionArmed: Bool { draftKey.map { freshSessionArms[$0] != nil } ?? false }
+
     private func updateFreshSessionBanner() {
         let key = draftKey.flatMap { freshSessionArms[$0] == nil ? nil : $0 }
         let shown = freshSessionAvailable && requests.approvals.isEmpty ? key : nil

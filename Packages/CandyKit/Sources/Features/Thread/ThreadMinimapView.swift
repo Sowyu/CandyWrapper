@@ -17,7 +17,8 @@ public struct ThreadMinimapItem: Equatable, Sendable {
                 // The attachment-only prompt is hidden in the thread, so the minimap shows nothing for it (timelineMinimapItems.ts at 4928).
                 let text = UserMessagePresentation.isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text
                 result.append(Self(id: row.id, rowIndex: index, userText: text))
-            } else if message.role == .assistant, !result.isEmpty {
+            } else if message.role == .assistant, !result.isEmpty, message.text.contains(where: { !$0.isWhitespace }) {
+                // A later wake that answers blank keeps the turn's reply (timelineMinimapItems.ts at 6347, #51614).
                 result[result.count - 1].assistantText = message.text
                 result[result.count - 1].assistantRowIndex = index
             }
@@ -80,7 +81,9 @@ public final class ThreadMinimapView: DSView, HoverSyncPointerClient {
     /// Wheel over the strip scrolls the chat (`forwardWheelToTimeline`, T3 3105 c9181d81a).
     var onWheel: ((NSEvent) -> Void)?
     public override func scrollWheel(with event: NSEvent) {
-        if let onWheel { onWheel(event) } else { super.scrollWheel(with: event) }
+        // A sideways or Shift wheel doesn't scroll the chat (`isHorizontalWheel`, timelineScrollTarget.ts, #47588).
+        let sideways = event.modifierFlags.contains(.shift) || abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        if let onWheel, !sideways { onWheel(event) } else if !sideways { super.scrollWheel(with: event) }
     }
     /// Text does not affect the strip geometry. Avoid comparing every item on each streamed token.
     func updatePreview(at index: Int, text: String, assistant: Bool) {
@@ -119,6 +122,14 @@ public final class ThreadMinimapView: DSView, HoverSyncPointerClient {
         previous.action = { [weak self] in self?.navigate(-1) }
         next.action = { [weak self] in self?.navigate(1) }
         updateNavigation()
+    }
+    /// `step` (TimelineMinimap.tsx at 6347, #57270): jumps as the arrows do; false when there is no turn that way.
+    public func step(_ delta: Int) -> Bool {
+        guard delta < 0 ? previous.isEnabled : next.isEnabled else { return false }
+        let index = (currentIndex ?? 0) + delta
+        guard items.indices.contains(index) else { return false }
+        onSelect?(items[index].id)
+        return true
     }
     private func navigate(_ delta: Int) {
         let index = (currentIndex ?? 0) + delta
@@ -261,6 +272,9 @@ public final class ThreadMinimapView: DSView, HoverSyncPointerClient {
         case 115: hovered = 0
         case 119: hovered = items.count - 1
         case 36, 49: onSelect?(items[min(items.count - 1, max(0, hovered ?? currentIndex ?? 0))].id)
+        // Escape closes the keyboard's preview card first (TimelineMinimap.tsx onKeyDownCapture, #46762); the arrows
+        // then start again from the current turn (#52717).
+        case 53 where hovered != nil && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty: hovered = nil
         default: super.keyDown(with: event)
         }
     }

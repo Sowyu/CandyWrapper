@@ -48,6 +48,8 @@ public final class ThreadLineageController {
     public var acknowledgeWake: ((ThreadId, T3Timestamp) -> Void)?
     /// The composer's model for the next send.
     public var selectedModel: (() -> ModelSelection?)?
+    /// `/clear` armed the composer's next message for a fresh session.
+    public var freshSessionArmed: (() -> Bool)?
     /// Streams another thread's projection by scoped id (`useThreadProjection`); calling the returned closure stops it.
     public var watchThread: ((ThreadId, @escaping @MainActor @Sendable (ThreadProjection) -> Void) -> (@MainActor () -> Void))?
     /// The parent thread streamed while it is needed: a workflow coordinator's thread shows the plan from its parent's
@@ -334,7 +336,7 @@ public final class ThreadLineageController {
         guard let threadId, let env = threadId.environmentId, let projection else { return }
         let providers = providers?(env) ?? []
         let handoff = projection.visibleTurnItems.isEmpty ? nil : HandoffEndpoints.pending(projection.runs, selection: selectedModel?(), providers: providers,
-                                                threadModel: shell?.modelSelection)
+                                                threadModel: shell?.modelSelection, freshSession: freshSessionArmed?() ?? false)
         if let handoff { pendingHandoff.configure(handoff, providers: providers, pending: true) }
         let status = updateStatusLine(shell)
         footer.set(handoff == nil ? nil : pendingHandoff, guest.footerView, status ? statusLine : nil)

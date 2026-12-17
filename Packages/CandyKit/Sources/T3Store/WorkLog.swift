@@ -569,11 +569,20 @@ public enum WorkLog {
     }
 
     static func toolGroupActionCount(_ action: ToolGroupAction, _ entries: [WorkLogEntry]) -> Int {
-        guard action == .edit else { return entries.count }
+        // A file read in chunks counts once (presentation.ts toolGroupEntryFiles, #44115).
+        guard action == .edit || action == .read else { return entries.count }
         var files = Set<String>()
         var withoutFiles = 0
         for entry in entries {
-            if let changed = entry.changedFiles, !changed.isEmpty { files.formUnion(changed) } else { withoutFiles += 1 }
+            let paths: [String]
+            if action == .edit {
+                paths = entry.changedFiles ?? []
+            } else if let item = entry.structuredPayload, item.type == .dynamicTool {
+                paths = collectToolFilePaths(.object(["input": item.input ?? .null]))
+            } else {
+                paths = collectToolFilePaths(entry.toolData)
+            }
+            if paths.isEmpty { withoutFiles += 1 } else { files.formUnion(paths) }
         }
         return files.count + withoutFiles
     }
@@ -624,10 +633,11 @@ public enum WorkLog {
     /// `summarizeToolGroup` (work-log/presentation.ts:645-729): at most two action categories;
     /// every omitted call still counts in the remainder.
     public static func summarizeToolGroup(_ allEntries: [WorkLogEntry]) -> (summary: String, hasFailure: Bool) {
-        let entries = allEntries.filter { $0.itemType != .reasoning }
-        if !allEntries.isEmpty && entries.isEmpty {
+        let toolEntries = allEntries.filter { $0.itemType != .reasoning }
+        if !allEntries.isEmpty && toolEntries.isEmpty {
             return (allEntries.count == 1 ? "Thought" : "Thought (×\(allEntries.count))", false)
         }
+        let entries = summarizedSteps(toolEntries)
         struct Group { var key: String; var action: ToolGroupAction; var t3Action: String?; var entries: [WorkLogEntry] }
         var groups: [Group] = []
         var sources: [(key: String, source: ToolActivitySource)] = []
@@ -673,9 +683,36 @@ public enum WorkLog {
     }
 
     /// `toolGroupSummaryKind` (work-log/presentation.ts:731-761).
+    /// `isCommandCompletion` (work-log/presentation.ts at 6347, #57355): a background command's finished notice.
+    public static func isCommandCompletion(_ item: TurnItem?) -> Bool {
+        guard let item, item.type == .notification else { return false }
+        return NotificationSource.kind(item["source"]) == "command" && item.string("outcome") == "completed"
+    }
+
+    private static let commandNoticePattern = try! NSRegularExpression(
+        pattern: #"^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$"#)
+
+    /// `commandNotificationLabel` (shared/toolActivity.ts at 6347, #57355): a single-command notice split so the
+    /// command truncates and its outcome stays visible.
+    public static func commandNotificationLabel(_ item: TurnItem) -> (label: String, suffix: String)? {
+        guard item.type == .notification, NotificationSource.kind(item["source"]) == "command",
+              let summary = item.string("summary") else { return nil }
+        let ns = summary as NSString
+        guard let m = commandNoticePattern.firstMatch(in: summary, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return (ns.substring(with: m.range(at: 1)), ns.substring(with: m.range(at: 3)))
+    }
+
+    /// `summarizedSteps` (presentation.ts:899-906 at 6347): approvals and completion notices report on other
+    /// steps, so counting them inflates the total.
+    static func summarizedSteps(_ entries: [WorkLogEntry]) -> [WorkLogEntry] {
+        let steps = entries.filter { $0.itemType != .approvalRequest && $0.itemType != .notification }
+        return steps.isEmpty ? entries : steps
+    }
+
     public static func toolGroupSummaryKind(_ allEntries: [WorkLogEntry]) -> ToolGroupSummaryKind {
-        let entries = allEntries.filter { $0.itemType != .reasoning }
-        if !allEntries.isEmpty && entries.isEmpty { return "reasoning" }
+        let toolEntries = allEntries.filter { $0.itemType != .reasoning }
+        if !allEntries.isEmpty && toolEntries.isEmpty { return "reasoning" }
+        let entries = summarizedSteps(toolEntries)
         if !entries.isEmpty, entries.allSatisfy({ toolPresentation($0)?.icon == "pull-request" }) { return "pull-request" }
         let actions = Set(entries.map(toolGroupAction))
         guard actions.count == 1, let action = actions.first else { return "mixed" }

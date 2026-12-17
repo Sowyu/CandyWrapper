@@ -587,6 +587,9 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 
     /// Jump to a server search entry already present in the window of history.
     @discardableResult
+    /// `thread.previousTurn` and `thread.nextTurn` (ChatView.tsx at 6347, #57270): the minimap's arrows.
+    public func stepTurn(_ delta: Int) -> Bool { minimap.step(delta) }
+
     public func revealFindEntry(_ entryId: String) -> Bool {
         guard let i = indexById[entryId], i < tops.count else { return false }
         followsEnd = false

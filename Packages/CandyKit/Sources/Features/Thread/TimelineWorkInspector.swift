@@ -113,7 +113,15 @@ struct WorkDetail: Hashable {
     /// The stream left this entry's output out; it loads when the row opens, so the row expands
     /// even before anything is fetched (`turnItemHasDetail`, itemDetail.ts:227-248).
     var fetches = false
-    var isEmpty: Bool { blocks.isEmpty && !fetches }
+    /// A command's call: `ShellCommandBlock` boxes it with its failing exit code, and `blocks` (its output) go
+    /// inside the box (V2ItemInspector.tsx at 6347, #57604).
+    struct CommandBox: Hashable { var command: String; var exitCode: Int? }
+    var commandBox: CommandBox?
+    var isEmpty: Bool { blocks.isEmpty && !fetches && commandBox == nil }
+    /// Something shows when the row opens.
+    var shows: Bool { !blocks.isEmpty || commandBox != nil }
+
+    init(blocks: [Block], fetches: Bool) { self.blocks = blocks; self.fetches = fetches }
 
     /// Mono blocks of plain text (tests and the plain expanded body).
     init(_ blocks: [(String, Tone)] = []) {
@@ -242,8 +250,9 @@ struct WorkDetail: Hashable {
         }
         /// `ToolCallBody` (:192-218): the call, the result, a failing exit code, `space-y-1.5`.
         func toolCall(command: String?, args: JSONValue?, exitCode: Int?) {
-            if let command = command?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty {
-                d.mono(commandDisplayText(command), .command)
+            if command != nil {
+                let trimmed = command!.trimmingCharacters(in: .whitespacesAndNewlines)
+                d.commandBox = CommandBox(command: trimmed.isEmpty ? "" : commandDisplayText(trimmed), exitCode: exitCode == 0 ? nil : exitCode)
             } else if let args, case .object(let fields) = args, !(args["truncated"]?.boolValue == true && args["summary"]?.stringValue != nil) {
                 let pairs = fields.keys.sorted().compactMap { key -> [String]? in fields[key].map { [key, compact($0)] } }
                 if !pairs.isEmpty { d.blocks.append(Block(text: "", kind: .args(pairs), gap: d.blocks.isEmpty ? 0 : 6)) }
@@ -256,7 +265,6 @@ struct WorkDetail: Hashable {
                 d.images(ToolOutputImage.list(threadId: item.threadId, itemId: item.id, count: TurnItemDetail.outputImageCount(item)))
                 if let text = toolValue(item.output), !text.isEmpty { d.mono(text, .output) }
             }
-            if let code = exitCode, code != 0 { d.mono("exit \(code)", .error) }
         }
         switch item.type {
         case .commandExecution:
@@ -355,9 +363,12 @@ struct WorkDetail: Hashable {
             d.mono(t, tone)
         }
         if e.itemType == .commandExecution || e.command != nil {
-            add((e.command ?? item?.input?.stringValue).map(commandDisplayText), .command)
+            let command = (e.command ?? item?.input?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             add(item?.output?.stringValue ?? e.detail, .output)
-            if let code = item?.exitCode, code != 0 { d.mono("exit \(code)", .error) }
+            let code = item?.exitCode
+            if !command.isEmpty || !d.blocks.isEmpty || (code != nil && code != 0) {
+                d.commandBox = CommandBox(command: command.isEmpty ? "" : commandDisplayText(command), exitCode: code == 0 ? nil : code)
+            }
             return d
         }
         if e.itemType == .fileChange, let files = e.changedFiles {
@@ -380,8 +391,19 @@ final class WorkDetailView: DSView {
     static let maxBlock: CGFloat = 320
 
     /// The images the row's tool group viewed: the viewer steps through them from a viewed file (#34333, #36321).
-    var groupImages: [WorkImage] = []
-    var detail = WorkDetail() { didSet { if detail != oldValue { cache = nil; rebuildButtons(); updateTrackingAreas(); needsDisplay = true; needsLayout = true } } }
+    var groupImages: [WorkImage] = [] { didSet { shellBox?.body.groupImages = groupImages } }
+    var detail = WorkDetail() { didSet { if detail != oldValue { cache = nil; syncShellBox(); rebuildButtons(); updateTrackingAreas(); needsDisplay = true; needsLayout = true } } }
+    /// The blocks this view draws itself. A command's blocks go inside its box.
+    private var blocks: [WorkDetail.Block] { detail.commandBox == nil ? detail.blocks : [] }
+    private var shellBox: ShellCommandBoxView?
+    private func syncShellBox() {
+        guard let command = detail.commandBox else { shellBox?.removeFromSuperview(); shellBox = nil; return }
+        let box = shellBox ?? { let b = ShellCommandBoxView(); addSubview(b); shellBox = b; return b }()
+        box.onResize = { [weak self] in self?.superview?.needsLayout = true; self?.onResize?() }
+        box.set(command, body: WorkDetail(blocks: detail.blocks, fetches: detail.fetches), groupImages: groupImages, onAction: { [weak self] in self?.onAction?($0) })
+    }
+    /// "Show more" under a clamped command changed the height.
+    var onResize: (() -> Void)?
     var onAction: ((WorkDetail.Action) -> Void)?
 
     /// One block placed at a width: its text layout, where the text and the button sit, its height.
@@ -420,7 +442,7 @@ final class WorkDetailView: DSView {
         buttons.values.forEach { $0.removeFromSuperview() }
         icons.values.forEach { $0.removeFromSuperview() }
         buttons = [:]; icons = [:]
-        for (i, block) in detail.blocks.enumerated() {
+        for (i, block) in blocks.enumerated() {
             if let action = block.action {
                 let button = ButtonView(action.title, icon: action.icon, variant: .outline, size: .xs)
                 button.iconSize = 12
@@ -436,7 +458,7 @@ final class WorkDetailView: DSView {
         }
     }
 
-    private static func attributed(_ block: WorkDetail.Block, underline: Bool = false) -> (NSAttributedString, CGFloat) {
+    fileprivate static func attributed(_ block: WorkDetail.Block, underline: Bool = false) -> (NSAttributedString, CGFloat) {
         let mono = WorkDetailView.font, sans = DSFont.ui(12)
         switch block.kind {
         case .mono(let tone):
@@ -480,7 +502,7 @@ final class WorkDetailView: DSView {
 
     /// What the image boxes depend on besides the width.
     private func imageSignature() -> [String] {
-        detail.blocks.compactMap { block in
+        blocks.compactMap { block in
             guard case .image(let image) = block.kind else { return nil }
             let size = MarkdownImages.sizes[image.key].map { "\($0.width)x\($0.height)" } ?? "?"
             return size + (MarkdownImages.failed.contains(image.key) ? "!" : "")
@@ -505,7 +527,7 @@ final class WorkDetailView: DSView {
     private func placeImages(_ laid: [Laid]) {
         guard !isHiddenOrHasHiddenAncestor else { releaseImages(); return }
         var y: CGFloat = 0, kept: Set<String> = []
-        for (block, l) in zip(detail.blocks, laid) {
+        for (block, l) in zip(blocks, laid) {
             y += block.gap
             defer { y += l.height }
             guard case .image(let image) = block.kind, let rect = l.image else { continue }
@@ -560,7 +582,7 @@ final class WorkDetailView: DSView {
     }
 
     private func image(for key: String) -> WorkImage? {
-        for block in detail.blocks { if case .image(let image) = block.kind, image.key == key { return image } }
+        for block in blocks { if case .image(let image) = block.kind, image.key == key { return image } }
         return nil
     }
 
@@ -613,7 +635,7 @@ final class WorkDetailView: DSView {
         let images = imageSignature()
         if let cache, cache.width == width, cache.images == images { return cache.laid }
         var out: [Laid] = []
-        for (i, block) in detail.blocks.enumerated() {
+        for (i, block) in blocks.enumerated() {
             var l = Laid()
             let (string, lineHeight) = Self.attributed(block, underline: hoveredLink == i)
             let buttonSize = buttons[i].map { CGSize(width: $0.intrinsicContentSize.width, height: 24) }
@@ -692,15 +714,17 @@ final class WorkDetailView: DSView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
+        if let shellBox { return shellBox.height(forWidth: width) }
         let laid = laid(width)
-        return zip(detail.blocks, laid).reduce(0) { $0 + $1.0.gap + $1.1.height }
+        return zip(blocks, laid).reduce(0) { $0 + $1.0.gap + $1.1.height }
     }
 
     override func layout() {
         super.layout()
+        shellBox?.frame = bounds
         let laid = laid(bounds.width)
         var y: CGFloat = 0
-        for (i, (block, l)) in zip(detail.blocks, laid).enumerated() {
+        for (i, (block, l)) in zip(blocks, laid).enumerated() {
             y += block.gap
             if let rect = l.button { buttons[i]?.frame = rect.offsetBy(dx: 0, dy: y) }
             if let rect = l.icon { icons[i]?.frame = rect.offsetBy(dx: 0, dy: y) }
@@ -725,7 +749,7 @@ final class WorkDetailView: DSView {
         }
         for (i, scroll) in blockScrollers where i >= laid.count { scroll.isHidden = true }
         var y2: CGFloat = 0, shownSearch: Set<Int> = [], shownRead: Set<Int> = []
-        for (i, (block, l)) in zip(detail.blocks, laid).enumerated() {
+        for (i, (block, l)) in zip(blocks, laid).enumerated() {
             y2 += block.gap
             if case .searchResults(let results) = block.kind {
                 let view = searchViews[i] ?? { let v = FileSearchResultsView(); addSubview(v); searchViews[i] = v; return v }()
@@ -751,7 +775,7 @@ final class WorkDetailView: DSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setShouldSmoothFonts(FontRuntime.smoothing)
         var y: CGFloat = 0
-        for (block, l) in zip(detail.blocks, laid(bounds.width)) {
+        for (block, l) in zip(blocks, laid(bounds.width)) {
             y += block.gap
             if let rect = l.image {
                 // The slot's `bg-muted/60` until the size is known, the `border-border/40` frame always.
@@ -778,7 +802,7 @@ final class WorkDetailView: DSView {
 
     private func link(at point: CGPoint) -> Int? {
         var y: CGFloat = 0
-        for (i, (block, l)) in zip(detail.blocks, laid(bounds.width)).enumerated() {
+        for (i, (block, l)) in zip(blocks, laid(bounds.width)).enumerated() {
             y += block.gap
             if case .link(let url?) = block.kind, !url.isEmpty, let text = l.text {
                 let w = ceil(text.widths.max() ?? 0) + (l.icon == nil ? 0 : 16)
@@ -793,7 +817,7 @@ final class WorkDetailView: DSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        guard detail.blocks.contains(where: { if case .link(let u?) = $0.kind { !u.isEmpty } else { false } }) else { tracking = nil; return }
+        guard blocks.contains(where: { if case .link(let u?) = $0.kind { !u.isEmpty } else { false } }) else { tracking = nil; return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect, .cursorUpdate], owner: self)
         addTrackingArea(area)
         tracking = area
@@ -813,7 +837,7 @@ final class WorkDetailView: DSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let i = link(at: convert(event.locationInWindow, from: nil)), case .link(let href?) = detail.blocks[i].kind,
+        guard let i = link(at: convert(event.locationInWindow, from: nil)), case .link(let href?) = blocks[i].kind,
               let url = URL(string: href) else { return }
         if WorkDetailLinks.open?(url) == true { return }
         NSWorkspace.shared.open(url)
@@ -824,6 +848,134 @@ final class WorkDetailView: DSView {
 /// it to the browser panel's `openLink`, which returns false when the link leaves the app.
 @MainActor public enum WorkDetailLinks {
     public static var open: ((URL) -> Bool)?
+}
+
+/// `ShellCommandBlock` (ShellCommandBlock.tsx at 6347, #57604) under an open command row's `pt-1`: a `rounded-lg border
+/// bg-code` box at the code size. The `bg-foreground/5 px-3 py-1.5` header holds the muted `$`, the command clamped to
+/// four lines with Show more, and a failing exit code. The output follows under a `border-t`, `px-3 py-1.5`.
+// ponytail: no drag handle under the output (`resizable="full"`); it keeps the 320pt cap, add the handle if users ask
+final class ShellCommandBoxView: DSView {
+    private static let lineHeight: CGFloat = 13 * 4 / 3
+    let body = WorkDetailView()
+    private let more = WorkflowTextButton("Show more")
+    private var command = WorkDetail.CommandBox(command: "")
+    private var expanded = false
+    var onResize: (() -> Void)?
+
+    override var wantsUpdateLayer: Bool { false }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        layer?.isOpaque = false
+        addSubview(body)
+        addSubview(more)
+        more.action = { [weak self] in
+            guard let self else { return }
+            self.expanded.toggle()
+            self.more.title = self.expanded ? "Show less" : "Show more"
+            self.needsLayout = true; self.needsDisplay = true
+            self.onResize?()
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ command: WorkDetail.CommandBox, body detail: WorkDetail, groupImages: [WorkImage], onAction: @escaping (WorkDetail.Action) -> Void) {
+        if command != self.command { expanded = false; more.title = "Show more" }
+        self.command = command
+        body.detail = detail
+        body.groupImages = groupImages
+        body.onAction = onAction
+        needsLayout = true; needsDisplay = true
+    }
+
+    private var hasHeader: Bool { !command.command.isEmpty || command.exitCode != nil }
+    private var hasBody: Bool { !body.detail.blocks.isEmpty }
+    private func text(_ s: String, color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: WorkDetailView.font, .foregroundColor: color])
+    }
+    private var dollar: NSAttributedString { text("$", color: TL.c(\.mutedForeground)) }
+    private var status: NSAttributedString? { command.exitCode.map { text("exit \($0)", color: TL.c(\.destructive)) } }
+    private func measure(_ s: NSAttributedString?) -> CGFloat {
+        s.map { ceil(TextBlockLayout($0, width: 10_000, lineHeight: Self.lineHeight).widths.first ?? 0) } ?? 0
+    }
+
+    /// The command's layout, clamped unless open, and whether the clamp cut it.
+    private func commandLayout(_ width: CGFloat) -> (layout: TextBlockLayout, clipped: Bool)? {
+        guard !command.command.isEmpty else { return nil }
+        let s = WorkDetailView.attributed(WorkDetail.Block(text: command.command, kind: .mono(.command))).0
+        let full = TextBlockLayout(s, width: max(1, width), lineHeight: Self.lineHeight)
+        let clipped = full.lines.count > 4
+        return (expanded || !clipped ? full : TextBlockLayout(s, width: max(1, width), lineHeight: Self.lineHeight, maxLines: 4), clipped)
+    }
+    private func commandWidth(_ width: CGFloat) -> CGFloat {
+        let dollarRoom = command.command.isEmpty ? 0 : measure(dollar) + 8
+        let statusRoom = status == nil ? 0 : measure(status) + 8
+        return width - 2 - 24 - dollarRoom - statusRoom
+    }
+    private func headerHeight(_ width: CGFloat) -> CGFloat {
+        guard hasHeader else { return 0 }
+        let c = commandLayout(commandWidth(width))
+        let showsMore = c.map { $0.clipped } ?? false
+        return 6 + max(c?.layout.height ?? 0, Self.lineHeight) + (showsMore ? 4 + 16 : 0) + 6
+    }
+    private func bodyWidth(_ width: CGFloat) -> CGFloat { max(0, width - 2 - 24) }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let header = headerHeight(width)
+        let bodyHeight = hasBody ? (hasHeader ? 1 : 0) + 6 + body.height(forWidth: bodyWidth(width)) + 6 : 0
+        return 4 + 1 + header + bodyHeight + 1
+    }
+
+    override func layout() {
+        super.layout()
+        let header = headerHeight(bounds.width)
+        let c = commandLayout(commandWidth(bounds.width))
+        more.isHidden = !(c?.clipped ?? false)
+        if let c, c.clipped {
+            more.frame = NSRect(x: 1 + 12 + measure(dollar) + 8, y: 5 + 6 + c.layout.height + 4, width: more.preferredWidth, height: 16)
+        }
+        body.isHidden = !hasBody
+        let top = 5 + header + (hasHeader ? 1 : 0) + 6
+        body.frame = NSRect(x: 13, y: top, width: bodyWidth(bounds.width), height: body.height(forWidth: bodyWidth(bounds.width)))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setShouldSmoothFonts(FontRuntime.smoothing)
+        let dark = effectiveAppearance.isDark
+        let redesign = ThemeRuntime.isDither(dark: dark)
+        let radius = redesign ? RedesignTokens.Radius.control : 8
+        let box = CGRect(x: 0, y: 4, width: bounds.width, height: bounds.height - 4)
+        let outer = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(outer); ctx.clip()
+        ctx.setFillColor(TL.c(\.codeBackground).cgColor(in: self)); ctx.fill(box)
+        let header = headerHeight(bounds.width)
+        if hasHeader {
+            ctx.setFillColor(TL.c(\.foreground, 0.05).cgColor(in: self))
+            ctx.fill(CGRect(x: 0, y: 5, width: bounds.width, height: header))
+            var x: CGFloat = 13
+            if let c = commandLayout(commandWidth(bounds.width)) {
+                TextBlockLayout(dollar, width: 100, lineHeight: Self.lineHeight).draw(in: ctx, origin: CGPoint(x: x, y: 11), width: 100, alignment: .left)
+                x += measure(dollar) + 8
+                c.layout.draw(in: ctx, origin: CGPoint(x: x, y: 11), width: commandWidth(bounds.width), alignment: .left)
+            }
+            if let status {
+                let w = measure(status)
+                TextBlockLayout(status, width: w + 1, lineHeight: Self.lineHeight)
+                    .draw(in: ctx, origin: CGPoint(x: bounds.width - 13 - w, y: 11), width: w + 1, alignment: .left)
+            }
+            if hasBody {
+                ctx.setFillColor(TL.c(\.border).cgColor(in: self))
+                ctx.fill(CGRect(x: 0, y: 5 + header, width: bounds.width, height: 1))
+            }
+        }
+        ctx.restoreGState()
+        let border = redesign ? RedesignTokens.Surface.rim(dark: dark) : TL.c(\.border)
+        ctx.setStrokeColor(border.cgColor(in: self))
+        ctx.setLineWidth(1)
+        ctx.addPath(CGPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius - 0.5, cornerHeight: radius - 0.5, transform: nil))
+        ctx.strokePath()
+    }
 }
 
 /// Only expanded blocks larger than the source's 320pt viewport own a scroller.

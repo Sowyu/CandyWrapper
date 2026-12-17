@@ -42,7 +42,26 @@ enum TL {
                 memmem(bytes.baseAddress, bytes.count, marker.baseAddress, marker.count) != nil
             }
         } ?? text.contains("★ Insight")
-        return found && text.contains(/(?m)^★ Insight(?:\s|─)/)
+        guard found else { return false }
+        // An insight quoted inside a fenced code block stays code, so it turns nothing on (assistantInsights.ts at
+        // 6347, #57856). A backtick-wrapped `★ Insight ───` header line counts too.
+        // ponytail: fences only, not T3's full container scan (`visitMarkdownLines`); enough for quoted insights
+        var prose: [Substring] = []
+        var fence: (Character, Int)?
+        let source = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        for line in source.split(separator: /\r\n|\r|\n/, omittingEmptySubsequences: false) {
+            let body = line.drop { $0 == " " || $0 == "\t" || $0 == ">" }
+            let run = body.prefix { $0 == "`" || $0 == "~" }
+            let marker = run.first.map { c in run.prefix { $0 == c }.count } ?? 0
+            if let open = fence {
+                if marker >= open.1, run.first == open.0, body.dropFirst(marker).allSatisfy({ $0 == " " || $0 == "\t" }) { fence = nil }
+                continue
+            }
+            if marker >= 3, let c = run.first, !(c == "`" && body.dropFirst(marker).contains("`")) { fence = (c, marker); continue }
+            prose.append(line)
+        }
+        let text = prose.joined(separator: "\n")
+        return text.contains(/(?m)^★ Insight(?:\s|─)/) || text.contains(/(?m)^`★ Insight[ \t]+─{3,}`[ \t]*$/)
     }
     private static let insightMarker = Array("★ Insight".utf8)
 

@@ -71,7 +71,8 @@ struct ThreadCompletionTests {
         func row(_ id: String, _ role: ChatMessage.Role, _ text: String) -> TimelineRow {
             TimelineRow(id: id, createdAt: timestamp, kind: .message(ChatMessage(id: MessageId(id), role: role, text: text, createdAt: timestamp), projectedItem: nil, showAssistantMeta: false, showAssistantCopyButton: false, assistantCopyStreaming: false))
         }
-        let items = ThreadMinimapItem.derive([row("u", .user, "  A\n B "), row("a", .assistant, "First"), row("b", .assistant, "Last"), row("v", .user, "Next")])
+        let items = ThreadMinimapItem.derive([row("u", .user, "  A\n B "), row("a", .assistant, "First"), row("b", .assistant, "Last"),
+                                              row("c", .assistant, " \n "), row("v", .user, "Next")])
         #expect(items.count == 2)
         #expect(items[0].userText == "  A\n B ")
         #expect(items[0].assistantText == "Last")

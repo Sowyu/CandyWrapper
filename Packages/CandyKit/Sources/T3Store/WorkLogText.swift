@@ -96,17 +96,137 @@ private let failurePattern = try! NSRegularExpression(pattern: [
 /// milliseconds each time (T3 fixed the same growth in its thought preview, #30038). The line shows one truncated
 /// line, so only the first 1,024 characters, cut at a space, are read.
 // ponytail: a first sentence longer than 1,024 characters ends at the cut; read more if a tooltip ever shows the whole line
+/// At 6347 (presentation.ts:1132-1152): links keep their label through parentheses in the URL (#50858), literal `**`
+/// stays (`stripBoldMarkers`, #49176), spaced asterisks stay (#48673), snake_case names keep their underscores
+/// (#50788), and CJK sentences end at full-width marks.
 public func liveThoughtLine(_ markdown: String) -> String {
     let heading = markdown.prefixMatch(of: /\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/).map { String($0.1) }
     var text = heading ?? thoughtPrefix(markdown)
-    text = text.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) }
+    text = ThoughtLine.link.replace(text, "$1")
     text = text.replacing(/(?m)^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/, with: "")
-    text = text.replacing(/`+|\*\*|~~/, with: "")
-    text = text.replacing(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/) { "\($0.1)\($0.2)" }
+    text = stripBoldMarkers(text)
+    text = text.replacing(/`+|~~/, with: "")
+    text = ThoughtLine.starItalic.replace(text, "$1$2")
+    text = ThoughtLine.underscoreItalic.replace(text, "$1$2")
     text = text.collapsedWhitespace
     if heading != nil { return text }
-    if let end = text.firstMatch(of: /[.?!]["'”’)]?(?=\s)/) { return String(text[..<end.range.upperBound]) }
+    let ns = text as NSString
+    if let end = ThoughtLine.sentenceEnd.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+        return ns.substring(to: end.range.upperBound)
+    }
     return text
+}
+
+/// The live thought patterns, compiled once. `\w` is ASCII as in JavaScript.
+private enum ThoughtLine {
+    static let link = try! NSRegularExpression(pattern: #"!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)"#)
+    static let starItalic = try! NSRegularExpression(pattern: #"(^|[^A-Za-z0-9_*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![A-Za-z0-9_*])"#)
+    static let underscoreItalic = try! NSRegularExpression(
+        pattern: #"(^|[^A-Za-z0-9_])_(?![\s_])((?:[^_\n]|(?<=[A-Za-z0-9_])_(?=[A-Za-z0-9_]))+)(?<![\s_])_(?![A-Za-z0-9_])"#)
+    static let sentenceEnd = try! NSRegularExpression(pattern: #"[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?"#)
+}
+
+private extension NSRegularExpression {
+    func replace(_ s: String, _ template: String) -> String {
+        stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: template)
+    }
+}
+
+/// `stripBoldMarkers` (presentation.ts:1055-1130 at 6347): removes the `**` pairs Markdown reads as bold and keeps
+/// code spans, exponents (`2**3`) and globstars (`src/**`). A pair whose ends could both be literal is bold around one
+/// word, or around a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar.
+func stripBoldMarkers(_ text: String) -> String {
+    guard text.contains("**") else { return text }
+    let c = Array(text.utf16)
+    func ch(_ i: Int) -> String { i >= 0 && i < c.count ? String(utf16CodeUnits: [c[i]], count: 1) : "" }
+    func isBlank(_ s: String) -> Bool { s.isEmpty || s.unicodeScalars.allSatisfy { $0.properties.isWhitespace } }
+    func isPunctuation(_ s: String) -> Bool {
+        s.unicodeScalars.first.map { CharacterSet.punctuationCharacters.contains($0) || CharacterSet.symbols.contains($0) } ?? false
+    }
+    func isPathSeparator(_ s: String) -> Bool { s == "/" || s == "\\" }
+    let star: UInt16 = 42, tick: UInt16 = 96, newline: UInt16 = 10
+
+    // Code spans: a backtick run up to the next run of the same length.
+    var codeSpans: [(Int, Int)] = []
+    var i = 0
+    while i < c.count {
+        guard c[i] == tick else { i += 1; continue }
+        var n = i; while n < c.count, c[n] == tick { n += 1 }
+        let len = n - i
+        var j = n, closed = false
+        while j < c.count {
+            guard c[j] == tick else { j += 1; continue }
+            var k = j; while k < c.count, c[k] == tick { k += 1 }
+            if k - j == len { codeSpans.append((i, k)); i = k; closed = true; break }
+            j = k
+        }
+        if !closed { i = n }
+    }
+
+    struct Opener { var index: Int; var end: Int; var certain: Bool; var path: Bool; var unclosed: Bool }
+    var removed = Set<Int>(), pathPairs: [Int] = [], pathRuns: [Int] = [], openers: [Opener] = []
+    var scanned = 0
+    func endParagraph() {
+        for o in openers where o.unclosed { removed.insert(o.index) }
+        if pathRuns.allSatisfy({ removed.contains($0) || pathPairs.contains($0) }) { pathPairs.forEach { removed.insert($0) } }
+        openers = []; pathPairs = []; pathRuns = []
+    }
+    func hasBlankLine(_ from: Int, _ to: Int) -> Bool {
+        var k = from
+        while k < to {
+            if c[k] == newline {
+                var m = k + 1
+                while m < to, c[m] == 32 || c[m] == 9 { m += 1 }
+                if m < to, c[m] == newline { return true }
+            }
+            k += 1
+        }
+        return false
+    }
+    i = 0
+    while i < c.count {
+        guard c[i] == star else { i += 1; continue }
+        var e = i; while e < c.count, c[e] == star { e += 1 }
+        let index = i, end = e
+        i = e
+        guard end - index == 2 || end - index == 3 else { continue }
+        if codeSpans.contains(where: { index > $0.0 && index < $0.1 }) { continue }
+        if hasBlankLine(scanned, index) { endParagraph() }
+        scanned = end
+        let prev = ch(index - 1), next = ch(end)
+        if isPathSeparator(prev) || isPathSeparator(next) { pathRuns.append(index) }
+        if prev == "\\" || (prev == "/" && isPathSeparator(next)) { continue }
+        let leftFlanking = !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev))
+        let rightFlanking = !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next))
+        if let opener = openers.last, rightFlanking {
+            let inner = String(utf16CodeUnits: Array(c[opener.end..<index]), count: index - opener.end)
+            let certain = opener.certain || (!leftFlanking && prev != "/")
+            let aroundPath = opener.path && prev == "/" && !inner.contains("*")
+            if certain || !inner.unicodeScalars.contains(where: { $0.properties.isWhitespace }) || aroundPath {
+                if !certain && aroundPath { pathPairs += [opener.index, index] } else { removed.insert(opener.index); removed.insert(index) }
+                openers.removeLast()
+                continue
+            }
+        }
+        guard leftFlanking else { continue }
+        let nextIsWordOrTick = next.unicodeScalars.first.map {
+            $0 == "`" || $0.properties.isAlphabetic || $0.properties.numericType != nil
+        } ?? false
+        openers.append(Opener(
+            index: index, end: end,
+            // After a closing bracket it is an exponent: `(a+b)**2`.
+            certain: !rightFlanking && !isPathSeparator(next) && !")]}".contains(prev.isEmpty ? "x" : prev),
+            path: !rightFlanking && isPathSeparator(next),
+            unclosed: isBlank(prev) && nextIsWordOrTick))
+    }
+    endParagraph()
+    var out: [UInt16] = [], from = 0
+    for index in removed.sorted() {
+        out += c[from..<index]
+        from = index + 2
+    }
+    out += c[min(from, c.count)...]
+    return String(utf16CodeUnits: out, count: out.count)
 }
 
 /// The first 1,024 characters of `text`, ending at the last whitespace inside them when there is one.

@@ -433,7 +433,8 @@ final class UserMessageRowView: TimelineRowView {
             model.onOpenLinkedThread?(target)
         case .expandImage(let id):
             guard let loader = model.attachmentImage else { return }
-            let images = m.attachments.filter { $0["type"]?.stringValue == "image" && !($0["name"]?.stringValue ?? "").hasPrefix("preview-annotation-") }
+            let screenshots = UserMessageShape.annotationScreenshotIds(m)
+            let images = m.attachments.filter { $0["type"]?.stringValue == "image" && !screenshots.contains($0["id"]?.stringValue ?? "") }
             let items = images.map { image in
                 let imageId = image["id"]?.stringValue ?? ""
                 let source = image["source"].flatMap { $0["kind"]?.stringValue == "snap-shot" ? $0 : nil }
@@ -1290,6 +1291,7 @@ final class UserMessageAttachmentsView: DSView {
         var images: [Image] = [], files: [JSONValue] = [], media: [JSONValue] = []
         // Files with a chip in the text need no row (`chippedAttachmentIds`).
         var chipped = Set<String>()
+        let screenshots = UserMessageShape.annotationScreenshotIds(m)
         if case .array(let records)? = m.context?["records"] {
             let referenced = Set(ComposerContext.referencedIds(m.text))
             for r in records where ["file", "image"].contains(r["kind"]?.stringValue ?? "") && referenced.contains(r["contextId"]?.stringValue ?? "") {
@@ -1301,7 +1303,7 @@ final class UserMessageAttachmentsView: DSView {
             let mime = a["mimeType"]?.stringValue ?? ""
             if isPlayableVideoMime(mime) || (a["downloadable"] != .bool(false) && InlineAudioSource.isAudio(name: name, mimeType: mime)) { media.append(a) }
             else if type == "image" {
-                if !name.hasPrefix("preview-annotation-") { images.append(Image(attachmentId: id, name: name, source: a["source"])) }
+                if !screenshots.contains(id) { images.append(Image(attachmentId: id, name: name, source: a["source"])) }
             } else if !(type == "file" && chipped.contains(id)) {
                 files.append(a)
             }
