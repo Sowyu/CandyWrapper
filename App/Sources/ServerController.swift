@@ -507,6 +507,8 @@ final class ServerController {
             var config = LocalServerConfiguration(binary: binary, home: home, path: path)
             // ponytail: append-only log, rotate it if it grows past a few MB
             config.logFile = log
+            // #44448: `az`, `gh` and `glab` find a login kept outside their default folders.
+            config.extraEnvironment = await LoginShellEnvironment.read()
             return config
         }, remoteAccess: remoteAccess.isOn, ownerRecord: record, onPhase: { [weak self] _ in
             Task { @MainActor in await self?.phaseChanged() }
