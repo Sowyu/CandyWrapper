@@ -830,10 +830,9 @@ final class FilesController {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               data.count <= FullFileText.maxBytes, FullFileText.lineCount(data) <= FullFileText.maxLines else { return nil }
-        guard var text = String(data: data, encoding: .utf8) else { return nil }
-        // Drops a leading BOM, as the 1 MB preview read does.
-        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
-        return text
+        // UTF-8 without a leading BOM, as the 1 MB preview read does, else GBK or CP949 (`decodeText`, fullFileText.ts
+        // at 6347, #52236, #47298).
+        return FilePreviewText.decodeText(data)
     }
 
     /// `Add to chat` on a sent attachment (ChatView.tsx and AttachmentFilePreview.tsx at 6316, #47797): the file

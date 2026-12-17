@@ -56,22 +56,19 @@ public final class ComposerAttachmentPreview: DSView {
     }
 }
 
-/// `readFilePreviewResponse` (client-runtime file-preview): the first 1 MB as UTF-8 text, flagged when cut.
+/// `readFilePreviewResponse` (client-runtime file-preview): the first 1 MB as text (`decodeFilePreviewText`), flagged
+/// when cut.
 public enum AttachmentPreviewText {
-    public static let maxBytes = 1024 * 1024
+    public static let maxBytes = FilePreviewText.maxBytes
 
     public static func content(_ data: Data?, sizeBytes: Int) -> FileSurfaceView.Content {
         guard let data else { return .failure("The attachment is unavailable.", attemptedPath: nil, cwd: nil) }
         let truncated = data.count >= maxBytes && (sizeBytes == 0 || sizeBytes > maxBytes)
-        var bytes = data.prefix(maxBytes)
-        let cut = bytes.count
-        // A cut can split a UTF-8 sequence, leaving at most 3 of its bytes; drop that partial tail.
-        var text = String(data: bytes, encoding: .utf8)
-        while text == nil, truncated, !bytes.isEmpty, cut - bytes.count < 3 {
-            bytes = bytes.dropLast()
-            text = String(data: bytes, encoding: .utf8)
+        switch FilePreviewText.decode(data, truncated: truncated) {
+        case .success(let decoded):
+            return .text(decoded.text, truncated: truncated, byteLength: sizeBytes > 0 ? sizeBytes : data.count, editable: false)
+        case .failure(let failure):
+            return .failure(failure.message, attemptedPath: nil, cwd: nil)
         }
-        guard let text else { return .failure("Could not load this file.", attemptedPath: nil, cwd: nil) }
-        return .text(text, truncated: truncated, byteLength: sizeBytes > 0 ? sizeBytes : data.count, editable: false)
     }
 }

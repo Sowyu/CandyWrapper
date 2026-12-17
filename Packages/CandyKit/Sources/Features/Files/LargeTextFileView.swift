@@ -144,7 +144,14 @@ public final class LargeTextFileView: DSView {
         if (try? handle.seek(toOffset: UInt64(start))) != nil, let data = try? handle.read(upToCount: end - start) {
             for j in first...last {
                 let r = index.range(of: j)
-                lines.append(LargeTextIndex.line(data.subdata(in: (r.lowerBound - start)..<min(data.count, r.upperBound - start))))
+                guard let line = LargeTextIndex.line(data.subdata(in: (r.lowerBound - start)..<min(data.count, r.upperBound - start)),
+                                                     encoding: index.encoding) else {
+                    // A page that is not the file's encoding ends the preview, as T3's fatal decode does (#47370).
+                    if failure == nil { DispatchQueue.main.async { [weak self] in self?.notText() } }
+                    lines.append("")
+                    continue
+                }
+                lines.append(line)
             }
         }
         while lines.count < last - first + 1 { lines.append("") }
@@ -156,10 +163,16 @@ public final class LargeTextFileView: DSView {
 
     /// Copy contents: the whole file once indexed (`copy` in largeText.worker.ts).
     public func copyText() -> Result<String, LargeTextIndex.Failure> {
-        guard index != nil, let file, let data = try? Data(contentsOf: file) else {
+        guard let index, let file, let data = try? Data(contentsOf: file),
+              let text = FilePreviewText.strict(data, index.encoding, cut: false) else {
             return .failure(.unreadable)
         }
-        return .success(String(decoding: data, as: UTF8.self))
+        return .success(text)
+    }
+
+    private func notText() {
+        guard failure == nil else { return }
+        showFailure(FilePreviewText.notUTF8Message, muted: false)
     }
     public var isIndexed: Bool { index != nil }
 

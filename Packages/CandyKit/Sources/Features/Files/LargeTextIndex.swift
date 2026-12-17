@@ -27,6 +27,9 @@ public struct LargeTextIndex: Sendable, Equatable {
     public private(set) var starts: [UInt32] = [0]
     public private(set) var size = 0
     public var count: Int { starts.count - 1 }
+    /// UTF-8, or the legacy encoding the bytes read as once they stop being UTF-8 (`checkEncoding`, largeText.worker.ts
+    /// at 6347). Lines that are not that encoding either fail as not UTF-8 when shown.
+    public private(set) var encoding: String.Encoding = .utf8
 
     public init() {}
 
@@ -36,12 +39,25 @@ public struct LargeTextIndex: Sendable, Equatable {
         defer { try? handle.close() }
         var index = LargeTextIndex()
         var cr = false
+        var pending = Data()
+        var legacy: FilePreviewText.LegacyDetector?
         while true {
             try Task.checkCancellation()
             guard let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
+            if legacy == nil, FilePreviewText.stream(chunk, .utf8, pending: &pending) == nil {
+                // The bytes so far read again, for the detector's count.
+                var detector = FilePreviewText.LegacyDetector()
+                if let again = try? FileHandle(forReadingFrom: url) {
+                    defer { try? again.close() }
+                    while let read = try? again.read(upToCount: min(1 << 20, index.size - Int(again.offsetInFile))), !read.isEmpty { detector.push(read) }
+                }
+                legacy = detector
+            }
+            legacy?.push(chunk)
             try index.append(chunk, cr: &cr)
         }
         try index.finish()
+        if let legacy { index.encoding = legacy.encoding }
         return index
     }
 
@@ -78,8 +94,9 @@ public struct LargeTextIndex: Sendable, Equatable {
     public func range(of i: Int) -> Range<Int> { Int(starts[i])..<Int(starts[i + 1]) }
 
     /// Line `i`'s text from those bytes, without its ending.
-    public static func line(_ bytes: Data) -> String {
-        var text = String(decoding: bytes, as: UTF8.self)
+    /// Nil when the bytes are not `encoding`, which T3 reports as not UTF-8 (#47370).
+    public static func line(_ bytes: Data, encoding: String.Encoding = .utf8) -> String? {
+        guard var text = String(data: bytes, encoding: encoding) else { return nil }
         while let last = text.unicodeScalars.last, last == "\n" || last == "\r" { text.unicodeScalars.removeLast() }
         return text
     }

@@ -445,6 +445,8 @@ public final class FileSurfaceView: DSView {
     }
 
     private func assetView(_ url: URL) -> NSView {
+        var isTable: Bool { if case .table = kind { true } else { false } }
+        if kind == .markdown || kind == .text || isTable || (kind == .html && !rendered) { return decodedTextView(url) }
         switch kind {
         case .image:
             let image = NSImageView()
@@ -493,6 +495,29 @@ public final class FileSurfaceView: DSView {
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
+    }
+
+    /// A text file the server would not read as UTF-8 (`binary_file`): its bytes, read as T3's BinaryViewer reads
+    /// them (`decodeFilePreviewText`), so GBK and CP949 files show their text (#50555) and an HTML page that is not
+    /// UTF-8 shows its source (#48902). Other bytes get T3's binary or not-UTF-8 message.
+    private func decodedTextView(_ url: URL) -> NSView {
+        let host = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
+        loadTask = Task { [weak self] in
+            let data = await self?.fetchData?(url)
+            guard !Task.isCancelled, let self, self.body === host else { return }
+            guard let data else {
+                self.replaceBody(host, with: FileFailureView(message: "Unable to load file preview.", attemptedPath: nil, cwd: nil))
+                return
+            }
+            switch FilePreviewText.decode(data) {
+            case .success(let decoded):
+                self.content = .text(decoded.text, truncated: decoded.truncated, byteLength: data.count, editable: false)
+                self.rebuildBody()
+            case .failure(let failure):
+                self.replaceBody(host, with: FileFailureView(message: failure.message, attemptedPath: nil, cwd: nil))
+            }
+        }
+        return host
     }
 
     private func replaceBody(_ expected: NSView, with view: NSView) {

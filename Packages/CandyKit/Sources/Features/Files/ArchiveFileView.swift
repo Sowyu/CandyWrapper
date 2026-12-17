@@ -190,17 +190,11 @@ final class ArchiveFileView: DSView {
         return box
     }
 
-    /// The first 1 MB as UTF-8, or nil for binary data (`decodeFilePreviewText`).
+    /// The first 1 MB as text, or nil for binary data or bytes that are no text encoding T3 reads
+    /// (`decodeFilePreviewText`).
     static func text(_ data: Data) -> (String, truncated: Bool)? {
-        let limit = 1024 * 1024
-        var slice = data.prefix(limit)
-        guard !slice.prefix(8192).contains(0) else { return nil }
-        if data.count > limit {
-            // A cut inside a multibyte character drops its first bytes.
-            for _ in 0..<3 where String(data: slice, encoding: .utf8) == nil { slice = slice.dropLast() }
-        }
-        guard let text = String(data: slice, encoding: .utf8) else { return nil }
-        return (text, data.count > limit)
+        guard case .success(let decoded) = FilePreviewText.decode(data) else { return nil }
+        return (decoded.text, decoded.truncated)
     }
 
     private func goBack() {
