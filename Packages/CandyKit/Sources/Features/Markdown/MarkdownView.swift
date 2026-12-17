@@ -1718,6 +1718,35 @@ public final class MarkdownView: DSView {
     }
     /// The block and the word being read, as offsets into `selectionText`.
     private var readAloudTint: (block: NSRange, word: NSRange?)?
+    /// Watches the timeline scroll while this view shows the word being read, for `Jump to current`.
+    private var readAloudScrollObserver: NSObjectProtocol?
+
+    /// Starts or stops watching the scroll; only the view showing the word being read watches.
+    private func followReadAloud(_ on: Bool) {
+        let clip = enclosingScrollView?.contentView
+        if on, readAloudScrollObserver == nil, let clip {
+            ReadAloudController.shared.following = self
+            readAloudScrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.measureReadAloudAway() }
+            }
+        } else if !on, let o = readAloudScrollObserver {
+            NotificationCenter.default.removeObserver(o)
+            readAloudScrollObserver = nil
+        }
+    }
+
+    /// `measureAway`: which way the word being read sits outside the timeline's visible part.
+    private func measureReadAloudAway() {
+        let c = ReadAloudController.shared
+        guard let id = readAloudId, c.readingId == id, let clip = enclosingScrollView?.contentView,
+              let range = readAloudTint?.word ?? readAloudTint?.block, let rect = selectedLineRects(range).first else { return }
+        let r = clip.convert(rect, from: self)
+        let view = clip.bounds
+        let (top, bottom) = clip.isFlipped ? (r.minY, r.maxY) : (-r.maxY, -r.minY)
+        let (viewTop, viewBottom) = clip.isFlipped ? (view.minY, view.maxY) : (-view.maxY, -view.minY)
+        c.reportAway(bottom < viewTop ? .above : top > viewBottom ? .below : nil)
+    }
     /// Each spoken word's place in `selectionText`, found once per reading; nil for words the reply doesn't show.
     private var spokenMap: (spoken: String, layoutWidth: CGFloat, starts: [Int], ranges: [NSRange?])?
 
@@ -1767,8 +1796,10 @@ public final class MarkdownView: DSView {
             }
         }
         let old = readAloudTint
+        followReadAloud(next != nil)
         if old?.block == next?.block, old?.word == next?.word { return }
         readAloudTint = next
+        measureReadAloudAway()
         if old?.block != next?.block { repaint(old); repaint(next) } else {
             for r in [old?.word, next?.word].compactMap({ $0 }) { for rect in selectedLineRects(r) { setNeedsDisplay(rect) } }
         }
@@ -1788,7 +1819,16 @@ public final class MarkdownView: DSView {
     }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { clearAssistantSelection(); dismissCitationHighlight() }
+        if window == nil {
+            clearAssistantSelection()
+            dismissCitationHighlight()
+            // Recycled out of the timeline: the word went the way it was last seen going.
+            if readAloudScrollObserver != nil {
+                followReadAloud(false)
+                let c = ReadAloudController.shared
+                c.reportAway(c.away ?? .below)
+            }
+        }
         updateMediaPriority()
         if readAloudId != nil, ReadAloudController.shared.readingId == readAloudId {
             ReadAloudController.shared.visibilityChanged()
@@ -2458,3 +2498,13 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
 }
 
 extension MarkdownView: ReadAloudListener {}
+
+extension MarkdownView: ReadAloudFollowing {
+    /// `follow(readingRange, true)`: the word scrolled to 40% of the timeline's height.
+    public func revealReadAloudWord() -> Bool {
+        guard window != nil, let clip = enclosingScrollView?.contentView,
+              let range = readAloudTint?.word ?? readAloudTint?.block, let rect = selectedLineRects(range).first else { return false }
+        let pad = clip.bounds.height * 0.4
+        return scrollToVisible(rect.insetBy(dx: 0, dy: -pad))
+    }
+}

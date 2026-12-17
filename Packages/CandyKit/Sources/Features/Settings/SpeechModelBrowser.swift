@@ -98,7 +98,11 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
         selection ?? preferred.first { supportedLanguages.contains($0) }.map { [$0] } ?? []
     }
     private var tier: String? { status?.supported == true ? status?.benchmarkTier : nil }
-    private static let sortLabels: [(String, String)] = [("recommended", "Recommended"), ("size", "Smallest"), ("accuracy", "Most accurate"), ("speed", "Fastest")]
+    static let allSortLabels: [(String, String)] = [("recommended", "Recommended"), ("size", "Smallest"), ("accuracy", "Most accurate"), ("speed", "Fastest")]
+    /// Read aloud sorts only by Recommended and Smallest (`LocalModelSort`, ReadAloudSettingsSection.tsx at 6360).
+    var sortLabels = SpeechModelBrowserView.allSortLabels
+    /// The transcription test under the active model; read aloud has none.
+    var showsTest = true
 
     private func rebuild() {
         let languages = selectedLanguages
@@ -112,7 +116,7 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
         let label = languages.isEmpty ? "All languages" : languages.map(VoiceSettingsView.languageName).joined(separator: ", ")
         languageButton.setAccessibilityLabel("Filter by language: \(label)")
         languageButton.title = bounds.width >= 544 ? label : nil
-        let sortLabel = Self.sortLabels.first { $0.0 == sort }?.1 ?? ""
+        let sortLabel = sortLabels.first { $0.0 == sort }?.1 ?? ""
         sortButton.setAccessibilityLabel("Sort and filter models: \(sortLabel)" + (downloadedOnly ? ", downloaded only" : ""))
         sortButton.title = bounds.width >= 544 ? sortLabel : nil
         empty.isHidden = !shown.isEmpty
@@ -128,7 +132,7 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
             if m.id == requestedDownload, m.state == "downloadable" { m.state = "downloading" }
             card.isHidden = !shown.contains { $0.id == model.id }
             card.configure(model: m, recommendation: roles.first { $0.id == model.id }?.role, languages: languages, tier: tier,
-                           busy: busy, actions: actions, test: model.active ? test : nil)
+                           busy: busy, actions: actions, test: model.active && showsTest ? test : nil)
         }
         if active == nil, test.superview != nil { test.cancel(); test.removeFromSuperview() }
         test.actions = actions
@@ -175,7 +179,7 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
     private func openSort() {
         let accuracy = "Most accurate in \(VoiceSettingsView.languageName(selectedLanguages.first ?? "en"))"
         var items: [MenuItem] = [.label("Sort by")]
-        for (value, label) in Self.sortLabels {
+        for (value, label) in sortLabels {
             var item = MenuItem.radio(value == "accuracy" ? accuracy : label, checked: sort == value) { [weak self] _ in
                 self?.sort = value
                 self?.rebuild()
@@ -214,7 +218,7 @@ final class SpeechModelBrowserView: DSView, SettingsGroupRow {
         let wide = w >= 544
         let label = selectedLanguages.isEmpty ? "All languages" : selectedLanguages.map(VoiceSettingsView.languageName).joined(separator: ", ")
         languageButton.title = wide ? label : nil
-        sortButton.title = wide ? (Self.sortLabels.first { $0.0 == sort }?.1) : nil
+        sortButton.title = wide ? (sortLabels.first { $0.0 == sort }?.1) : nil
         let sw = sortButton.intrinsicContentSize.width
         let lw = min(224, languageButton.intrinsicContentSize.width)
         sortButton.frame = CGRect(x: w - sw, y: 12, width: sw, height: 32)

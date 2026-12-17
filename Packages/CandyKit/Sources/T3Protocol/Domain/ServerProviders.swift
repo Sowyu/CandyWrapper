@@ -483,6 +483,8 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     /// `directEndpoints[].httpBaseUrl` (server.ts:618-619): LAN and tailnet addresses the host reports. Empty while it
     /// listens on loopback only (DirectEndpoints.ts:52-59). Hints: check each answers as this environment.
     public var directEndpoints: [String] = []
+    /// The `directEndpoints` of kind `tailnet`: this machine's Tailscale interface (contracts server.ts:1085-1086).
+    public var tailnetEndpoints: Set<String> = []
     /// `serverTime` (4928 contracts server.ts, #36420): the host's clock when it built the config, so live timers count
     /// against host timestamps despite clock skew. Only a subscription's first snapshot is fresh. Absent before 4928.
     public var serverTime: T3Timestamp?
@@ -519,7 +521,7 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         case providers, settings, keybindings, environment, keybindingsConfigPath, availableEditors, remoteOpenTargets, shellRevealInFileManager,
              shellRevealInFileManagerKind,
              scratchWorkspaceRoot, newProjectsRoot, lastEventLoopStall, threadFind, threadFindProgressive, threadLinkMetadata, observability, issues,
-             directEndpoints, serverTime, cwd, managedPolicy
+             directEndpoints, serverTime, cwd, managedPolicy, featureFlags, secretProviderSettings, secretReferences
     }
 
     public init(from decoder: Decoder) throws {
@@ -542,6 +544,12 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         if try c.decodeIfPresent(Bool.self, forKey: .threadFindProgressive) == true { capabilities.insert("threadFindProgressive") }
         // `threadLinkMetadata` (4928 server.ts:725): `orchestration.getThreadLinkMetadata` answers unloaded thread chips.
         if (try? c.decodeIfPresent(Bool.self, forKey: .threadLinkMetadata)) == true { capabilities.insert(ThreadLinkMetadata.configFlag) }
+        // 6360 server.ts:1155-1160: `featureFlags` (`hasFeatureFlag`) as `featureFlags.<name>`, and the secret settings flags.
+        for (flag, on) in (try? c.decodeIfPresent(JSONValue.self, forKey: .featureFlags))?.objectValue ?? [:] where on.boolValue == true {
+            capabilities.insert("featureFlags.\(flag)")
+        }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretProviderSettings)) == true { capabilities.insert("secretProviderSettings") }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretReferences)) == true { capabilities.insert("secretReferences") }
         keybindingsConfigPath = try? c.decodeIfPresent(String.self, forKey: .keybindingsConfigPath)
         keybindingIssues = (try? c.decodeIfPresent([JSONValue].self, forKey: .issues)) ?? []
         observability = try? c.decodeIfPresent(JSONValue.self, forKey: .observability)
@@ -553,7 +561,9 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         scratchWorkspaceRoot = try? c.decodeIfPresent(String.self, forKey: .scratchWorkspaceRoot)
         newProjectsRoot = try? c.decodeIfPresent(String.self, forKey: .newProjectsRoot)
         lastEventLoopStall = try? c.decodeIfPresent(ServerEventLoopStall.self, forKey: .lastEventLoopStall)
-        directEndpoints = ((try? c.decodeIfPresent([JSONValue].self, forKey: .directEndpoints)) ?? []).compactMap { $0["httpBaseUrl"]?.stringValue }
+        let endpoints = (try? c.decodeIfPresent([JSONValue].self, forKey: .directEndpoints)) ?? []
+        directEndpoints = endpoints.compactMap { $0["httpBaseUrl"]?.stringValue }
+        tailnetEndpoints = Set(endpoints.compactMap { $0["kind"]?.stringValue == "tailnet" ? $0["httpBaseUrl"]?.stringValue : nil })
     }
 }
 

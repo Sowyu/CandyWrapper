@@ -140,6 +140,8 @@ public struct UsageLimitSourceSnapshot: Hashable, Sendable {
     public var kind: String
     /// The hub's origin, which also serves the agents sent through it.
     public var origin: String?
+    /// The hub's canonical endpoint, which identifies it across environments (6360 usageLimits.ts:358-369).
+    public var endpoint: String?
     /// An `http` source's accounts.
     public var quotaAccounts: [HttpQuotaAccount]
     public init(id: String, label: String, checkedAt: String = "", accounts: [UsageLimitSourceAccount], error: String? = nil,
@@ -164,8 +166,10 @@ public struct UsageLimitSourceSnapshot: Hashable, Sendable {
                 let windows = (a["windows"]?.arrayValue ?? []).compactMap(UsageLimitWindow.init(json:))
                 return HttpQuotaAccount(id: id, label: label, providerInstanceId: a["providerInstanceId"]?.stringValue, windows: windows)
             }
-            return UsageLimitSourceSnapshot(id: id, label: label, checkedAt: s["checkedAt"]?.stringValue ?? "", accounts: accounts,
+            var snapshot = UsageLimitSourceSnapshot(id: id, label: label, checkedAt: s["checkedAt"]?.stringValue ?? "", accounts: accounts,
                                             error: s["error"]?.stringValue, kind: kind!, origin: s["origin"]?.stringValue, quotaAccounts: quotas)
+            snapshot.endpoint = s["endpoint"]?.stringValue
+            return snapshot
         }
     }
 }
@@ -454,6 +458,65 @@ public enum UsageLimitsLogic {
             }
         }
         return order.compactMap { accounts[$0] }
+    }
+
+    /// An `http` hub's quota accounts under one heading (`collectHttpQuotaSources`).
+    public struct QuotaSource: Equatable, Sendable {
+        public var key: String
+        public var label: String
+        public var accounts: [HttpQuotaAccount]
+    }
+
+    private static let hostPattern = try! NSRegularExpression(pattern: #"^https?://(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:/|$)"#,
+                                                               options: .caseInsensitive)
+
+    /// `hubIdentity` (usageLimits.ts:358-369 at 6360): a hub on another machine is the same hub from every environment
+    /// that reaches it; one on loopback, a wildcard address or a `.localhost` name is each environment's own.
+    public static func hubIdentity(_ environmentId: String, _ source: UsageLimitSourceSnapshot) -> String {
+        let endpoint = source.endpoint
+        let host = endpoint.flatMap { e -> String? in
+            let ns = e as NSString
+            guard let m = hostPattern.firstMatch(in: e, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            return ns.substring(with: m.range(at: 1))
+        }
+        let local: Bool = {
+            guard let host = host?.lowercased() else { return true }
+            let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            return bare == "localhost" || bare.hasPrefix("127.") || bare == "::1" || bare == "0.0.0.0" || bare == "::"
+                || host.range(of: #"\.localhost\.*$|^\[::ffff:(?:127\.|7f[\da-f]{2}:)"#, options: .regularExpression) != nil
+        }()
+        if let endpoint, !local { return endpoint }
+        return "\(environmentId):\(source.id)"
+    }
+
+    /// `collectHttpQuotaSources` (#49716): each hub once, its freshest snapshot, named after its environment only when
+    /// several environments show and one of them reaches it.
+    public static func quotaSources(_ environments: [UsageLimitsEnvironment]) -> [QuotaSource] {
+        var order: [String] = []
+        var seen: [String: (source: UsageLimitSourceSnapshot, labels: [String])] = [:]
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func date(_ s: String) -> Double {
+            (iso.date(from: s) ?? ISO8601DateFormatter().date(from: s))?.timeIntervalSince1970 ?? -.infinity
+        }
+        for env in environments {
+            for source in env.sources where source.kind == "http" && !source.quotaAccounts.isEmpty {
+                let key = hubIdentity(env.environmentId, source)
+                if var entry = seen[key] {
+                    if !entry.labels.contains(env.label) { entry.labels.append(env.label) }
+                    if date(source.checkedAt) > date(entry.source.checkedAt) { entry.source = source }
+                    seen[key] = entry
+                } else {
+                    order.append(key)
+                    seen[key] = (source, [env.label])
+                }
+            }
+        }
+        return order.compactMap { key in
+            guard let entry = seen[key] else { return nil }
+            let label = environments.count > 1 && entry.labels.count == 1 ? "\(entry.labels[0]) · \(entry.source.label)" : entry.source.label
+            return QuotaSource(key: key, label: label, accounts: entry.source.quotaAccounts)
+        }
     }
 
     /// `collectLimitNotices`: hubs and providers that could not be read.

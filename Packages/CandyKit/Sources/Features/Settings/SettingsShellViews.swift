@@ -4,7 +4,7 @@ import DesignSystem
 /// The settings pages in T3's nav order (settingsSearch.ts `SETTINGS_SECTION_LABELS`, SettingsSidebarNav.tsx
 /// icons). "Project" only shows while a project scope is chosen (`isSettingsOverviewVisible`).
 public enum SettingsSection: String, CaseIterable, Sendable {
-    case general, appearance, chat, diffs, keybindings, voice, snapShots, providers, tools, threads, browser, devices, scheduledTasks, projects, sourceControl, worktrees, connections, access, maintenance, beta, about, archive
+    case general, appearance, chat, diffs, keybindings, voice, snapShots, providers, tools, threads, browser, devices, scheduledTasks, projects, sourceControl, worktrees, connections, access, secrets, maintenance, beta, about, archive
     case integrations, storage
     /// CandyWrapper's own: the Redesign switch and every Redesign-only setting. Its other experiments sit in Labs.
     case redesign
@@ -21,6 +21,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .devices: "Devices"
         case .worktrees: "Worktrees"
         case .access: "Sharing & access"
+        case .secrets: "Secrets"
         case .maintenance: "Maintenance"
         case .about: "About"
         case .general: "General"
@@ -53,6 +54,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .devices: .smartphone
         case .worktrees: .folderTree
         case .access: .shieldCheck
+        case .secrets: .keyRound
         case .maintenance: .wrench
         case .about: .info
         case .general: .settings2
@@ -103,7 +105,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         // 6316 puts Tools after Providers (settingsSearch.ts:158-167), shown only while `showsTools`.
         ("Agents", [.providers, .tools, .threads, .browser, .devices, .scheduledTasks]),
         ("Code", [.projects, .sourceControl, .worktrees]),
-        ("Connections", [.connections, .access]),
+        ("Connections", [.connections, .access, .secrets]),
         (nil, [.maintenance, .beta, .about, .archive, .redesign]),
     ]
     /// Redesign's own order, every group labelled. App: the look (Redesign beside Appearance) and the composer's inputs
@@ -113,7 +115,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         ("App", [.general, .appearance, .redesign, .keybindings, .chat, .voice, .snapShots]),
         ("Agents", [.providers, .tools, .threads, .archive, .scheduledTasks, .browser, .devices]),
         ("Code", [.projects, .sourceControl, .diffs, .worktrees]),
-        ("Connections", [.connections, .access]),
+        ("Connections", [.connections, .access, .secrets]),
         ("System", [.maintenance, .beta, .about]),
     ]
     static func navGroups(dither: Bool) -> [(label: String?, sections: [SettingsSection])] {
@@ -198,6 +200,10 @@ public final class SettingsSidebarView: DSView {
         didSet { guard showsProject != oldValue else { return }; needsLayout = true }
     }
     /// Tools while an environment has MCP servers to manage or the gateway on (`useHasMcpGatewayEnvironment`).
+    /// Secrets shows while a connected environment enables secret providers (6360 settingsSearch.ts:184-197).
+    public var showsSecrets = false {
+        didSet { guard showsSecrets != oldValue else { return }; needsLayout = true }
+    }
     public var showsTools = false {
         didSet { guard showsTools != oldValue else { return }; needsLayout = true }
     }
@@ -575,6 +581,7 @@ public final class SettingsSidebarView: DSView {
             for section in group.sections {
                 let row: NSView? = dither ? concernRows[section] : items[section]
                 if section == .tools, !showsTools || isSearching { row?.isHidden = true; continue }
+                if section == .secrets, !showsSecrets || isSearching { row?.isHidden = true; continue }
                 row?.frame = NSRect(x: 8, y: y, width: max(0, bounds.width - 16), height: dither ? 28 : 32)
                 y += dither ? 30 : 36
             }

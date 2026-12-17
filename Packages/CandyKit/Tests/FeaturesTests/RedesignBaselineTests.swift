@@ -581,7 +581,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 252)
+        #expect(count == 254)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 
@@ -616,6 +616,7 @@ struct RedesignBaselineTests {
             if section == .access { page.showsAccess = true }
             return page
         case .voice: return VoiceSettingsView(context: context)
+        case .secrets: return SecretsSettingsView(context: context)
         case .redesign:
             // The switch on, as a reader of this page has it: the library a test can turn on without the user's defaults.
             let previous = ThemeRuntime.input
