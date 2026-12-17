@@ -37,23 +37,29 @@ public enum ThemeCSSVariables {
     private static func regex(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: [.caseInsensitive]) }
     private static let fetchesByString = regex(#"image-set\(|\bsrc\("#)
     private static let urlNotLocal = regex(#"url\((?![ \t\n\f\r]*["']?(?:data:|#))"#)
-    private static let urlOrString = regex(#"url\((?![ \t\n\f\r]*["'])[^)]*|url\([ \t\n\f\r]*("[^"\n\r\f]*"|'[^'\n\r\f]*')|"[^"\n\r\f]*"|'[^'\n\r\f]*'"#)
-    private static let localString = regex(#"^["'](?:data:|#)"#)
+    // 6347 themeCss.ts: tokens read left to right as CSS does. A url( or /* inside a string loads nothing, and a
+    // quote in an unquoted url( or after a backslash is not a string.
+    private static let escape = #"\\(?:(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{1,5}(?![0-9a-fA-F]))(?:\r\n|[\n\r\f])?|\r\n|[^0-9a-fA-F])"#
+    private static let string = #""(?:\#(escape)|[^"\\\n\r\f])*"|'(?:\#(escape)|[^'\\\n\r\f])*'"#
+    private static let cssTokens = regex(#"/\*[\s\S]*?\*/|url\((?![ \t\n\f\r]*["'])([^)]*)|url\([ \t\n\f\r]*(\#(string))|\#(string)|\#(escape)"#)
+    private static let localURL = regex(#"^[ \t\n\f\r]*["']?(?:data:|#)"#)
 
     private static func matches(_ r: NSRegularExpression, _ s: String) -> Bool {
         r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
     }
 
-    /// `withoutStrings`: strings removed, keeping `url(` where a quoted url() can load a file.
+    /// `withoutStrings(code, false)`: strings and comments removed, keeping `url(` where a quoted url() can load
+    /// a file, and a comment that holds an escape.
     static func withoutStrings(_ code: String) -> String {
         let ns = code as NSString
         var out = "", last = 0
-        for m in urlOrString.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
+        for m in cssTokens.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             let token = ns.substring(with: m.range)
-            if m.range(at: 1).location != NSNotFound {
-                let inner = ns.substring(with: m.range(at: 1))
-                out += matches(localString, inner) ? "" : "url("
+            if m.range(at: 2).location != NSNotFound {
+                out += matches(localURL, ns.substring(with: m.range(at: 2))) ? "" : "url("
+            } else if token.hasPrefix("/*") {
+                out += token.contains("\\") ? token : " "
             } else {
                 out += token.hasPrefix("\"") || token.hasPrefix("'") ? "" : token
             }
@@ -62,11 +68,11 @@ public enum ThemeCSSVariables {
         return out + ns.substring(from: last)
     }
 
-    /// `themeCssValueFetches`: a backslash anywhere refuses the value, since an escape can spell `url` or `var`.
+    /// `themeCssValueFetches` (#44554): refuses escapes that survive removing plain strings and local quoted
+    /// url() values, since an escape can spell `url` or `var`.
     public static func valueFetches(_ value: String) -> Bool {
-        if value.contains("\\") { return true }
         let code = withoutStrings(value)
-        return matches(fetchesByString, code) || matches(urlNotLocal, code)
+        return code.contains("\\") || matches(fetchesByString, code) || matches(urlNotLocal, code)
     }
 
     // MARK: Reading

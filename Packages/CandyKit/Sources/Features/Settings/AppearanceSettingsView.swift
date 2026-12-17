@@ -220,12 +220,19 @@ public final class AppearanceSettingsView: SettingsPageBase {
         let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
             do {
-                // Check the size before reading: this runs on the main thread.
-                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                guard size <= 512 * 1024 else { throw ThemePalette.FileError(message: "That file is too large to be a theme.") }
+                // Check the size before reading: this runs on the main thread. `describeOversizedThemeFile`
+                // (ThemeImportDialog.tsx, 6347) counts bytes against 256 KB.
+                func oversized(_ bytes: Int) -> ThemePalette.FileError? {
+                    let limit = 256 * 1024
+                    guard bytes > limit else { return nil }
+                    let size = StorageCleanupReport.formatBytes(Double(bytes)), max = StorageCleanupReport.formatBytes(Double(limit))
+                    return ThemePalette.FileError(message: "That file is \(size). Theme files are only a few KB, so this one was not read (limit \(max)).")
+                }
+                if let e = oversized((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) { throw e }
                 let data = try Data(contentsOf: url)
-                guard data.count <= 512 * 1024 else { throw ThemePalette.FileError(message: "That file is too large to be a theme.") }
-                let theme = try self.themes.install(ThemeVSCodeImport.parseImport(data))
+                if let e = oversized(data.count) { throw e }
+                let parsed = ThemePalette.withInstalledThemeId(try ThemeVSCodeImport.parseImport(data), installed: self.themes.customThemes)
+                let theme = try self.themes.install(parsed)
                 if let single = theme.singleAppearance {
                     self.themes.keepingRedesign { self.themes.assignHalf(single, theme.id) }
                     self.context.toast?("\(theme.label) added", "It’s now your \(single.rawValue) theme.", .success)
@@ -524,7 +531,8 @@ public final class AppearanceSettingsView: SettingsPageBase {
         input.takesEscape = { [weak self, weak input, weak picker] in
             guard let self, let input else { return false }
             let saved = self.client.string(family)
-            guard input.text != saved else { return false }
+            // #45814: a saved name that only differs by spaces leaves nothing to discard.
+            guard input.text.trimmingCharacters(in: .whitespaces) != saved else { return false }
             picker?.setValue(saved)
             input.isInvalid = false
             return true

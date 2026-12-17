@@ -44,7 +44,8 @@ final class ThemeBackgroundController {
     /// The theme painting the appearance on screen and its published image revision.
     func update() {
         let library = ThemeLibrary.shared
-        let themeId = library.owner(of: library.resolvedAppearance)
+        // A draft has no published wallpaper, so the stored theme's must not show under it (#45426).
+        let themeId = library.preview == nil ? library.owner(of: library.resolvedAppearance) : nil
         ThemeBackground.shared.apply(environmentId: environments.primaryId, themeId: themeId, revision: library.backgroundRevision(themeId))
     }
 

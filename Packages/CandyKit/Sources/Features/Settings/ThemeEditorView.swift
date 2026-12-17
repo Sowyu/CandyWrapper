@@ -218,12 +218,17 @@ public final class ThemeEditorController {
         return ThemePalette.vividColors(a, background: canvas, accent: accent)
     }
 
+    /// `hasValidSimpleEditorColors` (#48977): an invalid Background or Accent stays as typed, so submit refuses
+    /// it instead of saving colors derived from the defaults.
+    static func validSimple(_ c: [ThemeColorRole: String]) -> Bool {
+        simpleRoles.allSatisfy { r in c[r].map { ThemePalette.isThemeColor($0.trimmingCharacters(in: .whitespaces)) } ?? true }
+    }
+
     /// `updateColor` (ThemeEditorPanel.tsx:499-524).
     func updateColor(_ role: ThemeColorRole, _ value: String) {
         var current = colors[active] ?? [:]
         current[role] = value
-        let valid = ThemePalette.isThemeColor(value.trimmingCharacters(in: .whitespaces))
-        let guided = !isAdvanced && Self.simpleRoles.contains(role) && valid
+        let guided = !isAdvanced && Self.simpleRoles.contains(role) && Self.validSimple(current)
         if isAdvanced {
             colors[active] = ThemePalette.updateFamily(active, colors[active] ?? [:], role: role, value: value)
             shouldRegenerate = true
@@ -282,7 +287,7 @@ public final class ThemeEditorController {
     func submit() {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { error = "Name your theme first."; changed(structure: false); return }
         let forSave: [ThemeAppearance: [ThemeColorRole: String]] = isAdvanced ? colors : Dictionary(uniqueKeysWithValues: ThemeAppearance.allCases.map { a in
-            (a, simpleDirty.contains(a) ? managed(a, colors[a] ?? [:]) : colors[a] ?? [:])
+            (a, simpleDirty.contains(a) && Self.validSimple(colors[a] ?? [:]) ? managed(a, colors[a] ?? [:]) : colors[a] ?? [:])
         })
         let managedFlag = !isAdvanced
         func file(id: String, name: String, appearance: ThemeAppearance, colors c: [ThemeColorRole: String],

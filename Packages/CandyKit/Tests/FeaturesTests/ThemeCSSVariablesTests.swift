@@ -20,6 +20,20 @@ struct ThemeCSSVariablesTests {
         #expect(!ThemeCSSVariables.valueFetches("#ff0000"))
     }
 
+    /// 6347 themeCss.test.ts (#44554): quoted data URLs may hold escaped quotes.
+    @Test(arguments: [
+        (#"url("https://example.com/a")"#, true), (#"url("/api/thing")"#, true),
+        (#"u\72l(https://example.com/a)"#, true), ("url(\"\u{a0}data:/../../probe\")", true),
+        (#"url("data:image/png;base64,AA")"#, false),
+        (#""url('data:" url("https://evil.example/a") "'""#, true),
+        (#"/* " */ url(https://evil.example/a) /* " */"#, true),
+        (#"url("data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"4\" cy=\"4\" r=\"2\" fill=\"red\"/></svg>")"#, false),
+        (#"url("\64 ata:image/png;base64,AA")"#, true), (#"url("https://example.com/\"a")"#, true),
+    ])
+    func valueFetchesReadsTokensLikeCSS(value: String, fetches: Bool) {
+        #expect(ThemeCSSVariables.valueFetches(value) == fetches)
+    }
+
     @Test func readsOnlyImportantThemeColorVariablesOnTheRoot() {
         let css = """
         /* :root { --app-theme-canvas: #000000 !important; } */

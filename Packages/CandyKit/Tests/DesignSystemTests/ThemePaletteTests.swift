@@ -129,6 +129,30 @@ import Testing
         #expect(ThemePalette.format(-0.0000001, 6) == "0")
     }
 
+    /// themePalette.test.ts (6347, #54839): names that differ only outside Latin script stay apart.
+    @Test func mixedScriptNamesKeepTheirOwnIds() throws {
+        #expect(ThemePalette.themeId(fromName: "Caf\u{e9} Noir") == "caf-noir")
+        #expect(ThemePalette.themeId(fromName: "Tokyo \u{591c}").wholeMatch(of: #/theme-[a-z0-9]+-tokyo/#) != nil)
+        #expect(ThemePalette.themeId(fromName: "Tokyo \u{591c}") != ThemePalette.themeId(fromName: "Tokyo \u{671d}"))
+        let long = ThemePalette.themeId(fromName: "Tokyo Modern High Contrast Midnight Blue \u{591c} (1)")
+        #expect(long.count <= 48 && long.hasSuffix("-1"))
+
+        func theme(_ name: String, _ id: String? = nil) throws -> ThemeDefinition {
+            var file: [String: Any] = ["version": 1, "name": name, "appearance": "dark", "colors": ["accent": "#3366ff"]]
+            if let id { file["id"] = id }
+            return try ThemePalette.parseFile(file)
+        }
+        let imported = try theme("Tokyo \u{591c}"), installed = try theme("Tokyo \u{591c}", "tokyo")
+        #expect(ThemePalette.withInstalledThemeId(imported, installed: [installed]).id == "tokyo")
+        #expect(ThemePalette.withInstalledThemeId(imported, installed: [try theme("Tokyo \u{671d}", "tokyo")]).id == imported.id)
+        #expect(ThemePalette.withInstalledThemeId(imported, installed: [try theme("Tokyo \u{591c}", "studio")]).id == imported.id)
+        #expect(ThemePalette.withInstalledThemeId(imported, installed: [installed, imported]).id == imported.id)
+        #expect(ThemePalette.withInstalledThemeId(try theme("Tokyo \u{591c}", "nightfall"), installed: [installed]).id == "nightfall")
+        let latin = try theme("Nightfall")
+        #expect(ThemePalette.withInstalledThemeId(latin, installed: [try theme("Nightfall", "studio-night"), latin]).id == latin.id)
+        #expect(ThemePalette.withInstalledThemeId(try theme("Dark \u{591c}"), installed: [try theme("Dark \u{591c}", "dark-vscode")]).id == "dark-vscode")
+    }
+
     /// #23162, #37982, #25375.
     @Test func themeImportsFollow4928() throws {
         #expect(ThemePalette.themeId(fromName: " 夜 ") == "theme-70lml7")
