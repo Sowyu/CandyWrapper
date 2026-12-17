@@ -18,6 +18,10 @@ public struct DraftSession: Codable, Equatable, Sendable {
     public var loadBalancedEnvironmentId: String?
     /// The thread group the first send starts the thread in ("New thread in group", useHandleNewThread.ts:276-355).
     public var group: ThreadGroup?
+    /// The user picked the workspace mode or start-from-origin, so it carries when the draft moves; otherwise a moved
+    /// draft takes the destination's default (`workspaceExplicit`, composerDraftStore.ts at 6347, #43396). Drafts saved
+    /// before it decode as nil, which counts as not picked.
+    public var workspaceExplicit: Bool?
 
     public init(draftId: String, threadId: String, projectId: String, createdAt: Date, envMode: EnvMode? = nil,
                 branch: String? = nil, worktreePath: String? = nil, startFromOrigin: Bool? = nil) {
@@ -38,6 +42,13 @@ public struct DraftSession: Codable, Equatable, Sendable {
         branch = explicit?.branch
         worktreePath = explicit?.worktreePath
         startFromOrigin = explicit?.startFromOrigin
+        workspaceExplicit = Self.explicit(explicit)
+    }
+
+    /// `pickExplicitWorkspaceOptions` (useHandleNewThread.ts at 6347): options that name a mode or start-from-origin
+    /// were the caller's pick.
+    public static func explicit(_ options: DraftSession?) -> Bool? {
+        options?.envMode != nil || options?.startFromOrigin != nil ? true : nil
     }
 }
 
@@ -50,9 +61,10 @@ public enum DraftProjectMove {
     }
 
     /// `setLogicalProjectDraftThreadId` (composerDraftStore.ts:2724-2818) with `createDraftThreadState` (:1601-1640):
-    /// the draft maps to `key` alone; its branch, worktree and load-balanced machine are dropped, its workspace mode
-    /// and start-from-origin carry. The draft `key` held before survives under its own id only if `keep` says it
-    /// holds content.
+    /// the draft maps to `key` alone; its branch, worktree and load-balanced machine are dropped. Its workspace mode
+    /// and start-from-origin carry only when the user picked them or a worktree; else they clear so the destination's
+    /// default loads (`retargetDraftWorkspace`, 6347 #43396, #43394). The draft `key` held before survives under its
+    /// own id only if `keep` says it holds content.
     public static func move(_ draft: DraftSession, to projectId: ProjectId, key: String, in sessions: [String: DraftSession],
                             keep: (DraftSession) -> Bool) -> (sessions: [String: DraftSession], moved: DraftSession) {
         var sessions = sessions.filter { $0.value.draftId != draft.draftId }
@@ -60,6 +72,10 @@ public enum DraftProjectMove {
         var moved = draft
         moved.projectId = projectId.rawValue
         moved.threadId = ThreadId(EnvironmentScope.localId(of: draft.threadId)).scoped(to: projectId.environmentId ?? "").rawValue
+        if draft.projectId != projectId.rawValue, draft.workspaceExplicit != true, draft.worktreePath == nil {
+            moved.envMode = nil
+            moved.startFromOrigin = nil
+        }
         moved.branch = nil
         moved.worktreePath = nil
         moved.loadBalancedEnvironmentId = nil

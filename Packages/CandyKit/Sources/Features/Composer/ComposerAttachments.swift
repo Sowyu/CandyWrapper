@@ -49,6 +49,16 @@ public enum ComposerAttachmentRules {
     public static let maxTotalImageBytes = 80 * 1024 * 1024
     /// `PROVIDER_SEND_TURN_MAX_FILE_BYTES`: 50 MiB.
     public static let maxFileBytes = 50 * 1024 * 1024
+    /// `PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES` (6347 chatAttachment.ts): 2 GiB on a direct route.
+    public static let maxDirectFileBytes = 2 * 1024 * 1024 * 1024
+    /// `ChatFileAttachment`'s size fields: past the usual cap `sizeBytes` holds the cap and `fullSizeBytes` the real
+    /// size, because older servers and clients refuse a larger `sizeBytes` and fail the whole thread (6347
+    /// chatAttachment.ts:185-208).
+    public static func sizeFields(_ sizeBytes: Int) -> [String: JSONValue] {
+        sizeBytes > maxFileBytes
+            ? ["sizeBytes": .number(Double(maxFileBytes)), "fullSizeBytes": .number(Double(sizeBytes))]
+            : ["sizeBytes": .number(Double(sizeBytes))]
+    }
     /// `MAX_COMPRESSIBLE_SOURCE_BYTES`: images above this are refused before decoding.
     public static let maxCompressibleSourceBytes = 50 * 1024 * 1024
     /// `PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES`.
@@ -132,10 +142,12 @@ public enum ComposerAttachmentRules {
     }
 
     /// `fileAttachmentStagingLimit`: the per-file limit while the server's capabilities are known
-    /// (`clampFileAttachmentUploadBytes`), the contract's 50 MiB before, nil when it takes no files.
-    public static func stagingLimit(capabilityKnown: Bool, maxUploadBytes: Int?) -> Int? {
+    /// (`clampFileAttachmentUploadBytes`), the contract's 50 MiB before, nil when it takes no files. `directBytes` is
+    /// the server's offer on a direct route, up to 2 GiB (`directFileAttachmentUploadBytes`, 6347 attachments.ts:210-221).
+    public static func stagingLimit(capabilityKnown: Bool, maxUploadBytes: Int?, directBytes: Int? = nil) -> Int? {
         guard capabilityKnown else { return maxFileBytes }
-        return maxUploadBytes.map { min($0, maxFileBytes) }
+        guard let maxUploadBytes else { return nil }
+        return directBytes.map { min($0, maxDirectFileBytes) } ?? min(maxUploadBytes, maxFileBytes)
     }
 
     /// `fileAttachmentTooLargeMessage`.
@@ -326,7 +338,8 @@ public struct ComposerAttachment: Equatable, Sendable, Identifiable {
     public var chatAttachment: JSONValue? {
         guard status == .ready, let attachmentId else { return nil }
         var fields: [String: JSONValue] = ["type": .string(kind.rawValue), "id": .string(attachmentId), "name": .string(name),
-                                           "mimeType": .string(mimeType), "sizeBytes": .number(Double(sizeBytes))]
+                                           "mimeType": .string(mimeType)]
+        fields.merge(ComposerAttachmentRules.sizeFields(sizeBytes)) { $1 }
         if let snapShotSource { fields["source"] = snapShotSource }
         if pastedText { fields["source"] = .object(["_tag": .string("pasted-text")]) }
         return .object(fields)

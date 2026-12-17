@@ -308,9 +308,13 @@ final class ThreadSession {
     }
 
     /// The header's project crumb: a scratch thread reads "No project" (43076b57cb, ChatHeader.tsx:80).
+    /// A later checkout of a renamed project shows the rename (`resolveProjectDisplayTitle`, ChatHeader.tsx at 6347, #49026).
     static func crumbTitle(_ project: ProjectShell, sidebar: SidebarContentView?) -> String {
-        guard let state = sidebar?.state, SidebarListBuilder.isScratch(project, state: state) else { return project.title }
-        return "No project"
+        guard let state = sidebar?.state else { return project.title }
+        if SidebarListBuilder.isScratch(project, state: state) { return "No project" }
+        guard let projects = sidebar?.snapshot?.projects else { return project.title }
+        return SidebarModel.resolveProjectDisplayTitle(project, projects: projects, grouping: state.grouping,
+                                                       preferredEnvironmentId: state.environments.primaryId)
     }
 
     private func project(_ projection: ThreadProjection?) -> ProjectShell? {

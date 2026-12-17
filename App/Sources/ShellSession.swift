@@ -492,8 +492,10 @@ final class ShellSession {
             guard case .string(let relativeURL)? = result.objectValue?["relativeUrl"] else { return nil }
             // `isProjectFaviconFallbackUrl`: the server found no icon file.
             if relativeURL.split(separator: "?").first?.split(separator: "/").last == "project-favicon-missing" { return nil }
-            // PROJECT_FAVICON_MAX_SOURCE_BYTES: larger files are not worth decoding for an icon.
-            return try await http.asset(relativeURL, token: token, maxBytes: 4 * 1024 * 1024)
+            // T3 decodes up to 4 MiB (PROJECT_FAVICON_MAX_SOURCE_BYTES) and shows a larger icon from its URL uncached
+            // (5ba0e7a909). The store keeps only the 32 px thumbnail, so a larger file decodes here once, up to a hard 32 MiB.
+            // ponytail: buffers the file for ImageIO, stream to a temp file if icons this large turn up often.
+            return try await http.asset(relativeURL, token: token, maxBytes: 32 * 1024 * 1024)
         }
     }
 

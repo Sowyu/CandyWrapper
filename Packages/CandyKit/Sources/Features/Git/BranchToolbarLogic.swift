@@ -247,9 +247,16 @@ public enum BranchToolbarLogic {
     /// The `launchThread` workspace strategy for a draft's first send (client-runtime commands.ts:646-669,
     /// ChatView.tsx:9218-9230 and 9876-9903): a new worktree from the chosen base, an existing worktree, or
     /// the project root on the draft's branch.
-    public static func workspaceStrategy(mode: EnvMode, branch: String?, worktreePath: String?, startFromOrigin: Bool) -> JSONValue {
-        if mode == .worktree, worktreePath == nil, let branch {
-            var o: [String: JSONValue] = ["type": .string("worktree"), "baseRef": .string(branch)]
+    /// `environment.capabilities.worktreeLaunchWithoutBaseRef` (contracts environment.ts at 6347, #54929).
+    public static let worktreeLaunchWithoutBaseRef = "worktreeLaunchWithoutBaseRef"
+
+    /// `withoutBaseRef`: a new worktree whose base the server picks after checking the project, for a send made while
+    /// Git status loads. Only servers with `worktreeLaunchWithoutBaseRef` take a worktree launch without `baseRef`.
+    public static func workspaceStrategy(mode: EnvMode, branch: String?, worktreePath: String?, startFromOrigin: Bool,
+                                         withoutBaseRef: Bool = false) -> JSONValue {
+        if mode == .worktree, worktreePath == nil, branch != nil || withoutBaseRef {
+            var o: [String: JSONValue] = ["type": .string("worktree")]
+            if let branch { o["baseRef"] = .string(branch) }
             if startFromOrigin { o["startFromOrigin"] = .bool(true) }
             return .object(o)
         }

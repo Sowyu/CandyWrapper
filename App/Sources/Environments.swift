@@ -73,6 +73,10 @@ final class Environments {
     private var routeChecking: Set<String> = []
     private var routeBackoff: [String: RouteBackoff] = [:]
     private var switchedRoute: [String: URL] = [:]
+    /// When each environment's session last connected, and whether that was a route switch, for the flap cooldown.
+    private var routeConnectedAt: [String: (at: Date, wasSwitch: Bool)] = [:]
+    /// Environments whose cold start went to the remembered route first.
+    private var startedOnRememberedRoute: Set<String> = []
     private var shellSearchGeneration = 0
     /// Each T3 Connect machine's relay address by environment id, from the account's last discovery. Link dialogs offer it.
     var connectEndpoints: [String: String] = [:]
@@ -303,9 +307,11 @@ final class Environments {
             return
         }
         let catalog = self.catalog, cache = self.cache
+        // The route that connected last time goes first, unless it is cooling down (supervisor.ts `startupRouteId` at 6347).
+        let remembered = LastConnectedRoute.recall(registration).flatMap { routeBackoff[id]?.skips($0) == true ? nil : $0 }
         Task {
             let (route, token, cached) = await Task.detached { () -> (URL, String?, ShellSnapshot?) in
-                let route = await Self.pickRoute(registration)
+                let route = await Self.pickRoute(registration, remembered: remembered)
                 let token = registration.isRelayRoute(route) ? nil : try? catalog.token(environmentId: id, route: route)
                 return (route, token, cache.load(environmentId: id)?.snapshot)
             }.value
@@ -315,6 +321,7 @@ final class Environments {
                   entries[id]?.session == nil else { return }
             // Its routes changed meanwhile (a call skipped above carried the new list): start over.
             guard current.routes == registration.routes else { connectSaved(current); return }
+            if let remembered, route == remembered, remembered != registration.routes.first { startedOnRememberedRoute.insert(id) }
             if registration.isRelayRoute(route) {
                 guard let authorizer = t3Connect else { return }
                 addRemote(environmentId: id, label: registration.label, machine: registration.machine, cached: cached) {
@@ -333,9 +340,18 @@ final class Environments {
 
     /// The first route whose descriptor answers within T3's 2.5 s route check with the saved id, all checked at once
     /// (driver.ts:83-130). The tunnel isn't checked: T3 has no descriptor to read there and tries it in its turn.
-    nonisolated static func pickRoute(_ registration: EnvironmentRegistration) async -> URL {
+    /// `remembered` goes first with a head start of its own; routes of one kind (two LAN addresses) then race instead
+    /// of waiting on each other (driver.ts `connectOverRoutes` at 6347, #57086).
+    nonisolated static func pickRoute(_ registration: EnvironmentRegistration, remembered: URL? = nil) async -> URL {
         guard registration.routes.count > 1 else { return registration.httpBaseURL }
-        return await RouteCheck.check(registration.routes, check: routeAnswers(registration)).first ?? registration.httpBaseURL
+        var routes = registration.routes
+        if let remembered, let i = routes.firstIndex(of: remembered) { routes.insert(routes.remove(at: i), at: 0) }
+        return await RouteCheck.check(routes, kind: routeKind(registration), prioritized: remembered,
+                                      check: routeAnswers(registration)).first ?? registration.httpBaseURL
+    }
+
+    nonisolated static func routeKind(_ registration: EnvironmentRegistration) -> @Sendable (URL) -> Int {
+        { registration.isRelayRoute($0) ? -1 : EnvironmentRoute.kind($0).rawValue }
     }
 
     nonisolated static func routeAnswers(_ registration: EnvironmentRegistration) -> @Sendable (URL) async -> Bool {
@@ -366,12 +382,15 @@ final class Environments {
               lost || entries[id]?.state?.phase == .connected,
               !routeChecking.contains(id), !connecting.contains(id), !removing.contains(id) else { return }
         let backoff = routeBackoff[id] ?? RouteBackoff()
-        let candidates = lost ? registration.routes.filter { $0 == current || !backoff.skips($0) }
+        // A cooled-down route, the lost one included, is tried only when nothing else is left (`cooledDownRouteIds`,
+        // driver.ts at 6347).
+        let fresh = registration.routes.filter { !backoff.skips($0) }
+        let candidates = lost ? (fresh.isEmpty ? registration.routes : fresh)
             : RouteCheck.better(than: current, in: registration.routes, skipping: { backoff.skips($0) })
         guard !candidates.isEmpty, candidates != [current] else { return }
         routeChecking.insert(id)
         Task {
-            let outcome = await RouteCheck.check(candidates, check: Self.routeAnswers(registration))
+            let outcome = await RouteCheck.check(candidates, kind: Self.routeKind(registration), check: Self.routeAnswers(registration))
             routeChecking.remove(id)
             for route in outcome.silent { routeBackoff[id, default: RouteBackoff()].silent(route) }
             if let first = outcome.first { routeBackoff[id]?.answered(first) }
@@ -405,11 +424,29 @@ final class Environments {
     /// Follows a session's phases for the route checks: a failed attempt looks at every route, and a route switched to
     /// that fails before it connects is skipped for 5 minutes (supervisor.ts:1050-1060). A blocked attempt counts: a
     /// saved LAN address that now answers as another machine blocks on the mismatch, where T3 moves on to the next route.
-    private func routePhaseChanged(_ id: String, from old: ConnectionState.Phase?, to new: ConnectionState.Phase) {
-        if new == .connected { switchedRoute[id] = nil; return }
+    ///
+    /// A route that connects and drops before it is stable (`Backoff.resetAfter`) is cooled down
+    /// too when it was a switch target or the drop came on a retry, so a flapping route yields to a healthy fallback
+    /// (supervisor.ts at 6347, #57086). The route that connected is remembered for the next cold start.
+    private func routePhaseChanged(_ id: String, from old: ConnectionState.Phase?, to new: ConnectionState.Phase, attempt: Int) {
+        if new == .connected {
+            routeConnectedAt[id] = (Date(), switchedRoute.removeValue(forKey: id) != nil)
+            if let route = entries[id]?.route, let registration = saved.first(where: { $0.environmentId == id }) {
+                LastConnectedRoute.remember(route, registration)
+                // A start on the remembered route still looks for a better one once, as T3 does after `usedStartupHint`.
+                if startedOnRememberedRoute.remove(id) != nil { checkRoutes(id, lost: false) }
+            }
+            return
+        }
         let failed: Bool = switch new { case .backoff, .blocked: true; default: false }
         guard failed, old != new else { return }
         if let route = switchedRoute.removeValue(forKey: id) { routeBackoff[id, default: RouteBackoff()].switchFailed(route) }
+        if let (at, wasSwitch) = routeConnectedAt.removeValue(forKey: id), let route = entries[id]?.route,
+           (saved.first { $0.environmentId == id }?.routes.count ?? 0) > 1,
+           Date().timeIntervalSince(at) < TimeInterval(Backoff.resetAfter.components.seconds),
+           wasSwitch || attempt >= 2 {
+            routeBackoff[id, default: RouteBackoff()].switchFailed(route)
+        }
         checkRoutes(id, lost: true)
     }
 
@@ -425,6 +462,8 @@ final class Environments {
         let catalog = self.catalog, token = result.token
         let stored = try await Task.detached { try catalog.add(registration, token: token, knownAddressOnly: routeTarget == nil) }.value
         upsertSaved(stored)
+        // A new credential can make a refused route ready again (`credentials-changed`, supervisor.ts at 6347).
+        routeBackoff[d.environmentId]?.networkChanged()
         // A new route to a machine that is already connected leaves its session on the route it uses. A
         // session keeps its token for life, so re-pairing the route it uses, or a session in error (a
         // revoked token), replaces it with one on the new token.
@@ -695,7 +734,7 @@ final class Environments {
                     guard let self, let session, self.entries[id]?.session === session else { return }
                     let old = self.entries[id]?.state?.phase
                     self.entries[id]?.state = state
-                    if old != state.phase { self.routePhaseChanged(id, from: old, to: state.phase) }
+                    if old != state.phase { self.routePhaseChanged(id, from: old, to: state.phase, attempt: state.attempt) }
                     self.changed()
                 }
             }
@@ -798,6 +837,16 @@ final class Environments {
     func cancelOptimistic(_ token: Int, threadId: ThreadId) {
         optimistic.cancel(token)
         if let env = threadId.environmentId { reapplyOptimistic(env) }
+    }
+
+    /// `orchestration.dispatchCommand` sent again with the same command id on each new socket after a lost one, so a
+    /// command the server accepted is neither lost nor doubled (`resendAfterSocketLoss`, commands.ts at 6347).
+    @discardableResult
+    func dispatchResending(_ threadId: ThreadId, _ payload: JSONValue, maxResends: Int = 2) async throws -> JSONValue {
+        guard let env = threadId.environmentId, let supervisor = session(env)?.supervisor else { throw CommandError.notConnected }
+        return try await supervisor.resendAfterSocketLoss(maxResends: maxResends) {
+            try await supervisor.request("orchestration.dispatchCommand", payload: payload)
+        }
     }
 
     @discardableResult

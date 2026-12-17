@@ -585,9 +585,10 @@ public enum T3Connect {
             return info("configuration", .device)
         case let e as EnvironmentHTTPError:
             // mapRemoteDpopEnvironmentError: a refused DPoP credential can name a clock that is off.
-            if case .status(401, let body) = e, body?.reason == "invalid_credential" {
-                var located = info("authentication", .server, cause: body?.dpopFailureReason == "time_window" ? "clock_skew" : nil)
-                located.traceId = body?.traceId
+            // Any auth_invalid names its cause: an expired or revoked session, a missing credential or a refused proof (#49759).
+            if case .status(401, let body) = e, let body, body.reason == "invalid_credential" || body.isAuthInvalid {
+                var located = info("authentication", .server, cause: body.authInvalidCause)
+                located.traceId = body.traceId
                 return located
             }
             var located = ConnectionFailure.locate(e, via: via)
@@ -615,8 +616,9 @@ public enum T3Connect {
         case let e as EnvironmentHTTPError:
             switch e {
             // mapRemoteDpopEnvironmentError: a refused DPoP credential carries the clock or retry hint.
-            case .status(401, let body) where body?.reason == "invalid_credential":
-                return .blocked(.authentication, DPoPHint.message("The environment credential is invalid.", reason: body?.dpopFailureReason))
+            case .status(401, let body?) where body.reason == "invalid_credential" || body.isAuthInvalid:
+                return .blocked(.authentication, body.authInvalidDetail
+                                ?? DPoPHint.message("The environment credential is invalid.", reason: body.dpopFailureReason))
             case .network(let m): return .transient("\(m) \(t3ConnectNetworkHint)")
             case .timedOut: return .transient("\(e.description) \(t3ConnectNetworkHint)")
             default: return ConnectionFailure.classify(e)

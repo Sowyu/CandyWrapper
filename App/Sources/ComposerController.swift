@@ -142,6 +142,16 @@ final class ComposerController {
     var onManageProjects: (() -> Void)?
     /// The open draft's project is a Git repository: the strip shows the run context and branch.
     var draftIsGitRepo = false { didSet { if draftIsGitRepo != oldValue { updateRunOn() } } }
+    /// The draft's folder counts as a repository only because its Git status hasn't loaded yet.
+    var draftGitStatusPending = false
+
+    /// A worktree draft with no base branch sends while Git status loads, and the server checks the project and picks
+    /// its base (`worktreeLaunchWithoutBaseRef`, useComposerSend.ts at 6347, #54929). Older servers still need a base.
+    private func launchesWithoutBaseRef(_ d: DraftSession) -> Bool {
+        guard draftGitStatusPending, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil,
+              let env = ProjectId(d.projectId).environmentId else { return false }
+        return serverConfigs[env]?.capabilities.contains(BranchToolbarLogic.worktreeLaunchWithoutBaseRef) == true
+    }
     /// The target changed (a thread or draft opened, or the draft's workspace changed).
     var onTargetChange: (() -> Void)?
     /// The provider or model pick changed: the pending handoff row follows it (ChatView.tsx:7744-7757).
@@ -371,7 +381,21 @@ final class ComposerController {
     /// `fileStagingLimit !== null` (ChatComposer.tsx:2285), for dictation's Raw audio.
     var fileStagingKnown: Bool {
         guard let env = targetEnvironmentId else { return false }
-        return ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit) != nil
+        return fileStagingLimit(env) != nil
+    }
+    /// `fileAttachmentStagingLimit` over `environmentFileAttachmentBytes` (6347 composerAttachmentFiles.ts:34-45).
+    fileprivate func fileStagingLimit(_ env: String) -> Int? {
+        ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit,
+                                             directBytes: directUploadBytes(env))
+    }
+    /// `isDirectUploadConnection` (6347 routes.ts:160-179): the server's larger offer counts only on a bearer route to
+    /// this machine or over Tailscale, never through T3 Connect or an SSH forward. The server makes that offer only
+    /// in `server.getConfig` for a socket it sees arrive directly, so an older server never lifts the cap.
+    private func directUploadBytes(_ env: String) -> Int? {
+        guard let config = serverConfigs[env], let offered = config.fileUploadBytes, let session = environments.session(env), !session.isRelay,
+              environments.saved.first(where: { $0.environmentId == env })?.sshTarget == nil else { return nil }
+        let kind = EnvironmentRoute.kind(session.http.baseURL)
+        return kind == .loopback || kind == .tailnet || config.tailscalePeer ? offered : nil
     }
     var questionIsOpen: Bool { questionRequestId != nil }
     var toasts: ToastViewport { panel.toasts }
@@ -1033,6 +1057,33 @@ final class ComposerController {
         configChanged(.keybindingsUpdated(rules), environmentId: environmentId)
     }
 
+    /// The checkout of the same project group that stays when `removed` go, for `moveDrafts(from:to:)`. Ask before the
+    /// delete: afterwards the shell no longer has the removed checkouts.
+    func remainingCheckout(after removed: Set<ProjectId>) -> ProjectShell? {
+        guard let first = removed.first, let group = group(of: first) else { return nil }
+        return group.members.first { !removed.contains($0.id) && $0.archivedAt == nil } ?? group.members.first { !removed.contains($0.id) }
+    }
+
+    /// Removing a checkout moves its ordinary draft and every thread-group draft to the checkout that stays, with
+    /// their text, dropping the old machine's branch and worktree (ProjectSettingsPanel.tsx at 6347, #51481). A draft
+    /// whose launch is in flight is out of `sessions` and stays with its launch. With no checkout left nothing moves.
+    func moveDrafts(from removed: Set<ProjectId>, to remaining: ProjectShell) {
+        flushPrompt()
+        var moved = false
+        for (key, var session) in sessions where removed.contains(ProjectId(session.projectId)) {
+            session.environmentSelection = "manual"; session.loadBalancedEnvironmentId = nil
+            session.branch = nil; session.worktreePath = nil
+            Self.retarget(&session, to: remaining)
+            sessions[key] = session
+            if case .draft(let open) = target, open.draftId == session.draftId { target = .draft(session) }
+            moved = true
+        }
+        guard moved else { return }
+        scheduleSave()
+        refresh()
+        syncSidebarDrafts()
+    }
+
     /// A removed environment: its drafts, prompts, picks, question files, config and capabilities go
     /// (T3's `clearComposerDraftsEnvironment`, composerDraftStore.ts:4419-4450, plus the rest).
     func environmentRemoved(_ environmentId: String) {
@@ -1346,6 +1397,7 @@ final class ComposerController {
                                    projectId: project.id.rawValue, createdAt: Date(), envMode: workspace?.envMode,
                                    branch: workspace?.branch, worktreePath: workspace?.worktreePath, startFromOrigin: workspace?.startFromOrigin)
             session.group = threadGroup
+            session.workspaceExplicit = DraftSession.explicit(workspace)
             sessions[key] = session
             pickers.store.seedNewDraft(session.draftId, carry: carry, carriedFromSameDraft: false,
                                        projectDefault: visibleProjectDefault(project), alreadyOpen: false)
@@ -1717,12 +1769,16 @@ final class ComposerController {
         // Another project drops the old machine's branch and worktree; only a new worktree's base goes along (#52182).
         let moved = project.id.rawValue != session.projectId
         let base = moved ? Self.worktreeBase(session) : nil
+        // A workspace the user didn't pick takes the destination's default (useDraftEnvironmentRouting.ts at 6347, #43394).
+        let takesDefault = moved && session.workspaceExplicit != true && session.worktreePath == nil
         if moved { session.branch = base; session.worktreePath = nil }
+        if takesDefault { session.envMode = nil; session.startFromOrigin = nil }
         Self.retarget(&session, to: project)
         sessions[key] = session
         // The machine the draft is already on keeps its model (useDraftEnvironmentRouting.ts at 6347, #44945).
         if moved { pickers.store.seedNewDraft(session.draftId, carry: (nil, nil), carriedFromSameDraft: true, projectDefault: nil, alreadyOpen: true) }
         target = .draft(session)
+        if takesDefault { loadSettingsWorkspaceDefault(project, session: session) }
         if let base { confirmWorktreeBase(base, draftId: session.draftId, project: project) }
         scheduleSave()
         refresh()
@@ -2707,7 +2763,7 @@ final class ComposerController {
             return
         }
         // In worktree mode a base branch is required (ChatView.tsx:9223-9230).
-        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo {
+        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo, !launchesWithoutBaseRef(d) {
             if let picksKey { threadErrors.set(picksKey, "Select a base branch before sending in New worktree mode.") }
             refresh()
             return
@@ -2861,6 +2917,7 @@ final class ComposerController {
         case .draft(let stored):
             // First send of a draft: one launchThread; the thread exists after the reply (05-composer.jsonl).
             // The launch takes a thread id of its own and the draft leaves the store (`NewThreadDraftLaunch`).
+            let withoutBaseRef = launchesWithoutBaseRef(stored)
             let (session, sessionKey) = NewThreadDraftLaunch.begin(stored, in: &sessions)
             promotedDrafts[session.draftId] = session.threadId
             // The sidebar shows the new thread as Setting up until the server owns the send (#33783).
@@ -2877,7 +2934,8 @@ final class ComposerController {
                 attachments: uploaded,
                 workspaceStrategy: BranchToolbarLogic.workspaceStrategy(
                     mode: draftIsGitRepo ? session.envMode ?? .local : .local, branch: session.branch,
-                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false),
+                    worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false,
+                    withoutBaseRef: withoutBaseRef),
                 group: ThreadGroupNewThread.sendGroup(
                     session.group,
                     groupsEnabled: sidebar?.state.threadGroupEnvironments.contains(ProjectId(session.projectId).environmentId ?? "") ?? false,
@@ -2982,7 +3040,10 @@ final class ComposerController {
                             threadId: threadId, messageId: MessageId(UUID().uuidString.lowercased()), text: "/compact",
                             selection: selection, queue: false, idleCompaction: "onReturn"))
                     }
-                    _ = try await supervisor.dispatchMessage(.object(command), hostLabel: hostLabel)
+                    let message = command
+                    _ = try await supervisor.resendAfterSocketLoss {
+                        try await supervisor.dispatchMessage(.object(message), hostLabel: hostLabel)
+                    }
                     // The turn is under way: the chip's off state for this thread is spent (ChatView.tsx:9984-9986).
                     if let picksKey { self?.fullHistoryThreadKeys.remove(picksKey) }
                     if let picksKey, let freshArm { self?.disarmFreshSession(picksKey, arm: freshArm) }
@@ -3257,7 +3318,7 @@ final class ComposerController {
         if let draft, target == .draft(draft) || target == nil {
             // Back to the draft page with its text.
             if let project = sidebar?.snapshot?.projects.first(where: { $0.id.rawValue == draft.projectId }) {
-                panel.setDraft(projectTitle: project.title, isScratch: isScratch(project))
+                panel.setDraft(projectTitle: ThreadSession.crumbTitle(project, sidebar: sidebar), isScratch: isScratch(project))
             }
         }
         // The text goes back to the thread or draft it was sent from, and only if that one has no newer
@@ -3623,7 +3684,9 @@ final class ComposerController {
         Task { [weak self] in
             do {
                 if let continuation { _ = try await supervisor.request("orchestration.dispatchCommand", payload: continuation) }
-                if let release { _ = try await supervisor.request("orchestration.dispatchCommand", payload: release) }
+                if let release {
+                    _ = try await supervisor.resendAfterSocketLoss { try await supervisor.request("orchestration.dispatchCommand", payload: release) }
+                }
                 // Only held runs: nothing starts until the queue drains, so don't wait for a run.
                 if continuation == nil { self?.resuming = false; self?.refresh() }
             } catch {
@@ -3648,9 +3711,15 @@ final class ComposerController {
         queueBusy = true
         refresh()
         let supervisor = shell.supervisor
-        Task { [weak self] in
+        // Send now and steer survive a dropped socket (`resumeThreadQueue`, `promoteQueuedRun`, commands.ts at 6347).
+        let resends = ["queued-run.start", "queued-message.promote-to-steer"].contains(type) ? 2 : 0
+        Task { [weak self, command] in
             defer { self?.queueBusy = false; self?.refresh() }
-            do { _ = try await supervisor.request("orchestration.dispatchCommand", payload: .object(command)) } catch {
+            do {
+                _ = try await supervisor.resendAfterSocketLoss(maxResends: resends) {
+                    try await supervisor.request("orchestration.dispatchCommand", payload: .object(command))
+                }
+            } catch {
                 // T3 only logs these (QueuedRunsControl.tsx:168-245 through useAtomCommand), except Send now.
                 self?.report(failure(error), key: nil)
             }
@@ -5647,7 +5716,7 @@ extension ComposerController {
         }
         let imagesGetChips = !ComposerContext.stripReferences(composer.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var reserved = attachmentCount(key) + (preparingImages[key] ?? 0)
-        let limit = ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit)
+        let limit = fileStagingLimit(env)
         var images: [ComposerIncomingFile] = [], accepted: [ComposerAttachment] = []
         var reattached: [String] = []
         var error: String?
@@ -5683,7 +5752,14 @@ extension ComposerController {
                 // A file that can't upload goes in as its path when the agent can read this Mac's disk
                 // (`canFallbackLocalFileToPath`, folderDrop.ts:72-85 and useComposerAttachmentIntake.ts:270-292 at 6316).
                 // ponytail: no runtime-mode ceiling or limits are ported, add their checks when they are.
-                if size > 0, limit == nil || size > limit!, env == environments.primaryId, pickers.current.runtimeMode == .fullAccess {
+                // A file past the usual cap goes in as its path even when a direct route could upload it, which saves the
+                // copy, unless it restores an attach-again marker (6347 useComposerAttachmentIntake.ts:266-288).
+                let restoresMarker = draftAttachments[key]?.contains(where: {
+                    $0.needsReattach && !reattached.contains($0.id)
+                        && ComposerAttachmentRules.matchesReattachMarker($0, name: file.name, mimeType: file.mimeType, sizeBytes: size)
+                }) == true
+                let pathInstead = limit == nil || size > limit! || (size > ComposerAttachmentRules.maxFileBytes && !restoresMarker)
+                if size > 0, pathInstead, env == environments.primaryId, pickers.current.runtimeMode == .fullAccess {
                     composer.insertAtCaret(ComposerInlineTokens.fileLink(file.url.path) + " ")
                     continue
                 }
@@ -5790,7 +5866,7 @@ extension ComposerController {
         let wouldExceed = ComposerAttachmentRules.pasteWouldExceedLimit(promptLength: composer.text.utf16.count,
                                                                         selectedLength: composer.selectedPromptLength, textLength: text.utf16.count)
         guard ComposerAttachmentRules.foldsPastedText(text, bypass: bypass, wouldExceedLimit: wouldExceed) else { return false }
-        let limit = ComposerAttachmentRules.stagingLimit(capabilityKnown: capabilities[env] != nil, maxUploadBytes: capabilities[env]?.uploadLimit)
+        let limit = fileStagingLimit(env)
         let hasSlot = attachmentCount(key) + (preparingImages[key] ?? 0) < ComposerAttachmentRules.maxAttachments
         guard hasSlot, let limit else {
             if !wouldExceed { return false }
@@ -6046,7 +6122,7 @@ extension ComposerController {
             guard let q = queuedAttachment(contextId: contextId), let name = q["name"]?.stringValue else { return nil }
             return ComposerChipLook(kind: q["type"]?.stringValue == "image" ? .image : .file(name: name),
                                     label: ComposerAttachmentRules.middleTruncate(name),
-                                    detail: ComposerFileRow.formatSize(q["sizeBytes"]?.intValue ?? 0), state: nil, previewSource: nil)
+                                    detail: ComposerFileRow.formatSize((q["fullSizeBytes"] ?? q["sizeBytes"])?.intValue ?? 0), state: nil, previewSource: nil)
         }
         var detail = ComposerFileRow.formatSize(a.sizeBytes)
         // FileContextChip (composerContextPresentation.tsx:217-247): "attach again" on a dashed chip, a failed
@@ -6073,7 +6149,7 @@ extension ComposerController {
         let name = file["name"]?.stringValue ?? "Attachment"
         if !download {
             let surface = SentAttachmentSurface(id: id, name: name, mimeType: file["mimeType"]?.stringValue ?? "",
-                                                sizeBytes: file["sizeBytes"]?.intValue ?? 0, htmlRender: file["htmlRender"]?.boolValue == true)
+                                                sizeBytes: (file["fullSizeBytes"] ?? file["sizeBytes"])?.intValue ?? 0, htmlRender: file["htmlRender"]?.boolValue == true)
             panel.mutatePanel { $0.openAttachment(surface); return [] }
             return
         }
@@ -7518,7 +7594,11 @@ extension ComposerController {
             Task { do { _ = try await supervisor.request("worktreeSetup.cancel", payload: .object(["threadId": .string(target.localId.rawValue)])) }
                 catch { self?.toast(.error, "Could not cancel worktree setup", error.localizedDescription) } }
         }
-        threadWorktreeSetupTask = supervisor.subscribe("subscribeWorktreeSetup", payload: { .object(["threadId": .string(target.localId.rawValue)]) }) { [weak self] event in
+        // Older subscribers reject a snapshot holding the unknown `check-project` stage, so it is asked for (worktreeSetup.ts at 6347).
+        let projectCheck = target.environmentId.flatMap { serverConfigs[$0]?.capabilities.contains(BranchToolbarLogic.worktreeLaunchWithoutBaseRef) } == true
+        var setupInput: [String: JSONValue] = ["threadId": .string(target.localId.rawValue)]
+        if projectCheck { setupInput["includeProjectCheck"] = .bool(true) }
+        threadWorktreeSetupTask = supervisor.subscribe("subscribeWorktreeSetup", payload: { [setupInput] in .object(setupInput) }) { [weak self] event in
             guard case .value(let json) = event else { return }
             let snapshot = try? json.decode(as: ThreadWorktreeSetupSnapshot.self)
             await MainActor.run {

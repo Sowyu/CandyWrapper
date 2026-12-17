@@ -15,6 +15,17 @@ struct SideChatsTests {
                                     "sideChat": .bool(true), "title": .string("Side chat")]))
     }
 
+    /// `sideChatHasStarted` (unconfirmedSideChatFork.ts at 6347): a run or a user message means it is taken.
+    @Test func aForkWithARunOrMessageHasStarted() {
+        var shell = baseThread
+        shell.latestRunId = nil; shell.latestUserMessageAt = nil
+        #expect(!SideChats.hasStarted(shell))
+        var run = shell; run.latestRunId = "run-1"
+        #expect(SideChats.hasStarted(run))
+        var asked = shell; asked.latestUserMessageAt = "2026-12-17T10:00:00.000Z"
+        #expect(SideChats.hasStarted(asked))
+    }
+
     @Test func failedStartDiscardsOnlyAnUnusedThread() {
         #expect(SideChats.discard("thread-b", commandId: "c2") == .object([
             "type": .string("thread.delete"), "commandId": .string("c2"), "threadId": .string("thread-b"), "onlyIfUnused": .bool(true)]))
