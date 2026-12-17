@@ -342,7 +342,10 @@ struct ComposerMenusTests {
         let answer = "see [Login](t3-context://v1/thread/thread_abc) and [Gone](t3-context://v1/thread/thread_zzz)"
         #expect(ComposerContext.projectAnswer(answer, records: ["thread_abc": thread])
             == "see [Login](t3-thread://v1/abc) and [Gone](t3-context://v1/thread/thread_zzz)")
-        #expect(ComposerContext.threadLink("abc", label: "a [b]\nc") == "[a b c](t3-thread://v1/abc)")
+        #expect(ComposerContext.threadLink("abc", label: "a [b]\nc") == #"[a \[b\] c](t3-thread://v1/abc)"#)
+        // #52333: `|` and `$` are escaped; in an unfinished drive path a character reference stands in.
+        #expect(ComposerContext.threadLink("abc", label: "Cost $5 | tax") == #"[Cost \$5 \| tax](t3-thread://v1/abc)"#)
+        #expect(ComposerContext.threadLink("abc", label: #"Open C:\new_file"#) == "[Open C:&#92;new&#95;file](t3-thread://v1/abc)")
         #expect(ComposerContext.threadLink("abc", label: " ") == "[abc](t3-thread://v1/abc)")
     }
 

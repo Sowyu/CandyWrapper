@@ -327,7 +327,9 @@ public final class PullRequestCodeView: DSView {
     /// The conversations and the review being written (PullRequestCodeTab.tsx:478-560).
     func setReview(_ d: PullRequestDetail, reviewKey: String, actions: PullRequestReviewThreadActions, nowMs: Int64) {
         if detail?.url != d.url { threadCards = [:]; draft = nil; shownThreads = []; resolvedButtons = [:] }
+        let recount = detail?.changedFiles != d.changedFiles
         detail = d
+        if recount { updateCounts() }
         self.reviewKey = reviewKey
         self.actions = actions
         self.nowMs = nowMs
@@ -517,7 +519,12 @@ public final class PullRequestCodeView: DSView {
     }
 
     private func updateCounts() {
-        let files = "\(paths.count) \(paths.count == 1 ? "file" : "files")" + (nextCursor == nil ? "" : "+")
+        // The host's count covers files the first pages have not loaded yet (6347 PullRequestCodeTab.tsx:1498-1502, #43986).
+        let picked = commit.flatMap { oid in commits.first { $0.oid == oid } }
+        let reported = DiffHideTestFiles.value ? 0 : ((picked != nil ? picked?.changedFiles : detail?.changedFiles) ?? 0)
+        let count = max(reported, paths.count)
+        let more = nextCursor != nil && (reported == 0 || reported < count)
+        let files = "\(count) \(count == 1 ? "file" : "files")" + (more ? "+" : "")
         var viewed = ""
         if store != nil && !paths.isEmpty {
             viewed = "  ·  \(PullRequestDetailLogic.countViewed(paths, states: states, overlay: overlay)) / \(paths.count) "

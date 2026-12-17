@@ -210,6 +210,8 @@ public struct PullRequestCommit: Codable, Hashable, Sendable {
     public var additions: Int?
     public var deletions: Int?
     public var authors: [PullRequestActor]?
+    /// The files the commit changes, as the host reports them; the Code tab's count (#43986).
+    public var changedFiles: Int?
     public init(oid: String, messageHeadline: String, committedDate: String, additions: Int? = nil, deletions: Int? = nil, authors: [PullRequestActor]? = nil) {
         self.oid = oid; self.messageHeadline = messageHeadline; self.committedDate = committedDate
         self.additions = additions; self.deletions = deletions; self.authors = authors

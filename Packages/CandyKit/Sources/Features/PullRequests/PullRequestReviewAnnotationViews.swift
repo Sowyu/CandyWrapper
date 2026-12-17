@@ -264,6 +264,8 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
 
     /// The host answered again: keep what this card loaded (`currentPage`), redraw the rest.
     public func update(_ thread: PullRequestReviewThread) {
+        // A new reply that starts another page starts the card's paging over (6347 PullRequestCodeTab.tsx:982-985, #45679).
+        if thread.commentCount != self.thread.commentCount || thread.nextCommentsCursor != self.thread.nextCommentsCursor { loaded = nil }
         self.thread = thread
         rebuild()
     }

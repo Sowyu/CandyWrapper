@@ -70,17 +70,39 @@ struct PullRequestListLogicTests {
         #expect(L.parseQuery("label:\"needs,triage\",wip").filters.labels == [["needs,triage", "wip"]])
         #expect(L.parseQuery("label:\"needs design\",,wip").filters.labels == [["needs design", "wip"]])
         typealias F = PullRequestListFilters
-        let replaced = L.applyDraftFilterChange(query: "draft:false fix label:\"needs design\"", menu: F(), next: F(draft: "only"))
+        let replaced = L.applyFilterChange(query: "draft:false fix label:\"needs design\"", menu: F(), next: F(draft: "only"))
         #expect(replaced.query == "fix label:\"needs design\"" && replaced.filters == F(draft: "only"))
-        let cleared = L.applyDraftFilterChange(query: "draft:true \"draft:false\" fix", menu: F(draft: "only"), next: F())
+        let cleared = L.applyFilterChange(query: "draft:true \"draft:false\" fix", menu: F(draft: "only"), next: F())
         #expect(cleared.query == "\"draft:false\" fix" && cleared.filters == F())
         // Another filter changing keeps the typed query and the stored menu draft.
-        let other = L.applyDraftFilterChange(query: "draft:false fix", menu: F(draft: "only"), next: F(draft: "hide", checks: "passing"))
+        let other = L.applyFilterChange(query: "draft:false fix", menu: F(draft: "only"), next: F(draft: "hide", checks: "passing"))
         #expect(other.query == "draft:false fix" && other.filters == F(draft: "only", checks: "passing"))
-        let untyped = L.applyDraftFilterChange(query: "fix", menu: F(), next: F(draft: "hide"))
+        let untyped = L.applyFilterChange(query: "fix", menu: F(), next: F(draft: "hide"))
         #expect(untyped.query == "fix" && untyped.filters == F(draft: "hide"))
         #expect(L.shownMenuFilters(query: "draft:true fix", menu: F(draft: "hide", review: "none")) == F(draft: "only", review: "none"))
         #expect(L.shownMenuFilters(query: "fix", menu: F(draft: "hide")) == F(draft: "hide"))
+    }
+
+    /// 6347 pullRequestQuery.test.ts "changing a menu filter after typing its qualifier" (#50769, #43679).
+    @Test func menuReplacesTypedAuthorReviewAndChecks() {
+        typealias F = PullRequestListFilters
+        let cases: [(query: String, menu: F, next: F, reset: Bool, want: (String, F))] = [
+            ("author:alice fix", F(), F(author: "bob"), false, ("fix", F(author: "bob"))),
+            ("author:@me fix", F(), F(checks: "passing", author: "me"), false, ("author:@me fix", F(checks: "passing"))),
+            ("author:@me fix", F(), F(), false, ("fix", F())),
+            ("author:alice author:bob fix", F(), F(author: "me"), false, ("fix", F(author: "me"))),
+            ("author:alice author:bob fix", F(author: "me"), F(author: "me"), false, ("fix", F(author: "me"))),
+            ("author:alice author:bob fix", F(author: "me"), F(), false, ("author:alice author:bob fix", F(author: "me"))),
+            ("author:alice author:bob fix", F(author: "me"), F(), true, ("fix", F())),
+            ("review:approved status:success fix", F(), F(review: "changes-requested", checks: "passing"), false,
+             ("status:success fix", F(review: "changes-requested"))),
+        ]
+        for c in cases {
+            let got = L.applyFilterChange(query: c.query, menu: c.menu, next: c.next, reset: c.reset)
+            #expect(got.query == c.want.0 && got.filters == c.want.1, "\(c.query) -> \(c.next)")
+        }
+        #expect(L.shownMenuFilters(query: "author:alice author:bob fix", menu: F(author: "me")).author == nil)
+        #expect(L.shownMenuFilters(query: "author:@ME fix", menu: F()).author == "me")
     }
 
     @Test func boundsTypedQualifiers() {
@@ -117,6 +139,20 @@ struct PullRequestListLogicTests {
         #expect(L.matchesFilters(bug, PullRequestListFilters(review: "none")))
         #expect(L.matchesFilters(bug, PullRequestListFilters(author: "@me"), viewer: "octocat"))
         #expect(!L.matchesFilters(bug, PullRequestListFilters(author: "me"), viewer: "someone"))
+        // #44138: Checks narrows loaded rows that report a state; a row without one stays.
+        var passing = bug; passing.checksState = "passing"
+        var failing = bug; failing.checksState = "failing"
+        #expect(L.matchesFilters(passing, PullRequestListFilters(checks: "passing")))
+        #expect(!L.matchesFilters(failing, PullRequestListFilters(checks: "passing")))
+        #expect(L.matchesFilters(bug, PullRequestListFilters(checks: "passing")))
+    }
+
+    /// #45604: each word of a search must appear, in any order.
+    @Test func multiWordSearch() {
+        let e = Self.entry(7, title: "Add the pull requests page")
+        for (query, hit) in [("pull page", true), ("page   pull", true), ("#7 octocat", true), ("pull missing", false), ("  ", true)] {
+            #expect(L.matchesQuery(e, query) == hit, "\(query)")
+        }
     }
 
     @Test func groupsByInvolvement() {

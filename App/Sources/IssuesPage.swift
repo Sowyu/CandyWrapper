@@ -410,7 +410,8 @@ final class IssuesPageController {
             return (env, p)
         }
         let projectsById = Dictionary((sidebar?.snapshot?.projects ?? []).map { ("\($0.id.environmentId ?? "") \($0.id.localId.rawValue)", $0) }, uniquingKeysWith: { a, _ in a })
-        m.groups = IssueListLogic.group(shown, query: sentQuery, sort: sort) { env, projectId in
+        m.groups = IssueListLogic.group(shown, query: sentQuery, sort: sort,
+                                        repository: { env, projectId in projectsById["\(env) \(projectId)"]?.repositoryIdentity?.canonicalKey }) { env, projectId in
             guard let id = projectsById["\(env) \(projectId)"]?.repositoryIdentity, let kind = id.provider, let h = id.pullRequestHost else { return nil }
             return "\(kind) \(h.lowercased())"
         }

@@ -281,7 +281,7 @@ final class PullRequestsPageController {
     /// A menu pick. Another Draft value takes a typed `draft:` out of the search, which then applies at
     /// once (_chat.pull-requests.tsx:1471-1484).
     private func changeFilters(_ value: PullRequestListFilters) {
-        let change = PullRequestListLogic.applyDraftFilterChange(query: query, menu: menuFilters, next: value)
+        let change = PullRequestListLogic.applyFilterChange(query: query, menu: menuFilters, next: value)
         menuFilters = change.filters
         if change.query != query {
             page.search.input.text = change.query

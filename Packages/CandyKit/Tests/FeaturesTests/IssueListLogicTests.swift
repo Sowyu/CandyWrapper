@@ -35,6 +35,9 @@ struct IssueListLogicTests {
         let groups = IssueListLogic.group([("a", page), ("b", page)], query: "", sort: "updated")
         #expect(groups[0].rows.count == 3 && groups[0].rows.allSatisfy { $0.environmentId == "a" })
         #expect(groups[0].more == ["a", "b"])
+        // #48873: the repository's error shows once, from the first environment.
+        let errors = groups.flatMap(\.errors)
+        #expect(!errors.isEmpty && errors.allSatisfy { $0.environmentId == "a" })
     }
 
     @Test func narrowsLocallyWhenTheTrackerCannotSearch() throws {
