@@ -707,7 +707,8 @@ extension SettingsController {
         labels += client("fontSmoothing", "Font smoothing")  // #47970
         // #47764
         labels += SidebarRowLayouts.isDefault(SidebarRowLayouts.resolve(SidebarRowLayouts.stored(c["sidebarRowLayout"]))) ? [] : ["Sidebar thread rows"]
-        labels += ThreadDetailsItems.isDefault(ThreadDetailsItems.visibility(c)) ? [] : ["Thread details"]
+        labels += ThreadDetailsItems.isDefault(ThreadDetailsItems.visibility(c)) && ThreadDetailsItems.Order.isDefault(ThreadDetailsItems.Order.resolve(c))
+            ? [] : ["Thread details"]
         labels += client("diffFilesCollapsed", "Default diff file state") + client("diffIgnoreWhitespace", "Diff whitespace changes")
         labels += client("diffLayout", "Diff layout") + client("proactivePanelsEnabled", "Open pull requests and changes panels proactively")
         labels += client("showSkillsInSlashMenu", "Show skills in slash menu")

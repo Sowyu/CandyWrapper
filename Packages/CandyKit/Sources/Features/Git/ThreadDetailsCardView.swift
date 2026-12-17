@@ -787,7 +787,9 @@ public final class ThreadDetailsCardView: DSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Thread details")
         items = ThreadDetailsItems.visibility(ClientSettingsStore.shared.current)
+        order = ThreadDetailsItems.Order.resolve(ClientSettingsStore.shared.current)
         settingsObserver = ClientSettingsStore.shared.observe { [weak self] keys in
+            if keys.contains("threadDetailsOrder") { self?.order = ThreadDetailsItems.Order.resolve(ClientSettingsStore.shared.current) }
             guard keys.contains("threadDetailsItems") || keys.contains("threadDetailsUsageEnabled") else { return }
             self?.items = ThreadDetailsItems.visibility(ClientSettingsStore.shared.current)
         }
@@ -890,8 +892,7 @@ public final class ThreadDetailsCardView: DSView {
 
     /// The card's height at a density, with every section it shows there.
     public func preferredHeight(_ density: Density) -> CGFloat {
-        let base = baseHeight(density)
-        return relationsOnly ? base : base + tailHeight(base)
+        relationsOnly ? baseHeight(density) : plan(density, width: max(1, bounds.width - 2)).height
     }
 
     /// The height without the usage, context and "Choose what to show" tail.
@@ -932,11 +933,6 @@ public final class ThreadDetailsCardView: DSView {
         return out
     }
     private var relationSectionsHeight: CGFloat { tailSections.reduce(0) { $0 + $1.height } }
-    /// The tail sections, or "Choose what to show" when the card would be empty (`h` is the 2pt border).
-    private func tailHeight(_ above: CGFloat) -> CGFloat {
-        let sections = relationSectionsHeight
-        return sections == 0 && above <= 2 ? 8 + 32 + 8 : sections
-    }
     /// Places the tail sections from `y` down, each with its rule when something sits above it.
     private func layoutSections(from start: CGFloat, width: CGFloat) {
         var y = start
@@ -975,6 +971,10 @@ public final class ThreadDetailsCardView: DSView {
             // The thread's tasks, usage and machine load under the links, with a rule when something sits above them.
             layoutSections(from: rows.isEmpty ? 0 : y + 8, width: width)
             divider.isHidden = true
+            versionRules.forEach { $0.isHidden = true }
+            // Redesign's relations card keeps its own order: only the default themes' card moves blocks.
+            blockFrames = []
+            layoutGrips()
             let lineageHeight = showsLineage ? lineage.preferredHeight : 0
             lineage.isHidden = !showsLineage
             lineage.frame = NSRect(x: 0, y: height + 1 - lineageHeight, width: width, height: lineageHeight)
@@ -988,57 +988,285 @@ public final class ThreadDetailsCardView: DSView {
             for v in [context, chooseItems] as [NSView] { v.isHidden = true }
             return
         }
-        for row in [runContext, workspace] where !row.isHidden {
-            row.frame = NSRect(x: 8, y: y, width: inner, height: 32)
-            y += 32
+        let plan = plan(density, width: width)
+        for (view, frame) in plan.frames { view.frame = frame }
+        let placed = Set(plan.frames.map { ObjectIdentifier($0.0) })
+        for v in [servers, automations, lineage, tasks, usage, context, machineLoad] as [NSView] where !placed.contains(ObjectIdentifier(v)) {
+            v.isHidden = true
         }
-        if !openIn.isHidden {
-            openIn.frame = NSRect(x: 8, y: y, width: inner, height: 32)
-            y += 32
+        for v in [servers, automations, lineage, tasks, usage, context, machineLoad] as [NSView] where placed.contains(ObjectIdentifier(v)) {
+            v.isHidden = false
         }
-        if let row = scriptsView {
-            row.frame = NSRect(x: 8, y: y, width: inner, height: 32)
-            y += 32
+        while versionRules.count < plan.versionRules.count {
+            let rule = CALayer()
+            rule.actions = divider.actions
+            content.layer?.addSublayer(rule)
+            versionRules.append(rule)
+            needsDisplay = true
         }
-        let workspace = workspaceRows(density) > 0
-        y = workspace ? y + 10 : 0
-        let rows = versionRows
-        // No empty section steals the rule (ThreadDetailsPanel.tsx:166-169).
-        let separated = density == .full && workspace
-        divider.isHidden = rows.isEmpty || !separated
-        divider.frame = CGRect(x: 0, y: y, width: width, height: 1)
-        y += (separated ? 1 : 0) + 8
-        for row in rows {
-            let h = rowHeight(row)
-            row.frame = NSRect(x: 8, y: y, width: inner, height: h)
-            y += h
+        for (i, rule) in ([divider] + versionRules).enumerated() {
+            rule.isHidden = i >= plan.versionRules.count
+            if i < plan.versionRules.count { rule.frame = CGRect(x: 0, y: plan.versionRules[i], width: width, height: 1) }
         }
-        let full = density == .full
-        let tail = tailHeight(baseHeight(density))
-        let bottom = height + 1 - tail
-        let lineageHeight = full && showsLineage ? lineage.preferredHeight : 0
-        lineage.isHidden = !showsLineage || !full
-        // The section's own bottom padding runs into the border's last point, as before the scroll area.
-        lineage.frame = NSRect(x: 0, y: bottom - lineageHeight, width: width, height: lineageHeight)
-        y = !showsAutomations || !full ? y : bottom - lineageHeight - 1 - automations.preferredHeight
-        automations.isHidden = !showsAutomations || !full
-        automationsDivider.isHidden = automations.isHidden
-        automationsDivider.frame = CGRect(x: 0, y: y, width: width, height: 1)
-        automations.frame = NSRect(x: 0, y: y + 1, width: width, height: automations.preferredHeight)
-        let serverBottom = bottom - lineageHeight - (automations.isHidden ? 0 : 1 + automations.preferredHeight)
-        servers.frame = NSRect(x: 0, y: serverBottom - servers.preferredHeight, width: width, height: servers.preferredHeight)
-        layoutTail(width: width, height: height)
+        automationsDivider.isHidden = plan.automationsRule == nil
+        if let y = plan.automationsRule { automationsDivider.frame = CGRect(x: 0, y: y, width: width, height: 1) }
+        chooseItems.isHidden = !plan.placeholder
+        if plan.placeholder { chooseItems.frame = NSRect(x: 8, y: 9, width: width - 16, height: 32) }
+        blockFrames = plan.blocks
+        layoutGrips()
     }
 
-    /// Usage, then context, from the tail's top; "Choose what to show" when nothing else shows.
-    private func layoutTail(width: CGFloat, height: CGFloat) {
-        let base = baseHeight(density)
-        let tail = tailHeight(base)
-        let y = height + 1 - tail
-        let placeholder = relationSectionsHeight == 0 && tail > 0
-        chooseItems.isHidden = !placeholder
-        if placeholder { chooseItems.frame = NSRect(x: 8, y: y + 8, width: width - 16, height: 32) }
-        layoutSections(from: y, width: width)
+    // MARK: Block order (6360 ThreadDetailsBlocks.tsx, 314b013673)
+
+    /// Extra Version Control rules, for a saved order that splits the section; `divider` is the first.
+    private var versionRules: [CALayer] = []
+    /// The blocks shown, in order, with their frames in `content`, for the grips and drops.
+    private var blockFrames: [(id: String, frame: NSRect, section: Bool)] = []
+    private var grips: [String: ThreadDetailsGripView] = [:]
+    private var hoveredBlock: String? { didSet { if hoveredBlock != oldValue { updateGripAlpha() } } }
+    private var blockTracking: NSTrackingArea?
+    private struct Drag { var id: String; var startY: CGFloat; var y: CGFloat; var active = false; var target: String? }
+    private var drag: Drag?
+    private let dropLine = CALayer()
+    private lazy var dragOverlay: DetailsRowControl = {
+        let row = DetailsRowControl(kind: .locked)
+        row.icons = [IconName.gripVertical.definition]
+        row.wantsLayer = true
+        row.layer?.borderWidth = 1
+        row.layer?.cornerRadius = 8
+        row.layer?.shadowOpacity = 1
+        row.layer?.shadowRadius = 6
+        row.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        row.isHidden = true
+        content.addSubview(row)
+        return row
+    }()
+
+    /// `BlockGrip` (ThreadDetailsBlocks.tsx:218-276 at 6360): a 10pt grip in the block's left gutter, 32pt tall, on its
+    /// first row for a section (24pt when the section's rows are compact). It shows while the pointer is on the block.
+    private func layoutGrips() {
+        let shown = Set(blockFrames.map(\.id))
+        for (id, grip) in grips where !shown.contains(id) { grip.isHidden = true }
+        for block in blockFrames {
+            let grip = grips[block.id] ?? makeGrip(block.id)
+            grip.isHidden = false
+            let compact = block.section && tasks.compact && block.id == "tasks"
+            grip.frame = NSRect(x: 0, y: block.frame.minY + (block.section ? 8 : 0), width: 10, height: compact ? 24 : 32)
+        }
+        if blockTracking == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            content.addTrackingArea(area)
+            blockTracking = area
+        }
+        updateGripAlpha()
+    }
+
+    private func makeGrip(_ id: String) -> ThreadDetailsGripView {
+        let grip = ThreadDetailsGripView()
+        grip.setAccessibilityLabel("Move \(ThreadDetailsItems.Order.block(id)?.label ?? id)")
+        grip.onDrag = { [weak self] phase, y in self?.dragChanged(id, phase, y) }
+        content.addSubview(grip)
+        grips[id] = grip
+        return grip
+    }
+
+    private func updateGripAlpha() {
+        for (id, grip) in grips { grip.alphaValue = id == hoveredBlock || id == drag?.id ? 1 : 0 }
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        let p = content.convert(event.locationInWindow, from: nil)
+        hoveredBlock = blockFrames.first { $0.frame.minY <= p.y && p.y < $0.frame.maxY }?.id
+    }
+
+    public override func mouseExited(with event: NSEvent) { hoveredBlock = nil }
+
+    /// dnd-kit's `closestCenter` on the vertical axis, with blocks staying put while one drags; a line marks where it
+    /// lands (after its target when it moves down, before it when it moves up). Dropping saves `threadDetailsOrder`.
+    private func dragChanged(_ id: String, _ phase: ThreadDetailsGripView.Phase, _ y: CGFloat) {
+        switch phase {
+        case .began:
+            drag = Drag(id: id, startY: y, y: y)
+        case .moved:
+            guard var d = drag, d.id == id else { return }
+            d.y = y
+            // `activationConstraint: { distance: 4 }`.
+            if !d.active, abs(d.y - d.startY) < 4 { drag = d; return }
+            d.active = true
+            if let from = blockFrames.firstIndex(where: { $0.id == id }) {
+                let center = blockFrames[from].frame.midY + (d.y - d.startY)
+                let closest = blockFrames.enumerated().min { abs($0.element.frame.midY - center) < abs($1.element.frame.midY - center) }
+                d.target = closest.map { $0.element.id }
+                showDrag(from: from, to: closest?.offset, label: ThreadDetailsItems.Order.block(id)?.label ?? id, y: d.y)
+            }
+            drag = d
+        case .ended, .cancelled:
+            let finished = drag
+            drag = nil
+            hideDrag()
+            guard phase == .ended, let finished, finished.active, let target = finished.target, target != finished.id else { return }
+            ClientSettingsStore.shared.update(["threadDetailsOrder": ThreadDetailsItems.Order.move(order, finished.id, to: target)])
+        }
+        updateGripAlpha()
+    }
+
+    private func showDrag(from: Int, to: Int?, label: String, y: CGFloat) {
+        let width = content.bounds.width
+        for v in viewsOf(blockFrames[from]) { v.alphaValue = 0.4 }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if dropLine.superlayer == nil {
+            dropLine.cornerRadius = 1
+            content.layer?.addSublayer(dropLine)
+        }
+        dropLine.backgroundColor = Themed.color(\.primary).cgColor(in: self)
+        if let to, to != from {
+            let frame = blockFrames[to].frame
+            dropLine.isHidden = false
+            dropLine.frame = CGRect(x: 8, y: from < to ? frame.maxY - 1 : frame.minY - 1, width: width - 16, height: 2)
+        } else {
+            dropLine.isHidden = true
+        }
+        CATransaction.commit()
+        let overlay = dragOverlay
+        overlay.text = label
+        overlay.layer?.backgroundColor = Themed.color(\.popover).cgColor(in: self)
+        overlay.layer?.borderColor = Themed.color(\.border, 0.65).cgColor(in: self)
+        overlay.layer?.shadowColor = Themed.black(0.15).cgColor(in: self)
+        let w = min(width - 16, (label as NSString).size(withAttributes: [.font: DSFont.ui(13)]).width.rounded(.up) + 44)
+        overlay.frame = NSRect(x: 8, y: y - 16, width: w, height: 32)
+        overlay.isHidden = false
+        content.addSubview(overlay)
+    }
+
+    private func hideDrag() {
+        dropLine.isHidden = true
+        dragOverlay.isHidden = true
+        for block in blockFrames { for v in viewsOf(block) { v.alphaValue = 1 } }
+    }
+
+    private func viewsOf(_ block: (id: String, frame: NSRect, section: Bool)) -> [NSView] {
+        if block.section { return sectionView(block.id).map { [$0] } ?? [["servers": servers, "automations": automations, "relationships": lineage][block.id]].compactMap { $0 } }
+        return rows(block.id, density)
+    }
+
+    /// `resolveThreadDetailsOrder`, read from client settings.
+    public var order: [String] = ThreadDetailsItems.Order.defaultOrder { didSet { if order != oldValue { relayout() } } }
+
+    private struct Plan {
+        var frames: [(NSView, NSRect)] = []
+        var versionRules: [CGFloat] = []
+        var automationsRule: CGFloat?
+        var blocks: [(id: String, frame: NSRect, section: Bool)] = []
+        var placeholder = false
+        /// The card's height with its 1pt border.
+        var height: CGFloat = 2
+    }
+
+    /// A block's rows at a density; empty when it shows nothing there (`ThreadDetailsPanel` blocks at 6360).
+    private func rows(_ id: String, _ density: Density) -> [NSView] {
+        let machine = density == .full && showsMachineRow && on("environment")
+        let repo = showsVersionControl && offersGit && isRepo
+        switch id {
+        case "environment": return machine ? [runContext] : []
+        case "workspace": return density == .full && on("workspace") && (showsWorkspaceRow || !machine) ? [workspace] : []
+        case "openIn": return showsOpenIn && density != .essential && on("openIn") ? [openIn] : []
+        case "scripts": return scriptsView.map { [$0] } ?? []
+        case "branch": return (repo && on("branch") ? [branch] : []) + (on("branch") ? pullRequestRows : [])
+        case "git":
+            guard repo else {
+                return showsVersionControl && offersGit && !isRepo && !tracksFolders && showsGitActions && on("gitActions") ? [initGit] : []
+            }
+            let actions: [NSView] = showsGitActions && on("gitActions") && (density == .full || gitActions.primary.mode != .idle) ? [gitActions] : []
+            return actions + (on("changes") ? [changes] : [])
+        case "repositories": return showsRepositories && density != .essential ? repositoryRows : []
+        default: return []
+        }
+    }
+
+    /// A section block's view and height at a density, nil when it shows nothing there.
+    private func section(_ id: String, _ density: Density, tail: [(view: NSView, height: CGFloat)]) -> (view: NSView, height: CGFloat)? {
+        let full = density == .full
+        switch id {
+        case "servers": return full && on("servers") && !servers.isEmpty ? (servers, servers.preferredHeight) : nil
+        case "automations": return full && showsAutomations ? (automations, 1 + automations.preferredHeight) : nil
+        case "relationships": return full && showsLineage ? (lineage, lineage.preferredHeight) : nil
+        default: return tail.first { $0.view === sectionView(id) }
+        }
+    }
+
+    private func sectionView(_ id: String) -> NSView? {
+        switch id {
+        case "tasks": tasks
+        case "usage": usage
+        case "context": context
+        case "machineLoad": machineLoad
+        default: nil
+        }
+    }
+
+    /// `ThreadDetailsBlocks`: the blocks in the saved order, neighbors of one group sharing a section (`px-2 pt-2 pb-2.5`,
+    /// Version Control under a rule at full density), each other block a section of its own.
+    private func plan(_ density: Density, width: CGFloat) -> Plan {
+        var plan = Plan()
+        let inner = width - 16
+        typealias Run = (group: ThreadDetailsItems.Order.Group?, ids: [String])
+        var runs: [Run] = []
+        let tail = tailSections
+        for id in order {
+            guard let block = ThreadDetailsItems.Order.block(id) else { continue }
+            if let group = block.group {
+                guard !rows(id, density).isEmpty else { continue }
+                if let last = runs.last, last.group == group { runs[runs.count - 1].ids.append(id) } else { runs.append((group, [id])) }
+            } else if section(id, density, tail: tail) != nil {
+                runs.append((nil, [id]))
+            }
+        }
+        var y: CGFloat = 0
+        // The sections' own padding runs into the border's last point, so they sit 1pt lower than the rows above them.
+        var shifted = false
+        for run in runs {
+            if let group = run.group {
+                if group == .workspace || density == .full, y > 0 {
+                    // A unit after one that shows takes the rule, Version Control only at full density; no empty
+                    // section steals it (ThreadDetailsBlocks.tsx:171-180 at 6360).
+                    plan.versionRules.append(y)
+                    y += 1
+                }
+                y += 8
+                for id in run.ids {
+                    let top = y
+                    for row in rows(id, density) {
+                        let h = group == .workspace ? 32 : rowHeight(row)
+                        plan.frames.append((row, NSRect(x: 8, y: y, width: inner, height: h)))
+                        y += h
+                    }
+                    plan.blocks.append((id, NSRect(x: 0, y: top, width: width, height: y - top), false))
+                }
+                y += 10
+            } else if let id = run.ids.first, let (view, height) = section(id, density, tail: tail) {
+                if !shifted { shifted = true; y += 1 }
+                var top = y
+                if view === automations {
+                    plan.automationsRule = y
+                    top += 1
+                }
+                (view as? ThreadDetailsUsageSectionView)?.separated = y > 1
+                (view as? ThreadDetailsTasksSectionView)?.separated = y > 1
+                (view as? ThreadDetailsMachineLoadView)?.separated = y > 1
+                plan.frames.append((view, NSRect(x: 0, y: top, width: width, height: height - (top - y))))
+                plan.blocks.append((id, NSRect(x: 0, y: y, width: width, height: height), true))
+                y += height
+            }
+        }
+        if runs.isEmpty {
+            // "Choose what to show" (ThreadDetailsPanel.tsx:289-305).
+            plan.placeholder = true
+            plan.height = 2 + 8 + 32 + 8
+        } else {
+            plan.height = 2 + y - (shifted ? 1 : 0)
+        }
+        return plan
     }
 
     /// The card grows when the usage rows change.
@@ -1062,6 +1290,7 @@ public final class ThreadDetailsCardView: DSView {
         // The rows clip inside the border's curve: 22 less 1, or Redesign's 16 less 1.
         scrollArea.layer?.cornerRadius = frost ? DitherChrome.nested(in: DitherChrome.radius(box.radius), inset: 1) : ThreadDesign.uses3814(dark: dark) ? 15 : Self.innerRadius
         divider.backgroundColor = Themed.color(\.contrastBorder, 0.65).cgColor(in: self)
+        for rule in versionRules { rule.backgroundColor = divider.backgroundColor }
         automationsDivider.backgroundColor = Themed.color(\.border, 0.65).cgColor(in: self)
     }
 
@@ -1121,4 +1350,53 @@ final class RepositoryCountsView: DSView {
         let t = totals.intrinsicContentSize.width
         totals.frame = NSRect(x: bounds.width - t, y: (bounds.height - 16) / 2, width: t, height: 16)
     }
+}
+
+/// `BlockGrip`'s button (ThreadDetailsBlocks.tsx:254-274 at 6360): lucide `grip-vertical` at 12pt in `muted-foreground/70`,
+/// `foreground` on hover, a grab cursor. It reports the pointer's y in its superview while it drags.
+final class ThreadDetailsGripView: DSView {
+    enum Phase { case began, moved, ended, cancelled }
+    var onDrag: ((Phase, CGFloat) -> Void)?
+    private let icon = IconView(name: .gripVertical, size: 12)
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addSubview(icon)
+        setAccessibilityRole(.button)
+        layer?.cornerRadius = 2
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        icon.frame = NSRect(x: (bounds.width - 12) / 2, y: (bounds.height - 12) / 2, width: 12, height: 12)
+    }
+
+    override func updateLayer() {
+        icon.strokeColor = hovered ? Themed.color(\.foreground) : Themed.color(\.mutedForeground, 0.7)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    private func y(_ event: NSEvent) -> CGFloat { superview?.convert(event.locationInWindow, from: nil).y ?? 0 }
+    override func mouseDown(with event: NSEvent) { onDrag?(.began, y(event)) }
+    override func mouseDragged(with event: NSEvent) {
+        NSCursor.closedHand.set()
+        onDrag?(.moved, y(event))
+    }
+    override func mouseUp(with event: NSEvent) { onDrag?(.ended, y(event)) }
+    override func accessibilityPerformPress() -> Bool { false }
 }
