@@ -571,14 +571,17 @@ public final class AppearanceSettingsView: SettingsPageBase {
         let families = installedFamilies
         Task { [weak picker] in
             let options = await families.value
-            picker?.options = options
+            // The default font comes first, found by its displayed name or by "default" (8cce58541c).
+            picker?.optionKeys = ["default"] + options.map { _ in "" }
+            picker?.optionTrailingDetails = ["default"] + options.map { _ in nil }
+            picker?.options = [defaultFamily] + options
         }
         let input = picker.input
         input.size = .sm
         picker.frame.size = NSSize(width: 176, height: 28)
         picker.onChange = { [weak self, weak picker] i in
             guard let picker else { return }
-            self?.context.writeClient?([family: .string(picker.options[i])])
+            self?.context.writeClient?([family: .string(i == 0 ? "" : picker.options[i])])
         }
         input.frame.size = NSSize(width: 176, height: 28)
         input.setAccessibilityLabel("\(title ?? SettingsSearch.title(id)) family")

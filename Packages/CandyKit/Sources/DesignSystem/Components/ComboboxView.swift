@@ -20,6 +20,8 @@ public final class ComboboxView: DSView {
     public var optionKeys: [String] = []
     /// A second line under each option, such as the id of a model whose name differs from it.
     public var optionDetails: [String?] = []
+    /// Small text at an option's end, like the font picker's "default".
+    public var optionTrailingDetails: [String?] = []
     /// What the list says when nothing matches.
     public var emptyText = "No results."
     public let input: InputView
@@ -87,6 +89,7 @@ public final class ComboboxView: DSView {
         let items = shown.map { i in
             var item = MenuItem(options[i], kind: .radio(i == selectedIndex))
             item.subtitle = optionDetails.indices.contains(i) ? optionDetails[i] : nil
+            item.trailingDetail = optionTrailingDetails.indices.contains(i) ? optionTrailingDetails[i] : nil
             return item
         }
         if let list, list.hostPopup.map({ p in host.popups.contains { $0 === p } }) == true {
