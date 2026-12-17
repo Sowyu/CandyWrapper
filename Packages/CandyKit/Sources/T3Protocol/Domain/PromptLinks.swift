@@ -248,7 +248,8 @@ extension PromptLinks {
     public static func project(in projects: [ProjectShell], for repository: Repository) -> ProjectShell? {
         let path = "\(repository.owner)/\(repository.name)".lowercased()
         let keys = Set(repositoryHosts.map { "\($0)/\(path)" })
-        return projects.first { $0.repositoryIdentity.map { keys.contains($0.groupingKey.lowercased()) } ?? false }
+        // An archived checkout is never the link's project (#54944).
+        return projects.first { p in p.archivedAt == nil && (p.repositoryIdentity.map { keys.contains($0.groupingKey.lowercased()) } ?? false) }
     }
 
     /// `findPromptLinkPullRequestThread`: the most recently updated thread linked to the pull request.

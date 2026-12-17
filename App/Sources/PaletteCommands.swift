@@ -1358,7 +1358,12 @@ extension PaletteCommands {
 
     /// `cloneRepository`: `projectClone.start` into the machine's new-projects folder, then the draft, which waits for the clone.
     private func cloneLinkRepository(_ repository: PromptLinks.Repository, link: PromptLinks.NewThread) {
-        guard let env = lastActiveEnvironmentId, let config = threads.composer.config(env), let root = config.newProjectsRoot,
+        // The last active machine when it can clone; without thread history or a local server, the only machine that
+        // can is the clear choice (NewThreadLinkView.tsx at 6347, #51814).
+        let canClone = { (id: String) in self.environments.state(id)?.status == .connected && self.threads.composer.config(id)?.newProjectsRoot != nil }
+        let cloneable = environments.environmentIds.filter(canClone)
+        let chosen = lastActiveEnvironmentId.flatMap { canClone($0) ? $0 : nil } ?? (cloneable.count == 1 ? cloneable[0] : nil)
+        guard let env = chosen, let config = threads.composer.config(env), let root = config.newProjectsRoot,
               config.capabilities.contains("projectCloneTracking") else {
             linkError("Could not open the link", "This machine cannot clone from a link. Update it, or clone the repository from the command palette.")
             return
