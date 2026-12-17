@@ -295,7 +295,8 @@ public final class DiffListView: DSView {
     /// moves by the offset of the next hunk (`additionLine`).
     static func gap(revealing line: Int, side: String, in file: UnifiedDiff.File) -> Int? {
         let hunks = file.hunks
-        guard !hunks.isEmpty else { return nil }
+        // A linked line comes from a URL like `#L9223372036854775807`; diff lines are Int32, so past that it is in no gap.
+        guard !hunks.isEmpty, line > 0, line <= Int(Int32.max) else { return nil }
         var newLine = line
         if side == "left" {
             if hunks.contains(where: { line >= $0.oldStart && line < $0.oldStart + $0.oldCount }) { return nil }

@@ -1896,7 +1896,6 @@ private final class FirstValue: @unchecked Sendable {
 /// it lands (useReviewGuideWriter.ts and PullRequestGuideRunCoordinator.tsx at 6360).
 @MainActor
 final class PullRequestGuideLoader {
-    private let pollInterval: Duration = .seconds(5)
     private var reading = false
     private var poll: Task<Void, Never>?
     private var key = ""
@@ -1973,13 +1972,26 @@ final class PullRequestGuideLoader {
                               toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
         guard poll == nil else { return }
         poll = Task { [weak self, weak view] in
+            var failures = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: self?.pollInterval ?? .seconds(5))
+                try? await Task.sleep(for: Self.pollDelay(afterFailures: failures))
                 guard let self, let view, !Task.isCancelled else { return }
                 if !view.starting, view.result?.running == false, view.readError == nil { self.poll = nil; return }
+                // Only the Guide tab on screen reads again; showing it reads at once and polls anew (loadGuide).
+                guard view.active, view.window != nil else { self.poll = nil; return }
+                failures = view.readError == nil ? 0 : failures + 1
+                // Reads that keep failing stop after a few backed-off tries; the error stays shown until the tab reads again.
+                if failures > Self.pollFailureLimit { self.poll = nil; return }
                 if !self.reading { self.read(view, shell: shell, ref: ref, toast: toast) }
             }
         }
+    }
+
+    static let pollFailureLimit = 4
+
+    /// 5 s while reads succeed, doubling with each failed read up to a minute.
+    nonisolated static func pollDelay(afterFailures failures: Int) -> Duration {
+        .seconds(min(60, 5 << min(failures, 4)))
     }
 
     /// A run this client started ends: a toast when the user isn't looking at the guide.

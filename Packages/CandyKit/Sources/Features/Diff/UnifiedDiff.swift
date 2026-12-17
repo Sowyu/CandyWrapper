@@ -83,6 +83,9 @@ public struct UnifiedDiff: Sendable {
     /// diffed again with what `git diff -w` ignores (space, tab, CR, LF) taken out, so a line that only changed
     /// whitespace becomes context showing its new text. A one-sided hunk stays, since a fresh diff of it can move
     /// changed lines onto repeated context. File counts stay the host's.
+    /// The most changed lines, old and new together, a hunk may have for the whitespace filter to re-diff it.
+    static let whitespaceDiffLimit = 2_000
+
     public func hidingWhitespaceChanges() -> UnifiedDiff {
         var d = self
         func stripped(_ line: Line) -> [UInt8] {
@@ -96,13 +99,18 @@ public struct UnifiedDiff: Sendable {
                 guard hunkLines.contains(where: { $0.kind == .addition }), hunkLines.contains(where: { $0.kind == .deletion }) else { continue }
                 let old = hunkLines.filter { $0.kind != .addition }, new = hunkLines.filter { $0.kind != .deletion }
                 let oldKeys = old.map(stripped), newKeys = new.map(stripped)
+                // Only the lines between the common start and end are diffed.
+                var lo = 0, oldEnd = oldKeys.count, newEnd = newKeys.count
+                while lo < oldEnd, lo < newEnd, oldKeys[lo] == newKeys[lo] { lo += 1 }
+                while oldEnd > lo, newEnd > lo, oldKeys[oldEnd - 1] == newKeys[newEnd - 1] { oldEnd -= 1; newEnd -= 1 }
+                // ponytail: `difference(from:)` is Myers, whose trace grows with the square of the edit, so past
+                // `whitespaceDiffLimit` changed lines the hunk stays as the host sent it; a linear-space diff if that matters.
+                guard (oldEnd - lo) + (newEnd - lo) <= Self.whitespaceDiffLimit else { continue }
                 var removed = Set<Int>(), inserted = Set<Int>()
-                if oldKeys != newKeys {
-                    for change in newKeys.difference(from: oldKeys) {
-                        switch change {
-                        case .remove(let offset, _, _): removed.insert(offset)
-                        case .insert(let offset, _, _): inserted.insert(offset)
-                        }
+                for change in Array(newKeys[lo..<newEnd]).difference(from: Array(oldKeys[lo..<oldEnd])) {
+                    switch change {
+                    case .remove(let offset, _, _): removed.insert(lo + offset)
+                    case .insert(let offset, _, _): inserted.insert(lo + offset)
                     }
                 }
                 let first = d.lines.count
@@ -264,12 +272,12 @@ private struct Parser {
                                         start: Int32(textStart), length: Int32(r.upperBound - textStart))
             switch kind {
             case .context:
-                line.oldNumber = Int32(oldNumber); line.newNumber = Int32(newNumber)
+                line.oldNumber = Int32(clamping: oldNumber); line.newNumber = Int32(clamping: newNumber)
                 oldNumber += 1; newNumber += 1; oldLeft -= 1; newLeft -= 1
             case .addition:
-                line.newNumber = Int32(newNumber); newNumber += 1; newLeft -= 1; file.additions += 1
+                line.newNumber = Int32(clamping: newNumber); newNumber += 1; newLeft -= 1; file.additions += 1
             case .deletion:
-                line.oldNumber = Int32(oldNumber); oldNumber += 1; oldLeft -= 1; file.deletions += 1
+                line.oldNumber = Int32(clamping: oldNumber); oldNumber += 1; oldLeft -= 1; file.deletions += 1
             }
             lines.append(line)
         }
@@ -295,7 +303,8 @@ private struct Parser {
         var old = (1, 1), new = (1, 1)
         for token in parts[1].split(separator: " ") {
             guard let sign = token.first, sign == "-" || sign == "+" else { continue }
-            let nums = token.dropFirst().split(separator: ",").map { Int($0) }
+            // Bounded like the Int32 line numbers, so hunk arithmetic on a hostile header cannot overflow.
+            let nums = token.dropFirst().split(separator: ",").map { Int($0).map { min(max($0, 0), Int(Int32.max)) } }
             guard let start = nums.first ?? nil else { return nil }
             let count = nums.count > 1 ? (nums[1] ?? 1) : 1
             if sign == "-" { old = (start, count) } else { new = (start, count) }

@@ -19,6 +19,37 @@ struct PullRequestCodeOptionsTests {
         #expect(added.files[0].hunks[0].lines.map { added.lines[$0].kind } == [.context, .addition])
     }
 
+    @Test func aRewrittenHugeHunkStaysQuick() {
+        let n = 20_000
+        var patch = "diff --git a/big b/big\n--- a/big\n+++ b/big\n@@ -1,\(n) +1,\(n) @@\n"
+        patch += (1...n).map { "-old \($0)\n" }.joined()
+        patch += (1...n).map { "+new \($0)\n" }.joined()
+        let diff = UnifiedDiff(patch)
+        let clock = ContinuousClock()
+        var hidden = diff
+        let took = clock.measure { hidden = diff.hidingWhitespaceChanges() }
+        // Past the limit the hunk stays as sent, and nothing quadratic runs.
+        #expect(took < .seconds(2))
+        #expect(hidden.files[0].hunks[0].lines.count == 2 * n)
+        // A reindented file of the same size has nothing left to diff once the common ends are trimmed.
+        var indented = "diff --git a/big b/big\n--- a/big\n+++ b/big\n@@ -1,\(n) +1,\(n) @@\n"
+        indented += (1...n).map { "-x\($0)\n" }.joined() + (1...n).map { "+  x\($0)\n" }.joined()
+        let reindent = UnifiedDiff(indented)
+        var shown = reindent
+        #expect(clock.measure { shown = reindent.hidingWhitespaceChanges() } < .seconds(2))
+        #expect(shown.files[0].hunks[0].lines.allSatisfy { shown.lines[$0].kind == .context })
+    }
+
+    @Test func aHugeLinkedLineIsInNoGap() {
+        let d = UnifiedDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -10,2 +10,3 @@\n a\n+b\n c\n")
+        #expect(DiffListView.gap(revealing: Int.max, side: "left", in: d.files[0]) == nil)
+        #expect(DiffListView.gap(revealing: Int.max, side: "right", in: d.files[0]) == nil)
+        #expect(DiffListView.gap(revealing: Int.min, side: "right", in: d.files[0]) == nil)
+        // A hostile hunk header is bounded where it is read.
+        let wild = UnifiedDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -9223372036854775806,2 +1,1 @@\n-a\n-b\n+c\n")
+        #expect(DiffListView.gap(revealing: Int(Int32.max), side: "left", in: wild.files[0]) != -1)
+    }
+
     @Test func lineLinksFindTheCollapsedGap() {
         let d = UnifiedDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -10,2 +10,3 @@\n a\n+b\n c\n@@ -40,1 +41,1 @@\n-d\n+e\n")
         let file = d.files[0]
