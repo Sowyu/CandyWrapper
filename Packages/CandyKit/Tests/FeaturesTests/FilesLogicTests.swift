@@ -17,13 +17,28 @@ struct FilesLogicTests {
         #expect(FilePreviewKind.of("main.swift") == .text)
     }
 
-    /// delimitedPreview.test.ts cases from #36738.
+    /// delimitedPreview.test.ts at 6347, "detects semicolon-separated CSV".
     @Test func semicolonCSV() {
-        #expect(DelimitedTable.parse("a;b\r\n1;2,5", delimiter: ",").rows == [["a", "b"], ["1", "2,5"]])
-        #expect(DelimitedTable.parse("name,notes\nAlice,\"a;b;c\"", delimiter: ",").rows == [["name", "notes"], ["Alice", "a;b;c"]])
-        #expect(DelimitedTable.parse("a,b;c", delimiter: ",").rows == [["a", "b;c"]])
-        #expect(DelimitedTable.parse("id,notes;more;extra\n1,plain\n2,ordinary", delimiter: ",").rows[0] == ["id", "notes;more;extra"])
-        #expect(DelimitedTable.parse("a;b\tvalue", delimiter: "\t").rows == [["a;b", "value"]])
+        let cases: [(String, Character, [[String]])] = [
+            ("Mass, kg;Count\n5;2", ",", [["Mass, kg", "Count"], ["5", "2"]]),
+            ("a;b\r\n1;2,5", ",", [["a", "b"], ["1", "2,5"]]),
+            ("name,notes\nAlice,\"a;b;c\"", ",", [["name", "notes"], ["Alice", "a;b;c"]]),
+            ("\"a, b\";notes\nAlice;\"say \"\"hi\"\"\nagain\"", ",", [["a, b", "notes"], ["Alice", "say \"hi\"\nagain"]]),
+            ("Item;Price, EUR;Notes\nBolt;12,50;\"Blue; large\"\nNut;9,90;\"Red\nMedium\"", ",",
+             [["Item", "Price, EUR", "Notes"], ["Bolt", "12,50", "Blue; large"], ["Nut", "9,90", "Red\nMedium"]]),
+            ("1,5;2,5;\"Blue\"", ",", [["1,5", "2,5", "Blue"]]),
+            ("a,b;c", ",", [["a", "b;c"]]),
+            ("id,notes;more;extra\n1,plain\n2,ordinary", ",", [["id", "notes;more;extra"], ["1", "plain"], ["2", "ordinary"]]),
+            ("id,notes;more;extra\n1,plain;other;last\n2,ordinary;next;end", ",",
+             [["id", "notes;more;extra"], ["1", "plain;other;last"], ["2", "ordinary;next;end"]]),
+            ("12\",name\n24\",a;b;c", ",", [["12\"", "name"], ["24\"", "a;b;c"]]),
+            ("a;b\tvalue", "\t", [["a;b", "value"]]),
+            ("\u{FEFF}\r\n\r\nItem;Price\r\nBolt;3,5\r\n", ",", [["Item", "Price"], ["Bolt", "3,5"]]),
+            ("\n\nA\tB\n\n1\t2\n", "\t", [["A", "B"], [""], ["1", "2"]]),
+        ]
+        for (text, delimiter, rows) in cases {
+            #expect(DelimitedTable.parse(text, delimiter: delimiter).rows == rows, "\(text.debugDescription)")
+        }
     }
 
     @Test func delimitedParsing() {
