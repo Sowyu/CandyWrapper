@@ -2226,8 +2226,7 @@ private struct Builder {
         }
         let rule = "| " + table.alignments.map { a -> String in
             switch a {
-            // ponytail: GFM's `---` parses as left here too, so an explicit `:---` copies as `---` (#53316); keep `none` apart in the parse to write it
-            case .left: "---"
+            case .left: ":---"
             case .center: ":---:"
             case .right: "---:"
             case .none: "---"

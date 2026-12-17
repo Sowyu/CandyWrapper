@@ -100,9 +100,9 @@ struct MarkdownCopyRows6360Tests {
         Case("13e8bab99a", "<ul><li>Intro<p>Details</p></li></ul>", "- Intro\n  Details"),
         Case("13e8bab99a", "<ul><li>Note<blockquote>Quoted</blockquote></li></ul>", "- Note\n  > Quoted"),
         Case("13e8bab99a", "<ul><li>Intro<h3>Title</h3></li></ul>", "- Intro\n  ### Title"),
-        // 77f3fe8131 (#53316): centre and right survive; an explicit left copies as `---`, which the parse can't tell apart.
+        // 77f3fe8131 (#53316): an explicit left, centre and right survive.
         Case("77f3fe8131", "| Name | Role | Score |\n| :--- | :---: | ---: |\n| Alice | Engineer | 10 |", "Alice", "Engineer",
-             "| Alice | Engineer |\n| --- | :---: |"),
+             "| Alice | Engineer |\n| :--- | :---: |"),
         // 4964fb9fff (#52926): a link to a heading keeps its fragment.
         Case("4964fb9fff", "## Setup\n\nSee [Setup](#setup) now", "See", "now", "See [Setup](#setup) now"),
         // 3f6371bcea (#49263), db6121815f (#47998): a heading stays one line and its trailing hashes escape.

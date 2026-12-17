@@ -21,9 +21,9 @@ struct MarkdownTableSelectionCopyTests {
 
     @Test func copiesTheCellsAsATable() {
         let cases: [(from: String, to: String, skipTo: Bool, text: String, cells: Int)] = [
-            ("Name", "20", false, "| Name | Role | Score |\n| --- | :---: | ---: |\n| Alice | Engineer | 10 |\n| Bob | Designer | 20 |", 9),
-            ("Alice", "Engineer", false, "| Alice | Engineer |\n| --- | :---: |", 2),
-            ("Name", "Alice", true, "| Name | Role | Score |\n| --- | :---: | ---: |", 3),
+            ("Name", "20", false, "| Name | Role | Score |\n| :--- | :---: | ---: |\n| Alice | Engineer | 10 |\n| Bob | Designer | 20 |", 9),
+            ("Alice", "Engineer", false, "| Alice | Engineer |\n| :--- | :---: |", 2),
+            ("Name", "Alice", true, "| Name | Role | Score |\n| :--- | :---: | ---: |", 3),
             // One cell copies as plain text.
             ("Alice", "Engineer", true, "Alice", 0),
         ]

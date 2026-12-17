@@ -32,7 +32,9 @@ public struct MarkdownDocument: Sendable, Equatable {
         // and only loose lists need them.
         // Sent messages keep the numbers written on list items (#33820), which only source positions show.
         let keepsNumbers = preservesLineBreaks && mayHaveOrderedList(markdown)
-        let positions = keepsNumbers || mayHaveLooseList(markdown)
+        // A table delimiter with a colon in it may say `:---`, which only the source line tells apart from `---`.
+        let alignedTable = markdown.contains(":-") && markdown.contains("|")
+        let positions = keepsNumbers || alignedTable || mayHaveLooseList(markdown)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true, interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible,
             appliesSourcePositionAttributes: positions)
@@ -49,6 +51,9 @@ public struct MarkdownDocument: Sendable, Equatable {
             for (index, line) in markdown.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
             where line.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\r" }) { blank.insert(index + 1) }
             builder.root.markLooseLists(blank: blank)
+        }
+        if markdown.contains("|") {
+            builder.root.markUnalignedColumns(lines: alignedTable ? markdown.split(separator: "\n", omittingEmptySubsequences: false) : nil)
         }
         var blocks: [MarkdownBlock]
         if keepsNumbers {
@@ -1635,6 +1640,33 @@ private struct Node {
         for index in children.indices {
             if case .node(var child) = children[index] {
                 child.keepWrittenNumbers(lines: lines)
+                children[index] = .node(child)
+            }
+        }
+    }
+
+    /// Apple's parser reads GFM's `---` as left, as `:---` is. A column whose delimiter starts without a colon is
+    /// unaligned, so Copy as Markdown writes an explicit `:---` back as written (markdown-clipboard.ts, #53316).
+    /// `lines` nil means no delimiter row has a colon.
+    mutating func markUnalignedColumns(lines: [Substring]?) {
+        if case .table(var alignments) = kind {
+            if let lines {
+                // The header row is the table's first line (1-based), so the delimiter row sits at that index 0-based.
+                if let delimiter = self.lines?.lowerBound, lines.indices.contains(delimiter) {
+                    var row = lines[delimiter].drop { $0 == " " || $0 == "\t" || $0 == ">" }
+                    if row.first == "|" { row = row.dropFirst() }
+                    for (column, cell) in row.split(separator: "|", omittingEmptySubsequences: false).enumerated() where column < alignments.count {
+                        if alignments[column] == .left, cell.first(where: { $0 != " " && $0 != "\t" }) != ":" { alignments[column] = .none }
+                    }
+                }
+            } else {
+                alignments = alignments.map { $0 == .left ? .none : $0 }
+            }
+            kind = .table(alignments)
+        }
+        for index in children.indices {
+            if case .node(var child) = children[index] {
+                child.markUnalignedColumns(lines: lines)
                 children[index] = .node(child)
             }
         }
