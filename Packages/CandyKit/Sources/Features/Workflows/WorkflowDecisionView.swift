@@ -34,7 +34,11 @@ final class WorkflowDecisionView: DSView {
     private var evidence: [(name: LabelView, line: LabelView)] = []
     private let footer = WorkflowDecisionFooter()
     private var choices: [WorkflowChoiceTile] = []
-    private let reason = TextareaView(placeholder: "Reason (r). Goes with whichever answer you pick.", size: .sm)
+    private let reason: TextareaView = {
+        let t = TextareaView(placeholder: "Reason (r). Goes with whichever answer you pick.", size: .sm)
+        t.rows = 2
+        return t
+    }()
     private let hint = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private let hintKey = KbdView("Enter")
     private let cancel = ButtonView("Cancel", variant: .ghost, size: .xs)
@@ -194,8 +198,11 @@ final class WorkflowDecisionView: DSView {
                 fy += rowH
             }
             fy += 8
-            reason.frame = NSRect(x: fx, y: fy, width: fw, height: 56)
-            fy += 56 + 8
+            // `<Textarea size="sm" rows={2}>`: 48pt, growing with its text (WorkflowInbox.tsx).
+            // Redesign keeps its fixed 56pt box.
+            let reasonH = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 56 : reason.height(forWidth: fw)
+            reason.frame = NSRect(x: fx, y: fy, width: fw, height: reasonH)
+            fy += reasonH + 8
             // `min-h-5 gap-2 text-xs`.
             var hx = fx
             let hw = ceil(hint.textWidth) + 1
