@@ -13,6 +13,13 @@ public enum Speech {
     public static let selectPath = "api/voice/models/select"
     public static let cancelPath = "api/voice/models/cancel"
     public static let unloadPath = "api/voice/models/unload"
+    public static let accelerationPath = "api/voice/acceleration"
+    public static let unloadTimeoutPath = "api/voice/model-unload-timeout"
+    /// `UNLOAD_LABELS` (VoiceSettingsPanel.tsx:161-169), in T3's order.
+    public static let unloadTimeouts: [(value: String, label: String)] = [
+        ("never", "Never"), ("immediately", "Immediately"), ("min_2", "After 2 minutes"), ("min_5", "After 5 minutes"),
+        ("min_10", "After 10 minutes"), ("min_15", "After 15 minutes"), ("hour_1", "After 1 hour"),
+    ]
     public static let transcribePath = "api/voice/transcribe"
     public static let postProcessPath = "api/voice/post-process"
     public static let sampleRate = 16_000.0
@@ -37,6 +44,23 @@ public enum Speech {
         public var supportsBufferedStreaming: Bool
         /// The socket reads `audioEncoding: "pcm16"`.
         public var supportsStreamPcm16: Bool
+        /// "auto", "cpu" or "gpu:<id>" (`SpeechAcceleration`).
+        public var acceleration: String
+        public var gpuDevices: [Gpu]
+        /// `SpeechModelUnloadTimeout`, like "min_15".
+        public var modelUnloadTimeout: String
+
+        /// `SpeechGpuDevice` (contracts speech.ts:182).
+        public struct Gpu: Equatable, Sendable { public var id: String, name: String }
+
+        /// The Hardware select's value (VoiceSettingsPanel.tsx:910-916).
+        public var accelerationLabel: String {
+            switch acceleration {
+            case "auto": "Auto"
+            case "cpu": "CPU"
+            default: gpuDevices.first { "gpu:\($0.id)" == acceleration }?.name ?? "Selected GPU"
+            }
+        }
 
         /// Whether a recording streams (browserVoiceInput.ts:134-141): the model streams and Streaming is on in
         /// Advanced, or the environment buffers for a model that doesn't.
@@ -58,6 +82,11 @@ public enum Speech {
             supportsLanguageDetection = json["supportsLanguageDetection"]?.boolValue ?? false
             supportsTranslation = json["supportsTranslation"]?.boolValue ?? false
             modelLoadState = json["modelLoadState"]?.stringValue
+            acceleration = json["acceleration"]?.stringValue ?? "auto"
+            gpuDevices = json["gpuDevices"]?.arrayValue?.compactMap { d in
+                d["id"]?.stringValue.map { Gpu(id: $0, name: d["name"]?.stringValue ?? $0) }
+            } ?? []
+            modelUnloadTimeout = json["modelUnloadTimeout"]?.stringValue ?? "never"
         }
     }
 
@@ -156,6 +185,9 @@ public enum Speech {
         if detects { return "auto" }
         return languages.first { $0 == "en" } ?? languages.first ?? "auto"
     }
+
+    /// `formatSize` (VoiceSettingsPanel.tsx:146): whole binary megabytes, like "48 MB".
+    public static func sizeLabel(_ bytes: Double) -> String { "\(Int((bytes / 1024 / 1024).rounded())) MB" }
 
     /// `speechModelDownloadPercent`: never 100 before the file is written.
     public static func downloadPercent(_ downloaded: Double, _ size: Double) -> Int {

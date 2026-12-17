@@ -19,7 +19,8 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
 
     override var wantsUpdateLayer: Bool { false }
 
-    func height(forWidth width: CGFloat) -> CGFloat { CGFloat(order.count) * Self.rowHeight + 2 }
+    /// The bordered list, then the wrapper's `pb-2` (VoiceSettingsPanel.tsx:1852).
+    func height(forWidth width: CGFloat) -> CGFloat { CGFloat(order.count) * Self.rowHeight + 2 + 8 }
 
     private func rebuild() {
         rows.forEach { $0.removeFromSuperview() }
@@ -39,6 +40,19 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
             row.up.isEnabled = index > 0
             row.down.isEnabled = index < order.count - 1
             let key = entry.key
+            // dnd-kit's vertical sort: the row follows the pointer and lands as many places away as it moved.
+            row.grip.onDrag = { [weak self, weak row] dy in
+                guard let self, let row else { return }
+                let limit = (CGFloat(-index) * Self.rowHeight)...(CGFloat(self.order.count - 1 - index) * Self.rowHeight)
+                row.frame.origin.y = 1 + CGFloat(index) * Self.rowHeight + min(max(dy, limit.lowerBound), limit.upperBound)
+                row.lifted = true
+            }
+            row.grip.onDrop = { [weak self, weak row] dy in
+                row?.lifted = false
+                self?.needsLayout = true
+                let steps = Int((dy / Self.rowHeight).rounded())
+                if steps != 0 { self?.change { SpeechMicrophones.move($0, key: key, steps: steps) } }
+            }
             row.up.action = { [weak self] in self?.change { SpeechMicrophones.move($0, key: key, steps: -1) } }
             row.down.action = { [weak self] in self?.change { SpeechMicrophones.move($0, key: key, steps: 1) } }
             row.forget?.action = { [weak self] in self?.change { SpeechMicrophones.forget($0, key: key) } }
@@ -71,7 +85,8 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
     override func draw(_ dirtyRect: NSRect) {
         let border = Themed.color(\.border, 0.6)
         border.setStroke()
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        let box = NSRect(x: 0, y: 0, width: bounds.width, height: CGFloat(rows.count) * Self.rowHeight + 2)
+        let outline = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         outline.lineWidth = 1
         outline.stroke()
         border.setFill()
@@ -94,6 +109,16 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
         let up = ButtonView(icon: .arrowUp, variant: .ghostMuted, size: .iconXs)
         let down = ButtonView(icon: .arrowDown, variant: .ghostMuted, size: .iconXs)
         let forget: ButtonView?
+        let grip = Grip()
+        /// `isDragging && "relative z-10 rounded-lg bg-background shadow-md"`.
+        var lifted = false {
+            didSet {
+                guard lifted != oldValue else { return }
+                if lifted, let superview { superview.addSubview(self, positioned: .above, relativeTo: nil) }
+                needsDisplay = true
+                restyle()
+            }
+        }
         private let kind: Badge?
 
         init(position index: Int, name text: String, badge kind: Badge?, canForget: Bool) {
@@ -121,7 +146,7 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
             setAccessibilityElement(true)
             setAccessibilityRole(.row)
             setAccessibilityLabel([text, badge.isHidden ? nil : badge.text].compactMap { $0 }.joined(separator: ", "))
-            [position, name, badge, up, down].forEach(addSubview)
+            [position, name, badge, grip, up, down].forEach(addSubview)
             forget.map(addSubview)
             restyle()
         }
@@ -129,6 +154,13 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
 
         private func restyle() {
             if kind == .inUse { badge.layer?.backgroundColor = Themed.color(\.success, 0.12).cgColor }
+            wantsLayer = true
+            layer?.cornerRadius = 8
+            layer?.backgroundColor = lifted ? Themed.color(\.background).cgColor(in: self) : nil
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = lifted ? 0.1 : 0
+            layer?.shadowRadius = 3
+            layer?.shadowOffset = CGSize(width: 0, height: -4)
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -146,12 +178,63 @@ final class MicrophoneOrderListView: DSView, SettingsGroupRow {
             up.frame = NSRect(x: buttonsX, y: (h - 24) / 2, width: 24, height: 24)
             down.frame = NSRect(x: buttonsX + 26, y: (h - 24) / 2, width: 24, height: 24)
             forget?.frame = NSRect(x: buttonsX + 52, y: (h - 24) / 2, width: 24, height: 24)
+            grip.frame = NSRect(x: buttonsX - 8 - 24, y: (h - 24) / 2, width: 24, height: 24)
             let nameX: CGFloat = 12 + 16 + 8
             let badgeWidth = badge.isHidden ? 0 : ceil(badge.intrinsicContentSize.width) + (kind == .inUse ? 8 : 0)
-            let nameWidth = min(ceil(name.intrinsicContentSize.width), buttonsX - 8 - nameX - (badgeWidth > 0 ? badgeWidth + 8 : 0))
+            let nameWidth = min(ceil(name.intrinsicContentSize.width), grip.frame.minX - 8 - nameX - (badgeWidth > 0 ? badgeWidth + 8 : 0))
             name.frame = NSRect(x: nameX, y: (h - 20) / 2, width: max(0, nameWidth), height: 20)
             badge.frame = NSRect(x: nameX + nameWidth + 8, y: (h - 15) / 2, width: badgeWidth, height: 15)
             badge.alignment = .center
+        }
+    }
+
+    /// The drag handle: `size-6 text-muted-foreground/70 hover:text-foreground cursor-grab`, hidden from accessibility,
+    /// which reorders with the arrow buttons instead.
+    final class Grip: DSView {
+        private let icon = IconView(name: .gripVertical, size: 14)
+        private var hovered = false { didSet { needsDisplay = true } }
+        private var start: CGFloat?
+        var onDrag: ((CGFloat) -> Void)?
+        var onDrop: ((CGFloat) -> Void)?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            addSubview(icon)
+            setAccessibilityElement(false)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() {
+            super.layout()
+            icon.frame = NSRect(x: (bounds.width - 14) / 2, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        }
+        override func updateLayer() {
+            super.updateLayer()
+            icon.strokeColor = hovered || start != nil ? Themed.color(\.foreground) : Themed.color(\.mutedForeground, 0.7)
+        }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { hovered = true }
+        override func mouseExited(with event: NSEvent) { hovered = false }
+        override func cursorUpdate(with event: NSEvent) { (start == nil ? NSCursor.openHand : NSCursor.closedHand).set() }
+        override func mouseDown(with event: NSEvent) {
+            start = event.locationInWindow.y
+            NSCursor.closedHand.set()
+            needsDisplay = true
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            onDrag?(start - event.locationInWindow.y)
+        }
+        override func mouseUp(with event: NSEvent) {
+            guard let start else { return }
+            self.start = nil
+            NSCursor.openHand.set()
+            needsDisplay = true
+            onDrop?(start - event.locationInWindow.y)
         }
     }
 }

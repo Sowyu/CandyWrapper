@@ -328,6 +328,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
             "mode": .string("repo_conventions"), "customInstructions": .string(""), "followChangeRequestTemplates": .bool(true),
         ])),
         "sourceControlWriterModelSelection": SettingSpec(.any, .null),
+        // Voice (6316 contracts settings.ts:1529-1533): the shared dictionary and the cleanup model.
+        "speechProjectCustomWords": SettingSpec(.any, .array([])),
+        "speechPostProcessingModelSelection": SettingSpec(.any, .null),
         // Review guides, a server beta (settings.ts:1286-1302).
         "reviewGuidesEnabled": SettingSpec(.bool, .bool(false)),
         "reviewGuideModelSelection": SettingSpec(.any, .null),

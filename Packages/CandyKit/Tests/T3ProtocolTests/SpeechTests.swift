@@ -81,6 +81,21 @@ struct SpeechTests {
         }
     }
 
+    /// The engine rows read `acceleration`, `gpuDevices` and `modelUnloadTimeout` (contracts speech.ts:302-306).
+    @Test func statusReadsTheEngineFields() {
+        var status = Speech.Status(.object([
+            "supported": .bool(true), "acceleration": .string("gpu:0"), "modelUnloadTimeout": .string("min_15"), "modelLoadState": .string("loaded"),
+            "gpuDevices": .array([.object(["id": .string("0"), "name": .string("Apple M4")])]),
+        ]))
+        #expect(status.accelerationLabel == "Apple M4")
+        #expect(status.modelUnloadTimeout == "min_15" && status.modelLoadState == "loaded")
+        status.acceleration = "gpu:9"
+        #expect(status.accelerationLabel == "Selected GPU")
+        #expect(Speech.Status(.object(["supported": .bool(true)])).accelerationLabel == "Auto")
+        #expect(Speech.sizeLabel(50_466_000) == "48 MB")
+        #expect(Speech.unloadTimeouts.map(\.value) == ["never", "immediately", "min_2", "min_5", "min_10", "min_15", "hour_1"])
+    }
+
     @Test func effectiveLanguageFollowsTheModel() {
         #expect(Speech.effectiveLanguage(languages: ["en"], detects: false, intent: "auto") == "en")
         #expect(Speech.effectiveLanguage(languages: ["en", "de"], detects: true, intent: "auto") == "auto")

@@ -6,8 +6,8 @@ import T3Protocol
 /// with, Model, Language, Your dictionary, Clean up transcripts, Raw audio and a folded Advanced, then Read aloud.
 /// Dictation goes to an environment that transcribes (`voiceTranscription`); its status and models load from
 /// `/api/voice/*` when the page opens.
-// ponytail: environment transcription only. Apple Speech ("On this Mac") and the cloud providers with their key
-// dialogs, the model browser, hardware and unload rows and the project dictionary come when someone asks for them.
+// ponytail: environment transcription only. Apple Speech ("On this Mac"), the cloud providers with their key
+// dialogs, the model browser and the transcription test come when someone asks for them.
 public final class VoiceSettingsView: ScopedSettingsPage {
     private var advanced: SettingsAdvancedRows?
     /// The status and models of the environment the page describes, by environment id.
@@ -23,7 +23,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         body = [transcriptionSection(), readAloudSection()]
     }
     required init?(coder: NSCoder) { fatalError() }
-    isolated deinit { downloadPoll?.invalidate() }
+    isolated deinit { downloadPoll?.invalidate(); memoryPoll?.invalidate() }
 
     // MARK: Destination
 
@@ -83,6 +83,58 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { downloadPoll?.invalidate(); downloadPoll = nil }
+        syncMemoryPoll()
+    }
+
+    /// A POST to the described environment; a failure is a toast titled `failure`. The status reloads after either.
+    private func send(_ failure: String, _ path: String, _ body: JSONValue?) {
+        guard let env = describedEnvironment.id, let request = context.voiceRequest else { return }
+        Task { @MainActor [weak self] in
+            do { _ = try await request(env, "POST", path, body) } catch { self?.context.toast?(failure, "\(error)", .error) }
+            self?.loadStatus(force: true)
+        }
+    }
+
+    // MARK: Model memory
+
+    private var memoryRow: (row: SettingsRowView, button: ButtonView)?
+    /// `modelLoadState`: "loaded", "unloaded" or "busy"; "unavailable" when a poll fails; nil right after Unload now.
+    private var memoryState: String? { didSet { applyMemory() } }
+    private var memoryPoll: Timer?
+
+    /// `SpeechModelMemoryRow` (VoiceSettingsPanel.tsx:793-855).
+    private func applyMemory() {
+        guard let (row, button) = memoryRow else { return }
+        row.detail = switch memoryState {
+        case "busy": "The speech engine is busy."
+        case "unloaded": "No speech model is loaded."
+        case "unavailable": "Model memory status is unavailable."
+        default: "The model reloads the next time you transcribe."
+        }
+        button.isEnabled = memoryState == "loaded"
+    }
+
+    /// T3 polls the status every second while Advanced is open; here only while the page is on screen too.
+    private func syncMemoryPoll() {
+        let wanted = advanced?.isOpen == true && window != nil && memoryRow?.row.isHidden == false
+        if wanted, memoryPoll == nil {
+            memoryPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pollMemory() }
+            }
+        } else if !wanted, let poll = memoryPoll {
+            poll.invalidate()
+            memoryPoll = nil
+        }
+    }
+
+    private func pollMemory() {
+        guard let env = describedEnvironment.id, let request = context.voiceRequest else { return }
+        Task { @MainActor [weak self] in
+            let json = try? await request(env, "GET", Speech.statusPath, nil)
+            guard let self, self.memoryPoll != nil else { return }
+            let status = json.map(Speech.Status.init)
+            self.memoryState = status?.supported == true ? status?.modelLoadState ?? "unavailable" : "unavailable"
+        }
     }
 
     private func run(_ failure: String, _ path: String, modelId: String) {
@@ -142,7 +194,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
         let advancedRows = advancedRows(cleanupOn: { [weak self] in self?.client["voiceCleanupGrant"] != .null })
         let advanced = SettingsAdvancedRows(rows: advancedRows.rows)
-        advanced.onHeightChange = { [weak self] in self?.onHeightChange?() }
+        advanced.onHeightChange = { [weak self] in self?.syncMemoryPoll(); self?.onHeightChange?() }
         self.advanced = advanced
 
         destinationSelect.onChange = { [weak self] i in
@@ -218,7 +270,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                     case "downloadable": "Not downloaded"
                     default: needsSelection ? nil : "Ready"
                     }
-                    model.detail = "\(name) · \(StorageCleanupReport.formatBytes(size))" + (stateLabel.map { " · \($0)" } ?? "")
+                    model.detail = "\(name) · \(Speech.sizeLabel(size))" + (stateLabel.map { " · \($0)" } ?? "")
                     modelButton.isHidden = state != "downloadable" && !needsSelection
                     modelButton.title = needsSelection ? "Use model" : "Download"
                     modelButton.icon = needsSelection ? nil : .download
@@ -268,7 +320,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         micList.onChange = { [weak self] order in self?.context.writeClient?(SpeechMicrophones.patch(order)) }
         let refreshMics = ButtonView(icon: .refreshCw, variant: .outline, size: .iconSm)
         refreshMics.setAccessibilityLabel("Refresh microphones")
-        refreshMics.toolTip = "Refresh microphones"
+        refreshMics.setTooltip("Refresh microphones")  // SharedTooltipTrigger, VoiceSettingsPanel.tsx:1832-1848
         refreshMics.action = { [weak self, weak micList] in
             guard let self, let micList else { return }
             let devices = DictationMicrophoneList.connected()
@@ -309,6 +361,55 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         let filler = clientSwitch("remove-filler-words", "Drop “um” and “uh” from transcripts.", key: "speechRemoveFillerWords",
                                   label: "Remove filler words", title: "Remove filler words")
 
+        // `SpeechEngineRows` (VoiceSettingsPanel.tsx:858-972): only while the environment's model is supported.
+        let streaming = clientSwitch("speech-streaming", "", key: "speechStreaming", label: "Streaming transcription", title: "Streaming transcription")
+        let hardwareSelect = settingsSelect([], width: nil, hideIndicator: false)
+        hardwareSelect.setAccessibilityLabel("Transcription hardware")
+        let hardware = row("speech-hardware", title: "Hardware", detail: "Auto uses the environment’s GPU when it has one.", control: hardwareSelect)
+        hardwareSelect.onChange = { [weak self] i in
+            guard let self, let status = self.status?.value else { return }
+            let values = ["auto", "cpu"] + status.gpuDevices.map { "gpu:\($0.id)" }
+            guard values.indices.contains(i), values[i] != status.acceleration else { return }
+            self.send("Could not change transcription hardware", Speech.accelerationPath, .object(["acceleration": .string(values[i])]))
+        }
+        let unloadSelect = settingsSelect(Speech.unloadTimeouts.map(\.label), width: nil, hideIndicator: false)
+        unloadSelect.setAccessibilityLabel("Unload model")
+        let unload = row(nil, title: "Unload model", detail: "Release the model’s memory on the environment after it sits idle.", control: unloadSelect)
+        unloadSelect.onChange = { [weak self] i in
+            guard let self, Speech.unloadTimeouts.indices.contains(i), Speech.unloadTimeouts[i].value != self.status?.value?.modelUnloadTimeout else { return }
+            self.send("Could not change when the model unloads", Speech.unloadTimeoutPath, .object(["timeout": .string(Speech.unloadTimeouts[i].value)]))
+        }
+        let unloadNow = ButtonView("Unload now", variant: .outline, size: .sm)
+        let memory = row(nil, title: "Model memory", detail: "", control: unloadNow)
+        unloadNow.action = { [weak self] in
+            self?.memoryState = nil
+            self?.send("Could not unload the model", Speech.unloadPath, nil)
+        }
+        memoryRow = (memory, unloadNow)
+        let engineRows: [NSView] = [streaming, hardware, unload, memory]
+
+        // `ProjectDictionaryRow` (VoiceSettingsPanel.tsx:516-547): the environment's words, per project at a project scope.
+        let dictionaryHeader = SettingsAdvancedGroupHeader("Dictionary")
+        let shared = row("speech-project-dictionary", title: "Shared dictionary", detail: "Used by everyone who dictates on this environment.")
+        let sharedEditor = SpeechDictionaryEditor(label: "shared dictionary")
+        sharedEditor.onChange = { [weak self] words in self?.context.patchServer(["speechProjectCustomWords": words]) }
+        shared.footer = sharedEditor
+        _ = bindServerRow(shared, keys: ["speechProjectCustomWords"], reset: nil)
+
+        // `CleanupModelRow` (VoiceSettingsPanel.tsx:549-673): off uses the environment's text generation model.
+        let cleanupModelSwitch = SwitchView(isOn: false)
+        cleanupModelSwitch.setAccessibilityLabel("Use a separate cleanup model")
+        let cleanupModelPicker = SettingsModelPickerControl(context: context, key: "speechPostProcessingModelSelection")
+        let cleanupModelGroup = SettingsControlGroup([cleanupModelPicker, cleanupModelSwitch])
+        let cleanupModel = row("speech-post-processing-model", title: "Cleanup model",
+                               detail: "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
+                               control: cleanupModelGroup)
+        _ = bindServerRow(cleanupModel, keys: ["speechPostProcessingModelSelection"], reset: nil)
+        cleanupModelSwitch.onChange = { [weak self] on in
+            guard let self else { return }
+            self.context.patchServer(["speechPostProcessingModelSelection": on ? self.server["textGenerationModelSelection"] : .null])
+        }
+
         let cleanupHeader = SettingsAdvancedGroupHeader("Cleanup")
         let instructions = clientSelect("speech-post-processing-instructions", nil, key: "speechPostProcessingPrompt",
                                         options: [], width: nil, hideIndicator: false, label: "Cleanup instructions")
@@ -333,14 +434,43 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         }
         let correction = row("speech-correction-word", title: "Correction cue", detail: "The phrase you say to fix a mistake, like “scratch that”.", control: cue)
 
-        let rows: [any SettingsGroupRow] = [micHeader, microphone, testRow, shortcut, recognitionHeader, translate, silence, filler, cleanupHeader, instructions, correction]
+        let rows: [any SettingsGroupRow] = [micHeader, microphone, testRow, shortcut, recognitionHeader, translate, silence, filler,
+                                              streaming, hardware, unload, memory, dictionaryHeader, shared,
+                                              cleanupHeader, instructions, cleanupModel, correction]
         let refresh = { [weak self] in
             guard let self else { return }
             let status = self.status?.value
             micList.order = SpeechMicrophones.order(self.client)
             translate.isHidden = status?.supportsTranslation != true
+            let supported = status?.supported == true
+            engineRows.forEach { $0.isHidden = !supported }
+            if let status, supported {
+                (streaming.control as? SwitchView)?.isEnabled = status.supportsStreaming
+                streaming.detail = status.supportsStreaming
+                    ? "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind."
+                    : "This model doesn’t support native streaming."
+                hardwareSelect.options = ["Auto", "CPU"] + status.gpuDevices.map(\.name)
+                hardwareSelect.selectedIndex = status.acceleration == "auto" ? 0 : status.acceleration == "cpu" ? 1
+                    : status.gpuDevices.firstIndex { "gpu:\($0.id)" == status.acceleration }.map { $0 + 2 }
+                hardwareSelect.valueLabels = hardwareSelect.options.indices.map { $0 == hardwareSelect.selectedIndex ? status.accelerationLabel : hardwareSelect.options[$0] }
+                unloadSelect.selectedIndex = Speech.unloadTimeouts.firstIndex { $0.value == status.modelUnloadTimeout }
+                memory.isHidden = status.modelLoadState == nil
+                if self.memoryPoll == nil { self.memoryState = status.modelLoadState }
+            }
+            self.syncMemoryPoll()
             let on = cleanupOn()
-            for r in [cleanupHeader, instructions, correction] as [NSView] { r.isHidden = !on }
+            for r in [cleanupHeader, instructions, cleanupModel, correction] as [NSView] { r.isHidden = !on }
+            let project = self.context.scope.isProjectScope
+            shared.title = project ? "Project dictionary" : "Shared dictionary"
+            shared.detail = project ? "Used by everyone who dictates in \(self.context.scope.label)." : "Used by everyone who dictates on this environment."
+            sharedEditor.label = project ? "project dictionary" : "shared dictionary"
+            sharedEditor.words = self.server["speechProjectCustomWords"]
+            sharedEditor.isDisabled = !self.context.scope.environments.contains { $0.connected }
+            let separate = self.server["speechPostProcessingModelSelection"] != .null
+            cleanupModelSwitch.isOn = separate
+            cleanupModelPicker.isHidden = !separate
+            cleanupModelPicker.refresh()
+            cleanupModelGroup.invalidateIntrinsicContentSize()
             let custom = self.client["speechPostProcessingPrompt"]["mode"]?.stringValue == "custom"
             instructionsSelect.selectedIndex = custom ? 1 : 0
             instructions.detail = custom ? "Your own instructions for cleanup." : "Fix punctuation, numbers, lists, and spoken corrections."
@@ -353,7 +483,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     /// Search targets under Advanced open it first (`advancedTargetIds`, VoiceSettingsPanel.tsx:1508-1523).
     public override func anchor(_ id: String) -> NSView? {
         if ["voice-input", "voice-microphone", "microphone-test", "dictation-shortcut-mode", "speech-silence-filtering", "remove-filler-words",
-            "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
+            "speech-streaming", "speech-hardware", "speech-project-dictionary", "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
         return super.anchor(id)
     }
 
@@ -397,8 +527,12 @@ final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
     private var chips: [Chip] = []
     var onChange: ((JSONValue) -> Void)?
     var words: JSONValue = .array([]) { didSet { if words != oldValue { rebuild() } } }
+    var label: String { didSet { input.setAccessibilityLabel("Add a word or phrase to the \(label)") } }
+    /// No connected environment to save to (`disabled={scope.connectedEnvironments.length === 0}`).
+    var isDisabled = false { didSet { add.isEnabled = !isDisabled; input.isEnabled = !isDisabled } }
 
     init(label: String) {
+        self.label = label
         super.init(frame: .zero)
         input.setAccessibilityLabel("Add a word or phrase to the \(label)")
         input.onSubmit = { [weak self] in self?.commit() }

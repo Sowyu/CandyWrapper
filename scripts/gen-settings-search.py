@@ -141,8 +141,7 @@ UNPORTED_IDS = {"screen-reader-announcements", "keep-awake-while-agents-work", "
                 # 6316 rows owned by other agents or not drawn yet (docs/research/nightly-diff-6316-settings-panels.md S6).
                 "minimap-system-audio",
                 # Voice rows not drawn yet (VoiceSettingsView.swift's ponytail note).
-                "speech-project-dictionary", "speech-post-processing-model", "speech-models", "speech-hardware",
-                "speech-streaming", "transcription-test"}
+                "speech-models", "transcription-test"}
 
 
 def swift_string(literal):
