@@ -185,7 +185,7 @@ final class DelimitedTableView: NSView, NSMenuItemValidation {
     }
 
     /// The file's text. Select All then Copy puts all of it on the pasteboard, also the rows off screen (#45177).
-    private(set) var source: String?
+    var source: String?
     private(set) var allSelected = false { didSet { if allSelected != oldValue { canvas.needsDisplay = true } } }
 
     override var acceptsFirstResponder: Bool { source != nil }

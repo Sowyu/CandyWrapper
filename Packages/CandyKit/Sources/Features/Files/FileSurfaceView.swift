@@ -551,6 +551,8 @@ public final class FileSurfaceView: DSView {
             return SQLiteFileView(url: url)
         case .epub:
             return EpubFileView(url: url)
+        case .office where path.lowercased().hasSuffix(".ods"):
+            return OdsFileView(url: url)
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
