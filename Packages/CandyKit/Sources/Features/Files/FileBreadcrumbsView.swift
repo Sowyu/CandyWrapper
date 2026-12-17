@@ -163,7 +163,7 @@ final class CrumbButton: DSView {
 /// border, body rows `even:bg-muted/30` with `border-border/60`, cells `px-3 py-1.5 max-w-80`,
 /// wrapping. Only the visible part is drawn, into a viewport-sized canvas over the scroller, so
 /// a 100 x 30 table costs one window-sized layer.
-final class DelimitedTableView: NSView {
+final class DelimitedTableView: NSView, NSMenuItemValidation {
     let rows: [[String]]
     let truncated: Bool
     private let scroll = NSScrollView()
@@ -181,6 +181,32 @@ final class DelimitedTableView: NSView {
     convenience init(text: String, delimiter: Character) {
         let parsed = DelimitedTable.parse(text, delimiter: delimiter)
         self.init(rows: parsed.rows, truncated: parsed.truncated)
+        source = text
+    }
+
+    /// The file's text. Select All then Copy puts all of it on the pasteboard, also the rows off screen (#45177).
+    private(set) var source: String?
+    private(set) var allSelected = false { didSet { if allSelected != oldValue { canvas.needsDisplay = true } } }
+
+    override var acceptsFirstResponder: Bool { source != nil }
+
+    override func mouseDown(with event: NSEvent) {
+        allSelected = false
+        if source != nil { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
+
+    override func selectAll(_ sender: Any?) { allSelected = source != nil }
+
+    @objc func copy(_ sender: Any?) {
+        guard allSelected, let source else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(source, forType: .string)
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(copy(_:)) { return allSelected }
+        return item.action == #selector(selectAll(_:)) ? source != nil : true
     }
 
     /// A header row followed by body rows.
@@ -271,6 +297,10 @@ final class DelimitedTableView: NSView {
                 Themed.color(\.border, 0.6).setFill()
             }
             NSRect(x: -offset.x, y: top + h - 1, width: tableWidth, height: 1).fill(using: .sourceOver)
+            if allSelected {
+                NSColor.selectedTextBackgroundColor.withAlphaComponent(0.5).setFill()
+                NSRect(x: -offset.x, y: top, width: tableWidth, height: h).fill(using: .sourceOver)
+            }
             var x = -offset.x
             for (c, cell) in rows[r].enumerated() where c < columnWidths.count {
                 let rect = NSRect(x: x + 12, y: top + 6, width: max(1, columnWidths[c] - 24), height: h - 13)

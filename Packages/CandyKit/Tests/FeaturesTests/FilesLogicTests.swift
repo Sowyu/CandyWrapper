@@ -336,3 +336,25 @@ struct MarkdownImageBaseTests {
         #expect(asked.count == 1)
     }
 }
+
+/// #45177: Select All then Copy in a CSV preview copies every row, also those off screen.
+@MainActor
+struct DelimitedTableCopyTests {
+    @Test func selectAllCopiesTheWholeFile() {
+        let text = "a,b\n" + (0..<2000).map { "\($0),x" }.joined(separator: "\n")
+        let table = DelimitedTableView(text: text, delimiter: ",")
+        table.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        table.layoutSubtreeIfNeeded()
+        let copy = NSMenuItem(title: "Copy", action: #selector(DelimitedTableView.copy(_:)), keyEquivalent: "")
+        #expect(!table.validateMenuItem(copy))
+        table.selectAll(nil)
+        #expect(table.validateMenuItem(copy))
+        let board = NSPasteboard.general
+        let before = board.string(forType: .string)
+        table.copy(nil)
+        #expect(board.string(forType: .string) == text)
+        if let before { board.clearContents(); board.setString(before, forType: .string) }
+        // A SQLite table has no file text to copy.
+        #expect(!DelimitedTableView(rows: [["a"], ["1"]]).acceptsFirstResponder)
+    }
+}
