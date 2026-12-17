@@ -133,10 +133,15 @@ final class PaletteCommands {
             default: self?.searchMessages(query)
             }
         }
-        overlay.onDismiss = { [weak self, weak overlay] in if self?.overlay === overlay { self?.overlay = nil } }
+        overlay.onDismiss = { [weak self, weak overlay] in
+            if self?.overlay === overlay { self?.overlay = nil; self?.threads.ports?.stopRetrying() }
+        }
         // A path typed anywhere browses folders on the add-project machine (`isBrowsing`).
         controller.browse = { [weak self] query in self?.addProjectFlow.browseMode(query) }
         self.overlay = overlay
+        // "Forwarded ports" shows once a probe finds another machine; it probes only while the palette is open.
+        threads.ports?.onChange = { [weak self] in self?.controller?.refresh() }
+        threads.ports?.probeAll(retrying: true)
         if newThreadIn, let page = newThreadInPage() { controller.push(page) }
         overlay.present(in: window)
         if let query { controller.replaceQuery(query) }
@@ -363,6 +368,7 @@ final class PaletteCommands {
         searchTask?.cancel()
         search = nil
         pendingQuery = nil
+        threads.ports?.stopRetrying()
         let closing = overlay
         overlay = nil
         closing?.close()
@@ -458,6 +464,7 @@ final class PaletteCommands {
                                         title: "Find on page in browser", icon: .textSearch, shortcutCommand: "preview.find",
                                         action: .run({ [weak self] in self?.threads.browser.findOnPage() }, keepOpen: false)))
         }
+        if let entry = portForwardEntry() { actions.append(entry) }
         actions += promptLinkEntries()
         let reference = commands.threadReferenceTarget
         if let target = reference {
@@ -635,6 +642,92 @@ final class PaletteCommands {
 
     /// "Copy prompt link" and, when the project has a repository, "Copy prompt link with repo and model"
     /// (CommandPalette.tsx:1708-1757 at 6316): the open thread's or draft's composer prompt as a hosted-app link.
+    // MARK: Forwarded ports
+
+    /// "Forwarded ports" (CommandPalettePortForwardItems.tsx at 6316): each forward with its actions, then ports to
+    /// forward from the open thread's servers or the query. Shown while a forward exists or another machine may forward.
+    private func portForwardEntry() -> PaletteEntry? {
+        guard let ports = threads.ports else { return nil }
+        guard !ports.forwards.isEmpty || !portForwardSources(ports).isEmpty else { return nil }
+        let mode = CommandPaletteController.Mode(name: "port-forwards", placeholder: PaletteSearch.placeholder(inSubmenu: true),
+                                                 footerActionLabel: "Select") { [weak self] query in
+            let groups = self?.portForwardGroups(query) ?? []
+            return (PaletteSearch.filter(groups, query: query, isInSubmenu: true, projectItems: [], threadItems: []),
+                    "No matching commands, projects, or threads.")
+        }
+        return PaletteEntry(value: "action:port-forwards", searchTerms: ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"],
+                            title: "Forwarded ports", icon: .cable,
+                            action: .submenu(PalettePage(addonIcon: .cable, groups: [], initialQuery: "", mode: mode)))
+    }
+
+    /// Environments on another machine that may forward; an environment still probing isn't one yet.
+    private func portForwardSources(_ ports: PortForwardController) -> [String] {
+        ports.forwardable.filter { ports.locality($0) == .remote }
+    }
+
+    private func portForwardGroups(_ query: String) -> [PaletteGroup] {
+        guard let ports = threads.ports else { return [] }
+        let forwards = ports.forwards
+        let sources = portForwardSources(ports)
+        var groups: [PaletteGroup] = []
+        if !forwards.isEmpty {
+            groups.append(PaletteGroup(value: "port-forwards:forwarded", label: "Forwarded", items: forwards.map { forwardedEntry($0, ports) }))
+        }
+        var start: [PaletteEntry] = []
+        // Only a forwardable thread's servers are listed.
+        if let id = threads.openThreadId, let env = id.environmentId, sources.contains(env) {
+            for server in threads.browser.threadServers(id) where ports.find(env, port: server.port) == nil
+                && !start.contains(where: { $0.value == "port-forward:start:\(env):\(server.port)" }) {
+                start.append(PaletteEntry(value: "port-forward:start:\(env):\(server.port)", searchTerms: [String(server.port), server.processName ?? "", "forward"],
+                                          title: "Forward localhost:\(server.port)",
+                                          description: [ports.label(env), server.processName ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
+                                          icon: .cable, action: .run({ ports.start(env, port: server.port) }, keepOpen: false)))
+            }
+        }
+        if let port = Self.parsePort(query) {
+            for env in sources where ports.find(env, port: port) == nil && !start.contains(where: { $0.value == "port-forward:start:\(env):\(port)" }) {
+                start.append(PaletteEntry(value: "port-forward:start:\(env):\(port)", searchTerms: [String(port), "forward"],
+                                          title: "Forward port \(port) from \(ports.label(env))", icon: .cable,
+                                          action: .run({ ports.start(env, port: port) }, keepOpen: false)))
+            }
+        }
+        if start.isEmpty, !sources.isEmpty {
+            start.append(PaletteEntry(value: "port-forward:hint", searchTerms: [], title: "Type a port number to forward it", icon: .cable,
+                                      isDisabled: true, action: .run({}, keepOpen: true)))
+        }
+        groups.append(PaletteGroup(value: "port-forwards:start", label: start.isEmpty ? "" : "Forward a port", items: start))
+        return groups
+    }
+
+    private func forwardedEntry(_ forward: PortForward, _ ports: PortForwardController) -> PaletteEntry {
+        let address = "localhost:\(forward.localPort)"
+        let environment = ports.label(forward.environmentId)
+        let url = forward.url()
+        let actions = [
+            PaletteEntry(value: "port-forward:open", searchTerms: ["open", "browser"], title: "Open in browser", icon: .externalLink,
+                         action: .run({ if let url { NSWorkspace.shared.open(url) } }, keepOpen: false)),
+            PaletteEntry(value: "port-forward:copy", searchTerms: ["copy", "address", "url"], title: "Copy address", icon: .clipboardCopy,
+                         action: .run({
+                             NSPasteboard.general.clearContents()
+                             NSPasteboard.general.setString(url?.absoluteString ?? "", forType: .string)
+                         }, keepOpen: false)),
+            PaletteEntry(value: "port-forward:stop", searchTerms: ["stop", "remove", "close"], title: "Stop forwarding", icon: .square,
+                         action: .run({ ports.stop(forward) }, keepOpen: false)),
+        ]
+        return PaletteEntry(value: "port-forward:\(forward.environmentId):\(forward.remotePort)",
+                            searchTerms: [address, String(forward.remotePort), environment, "forwarded port"],
+                            title: address, description: "Port \(forward.remotePort) on \(environment)", icon: .cable,
+                            action: .submenu(PalettePage(addonIcon: .cable, groups: [PaletteGroup(value: "port-forward-actions", label: address, items: actions)])))
+    }
+
+    /// A query of one to five digits naming a port.
+    static func parsePort(_ query: String) -> Int? {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard (1...5).contains(trimmed.count), trimmed.allSatisfy(\.isASCII), trimmed.allSatisfy(\.isNumber),
+              let port = Int(trimmed), (1...65_535).contains(port) else { return nil }
+        return port
+    }
+
     private func promptLinkEntries() -> [PaletteEntry] {
         guard !settings.isOpen, !commands.isUtilityPageOpen, let composer = threads.composer,
               let plain = composer.promptLink(repository: nil, withContext: false) else { return [] }

@@ -71,6 +71,7 @@ final class BrowserController {
 
     private var discovery: (environmentId: String, configured: [String], task: Task<Void, Never>)?
     private var discovered: [String: DiscoveredLocalServerList] = [:]
+    weak var ports: PortForwardController?
     private var history = BrowserHistory()
     private static let historyKey = "browser.history.v1"
     private var favicons: [String: NSImage] = [:]
@@ -383,16 +384,41 @@ final class BrowserController {
                                canStop: auth?.grants(AuthScopes.terminalOperate) == true, stopping: stoppingServer)
     }
 
+    /// The open thread's servers as discovery last reported them, for "Forwarded ports". Nothing new is subscribed.
+    func threadServers(_ id: ThreadId) -> [DiscoveredLocalServer] {
+        guard let env = id.environmentId else { return [] }
+        return ThreadServerPresentation.servers(discovered[env]?.servers ?? [], threadId: id.localId.rawValue)
+    }
+
     private func openThreadServer(_ server: DiscoveredLocalServer, external: Bool) {
         guard let env = threadId?.environmentId, environments.authSession(env)?.grants(AuthScopes.previewOperate) == true else { return }
-        if external {
-            // T3 3814 browserTargetResolver.ts resolves loopback to the selected environment's host.
-            guard var url = URLComponents(string: server.url) else { return }
-            if let host = url.host, PreviewURL.isLoopbackHost(host),
-               let route = environments.routeInUse(env), EnvironmentRoute.kind(route) != .public,
-               let target = route.host, !PreviewURL.isLoopbackHost(target) { url.host = target }
-            if let resolved = url.url { NSWorkspace.shared.open(resolved) }
-        } else { openTab(url: server.url) }
+        guard external else { return openTab(url: server.url) }
+        // Another machine's loopback opens here through a forward; only a confirmed local environment opens
+        // directly (ThreadServersPanel.tsx:107-147 at 6316).
+        if let ports, ports.canForward(env), ports.locality(env) != .local {
+            Task { [weak self] in
+                do {
+                    let forward = try await ports.forward(env, port: server.port)
+                    if let url = forward.url(for: server.url) { NSWorkspace.shared.open(url) }
+                } catch {
+                    self?.panel.toasts.show(ToastView(title: "Could not forward port \(server.port)", message: PortForwardController.message(error), kind: .error))
+                }
+            }
+            return
+        }
+        // T3 3814 browserTargetResolver.ts resolves loopback to the selected environment's host.
+        guard var url = URLComponents(string: server.url) else { return }
+        if let host = url.host, PreviewURL.isLoopbackHost(host),
+           let route = environments.routeInUse(env), EnvironmentRoute.kind(route) != .public,
+           let target = route.host, !PreviewURL.isLoopbackHost(target) { url.host = target }
+        guard let resolved = url.url else { return }
+        // Without a forward, a remote environment's localhost would open this machine's instead.
+        if let ports, ports.tunnelsLoopback(env), ports.locality(env) != .local, PortForward.loopbackWebPort(resolved) != nil {
+            panel.toasts.show(ToastView(title: "Unable to open in browser",
+                                        message: "localhost:\(server.port) runs on another machine, and port forwarding isn't available for it right now.", kind: .error))
+            return
+        }
+        NSWorkspace.shared.open(resolved)
     }
 
     private func stopThreadServer(_ server: DiscoveredLocalServer) {

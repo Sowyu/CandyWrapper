@@ -704,6 +704,8 @@ final class ThreadController {
     /// Leaves Settings or a page so the thread view shows; the app sets it.
     var showThreadView: (() -> Void)?
     private(set) var browser: BrowserController!
+    /// Forwarded ports and the system-browser opens that use them.
+    private(set) var ports: PortForwardController!
     private var devices: DevicePanelController!
     private(set) var automations: ThreadAutomationsController!
     private var checkoutStatus: SidebarCheckoutStatus!
@@ -1339,6 +1341,9 @@ final class ThreadController {
             }
         }
         browser = BrowserController(panel: panel, sidebar: sidebar, environments: environments, files: files)
+        ports = PortForwardController(environments: environments, config: { [weak self] env in self?.composer.config(env) },
+                                      toasts: { [weak self] in self?.panel.toasts })
+        browser.ports = ports
         panel.timeline.worktreeSetup.onOpenTerminal = { [weak self] in
             guard let self, let id = self.panel.timeline.worktreeSetup.snapshot?.terminalId else { return }
             self.terminal.openExistingSetupTerminal(id)
@@ -2336,6 +2341,7 @@ final class ThreadController {
         let defaults = UserDefaults.standard
         files.environmentRemoved(environmentId)
         browser.environmentRemoved(environmentId)
+        ports.environmentRemoved(environmentId)
         if defaults.string(forKey: Self.lastThreadKey)?.hasPrefix(prefix) == true { defaults.removeObject(forKey: Self.lastThreadKey) }
         if let sidebar {
             var state = sidebar.state
