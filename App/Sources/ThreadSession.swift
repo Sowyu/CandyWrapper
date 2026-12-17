@@ -1800,6 +1800,7 @@ final class ThreadController {
         } else {
             panel.model.windowsDrivePaths = nil
         }
+        panel.model.windowsHost = id.environmentId.flatMap { serverUpdates.descriptor($0)?.platform?.os } == "windows"
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }

@@ -91,6 +91,8 @@ public final class ThreadViewModel {
     public var workspaceRoot: String?
     /// The host's `windowsDrivePaths` capability: false means `C:\x` names a file on another machine (6360, #55930).
     public var windowsDrivePaths: Bool?
+    /// The thread's server runs Windows, so command labels read a bare `a\b` as a path (MessagesTimeline.tsx:503 at 6360).
+    public var windowsHost = false
     /// File chip clicks in messages (`MarkdownView.onOpenFile`); nil shows the chip's copy menu.
     public var openFile: ((FileLinkMeta, _ inEditor: Bool) -> Void)?
     /// "Run in terminal" on shell code blocks in finished assistant answers (ChatView.tsx:5105-5116, 11385).

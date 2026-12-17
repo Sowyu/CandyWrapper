@@ -1063,7 +1063,7 @@ final class WorkLiveRowView: WorkRowBase {
         thoughtIcon.isHidden = preview.isEmpty
         // While the thought itself is the latest entry, the status line says Thinking instead of repeating it (:3972-3973).
         let thoughtIsStatus = !preview.isEmpty && thoughtEntry?.id == entry.id
-        let label = thoughtIsStatus ? (active ? "Thinking" : "Thought") : WorkLog.liveLabel(entry, workspaceRoot: context.workspaceRoot, active: active)
+        let label = thoughtIsStatus ? (active ? "Thinking" : "Thought") : WorkLog.liveLabel(entry, workspaceRoot: context.workspaceRoot, active: active, windowsHost: context.model?.windowsHost ?? false)
         let l = line(0)
         l.configure(icon: WorkIcons.entry(entry), text: label,
                     style: .tool, time: entry.createdAt, expanded: false, active: active, now: context.now())
