@@ -290,13 +290,18 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     func stepLevel() {
         let seconds = player?.currentTime().seconds ?? .nan
         let playing = !paused && (player?.rate ?? 0) > 0 && seconds.isFinite
-        let next = ReadAloudSynthesis.smoothLevel(meter, playing ? ReadAloudSynthesis.level(levels, at: seconds) : 0)
+        var next = ReadAloudSynthesis.smoothLevel(meter, playing ? ReadAloudSynthesis.level(levels, at: seconds) : 0)
+        // The decay only approaches 0, so a paused meter this low counts as settled.
+        if paused, next < 0.001 { next = 0 }
         if next != meter {
             meter = next
             levelListener?(next)
         }
         if paused, meter == 0 { levelTimer?.invalidate(); levelTimer = nil }
     }
+
+    /// Sets the meter as if playback had just been loud, for tests.
+    func setMeterForTesting(_ level: Double) { meter = level }
 
     private func finish(_ event: ReadAloudEvent) {
         work?.cancel()

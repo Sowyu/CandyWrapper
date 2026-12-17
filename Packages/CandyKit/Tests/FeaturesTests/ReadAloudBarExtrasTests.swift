@@ -118,11 +118,15 @@ struct ReadAloudBarExtrasTests {
     @Test func pausedSpeakerStopsItsLevelTimer() {
         let access = ReadAloudEnvironmentAccess(request: { _, _, _, _, _ in nil }, url: { _, _ in nil })
         let speaker = EnvironmentReadAloudSpeaker(access: access)
-        let stop = speaker.followLevels { _ in }
+        var reported: [Double] = []
+        let stop = speaker.followLevels { reported.append($0) }
         #expect(speaker.followsLevels)
+        speaker.setMeterForTesting(1)
         speaker.pause()
         for _ in 0..<200 where speaker.followsLevels { speaker.stepLevel() }
         #expect(!speaker.followsLevels)
+        #expect(reported.last == 0)
+        #expect(reported.filter { $0 == 0 }.count == 1)
         speaker.resume()
         #expect(speaker.followsLevels)
         stop?()
