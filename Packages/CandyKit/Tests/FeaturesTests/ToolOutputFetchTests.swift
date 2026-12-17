@@ -155,7 +155,11 @@ struct ToolOutputFetchTests {
 
     @Test func rowTextForEachState() throws {
         let (_, entry) = try Self.model(FakeServer())
-        func blocks(_ s: ToolOutputState?) -> [String] { WorkDetail.of(entry, label: "", workspaceRoot: nil, output: s).blocks.map(\.text) }
+        // The command sits in its own box at 6347, then the output's blocks.
+        func blocks(_ s: ToolOutputState?) -> [String] {
+            let detail = WorkDetail.of(entry, label: "", workspaceRoot: nil, output: s)
+            return [detail.commandBox?.command ?? "no command box"] + detail.blocks.map(\.text)
+        }
         let command = "ls -la && git status --short"
         #expect(blocks(nil) == [command])
         #expect(blocks(.loading) == [command, "Loading output…"])
@@ -167,7 +171,7 @@ struct ToolOutputFetchTests {
         // Images draw above the text, and an output of only images is not "No output." (V2ItemInspector.tsx:149-175).
         let row = try #require(entry.projectedItem)
         let images = WorkDetail.of(entry, label: "", workspaceRoot: nil, output: .fetched(.output("a", images: 2))).blocks.map(\.kind)
-        #expect(images == [.mono(.command), .image(.toolOutput(.init(threadId: row.sourceThreadId, itemId: row.sourceItemId, index: 0))),
+        #expect(images == [.image(.toolOutput(.init(threadId: row.sourceThreadId, itemId: row.sourceItemId, index: 0))),
                            .image(.toolOutput(.init(threadId: row.sourceThreadId, itemId: row.sourceItemId, index: 1))), .mono(.output)])
         #expect(blocks(.fetched(.output(nil, images: 1))) == [command, ""])
         #expect(WorkDetail.of(entry, label: "", workspaceRoot: nil, output: .loading).blocks.last?.kind == .mono(.note))
