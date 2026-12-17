@@ -270,6 +270,40 @@ public final class PullRequestCodeView: DSView {
         MenuPopupView.show(items, from: optionsButton, placement: .dropdown)
     }
 
+    /// Where each pull request's Code tab was scrolled, for this session only, like T3's `positionByScopeKey`
+    /// (useCodeViewScrollRestore.ts at 6360). Keyed by URL and commit scope.
+    static var places: [String: DiffListView.ScrollPlace] = [:]
+    private var scopeURL: String?
+    private var placeKey: String? { scopeURL.map { "\($0)|\(commit ?? "")" } }
+    /// The place to go back to once its file has loaded.
+    private var pendingPlace: DiffListView.ScrollPlace?
+
+    private func savePlace() {
+        guard let key = placeKey, let place = pendingPlace ?? list.scrollPlace else { return }
+        if Self.places.count >= 200, Self.places[key] == nil { Self.places.removeAll() }
+        Self.places[key] = place
+    }
+
+    /// Another pull request opens here: the old one's place is kept, the new one's comes back as its files load.
+    func reset(for url: String) {
+        savePlace()
+        reset()
+        scopeURL = url
+        pendingPlace = placeKey.flatMap { Self.places[$0] }
+    }
+
+    /// Tries the pending place after the list changed. A file that never loads leaves the list at its top.
+    private func restorePlace() {
+        guard let place = pendingPlace, !isHiddenOrHasHiddenAncestor, window != nil else { return }
+        layoutSubtreeIfNeeded()
+        if list.restore(place) || nextCursor == nil { pendingPlace = nil }
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        restorePlace()
+    }
+
     func reset() {
         commit = nil; paths = []; patches = []; nextCursor = nil; draft = nil; threadCards = [:]; viewedAnchor = nil; foldChoices = [:]
         omitted = [:]; withheldReadable = false; withheldLoaded = [:]; withheldStatus = [:]; withheldNotices = [:]
@@ -283,8 +317,13 @@ public final class PullRequestCodeView: DSView {
         // `newestCommitsFirst` (6347, #49862): GitHub lists commits oldest first even when timestamps tie.
         self.commits = provider == "github" ? commits.reversed()
             : commits.sorted { (T3Timestamp($0.committedDate).epochMs ?? 0) > (T3Timestamp($1.committedDate).epochMs ?? 0) }
-        if commit != self.commit { draft = nil; viewedAnchor = nil; foldChoices = [:]; withheldNotices = [:] }
+        if commit != self.commit {
+            savePlace()
+            draft = nil; viewedAnchor = nil; foldChoices = [:]; withheldNotices = [:]
+        }
+        let commitChanged = commit != self.commit
         self.commit = commit
+        if commitChanged { pendingPlace = placeKey.flatMap { Self.places[$0] } }
         self.nextCursor = nextCursor
         self.moreLoading = moreLoading
         self.moreError = moreError
@@ -295,6 +334,7 @@ public final class PullRequestCodeView: DSView {
             rebuildDiff()
             // An appended slice keeps what the reader folded: the choices are by path.
             applyFolds()
+            restorePlace()
         }
         let empty = !loading && error == nil && patches.allSatisfy(\.isEmpty) && nextCursor == nil
         let failed = !loading && error != nil && patches.isEmpty

@@ -432,6 +432,40 @@ public final class DiffListView: DSView {
         }
     }
 
+    /// Where the list is scrolled, by the row at its top, so a rebuilt list lands on the same line even where rows
+    /// loaded since then changed the heights above it (`SavedPosition`, useCodeViewScrollRestore.ts at 6360).
+    public struct ScrollPlace: Equatable, Sendable {
+        var path: String
+        var kind: DiffLayout.Row.Kind
+        var numbers: [Int32]
+        var offset: CGFloat
+        var top: CGFloat
+    }
+
+    public var scrollPlace: ScrollPlace? {
+        guard !rowLayout.rows.isEmpty, hostScrollView != nil else { return nil }
+        let top = visibleRect.minY
+        let row = rowLayout.rows[rowLayout.rowIndex(at: top)]
+        guard diff.files.indices.contains(Int(row.file)) else { return nil }
+        return ScrollPlace(path: diff.files[Int(row.file)].path, kind: row.kind, numbers: lineNumbers(row), offset: top - row.top, top: top)
+    }
+
+    /// Scrolls back to `place`. False while its file isn't in the list yet, so the caller can try again once more
+    /// files load; a file that is there but lost the row clamps to the saved offset.
+    @discardableResult
+    public func restore(_ place: ScrollPlace) -> Bool {
+        guard let file = diff.files.firstIndex(where: { $0.path == place.path }), rowLayout.headerRow.indices.contains(file) else { return false }
+        let end = file + 1 < rowLayout.headerRow.count ? rowLayout.headerRow[file + 1] : rowLayout.rows.count
+        let row = rowLayout.rows[rowLayout.headerRow[file]..<end].first { $0.kind == place.kind && lineNumbers($0) == place.numbers }
+        let y = row.map { $0.top + place.offset } ?? place.top
+        scrollTo(NSPoint(x: 0, y: max(0, min(y, frame.height - viewportHeight))))
+        return true
+    }
+
+    private func lineNumbers(_ row: DiffLayout.Row) -> [Int32] {
+        [row.left, row.right].flatMap { $0 >= 0 && Int($0) < diff.lines.count ? [diff.lines[Int($0)].oldNumber, diff.lines[Int($0)].newNumber] : [-1] }
+    }
+
     private func longestLineWidth(width: CGFloat) -> CGFloat {
         var longest: Int32 = 0
         for f in diff.files.indices where !collapsed.contains(f) {
