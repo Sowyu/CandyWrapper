@@ -182,7 +182,9 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
     /// `resolvedRepositoryIdentityRoots` is nil on an authoritative snapshot. When present the
     /// snapshot is an enrichment patch for project repository identity only.
     case snapshot(ShellSnapshot, resolvedRepositoryIdentityRoots: [String]?)
-    case synchronized
+    /// `throughSequence` (orchestrationV2.ts at 6347, #49735): the replay high-water mark the server caught up
+    /// through, past items it filtered out, so the resume cursor can move there.
+    case synchronized(throughSequence: Int?)
     case projectUpdated(sequence: Int, project: ProjectShell)
     case projectRemoved(sequence: Int, projectId: ProjectId)
     case threadUpdated(sequence: Int, location: ShellLocation?, thread: ThreadShell)
@@ -204,7 +206,7 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case kind, snapshot, resolvedRepositoryIdentityRoots, sequence, project, projectId
-        case location, thread, threadId, patch
+        case location, thread, threadId, patch, throughSequence
     }
 
     /// `withCompactShellStreamItemWire` (orchestrationV2.ts:3043-3058): a compact snapshot's `ids` sit on the item.
@@ -229,7 +231,7 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
                 try c.decode(ShellSnapshot.self, forKey: .snapshot),
                 resolvedRepositoryIdentityRoots: try c.decodeIfPresent([String].self, forKey: .resolvedRepositoryIdentityRoots))
         case "synchronized":
-            self = .synchronized
+            self = .synchronized(throughSequence: try c.decodeIfPresent(Int.self, forKey: .throughSequence))
         case "project.updated":
             self = .projectUpdated(
                 sequence: try c.decode(Int.self, forKey: .sequence),
@@ -266,8 +268,9 @@ public enum ShellStreamItem: Codable, Hashable, Sendable {
             try c.encode("snapshot", forKey: .kind)
             try c.encode(snapshot, forKey: .snapshot)
             try c.encodeIfPresent(roots, forKey: .resolvedRepositoryIdentityRoots)
-        case .synchronized:
+        case .synchronized(let through):
             try c.encode("synchronized", forKey: .kind)
+            try c.encodeIfPresent(through, forKey: .throughSequence)
         case .projectUpdated(let sequence, let project):
             try c.encode("project.updated", forKey: .kind)
             try c.encode(sequence, forKey: .sequence)

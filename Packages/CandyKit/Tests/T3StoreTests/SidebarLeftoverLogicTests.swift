@@ -70,8 +70,35 @@ struct SidebarLeftoverLogicTests {
         #expect(SidebarModel.orphanedWorktreePath([a, b, c], threadId: ThreadId("a")) == nil)
         #expect(SidebarModel.orphanedWorktreePath([a, c], threadId: ThreadId("a")) == "/w/feature")
         #expect(SidebarModel.orphanedWorktreePath([a, c], threadId: ThreadId("missing")) == nil)
+        // worktreeCleanup.test.ts at 6347 (#52039): a checkout or a project root inside the worktree keeps it.
+        let nested = thread("n") { $0.worktreePath = "/w/feature/nested" }
+        #expect(SidebarModel.orphanedWorktreePath([a, nested], threadId: ThreadId("a")) == nil)
+        let solo = thread("s") { $0.worktreePath = "/w/feature-a" }
+        for root in ["/w/feature-a/", "/w/feature-a/packages/app"] {
+            #expect(SidebarModel.orphanedWorktreePath([solo], threadId: ThreadId("s"), projects: [project { $0.workspaceRoot = root }]) == nil)
+        }
+        #expect(SidebarModel.orphanedWorktreePath([solo], threadId: ThreadId("s"), projects: [project { $0.workspaceRoot = "/w" }, project { $0.workspaceRoot = "/w/feature-a-2" }]) == "/w/feature-a")
         #expect(SidebarModel.worktreeDisplayName("/w/solo/") == "solo")
         #expect(SidebarModel.worktreeDisplayName("C:\\w\\x") == "x")
+    }
+
+    /// useThreadActions.permissions.test.ts at 6347 (#50209): side chats and subagents go with their parent, down
+    /// every level; a fork stays.
+    @Test func deleteCascadesToSideChatsAndSubagents() {
+        func child(_ id: String, of parent: String, _ relation: LineageRelationship?, side: Bool = false) -> ThreadShell {
+            thread(id) {
+                $0.lineage.parentThreadId = ThreadId(parent)
+                $0.lineage.relationshipToParent = relation
+                $0.lineage.sideChat = side
+            }
+        }
+        let all = [thread("p"), child("side", of: "p", nil, side: true), child("sub", of: "p", .subagent),
+                   child("subsub", of: "sub", .subagent), child("fork", of: "p", .fork), thread("other")]
+        #expect(SidebarModel.deletionCascade(all, roots: [ThreadId("p")]) == Set(["p", "side", "sub", "subsub"].map { ThreadId($0) }))
+        // With its children gone, the parent's worktree has no other user.
+        let shared = all.map { t -> ThreadShell in var t = t; if t.id.rawValue != "other" && t.id.rawValue != "fork" { t.worktreePath = "/w/a" }; return t }
+        let removed = SidebarModel.deletionCascade(shared, roots: [ThreadId("p")])
+        #expect(SidebarModel.orphanedWorktreePath(shared.filter { $0.id.rawValue == "p" || !removed.contains($0.id) }, threadId: ThreadId("p")) == "/w/a")
     }
 
     @Test func fallbackAfterDeleteIsTheProjectsNewestOtherThread() {

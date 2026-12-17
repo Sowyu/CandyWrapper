@@ -43,12 +43,20 @@ public struct ThreadTriageOutbox: Sendable, Equatable {
 
     /// What the user acted on: the thread's work and every triage decision with its time. A rename, tag
     /// change or visit is left out, so it does not drop the queued change (threadTriageOutbox.ts:39-58).
-    public static func seenState(_ thread: ThreadShell) -> String {
+    /// The pin and Active order keys count too, so an offline settle never undoes a newer reorder
+    /// (threadTriageOutbox.ts at 6347, #48066).
+    public static func seenState(_ thread: ThreadShell, withOrder: Bool = true) -> String {
         func ms(_ t: T3Timestamp?) -> String { t?.epochMs.map(String.init) ?? "null" }
-        return [thread.latestRunId?.rawValue ?? "null", thread.status.rawValue, String(thread.itemCount),
-                thread.pendingRuntimeRequest?.id.rawValue ?? "null", thread.settledOverride?.rawValue ?? "null",
-                ms(thread.settledAt), ms(thread.unsettledAt), ms(thread.snoozedUntil), ms(thread.snoozedAt), ms(thread.pinnedAt)]
+        return ([thread.latestRunId?.rawValue ?? "null", thread.status.rawValue, String(thread.itemCount),
+                 thread.pendingRuntimeRequest?.id.rawValue ?? "null", thread.settledOverride?.rawValue ?? "null",
+                 ms(thread.settledAt), ms(thread.unsettledAt), ms(thread.snoozedUntil), ms(thread.snoozedAt), ms(thread.pinnedAt)]
+                + (withOrder ? [thread.pinOrderKey ?? "null", thread.activeOrderKey ?? "null"] : []))
             .joined(separator: "|")
+    }
+
+    /// A change stored before order keys were compared has none, so it matches without them.
+    static func stillSeen(_ thread: ThreadShell, _ seen: String) -> Bool {
+        seenState(thread) == seen || seenState(thread, withOrder: false) == seen
     }
 
     /// The change would do something to the thread as it stands, the way the optimistic update judges it.
@@ -112,7 +120,7 @@ public struct ThreadTriageOutbox: Sendable, Equatable {
         var send: [Entry] = [], drop: [Entry] = []
         for entry in pending(environmentId: environmentId) {
             if let thread = snapshot.threads.first(where: { $0.id.rawValue == entry.threadId }),
-               Self.seenState(thread) == entry.seen, Self.applies(entry.action, to: thread, at: now) {
+               Self.stillSeen(thread, entry.seen), Self.applies(entry.action, to: thread, at: now) {
                 send.append(entry)
             } else {
                 drop.append(entry)

@@ -141,7 +141,6 @@ extension UpdateEverythingLogicTests {
         var failed = done; failed.failed = true
         #expect(L.closeFinished(L.Run(localVersion: nil, phase: .servers, machines: [failed])) != nil)
         #expect(L.closeFinished(L.Run(localVersion: "2", phase: .servers, machines: [done])) != nil)
-        #expect(!L.capsuleExpands(available: 79, counting: false) && L.capsuleExpands(available: 80, counting: false))
-        #expect(!L.capsuleExpands(available: 191, counting: true) && L.capsuleExpands(available: 192, counting: true))
+        #expect(!L.capsuleExpands(available: 79) && L.capsuleExpands(available: 80))
     }
 }

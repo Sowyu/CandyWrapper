@@ -47,7 +47,7 @@ func recordedShellValues(_ name: String) throws -> [Data] {
         }
         guard case .snapshot(let empty, nil) = items[0] else { Issue.record("first item"); return }
         #expect(empty.schemaVersion == 2 && empty.snapshotSequence == 0 && empty.projects.isEmpty)
-        #expect(items[1] == .synchronized)
+        #expect(items[1] == .synchronized(throughSequence: nil))
         guard case .snapshot(let enrichment, let roots?) = items[2] else { Issue.record("enrichment"); return }
         #expect(roots == ["/Users/user/sandbox/demo-repo"])
         #expect(enrichment.snapshotSequence == 1 && enrichment.threads.isEmpty)

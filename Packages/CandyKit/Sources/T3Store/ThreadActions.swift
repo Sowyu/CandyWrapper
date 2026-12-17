@@ -566,15 +566,36 @@ public enum CustomSnooze {
 }
 
 extension SidebarModel {
-    /// `getOrphanedWorktreePathForThread` (worktreeCleanup.ts:11-33): the thread's worktree when no other
-    /// thread in `threads` uses it.
-    public static func orphanedWorktreePath(_ threads: [ThreadShell], threadId: ThreadId) -> String? {
-        func normalize(_ path: String?) -> String? {
-            guard let t = path?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-            return t
+    /// The local ids a delete of `roots` takes with it, roots included: side chats and subagents, down every level
+    /// (`Orchestrator.liveDeletionCascadeIds`, mirrored in useThreadActions.ts at 6347, #50209).
+    public static func deletionCascade(_ threads: [ThreadShell], roots: Set<ThreadId>) -> Set<ThreadId> {
+        var removed = Set(roots.map(\.localId))
+        var queue = Array(removed)
+        while let parent = queue.popLast() {
+            for t in threads where t.lineage.parentThreadId?.localId == parent
+                && (t.lineage.sideChat == true || t.lineage.relationshipToParent == .subagent)
+                && removed.insert(t.id.localId).inserted {
+                queue.append(t.id.localId)
+            }
         }
-        guard let target = threads.first(where: { $0.id == threadId }), let path = normalize(target.worktreePath) else { return nil }
-        return threads.contains { $0.id != threadId && normalize($0.worktreePath) == path } ? nil : path
+        return removed
+    }
+
+    /// `getOrphanedWorktreePathForThread` (worktreeCleanup.ts at 6347, #52039): the thread's worktree when no other
+    /// thread works in it or in a folder inside it, and no project's root is there, since deleting it force-removes
+    /// the whole folder.
+    public static func orphanedWorktreePath(_ threads: [ThreadShell], threadId: ThreadId, projects: [ProjectShell] = []) -> String? {
+        guard let target = threads.first(where: { $0.id == threadId }),
+              let path = target.worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return nil }
+        let shared = threads.contains { $0.id != threadId && $0.worktreePath.map { isSameOrInsideProjectPath(path, $0) } == true }
+            || projects.contains { isSameOrInsideProjectPath(path, $0.workspaceRoot) }
+        return shared ? nil : path
+    }
+
+    /// `isSameOrInsideProjectPath` (packages/shared/src/path.ts at 6347), for POSIX paths like `normalizeProjectPath`.
+    public static func isSameOrInsideProjectPath(_ root: String, _ target: String) -> Bool {
+        let root = normalizeProjectPath(root), target = normalizeProjectPath(target)
+        return target == root || target.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
     /// `formatWorktreePathForDisplay`: the last path component.

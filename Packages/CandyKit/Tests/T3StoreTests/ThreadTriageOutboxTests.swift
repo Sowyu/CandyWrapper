@@ -112,7 +112,7 @@ struct ThreadTriageOutboxTests {
         shell.received(.threadUpdated(sequence: 5, location: nil, thread: Self.idle), waitsForCompletion: true)
         shell.received(.unknown(kind: "x", sequence: 6), waitsForCompletion: false)
         #expect(!shell.isLive(connectedGeneration: 2))
-        shell.received(.synchronized, waitsForCompletion: true)
+        shell.received(.synchronized(throughSequence: nil), waitsForCompletion: true)
         #expect(shell.isLive(connectedGeneration: 2))
         #expect(!shell.isLive(connectedGeneration: nil))
     }

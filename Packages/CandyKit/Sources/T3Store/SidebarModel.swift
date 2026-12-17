@@ -1034,8 +1034,11 @@ public enum SidebarModel {
             // The repository root checkout represents the group, so a new thread from it starts there (#37191,
             // projectGrouping.ts `selectGroupDefaultProject` at 5258). A root elsewhere is not worth leaving the
             // current environment for.
-            let representative = preferredEnvironmentId.flatMap { env in selectGroupDefaultProject(group.filter { $0.id.environmentId == env }) }
-                ?? selectGroupDefaultProject(group)!
+            // An archived checkout is never the default while an unarchived member exists (projectGrouping.ts at 6347, #49272).
+            let pickable = group.filter { $0.archivedAt == nil }
+            let candidates = pickable.isEmpty ? group : pickable
+            let representative = preferredEnvironmentId.flatMap { env in selectGroupDefaultProject(candidates.filter { $0.id.environmentId == env }) }
+                ?? selectGroupDefaultProject(candidates)!
             return ProjectGroup(
                 key: key,
                 label: group.count > 1

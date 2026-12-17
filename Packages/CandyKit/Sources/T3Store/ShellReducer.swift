@@ -286,7 +286,13 @@ public struct ShellReducer: Sendable {
                     touchedThreads.formUnion((previous?.threads ?? []).map(\.id))
                     touchedThreads.formUnion(incoming.threads.map(\.id))
                 }
-            case .synchronized:
+            case .synchronized(let through):
+                // A filtered replay certifies its high-water mark, so a reconnect resumes past what it pruned
+                // instead of reloading. An authoritative snapshot since the last marker owns the cursor, so the mark
+                // never moves it past that (shell.ts `receivedAuthoritativeSnapshot` at 6347, #49735).
+                if isSynchronized, let through, let current = snapshot, through > current.snapshotSequence {
+                    snapshot?.snapshotSequence = through
+                }
                 isSynchronized = true
                 changes.synchronized = true
             case .unknown(_, let sequence?):

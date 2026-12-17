@@ -249,11 +249,14 @@ private func snap(_ sequence: Int, projects: [ProjectShell], threads: [ThreadShe
             .threadUpdated(sequence: 2, location: .active, thread: thread("new")),
             .threadRemoved(sequence: 3, location: .active, threadId: "new"),
             .projectUpdated(sequence: 4, project: project("p2")),
-            .synchronized,
+            .synchronized(throughSequence: nil),
         ])
         #expect(second.threadsUpdated == [baseThread.id])
         #expect(second.threadsInserted.isEmpty && second.threadsRemoved.isEmpty)
         #expect(second.projectsInserted == ["p2"] && second.synchronized)
+        // shell-sync.test.ts at 6347 (#49735): a filtered replay's marker moves the resume cursor past what it pruned.
+        reducer.apply([.synchronized(throughSequence: 9)])
+        #expect(reducer.afterSequence == 9)
 
         let stale = reducer.apply([.threadUpdated(sequence: 2, location: .active, thread: thread { $0.title = "Old" })])
         #expect(stale.isEmpty && reducer.snapshot?.threads[0].title == "Renamed")

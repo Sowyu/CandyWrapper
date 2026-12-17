@@ -204,7 +204,7 @@ import T3Protocol
                 let after = client.afterSequence!
                 inbox = server.log.filter { ($0.sequence ?? 0) > after - rng.int(0...3) }
             }
-            inbox.append(.synchronized)
+            inbox.append(.synchronized(throughSequence: nil))
         }
         connect(snapshot: true)
         var made = 0

@@ -4,7 +4,7 @@ import DesignSystem
 
 /// T3's `SidebarUpdateCapsule` (5258 sidebar/SidebarUpdateCapsule.tsx:80-243): while an update pass runs, the update
 /// button becomes a capsule that names its progress. In a narrow footer it stays the 32pt round icon; from a 5rem
-/// container (12rem while the restart countdown shows) it takes the row's free width with the label at its left and
+/// container it takes the row's free width with the label at its left and
 /// Later, Retry or Dismiss at its right, over a 200ms width transition. A click opens a popover with a line per machine.
 /// The app fills `Capsule` from its run; the pill keeps drawing the icon, so its download ring and badges carry over.
 public struct SidebarUpdateCapsule: Equatable, Sendable {
@@ -238,7 +238,7 @@ extension SidebarUpdatePillView {
     /// The pill's width in a footer row `available` wide, `side` tall (SidebarUpdateCapsule.tsx:126-131). Redesign's
     /// capsule sits in the account row, so it grows only to its content and leaves the account's name the rest.
     public func capsuleWidth(available: CGFloat, side: CGFloat) -> CGFloat {
-        guard let capsule, UpdateEverythingLogic.capsuleExpands(available: available, counting: capsule.countdown != nil) else { return side }
+        guard let capsule, UpdateEverythingLogic.capsuleExpands(available: available) else { return side }
         guard dither else { return available }
         let end = capsule.view.action != nil ? capsuleLink.preferredWidth : side
         let natural = RedesignTokens.Space.s + statusGlyphWidth(capsule) + labelWidth(capsuleLabels(capsule)[0]) + end
@@ -341,7 +341,8 @@ extension SidebarUpdatePillView {
         countdownRing.frame = bounds
         countdownRing.path = CGPath(ellipseIn: iconArea.insetBy(dx: 0.5, dy: 0.5), transform: nil)
         capsuleLink.isHidden = !(expanded && action != nil)
-        let linkWidth = capsuleLink.isHidden ? 0 : min(capsuleLink.preferredWidth, bounds.width)
+        // During the countdown Later leaves 2.25rem for the seconds (6347 SidebarUpdateCapsule.tsx, #57707).
+        let linkWidth = capsuleLink.isHidden ? 0 : min(capsuleLink.preferredWidth, bounds.width - (capsule.countdown != nil ? 36 : 0))
         capsuleLink.frame = NSRect(x: bounds.width - linkWidth, y: 0, width: linkWidth, height: h)
         let wasShown = labelShown
         capsuleLabel.isHidden = !expanded
@@ -353,7 +354,9 @@ extension SidebarUpdatePillView {
         let end = capsuleLink.isHidden ? iconArea.minX : capsuleLink.frame.minX
         capsuleLabel.frame = NSRect(x: lx, y: (h - 16) / 2, width: max(0, end - lx), height: 16)
         let labels = capsuleLabels(capsule)
-        let label = labels.first { labelWidth($0) <= capsuleLabel.frame.width } ?? labels[labels.count - 1]
+        let fitting = labels.first { labelWidth($0) <= capsuleLabel.frame.width }
+        // A label too wide for the slot gives way to the countdown's seconds there.
+        let label = fitting ?? capsule.countdown.map { "\($0)s" } ?? labels[labels.count - 1]
         if capsuleLabel.text != label { capsuleLabel.text = label }
         // `starting:opacity-0` with `transition-opacity duration-200 ease-out`: the label and link fade in as they show.
         if expanded, !wasShown, window != nil, !Motion.reduced {

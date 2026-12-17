@@ -377,8 +377,8 @@ public enum UpdateEverythingLogic {
     }
 
     /// The width the capsule takes in a row `available` wide (SidebarUpdateCapsule.tsx:126-131): 32 until the
-    /// `@container/sidebar-update` reaches 5rem, or 12rem while the countdown shows, then all of it.
-    public static func capsuleExpands(available: Double, counting: Bool) -> Bool { available >= (counting ? 192 : 80) }
+    /// `@container/sidebar-update` reaches 5rem, then all of it. 6347 dropped the 12rem countdown threshold (#57707).
+    public static func capsuleExpands(available: Double) -> Bool { available >= 80 }
 
     /// `UpdateEverythingResult`.
     public struct Result: Codable, Equatable, Sendable {
