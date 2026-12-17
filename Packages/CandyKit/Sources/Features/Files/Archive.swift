@@ -55,10 +55,10 @@ public struct Archive: Sendable {
     private let stored: [String: Stored]
 
     /// Whether `path` names an archive T3 lists (`binaryPreviewKind` "archive" in packages/shared/src/filePreview.ts).
-    // ponytail: no DMG; T3 reads HFS+ volumes from UDIF images. Port diskImage.ts if users open disk images.
+    /// Disk images list through `DiskImage`, which reads them by range instead of holding them.
     public static func handles(_ path: String) -> Bool {
         let lower = path.lowercased()
-        return [".zip", ".jar", ".tar", ".gz", ".tgz"].contains { lower.hasSuffix($0) }
+        return [".zip", ".jar", ".tar", ".gz", ".tgz", ".dmg"].contains { lower.hasSuffix($0) }
     }
 
     /// `allowLarge` is Load anyway: the file limit goes; the expanded-size and entry limits stay.

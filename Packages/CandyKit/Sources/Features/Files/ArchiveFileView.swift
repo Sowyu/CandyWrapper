@@ -12,7 +12,26 @@ final class ArchiveFileView: DSView {
         var directory: Bool
         var size: Int
         var modified: Date?
+        var link: String?
     }
+
+    /// What the listing reads entries from: an archive held in memory, or a disk image read by range.
+    private enum Source: Sendable {
+        case archive(Archive), disk(DiskImage.Listing)
+        var entries: [Archive.Entry] {
+            switch self { case .archive(let archive): archive.entries; case .disk(let listing): listing.entries }
+        }
+        func read(_ path: String) async -> Result<Data, FailureMessage> {
+            switch self {
+            case .archive(let archive):
+                do throws(Archive.Failure) { return .success(try archive.entry(path)) } catch { return .failure(.init(error.message)) }
+            case .disk(let listing):
+                do throws(DiskImage.Failure) { return .success(try await listing.readFile(path, limit: Archive.entryMaxBytes)) }
+                catch { return .failure(.init(error.message)) }
+            }
+        }
+    }
+    struct FailureMessage: Error { let text: String; init(_ text: String) { self.text = text } }
 
     private let back = ButtonView(nil, icon: .chevronLeft, variant: .ghost, size: .iconXs)
     private let heading = LabelView("Archive contents", font: DSFont.ui(12))
@@ -22,13 +41,16 @@ final class ArchiveFileView: DSView {
     private let rows = ArchiveRowsView()
     private let tableHeader = ArchiveHeaderView()
     private let empty = LabelView("This folder is empty.", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    private var archive: Archive?
+    private var source: Source?
+    /// A disk image's volume name, which heads its top folder.
+    private var volume: String?
     private var folder = ""
     private var selected: String?
     private var entryView: NSView?
     private var notice: LabelView?
     private var body: NSView?
     private var tasks: [Task<Void, Never>] = []
+    private var entryTask: Task<Void, Never>?
     private let name: String
 
     init(url: URL, name: String) {
@@ -58,34 +80,67 @@ final class ArchiveFileView: DSView {
     private func load(_ url: URL, allowLarge: Bool) {
         let name = name
         show(Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20)))
-        tasks.append(Task { [weak self] in
-            enum Outcome { case opened(Archive, Int), fetch(FetchFailure), archive(Archive.Failure) }
-            let result = await Task.detached(priority: .userInitiated) { () -> Outcome in
-                switch await Self.fetch(url, limit: allowLarge ? Int.max : Archive.maxBytes) {
+        enum Outcome: Sendable { case opened(Source, Int), fetch(FetchFailure), failed(String) }
+        let limit = allowLarge ? Int.max : Archive.maxBytes
+        let work: Task<Outcome, Never>
+        let timeout: Task<Void, Never>?
+        if DiskImage.handles(name) {
+            // BinaryViewer.tsx streams a disk image by range, so only its metadata downloads.
+            work = Task.detached(priority: .userInitiated) { () -> Outcome in
+                do throws(DiskImage.Failure) {
+                    let bytes = try await DiskImage.HTTP.open(url, fullDownloadLimit: limit)
+                    return .opened(.disk(try await DiskImage.list(bytes)), bytes.size)
+                } catch {
+                    if case .documentTooLarge(let size) = error { return .fetch(.tooLarge(sizeBytes: size)) }
+                    return .failed(error.message)
+                }
+            }
+            // T3 gives a disk image 30 seconds, since range reads of a slow image can run on.
+            timeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self else { return }
+                work.cancel()
+                self.show(FileFailureView(message: "This file took too long to preview. Close it and try again.", attemptedPath: nil, cwd: nil))
+            }
+            tasks.append(timeout!)
+        } else {
+            timeout = nil
+            work = Task.detached(priority: .userInitiated) { () -> Outcome in
+                switch await Self.fetch(url, limit: limit) {
                 case .failure(let failure): return .fetch(failure)
                 case .success(let data):
-                    do throws(Archive.Failure) { return .opened(try Archive.open(data, name: name, allowLarge: allowLarge), data.count) }
-                    catch { return .archive(error) }
+                    do throws(Archive.Failure) { return .opened(.archive(try Archive.open(data, name: name, allowLarge: allowLarge)), data.count) }
+                    catch { return .failed(error.message) }
                 }
-            }.value
-            guard !Task.isCancelled, let self else { return }
+            }
+        }
+        tasks.append(Task { [weak self] in
+            // Leaving the file cancels this task, and the read with it (6360 #12b85feed0).
+            let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, !work.isCancelled, let self else { return }
+            timeout?.cancel()
             switch result {
-            case .opened(let archive, let size):
-                self.archive = archive
-                self.count.text = "\(archive.entries.count.formatted()) \(archive.entries.count == 1 ? "entry" : "entries") · \(ComposerFileRow.formatSize(size))"
+            case .opened(let source, let size):
+                self.source = source
+                if case .disk(let listing) = source { self.volume = listing.volume.isEmpty ? nil : listing.volume }
+                let entries = source.entries.count
+                self.count.text = "\(entries.formatted()) \(entries == 1 ? "entry" : "entries") · \(ComposerFileRow.formatSize(size))"
                 [self.scroll, self.tableHeader, self.back, self.heading, self.count].forEach { $0.isHidden = false }
                 self.headerLine.isHidden = false
                 self.show(nil)
                 self.showFolder()
             case .fetch(let failure):
                 self.show(Self.fetchFailure(failure, tooLarge: Archive.Failure.tooLarge.message) { [weak self] in self?.load(url, allowLarge: true) })
-            case .archive(let failure):
-                self.show(FileFailureView(message: failure.message, attemptedPath: nil, cwd: nil))
+            case .failed(let message):
+                self.show(FileFailureView(message: message, attemptedPath: nil, cwd: nil))
             }
         })
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { tasks.forEach { $0.cancel() } }
+    deinit {
+        tasks.forEach { $0.cancel() }
+        entryTask?.cancel()
+    }
 
     /// The file's bytes, or nil when it can't be read or passes `limit`.
     nonisolated static func download(_ url: URL, limit: Int) async -> Data? { try? await fetch(url, limit: limit).get() }
@@ -137,7 +192,7 @@ final class ArchiveFileView: DSView {
                 byKey[key] = previous
             } else {
                 byKey[key] = Row(name: String(path.dropFirst(folder.count)), path: path, entryPath: item.path, directory: directory,
-                                 size: item.size, modified: slash == nil ? item.modified : nil)
+                                 size: item.size, modified: slash == nil ? item.modified : nil, link: directory ? nil : item.link)
             }
         }
         // `compareArchiveRows`: folders first, then names in numeric, case-insensitive order.
@@ -148,11 +203,11 @@ final class ArchiveFileView: DSView {
     }
 
     private func showFolder() {
-        guard let archive else { return }
-        let list = Self.rows(archive.entries, folder: folder)
+        guard let source else { return }
+        let list = Self.rows(source.entries, folder: folder)
         rows.rows = list
         empty.isHidden = !list.isEmpty
-        heading.text = folder.isEmpty ? "Archive contents" : folder
+        heading.text = folder.isEmpty ? volume ?? "Archive contents" : folder
         back.isEnabled = !folder.isEmpty
         back.setTooltip("Parent folder")
         back.setAccessibilityLabel("Parent folder")
@@ -167,7 +222,7 @@ final class ArchiveFileView: DSView {
             showFolder()
             return
         }
-        guard let archive else { return }
+        guard let source else { return }
         selected = row.path
         heading.text = row.path
         back.isEnabled = true
@@ -178,16 +233,16 @@ final class ArchiveFileView: DSView {
         let spinner = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
         show(spinner)
         let path = row.entryPath
-        tasks.append(Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<Data, Archive.Failure> in
-                do throws(Archive.Failure) { return .success(try archive.entry(path)) } catch { return .failure(error) }
-            }.value
+        entryTask?.cancel()
+        entryTask = Task { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { await source.read(path) }
+            let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, let self, self.selected == row.path else { return }
             switch result {
             case .success(let data): self.show(self.entryView(path: row.path, data: data))
-            case .failure(let failure): self.show(FileFailureView(message: failure.message, attemptedPath: nil, cwd: nil))
+            case .failure(let failure): self.show(FileFailureView(message: failure.text, attemptedPath: nil, cwd: nil))
             }
-        })
+        }
     }
 
     /// `ArchiveFile`: an image, or UTF-8 text up to 1 MB in the read-only source view.
@@ -227,6 +282,8 @@ final class ArchiveFileView: DSView {
 
     private func goBack() {
         if selected != nil {
+            // Back stops a disk image read still running for the entry (BinaryViewer.tsx `cancel-entry`).
+            entryTask?.cancel()
             selected = nil
             notice = nil
             show(nil)
@@ -249,7 +306,7 @@ final class ArchiveFileView: DSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        let listed = archive != nil
+        let listed = source != nil
         let top: CGFloat = listed ? 40 : 0
         if listed {
             back.frame = NSRect(x: 8, y: 8, width: 24, height: 24)
@@ -350,8 +407,28 @@ final class ArchiveRowsView: NSView {
             Themed.color(\.border, 0.6).setFill()
             NSRect(x: 0, y: y + h - 1, width: w, height: 1).fill(using: .sourceOver)
             // T3's name cell is `max-w-0 truncate`: in a narrow panel it shrinks to nothing rather than run into Size.
-            if sizeX - 48 >= 8 { (item.name as NSString).draw(with: NSRect(x: 36, y: y + 8, width: sizeX - 48, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                         attributes: [.font: font, .foregroundColor: hovered == i ? Themed.color(\.primary) : fg, .paragraphStyle: clip]) }
+            let space = sizeX - 48
+            if space >= 8 {
+                let nameAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: hovered == i ? Themed.color(\.primary) : fg, .paragraphStyle: clip]
+                var nameWidth = space
+                if let link = item.link {
+                    // The link span is `shrink-[4]` beside the name: past the cell width, it gives up four times as much.
+                    let linkText = "→ \(link)" as NSString
+                    let linkAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: muted, .paragraphStyle: clip]
+                    let wantName = ceil((item.name as NSString).size(withAttributes: nameAttributes).width)
+                    let wantLink = ceil(linkText.size(withAttributes: linkAttributes).width)
+                    let overflow = max(0, wantName + 8 + wantLink - space)
+                    let weight = max(1, wantName + 4 * wantLink)
+                    nameWidth = max(0, wantName - overflow * wantName / weight)
+                    let linkWidth = max(0, wantLink - overflow * 4 * wantLink / weight)
+                    if linkWidth >= 8 {
+                        linkText.draw(with: NSRect(x: 36 + nameWidth + 8, y: y + 8, width: linkWidth, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                      attributes: linkAttributes)
+                    }
+                }
+                (item.name as NSString).draw(with: NSRect(x: 36, y: y + 8, width: nameWidth, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                             attributes: nameAttributes)
+            }
             (ComposerFileRow.formatSize(item.size) as NSString).draw(with: NSRect(x: sizeX, y: y + 8, width: 80 - 12, height: 16), options: .usesLineFragmentOrigin,
                                                                      attributes: [.font: font, .foregroundColor: muted, .paragraphStyle: right])
             let date = item.modified.map(Self.dateFormat.string(from:)) ?? "-"
