@@ -289,6 +289,9 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
     public var setup: JSONValue?
     public var nativeSessions: JSONValue?
     public var configurableProviders: Bool?
+    /// Its text generation can read a checkout, which review guides need; older servers omit it
+    /// (`isProviderCheckoutInvestigationCapable`, contracts/server.ts at 6347, #55470).
+    public var investigatesCheckout: Bool?
     /// `runtimePaths` (`{homePath, shadowHomePath}`, contracts server.ts:278-283): a managed Codex instance's homes.
     public var runtimePaths: JSONValue?
     /// `mcpStartupFailures` (6316 contracts server.ts:272-285): MCP servers that failed to start in this provider.
@@ -328,7 +331,7 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         case supportsConversationRollback, reportsContextWindow, supportedRuntimeModes, requiresNewThreadForModelChange, enabled, installed
         case status, message, availability, unavailableReason, models, subProviders, updateRequiredModels, modelsRetained, slashCommands, skills, workspaceSnapshots, version, auth, checkedAt, usageLimits
         case updateState, versionAdvisory, compatibilityAdvisory, setup, nativeSessions, configurableProviders, runtimePaths
-        case mcpStartupFailures
+        case mcpStartupFailures, investigatesCheckout
     }
     private enum ContinuationKeys: String, CodingKey { case groupKey }
 
@@ -375,6 +378,7 @@ public struct ServerProvider: Decodable, Hashable, Sendable {
         compatibilityAdvisory = (try? c.decodeIfPresent(JSONValue.self, forKey: .compatibilityAdvisory)) ?? nil
         nativeSessions = try? c.decodeIfPresent(JSONValue.self, forKey: .nativeSessions)
         configurableProviders = try? c.decodeIfPresent(Bool.self, forKey: .configurableProviders)
+        investigatesCheckout = try? c.decodeIfPresent(Bool.self, forKey: .investigatesCheckout)
         setup = (try? c.decodeIfPresent(JSONValue.self, forKey: .setup)) ?? nil
         runtimePaths = (try? c.decodeIfPresent(JSONValue.self, forKey: .runtimePaths)) ?? nil
         mcpStartupFailures = ((try? c.decodeIfPresent(JSONValue.self, forKey: .mcpStartupFailures)) ?? nil)?.arrayValue?
