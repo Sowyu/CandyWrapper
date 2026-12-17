@@ -155,7 +155,14 @@ final class UsageModelBarsView: DSView {
 public final class UsagePriceTableView: DSView {
     public var targets: [UsagePriceTarget] = [] { didSet { rebuild() } }
     /// Ids of the selected destinations, nil for all.
-    public var selectedIds: Set<String>? { didSet { rebuild() } }
+    /// A new selection drops a Set price row whose model already has a row there, so it is edited in place (#50692).
+    public var selectedIds: Set<String>? {
+        didSet {
+            let sel = selected
+            drafts.removeAll { Self.isModelOnly($0) && Self.hasCustomRow(sel, $0.model.trimmingCharacters(in: .whitespaces)) }
+            rebuild()
+        }
+    }
     /// Model IDs seen in the usage, for suggestions.
     public var knownModels: [String] = []
     public private(set) var drafts: [UsagePriceDraft] = []
@@ -198,7 +205,16 @@ public final class UsagePriceTableView: DSView {
     /// The initial model already has a row: edit it there.
     public func dropInitialIfExisting() {
         guard let m = drafts.first(where: { $0.id == "new:initial" })?.model else { return }
-        if selected.contains(where: { $0.prices?[m] != nil || $0.aliases?[m] != nil }) { drafts.removeAll { $0.id == "new:initial" } }
+        if Self.hasCustomRow(selected, m) { drafts.removeAll { $0.id == "new:initial" } }
+    }
+
+    static func hasCustomRow(_ targets: [UsagePriceTarget], _ model: String) -> Bool {
+        targets.contains { $0.prices?[model] != nil || $0.aliases?[model] != nil }
+    }
+
+    /// A new row holding only a model ID, as Set price opens it, is not yet tied to a destination.
+    static func isModelOnly(_ d: UsagePriceDraft) -> Bool {
+        d.isNew && (d.alias ?? "").trimmingCharacters(in: .whitespaces).isEmpty && d.values.values.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     var customModels: [String] {
@@ -293,7 +309,7 @@ public final class UsagePriceTableView: DSView {
     private func rebuild() {
         let sel = selected
         applyButton.title = selectedIds == nil ? "All environments" : sel.count == 1 ? sel[0].label : "\(sel.count) environments"
-        applyButton.isEnabled = !pending && staged.isEmpty
+        applyButton.isEnabled = !pending && !staged.contains { !Self.isModelOnly($0) }
         headerRow.add.isEnabled = !locked
         let current = rows
         let errs = errors

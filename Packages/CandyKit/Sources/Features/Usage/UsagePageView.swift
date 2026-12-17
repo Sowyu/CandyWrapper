@@ -226,8 +226,11 @@ public final class UsagePageView: DSView {
             })
         }
         let periods = (m.window.isHourly ? m.merged.hourly : m.merged.daily).reversed()
+        let hours = m.window.isHourly ? (m.window.sinceTime.flatMap { s in m.window.untilTime.map { UsageFormat.enumerateHourStarts(s, $0) } } ?? []) : []
         return .periods(header: m.window.isHourly ? "Hour" : "Day", providers: m.activeProviders, rows: periods.map { p in
-            .init(label: m.window.isHourly ? UsageFormat.hourShort(p.hourStart ?? "", timeZone: m.window.timeZone, hour12: UsageTime.hour12()) : UsageFormat.dayShort(p.day),
+            .init(label: m.window.isHourly
+                    ? UsageFormat.breakdownHourLabel(p.hourStart ?? "", hours: hours, timeZone: m.window.timeZone, hour12: UsageTime.hour12())
+                    : UsageFormat.dayShort(p.day),
                   providers: m.activeProviders.map { UsageFormat.usd(p.byProvider[$0]?.costUsd ?? 0) },
                   providerLoading: m.activeProviders.map { m.providerLoading($0) },
                   total: UsageFormat.usd(p.costUsd), tokens: UsageFormat.tokens(p.totalTokens))

@@ -891,10 +891,18 @@ final class UsageSegmentPopoverContent: DSView {
         for (i, (k, value)) in rows.enumerated() {
             let kl = UsageStyle.label(k, 12, color: Themed.color(\.mutedForeground))
             let vl = UsageStyle.label(value, 12, tabular: true)
-            kl.frame = NSRect(x: 0, y: CGFloat(i) * 20, width: 72, height: 16)
-            vl.frame = NSRect(x: 84, y: CGFloat(i) * 20, width: 256 - 84, height: 16)
-            v.addSubview(kl)
-            v.addSubview(vl)
+            // `<dt>`/`<dd>` (#35383): VoiceOver reads each detail as one label and value.
+            let pair = DSView(frame: NSRect(x: 0, y: CGFloat(i) * 20, width: 256, height: 16))
+            kl.frame = NSRect(x: 0, y: 0, width: 72, height: 16)
+            vl.frame = NSRect(x: 84, y: 0, width: 256 - 84, height: 16)
+            pair.addSubview(kl)
+            pair.addSubview(vl)
+            kl.setAccessibilityElement(false)
+            vl.setAccessibilityElement(false)
+            pair.setAccessibilityElement(true)
+            pair.setAccessibilityRole(.staticText)
+            pair.setAccessibilityLabel("\(k): \(value)")
+            v.addSubview(pair)
         }
         addSubview(v)
         parts.append((v, CGFloat(rows.count) * 16 + CGFloat(rows.count - 1) * 4, 10))

@@ -73,13 +73,16 @@ public struct ThreadDetailsUsageRow: Equatable, Sendable {
         let sources = from.hubs + (from.signedIn ? ["Signed-in accounts"] : [])
         let figure = showUsed ? "\(shown)% used" : "\(left)% left"
         var tooltip = [accounts > 1 ? "\(w.label): \(figure) across \(accounts) accounts" : "\(w.label): \(figure)"]
-        if let pace = w.pace { tooltip.append(paceWord(pace)) }
+        // Hub pools carry the mean time left too, for the tooltip and the pace tick (#44160).
+        if let pace = w.pace, let t = w.paceRemainingPercent { tooltip.append("\(paceWord(pace)) · \(t)% of the window left") }
         if let next = UsageLimitsLogic.nextPoolReset(w, nowMs: nowMs), let at = next.window.resetsAt.flatMap(T3Timestamp.parseEpochMs) {
             let duration = UsageLimitsLogic.duration(Double(next.at - nowMs)), time = resetTime(at)
             tooltip.append(accounts > 1 ? "+\(next.restoresPercent)% in \(duration) · \(time)" : "Resets in \(duration) · \(time)")
         }
         if !sources.isEmpty { tooltip.append("From \(sources.joined(separator: ", "))") }
-        return ThreadDetailsUsageRow(label: w.label, fill: Double(shown), tone: tone(left), value: "\(shown)%", tooltip: tooltip, opensUsage: true)
+        return ThreadDetailsUsageRow(label: w.label, fill: Double(shown), tone: tone(left),
+                                     tick: w.paceRemainingPercent.map { Double(UsageLimitsLogic.displayPercent($0, showUsed: showUsed)) },
+                                     value: "\(shown)%", tooltip: tooltip, opensUsage: true)
     }
 
     /// `limitTone`.

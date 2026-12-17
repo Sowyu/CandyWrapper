@@ -116,6 +116,8 @@ public enum UsagePriceLogic {
                 return nil
             }
             guard raw.wholeMatch(of: /(?i)(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/) != nil, let v = Double(raw), v.isFinite, v >= 0 else { return nil }
+            // A positive price too small to represent would save as free (#49236).
+            if v == 0, raw.split(whereSeparator: { $0 == "e" || $0 == "E" }).first?.contains(where: { ("1"..."9").contains($0) }) == true { return nil }
             rates[field] = v
         }
         guard let i = rates[.input], let o = rates[.output] else { return nil }
@@ -173,10 +175,11 @@ public enum UsagePriceLogic {
                 }
                 continue
             }
-            if currentAlias != nil {
-                changes.append(.alias(model: model, nil))
-                if currentPrice == nil, draft.values.values.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { continue }
-            }
+            if currentAlias != nil { changes.append(.alias(model: model, nil)) }
+            // A cleared mapping or a cleared cell on an existing row leaves an automatically priced environment alone
+            // (6347 usagePriceTable.ts, #47605, #50685).
+            if currentAlias != nil || !draft.isNew, currentPrice == nil,
+               draft.values.values.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { continue }
             let original = form(currentPrice)
             let merged = original.merging(draft.values) { _, new in new }
             guard let parsed = parse(model: model, merged) else {
