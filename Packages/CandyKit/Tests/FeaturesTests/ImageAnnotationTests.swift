@@ -100,6 +100,31 @@ struct ImageAnnotationTests {
                          characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
     }
 
+    /// 0d38e65611: only a press that starts and ends outside the image closes the preview.
+    @Test func backdropClosesOnlyOnAPressThatStaysOutside() throws {
+        let png = try Self.image(width: 40, height: 20, type: .png)
+        let cg = try Self.pixels(png)
+        var item = ExpandedImagePreviewView.Item(key: png.path, name: "shot.png") { _ in nil }
+        item.preview = { cg }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
+        let preview = ExpandedImagePreviewView(items: [item], index: 0)
+        var closed = 0
+        preview.onClose = { closed += 1 }
+        preview.present(in: window)
+        preview.layoutSubtreeIfNeeded()
+        func mouse(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: preview.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let corner = CGPoint(x: 4, y: 4), center = CGPoint(x: preview.bounds.midX, y: preview.bounds.midY)
+        preview.mouseDown(with: mouse(.leftMouseDown, corner))
+        preview.mouseUp(with: mouse(.leftMouseUp, center))
+        #expect(closed == 0)
+        preview.mouseDown(with: mouse(.leftMouseDown, corner))
+        preview.mouseUp(with: mouse(.leftMouseUp, corner))
+        #expect(closed == 1)
+    }
+
     /// Escape drops a drawing without a save; Done with marks saves once and shows the item the save returned.
     @Test func previewSavesOnlyOnDone() async throws {
         let png = try Self.image(width: 40, height: 20, type: .png)

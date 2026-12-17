@@ -68,6 +68,8 @@ public final class ExpandedImagePreviewView: DSView {
     private var scroll = CGPoint.zero
     private var drag: (point: CGPoint, scroll: CGPoint)?
     private var dragged = false
+    /// A press that began outside the image. Only one that also ends outside closes (0d38e65611, #45051).
+    private var outsidePress = false
     private weak var previousResponder: NSResponder?
     /// The caption's SnapShot button: the screenshot and data toggle when the capture has readable
     /// data, else the data popover (ExpandedImageDialog.tsx:162-170, 249-274).
@@ -511,9 +513,10 @@ public final class ExpandedImagePreviewView: DSView {
     /// pointer; a drag (more than 4pt) pans a zoomed image and leaves it zoomed.
     public override func mouseDown(with event: NSEvent) {
         // While drawing nothing outside the canvas closes the preview (ExpandedImageDialog.tsx:273-277).
+        outsidePress = false
         guard !editing else { return }
         let p = convert(event.locationInWindow, from: nil)
-        guard frameView.frame.contains(p) || details?.frame.contains(p) == true else { dismiss(); return }
+        guard isOnMedia(p) else { outsidePress = true; return }
         guard !showingDetails else { return }
         dragged = false
         drag = zoom > 1 ? (p, scroll) : nil
@@ -530,9 +533,16 @@ public final class ExpandedImagePreviewView: DSView {
         let wasDragging = drag != nil
         drag = nil
         let p = convert(event.locationInWindow, from: nil)
+        if outsidePress {
+            outsidePress = false
+            if !editing, !isOnMedia(p) { dismiss() }
+            return
+        }
         if !dragged, !showingDetails, !editing, event.clickCount == 1, frameView.frame.contains(p) { changeZoom(zoom > 1 ? 1 : 2, at: p) }
         if wasDragging { window?.invalidateCursorRects(for: self) }
     }
+    private func isOnMedia(_ p: CGPoint) -> Bool { frameView.frame.contains(p) || details?.frame.contains(p) == true }
+
     /// Scrolling zooms around the pointer, pinching ten times faster (`exp(-deltaY * 0.002)`, 0.01 with Control).
     public override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16)
