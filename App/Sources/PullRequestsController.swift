@@ -1006,6 +1006,8 @@ final class ThreadPullRequestsController {
     // ponytail: preview details are cached for the session with no eviction; bound it if long sessions grow
     fileprivate var previewCache: [String: PullRequestDetail] = [:]
     fileprivate var issuePreviewCache: [String: IssueDetail] = [:]
+    /// The comment or commit a link names, when it names one (nil inside: the activity doesn't hold it).
+    fileprivate var previewSubjectCache: [String: PullRequestLinkSubject?] = [:]
     fileprivate weak var previewAnchor: NSView?
     fileprivate var previewPopup: OpenPopup?
 
@@ -1776,12 +1778,29 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
         guard let target = previewTarget(url) else { showIssuePreview(url, anchor: anchor); return }
         let key = "\(target.env) \(url.absoluteString)"
         previewAnchor = anchor
-        if let d = previewCache[key] { previewPopup = PullRequestLinkPreviewView(detail: d, nowMs: TimestampFormat.nowMs()).present(over: anchor); return }
+        // A link to a comment or commit shows that, read from `pullRequests.activity` (6360 PullRequestLinkPreview.tsx:43-56).
+        let wantsSubject: Bool = {
+            if PullRequestAnchor.linkCommit(url.absoluteString) != nil { return true }
+            if case .timeline = PullRequestAnchor.parse(url.absoluteString) { return true }
+            return false
+        }()
+        if let d = previewCache[key], !wantsSubject || previewSubjectCache[key] != nil {
+            previewPopup = PullRequestLinkPreviewView(detail: d, subject: previewSubjectCache[key] ?? nil, nowMs: TimestampFormat.nowMs()).present(over: anchor)
+            return
+        }
         Task { [weak self, weak anchor] in
-            guard let self, let d = try? await self.environments.request(target.env, "pullRequests.detail", target.ref.payload).decode(as: PullRequestDetail.self) else { return }
+            guard let self else { return }
+            async let detail = try? await self.environments.request(target.env, "pullRequests.detail", target.ref.payload).decode(as: PullRequestDetail.self)
+            // A failed activity read keeps the plain card.
+            async let activity = wantsSubject ? try? await self.environments.request(target.env, "pullRequests.activity", target.ref.payload).decode(as: PullRequestActivity.self) : nil
+            let fetched = await detail
+            guard let d = self.previewCache[key] ?? fetched else { return }
             self.previewCache[key] = d
+            let read = await activity
+            let subject = read.flatMap { PullRequestLinkSubject.resolve(url.absoluteString, activity: $0) }
+            if read != nil { self.previewSubjectCache[key] = .some(subject) }
             guard let anchor, self.previewAnchor === anchor, anchor.window != nil else { return }
-            self.previewPopup = PullRequestLinkPreviewView(detail: d, nowMs: TimestampFormat.nowMs()).present(over: anchor)
+            self.previewPopup = PullRequestLinkPreviewView(detail: d, subject: subject, nowMs: TimestampFormat.nowMs()).present(over: anchor)
         }
     }
 

@@ -360,7 +360,8 @@ struct PullRequestDetailLogicTests {
         #expect(conversations == [2])
         #expect(rows.contains { if case .event(let e) = $0 { e.reviewState == "APPROVED" } else { false } })
         #expect(D.visibleBody("<!-- bot -->\n  ") == nil)
-        #expect(D.visibleBody("  hi <!-- x --> ") == "hi <!-- x -->")
+        #expect(D.visibleBody("  hi <!-- x --> ") == "  hi <!-- x -->")
+        #expect(D.visibleBody("\n    let x = 1\n") == "    let x = 1")
     }
 
     @Test func viewedFiles() {

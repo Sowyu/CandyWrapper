@@ -586,7 +586,10 @@ public enum PullRequestDetailLogic {
     /// `visibleBody`: a body that is only HTML comments is no body.
     public static func visibleBody(_ body: String) -> String? {
         let stripped = body.replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
-        return stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Leading spaces stay: four of them open an indented code block, as on the host (6360, #52933).
+        guard !stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let start = body.replacingOccurrences(of: #"^\s*\n"#, with: "", options: .regularExpression)
+        return start.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
     }
 
     /// `buildPullRequestTimeline`: opened, commits, comments and reviews, merged or closed; newest first.
