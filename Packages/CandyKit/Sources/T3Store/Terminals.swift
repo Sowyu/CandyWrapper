@@ -58,8 +58,12 @@ public struct TerminalDrawerState: Codable, Sendable, Equatable {
     /// `findReusableProjectScriptTerminal` (apps/web/src/lib/projectScriptTerminal.ts): an idle drawer
     /// terminal, the active one first. Right-panel terminals never count, even when listed as drawer ones,
     /// because one PTY would show in both places and closing the drawer copy would kill the panel's shell.
+    /// Setup script shells don't count either: their environment differs, so reopening one restarts it and
+    /// clears the script's output (6347, #49785).
     public static func reusableScriptTerminal(drawerIds: [String], activeId: String, panelIds: Set<String>, runningIds: Set<String>) -> String? {
-        let idle = unique(drawerIds).filter { !panelIds.contains($0) && !runningIds.contains($0) }
+        let idle = unique(drawerIds).filter {
+            TerminalLabels.number($0) != nil && !panelIds.contains($0) && !runningIds.contains($0)
+        }
         return idle.contains(activeId) ? activeId : idle.first
     }
 

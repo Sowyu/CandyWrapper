@@ -36,7 +36,25 @@ public enum TerminalLinks {
     static let joiner = #"(?<=[\p{L}\p{M}])[‌‍](?=[\p{L}\p{M}])"#
     static let bareChar = #"(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|"# + joiner + ")"
     static let ext = #"\.\p{L}[\p{L}\p{M}\p{N}_-]*"#
-    static let make = "^(?:GNUmakefile|[Mm]akefile|" + bareChar + #"+\.mk):\d+(?=: \*{3} )"#
+    static let makeFile = "(?:GNUmakefile|[Mm]akefile|" + bareChar + #"+\.mk):\d+"#
+    // A failed recipe names it in brackets, `make: *** [Makefile:2: all] Error 1` (#57482). A sub-make's `make[1]:`
+    // names a makefile in the folder it entered, so it stays unlinked.
+    static let make = "(?:^" + makeFile + #"(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)"# + makeFile + "(?=: ))"
+    // `[error] bad.js: SyntaxError: Unexpected token (2:11)` (#57865).
+    static let prettier = #"(?<=^\[error\] )"# + bareChar + "+" + ext + "(?=: SyntaxError: )"
+    // gcc and clang name each including file, `In file included from main.c:1:` and gcc's `from main.c:1:` under it (#57512).
+    private static let includeLocation = re(#"(?<=^(?:In file included | {17})from )"# + bareChar + "+" + ext + #":\d+(?=[:,]$)"#)
+    // gdb names a frame's source after its arguments, `#0  f (p=0x0) at m.c:3` (#57711).
+    private static let gdbFrameLocation = re(#"(?<=\) at )"# + bareChar + "+" + ext + #":\d+$"#)
+    // `psql:setup.sql:2: ERROR:  syntax error` (#57844).
+    private static let psqlLocation = re(#"(?<=^psql:)"# + bareChar + "+" + ext + #":\d+(?=: )"#)
+    // `bad.xml:3: parser error : Opening and ending tag` (#57954).
+    private static let xmllintLocation = re("^" + bareChar + "+" + ext
+        + #":\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )"#)
+    // `go.mod:4: unknown directive: x` (#57867).
+    private static let goConfigLocation = re(#"^go\.(?:mod|work):\d+(?=: )"#)
+    // D's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path (#57284, #57433).
+    static let dPascalSeverity = #":? (?:Error|Warning|Deprecation|Fatal|Hint|Note): "#
     static let perl = #"(?<=\bat )"# + bareChar + #"+\.(?:p[lm]|t)(?= line \d+[.,])"#
     static let sed = #"(?<=^sed: file )"# + bareChar + "+" + ext + #"(?= line \d+:)"#
     static let awk = #"(?<=^[gm]?awk: )"# + bareChar + "+" + ext + #"(?::\d+(?=: )|(?=: line \d+:))"#
@@ -45,19 +63,28 @@ public enum TerminalLinks {
     static let runtimeErrorFile = #"(?<=[,:] file )"# + bareChar + "+" + ext
     static let macAssert = runtimeErrorFile + #"(?=, line \d+\.)"#
     private static let swiftErrorFile = re(runtimeErrorFile + #"(?=, line \d+$)"#)
-    static let compilerCodes = #"(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:"#
-    // A bare `name.ext` needs a location after it that a compiler, runtime or linter prints; see terminal-links.ts:72.
+    // CA, IDE and StyleCop SA are .NET analyzers (#57684).
+    static let compilerCodes = #"(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:"#
+    // A bare `name.ext` needs a location after it that a compiler, runtime or linter prints; see terminal-links.ts:109.
     static let bareNameTail = #"(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+"# + compilerCodes
-        + #"|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:asm|go|java|lua|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \()"#
+        + #"|\(\d+(?:, ?\d+)?\)"# + dPascalSeverity
+        + #"|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pyi?|rake|rb|[sS])):\d+: "#
+        + #"|(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \()"#
+    // A leading Expo group like `(home,search)` needs a location after the path (#57582). Inside a path, the
+    // separator after the group tells it from a compiler location like `(2,9)`.
+    static let routeGroup = #"\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])"#
+    static let pathSegments = #"(?:[\\/](?:\(\.{1,3}\))*(?:"# + bareChar
+        + #"|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|"# + routeGroup + ")+)+"
+    static let pathLocation = #"(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+"# + compilerCodes + "|" + dPascalSeverity + "))"
     // ponytail: the joiner inside this lookbehind is a bare [‌‍], since ICU nests no lookarounds there
-    static let barePath = #"(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|[‌‍])"# + bareChar
-        + #"+(?:(?:[\\/](?:\(\.{1,3}\))*(?:"# + bareChar
-        + #"|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|"#
-        + #"\.\p{L}[\p{L}\p{M}\p{N}_-]*"# + bareNameTail + ")"
-        + #"(?:(?::\d+){1,2}|\(\d+(?:,\d+)?\)(?=:\s+"# + compilerCodes + "))?"
+    static let barePath = #"(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|[‌‍])(?:"# + routeGroup + pathSegments + pathLocation
+        + "|" + bareChar + "+(?:" + pathSegments + "|" + ext + bareNameTail + ")" + pathLocation + "?)"
     private static let filePathPattern = re([
-        make, perl, sed, awk, glibcAssert, macAssert,
-        #"(?:~[\\/]|\.{1,2}[\\/]|/|[A-Za-z]:[\\/]|\\\\)"# + linkChar + "+",
+        make, perl, sed, awk, prettier, glibcAssert, macAssert,
+        // The D/Pascal lookahead can only match at `(`, so other characters skip it; a lookahead per character
+        // made extract 2.3 times slower.
+        #"(?:~[\\/]|\.{1,2}[\\/]|/|[A-Za-z]:[\\/]|\\\\)(?:[^(\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|\((?!\d+, \d+\)"#
+            + dPascalSeverity + #"))+(?:\(\d+, \d+\)(?="# + dPascalSeverity + "))?",
         barePath,
         "^" + bareChar + "+" + ext + #"(?=: line \d+:)"#,
         // ponytail: ICU needs a bounded lookbehind, so Terraform's box drawing before `on` stops at 40 columns
@@ -75,7 +102,7 @@ public enum TerminalLinks {
     private static let positionBeforeText = re(#"^.+?(?::\d+){1,2}(?=:)"#)
     private static let positionsOnly = re(#"^(?::\d+)+$"#)
     private static let nameBeforeText = re(#"^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|/[/*]))"#)
-    private static let parenthesizedPosition = re(#"(?<![\\/])\((\d+)(?:[,:](\d+))?\)$"#)
+    private static let parenthesizedPosition = re(#"(?<![\\/])\((\d+)(?:[,:] ?(\d+))?\)$"#)
     private static let contextLinePosition = re(#"^(.*?\.[\p{L}\p{N}_]+)-(\d+)-"#)
     private static let spanPosition = re(#"(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$"#)
     private static let spanAfterPath = re(#"^:\((\d+),\d+\)-\(\d+,\d+\)"#)
@@ -404,9 +431,10 @@ public enum TerminalLinks {
                 ? collect(line, .path, spacedFolderCandidates(line, separated, folder: f), existing: prompt + urls, continues: continues) : []
         } ?? []
         var special: [Candidate] = []
-        if !continues {
-            if let m = first(dashScriptName, separated) { special.append(Candidate(full: (line as NSString).substring(with: m.range), index: m.range.location)) }
-            if let m = first(swiftErrorFile, separated) { special.append(Candidate(full: (line as NSString).substring(with: m.range), index: m.range.location)) }
+        let ownPatterns = continues ? [goConfigLocation] : [goConfigLocation, dashScriptName, swiftErrorFile, includeLocation,
+                                                            gdbFrameLocation, psqlLocation, xmllintLocation]
+        for pattern in ownPatterns {
+            if let m = first(pattern, separated) { special.append(Candidate(full: (line as NSString).substring(with: m.range), index: m.range.location)) }
         }
         let bare = collect(line, .path, special + candidates(filePathPattern, in: separated, line: line),
                            existing: prompt + urls + folderMatches, continues: continues)

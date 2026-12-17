@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 import Testing
 @testable import Features
 
@@ -60,5 +61,14 @@ struct TerminalLifetimeTests {
         surface.closeFind()
         #expect(surface.findBar == nil && bar?.superview == nil)
         #expect(surface.terminal.getSelection() == nil)
+    }
+
+    /// 6347 #46703: Add to chat numbers only the selected rows that hold text.
+    @Test func selectionLinesSkipBlankRows() {
+        let surface = TerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        surface.apply(.write("top\r\n\r\nalpha\r\nbeta\r\n\r\nend"))
+        surface.terminal.selection.setSelection(start: Position(col: 0, row: 1), end: Position(col: 0, row: 4))
+        #expect(surface.selectionContext?.lineStart == 3)
+        #expect(surface.selectionContext?.lineEnd == 4)
     }
 }
