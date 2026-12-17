@@ -950,8 +950,10 @@ private struct Builder {
             codeIndex += 1
             // MarkdownMermaidCodeBlock.tsx:30, 42: a closed mermaid fence shows its diagram unless "Show code" is on;
             // the fence a reply is still writing shows code without the toggle.
+            // An empty fence has no diagram, so it gets no toggle either (#52268).
             let mermaid = language.lowercased() == "mermaid" && diagrams?.enabled == true && diagrams?.openIndex != index
-            if mermaid, let diagrams, !diagrams.showingCode.contains(index), !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                && !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if mermaid, let diagrams, !diagrams.showingCode.contains(index) {
                 return diagramBlock(code: code, index: index, palette: diagrams.palette, width: width)
             }
             let markdownFence = diagrams?.markdownFences == true && ["markdown", "md"].contains(language.lowercased())
@@ -1909,8 +1911,16 @@ private struct Builder {
             y = sourceTop + source.height
         case nil:
             // `.chat-markdown pre`: `0.65rem` margins, a 1px border and `0.8rem` padding around the code's lines.
-            let lines = CGFloat(code.split(separator: "\n", omittingEmptySubsequences: false).count)
-            y = 2 * MarkdownStyle.blockMargin + 2 + 2 * 12.8 + lines * MarkdownStyle.codeLineHeight
+            // The source shows while the diagram loads (#56497); find still counts the hidden copy above.
+            let mono = DSFont.mono(MarkdownStyle.codeFontSize)
+            let pre = CGRect(x: 1, y: top + MarkdownStyle.blockMargin, width: inner,
+                             height: 2 + 2 * 12.8 + CGFloat(code.split(separator: "\n", omittingEmptySubsequences: false).count) * MarkdownStyle.codeLineHeight)
+            box.items.append(.box(pre, fill: Themed.color(light: \.secondary, 1, dark: \.input, 0.32),
+                                  border: Themed.color(light: \.border, 0.7, dark: \.border, 0), radius: ThreadDesign.uses3814 ? 8 : 10))
+            let source = boxes.make(NSAttributedString(string: code, attributes: [.font: mono, .foregroundColor: MarkdownStyle.body].merging(ignored) { $1 }),
+                                    width: max(0, inner - 2 - 2 * 12.8), lineHeight: MarkdownStyle.codeLineHeight, strut: mono, wraps: false)
+            box.items.append(.text(source, CGPoint(x: pre.minX + 1 + 12.8, y: pre.minY + 1 + 12.8)))
+            y = 2 * MarkdownStyle.blockMargin + pre.height
         }
         box.height = top + y + 1
         return box
@@ -2014,8 +2024,13 @@ private struct Builder {
     static func csv(_ table: MarkdownTable) -> String {
         ([table.header] + table.rows).map { row in
             row.map { runs in
-                let text = runs.map(\.text).joined().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                return text.contains(",") || text.contains("\"") ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
+                // markdown-clipboard.ts csvCell at 6347 (#56738): prose whitespace collapses, inline code keeps its spaces,
+                // and a value with edge spaces is quoted so a CSV reader keeps them.
+                let joined = runs.map { $0.code ? $0.text.replacingOccurrences(of: " ", with: "\u{A0}") : $0.text }.joined()
+                let text = joined.split(omittingEmptySubsequences: true) { $0.unicodeScalars.allSatisfy { [" ", "\t", "\n", "\r", "\u{0C}"].contains($0) } }.joined(separator: " ")
+                    .replacingOccurrences(of: "\u{A0}", with: " ")
+                let quoted = text.contains(where: { ",\"\n\u{2028}\u{2029}".contains($0) }) || text != text.trimmingCharacters(in: .whitespaces)
+                return quoted ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
             }.joined(separator: ",")
         }.joined(separator: "\n")
     }

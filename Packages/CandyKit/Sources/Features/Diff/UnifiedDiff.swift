@@ -98,7 +98,7 @@ public struct UnifiedDiff: Sendable {
     /// Extensions T3 maps to another language (highlightingExtensions.ts at 6347, #56903, #56873).
     private static let extensionLanguages: [String: String] = {
         var map = ["hxx": "cpp", "ipp": "cpp", "tpp": "cpp", "inl": "cpp", "gradle": "groovy", "edn": "clojure",
-                   "mustache": "handlebars", "csx": "csharp"]
+                   "mustache": "handlebars", "csx": "csharp", "cu": "cuda", "cuh": "cuda"]
         for ext in ["svg", "csproj", "fsproj", "vbproj", "props", "targets", "nuspec", "resx", "xaml", "plist",
                     "storyboard", "xib", "xsd", "wsdl", "kml", "gpx"] { map[ext] = "xml" }
         return map
