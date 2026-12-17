@@ -272,6 +272,7 @@ struct TerminalLinksTableTests {
             ("    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"),
             ("**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"),
             ("render@", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"),
+            ("+", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"),
             ("    at main (", "file:///c%3A/my%20app/boom.mjs:10:15", ")", "file:///c:/my%20app/boom.mjs#L10C15"),
         ] { #expect(Self.ex(prefix + frame + suffix) == [Self.path(target, Self.n(prefix), Self.n(prefix) + Self.n(frame))], "\(frame)") }
     }
@@ -366,6 +367,17 @@ struct TerminalLinksTableTests {
         ] { #expect(Self.ex(text + rest) == [Self.path(text, 0, fallback: (fallback, Self.n(text)))], "\(text)") }
         let prettier = "[error] bad.js: SyntaxError: Unexpected token (2:11)"
         #expect(Self.ex(prettier) == Self.spans(prettier, "bad.js", "bad.js:2:11"))
+        // 6360: JSHint (#58110), gettext (#57978) and markdownlint (#58069).
+        let jshint = "bad.js: line 1, col 10, Missing semicolon."
+        #expect(Self.ex(jshint) == Self.spans(jshint, "bad.js", "bad.js:1"))
+        for (line, text) in [(#"fr.po:8: keyword "msgi" unknown"#, "fr.po:8"), ("messages.pot:8: duplicate message definition...", "messages.pot:8"),
+                             (###"README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]"###,
+                              "README.md:3"),
+                             (#"guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]"#,
+                              "guide.markdown:1")] {
+            #expect(Self.ex(line).first == Self.path(text, 0), "\(line)")
+        }
+        for line in ["see fr.po:8 for details", "see README.md:3 error in the docs"] { #expect(Self.ex(line).isEmpty, "\(line)") }
         for line in ["copied from notes.md:3,", "failed at notes.md:3", "notes.md:3: parser error in the plan", "see go.mod:4 for details",
                      "make[1]: *** [Makefile:2: all] Error 1"] {
             #expect(Self.ex(line).isEmpty, "\(line)")

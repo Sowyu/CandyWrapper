@@ -68,8 +68,8 @@ public enum TerminalLinks {
     // A bare `name.ext` needs a location after it that a compiler, runtime or linter prints; see terminal-links.ts:109.
     static let bareNameTail = #"(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+"# + compilerCodes
         + #"|\(\d+(?:, ?\d+)?\)"# + dPascalSeverity
-        + #"|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pyi?|rake|rb|[sS])):\d+: "#
-        + #"|(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \()"#
+        + #"|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pot?|pyi?|rake|rb|[sS])):\d+: "#
+        + #"|(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+ (?:(?:error|warning) )?MD\d+/)"#
     // A leading Expo group like `(home,search)` needs a location after the path (#57582). Inside a path, the
     // separator after the group tells it from a compiler location like `(2,9)`.
     static let routeGroup = #"\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])"#
@@ -86,7 +86,8 @@ public enum TerminalLinks {
         #"(?:~[\\/]|\.{1,2}[\\/]|/|[A-Za-z]:[\\/]|\\\\)(?:[^(\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|\((?!\d+, \d+\)"#
             + dPascalSeverity + #"))+(?:\(\d+, \d+\)(?="# + dPascalSeverity + "))?",
         barePath,
-        "^" + bareChar + "+" + ext + #"(?=: line \d+:)"#,
+        // Bash's `: line N:` and JSHint's `: line N,` (6360, #58110).
+        "^" + bareChar + "+" + ext + #"(?=: line \d+[:,])"#,
         // ponytail: ICU needs a bounded lookbehind, so Terraform's box drawing before `on` stops at 40 columns
         #"(?<=^[│ ]{0,40}on )"# + bareChar + "+" + ext + #"(?= line \d+[,:])"#,
         #"(?<=^In )"# + bareChar + "+" + ext + #"(?= line \d+:)"#,
@@ -450,7 +451,10 @@ public enum TerminalLinks {
     }
 
     /// A `file://` URI names its file; its `:line:col` becomes the `#L12C3` hash (terminal-links.ts:491-503).
-    private static func fileURLMatch(_ line: String, _ raw: String, _ start: Int) -> Match? {
+    private static func fileURLMatch(_ line: String, _ scheme: String, _ index: Int) -> Match? {
+        // A git diff line's `+` or `-` sits before the URL (6360 terminal-links.ts:526, #58086).
+        let signed = scheme.hasPrefix("+") || scheme.hasPrefix("-")
+        let raw = signed ? String(scheme.dropFirst()) : scheme, start = signed ? index + 1 : index
         guard test(re(#"^file://(?:localhost)?/(?![\\/])"#, [.caseInsensitive]), raw) else { return nil }
         let emphasis = raw.contains("*")
             ? (first(re(#"(?<!\*)\*+$"#), slice(line, 0, start)).map { (slice(line, 0, start) as NSString).substring(with: $0.range) } ?? openingEmphasisBefore(line, start))
