@@ -53,7 +53,11 @@ public final class EmptyView: DSView {
     /// `EmptyMedia` as a sibling of `EmptyHeader` (IssuesPage.tsx:489-500): the root's gap joins the media's
     /// `mb-6`, where most pages nest the media inside the header.
     public var mediaOutsideHeader = false { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
-    private var mediaSpacing: CGFloat { size.metrics.mediaGap + (mediaOutsideHeader ? size.metrics.gap : 0) }
+    /// Media, title and description straight in `Empty` with no `EmptyHeader` (6316 PreviewEmptyState.tsx:37-51): the
+    /// root's gap spaces all three, on top of `mb-6` and the description's `mt-1`, and no `max-w-sm` caps the text.
+    public var headerless = false { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
+    private var mediaSpacing: CGFloat { size.metrics.mediaGap + (mediaOutsideHeader || headerless ? size.metrics.gap : 0) }
+    private var descriptionSpacing: CGFloat { 4 + (headerless ? size.metrics.gap : 0) }
 
     let titleLabel = TextBlockView()
     let descriptionLabel = TextBlockView()
@@ -106,14 +110,14 @@ public final class EmptyView: DSView {
 
     /// Header text width: `max-w-sm` inside the padding. Before the first frame, unbounded.
     private func textWidth(_ width: CGFloat) -> CGFloat {
-        width > 0 ? min(headerMaxWidth, width - 2 * size.metrics.padding) : .greatestFiniteMagnitude
+        width > 0 ? min(headerless ? .greatestFiniteMagnitude : headerMaxWidth, width - 2 * size.metrics.padding) : .greatestFiniteMagnitude
     }
 
     private func headerHeight(_ width: CGFloat) -> CGFloat {
         let m = size.metrics, w = textWidth(width)
         return (media == nil ? 0 : 36 + mediaSpacing) + (illustration.map { $0.intrinsicContentSize.height + m.gap } ?? 0)
             + titleLabel.height(forWidth: w)
-            + (hasMessage ? 4 + descriptionLabel.height(forWidth: w) : 0)
+            + (hasMessage ? descriptionSpacing + descriptionLabel.height(forWidth: w) : 0)
     }
 
     private func stackHeight(_ width: CGFloat) -> CGFloat {
@@ -157,8 +161,8 @@ public final class EmptyView: DSView {
         y += titleHeight
         if hasMessage {
             let h = descriptionLabel.height(forWidth: textWidth)
-            descriptionLabel.frame = NSRect(x: textX, y: y + 4, width: textWidth, height: h)
-            y += 4 + h
+            descriptionLabel.frame = NSRect(x: textX, y: y + descriptionSpacing, width: textWidth, height: h)
+            y += descriptionSpacing + h
         }
         if let content {
             let s = content.intrinsicContentSize
