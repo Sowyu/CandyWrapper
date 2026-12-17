@@ -30,7 +30,9 @@ final class Environments {
 
     private weak var sidebar: SidebarContentView?
     /// Desktop-managed SSH environments; the host runs the T3 release this app speaks (desktop main.ts:117).
-    let ssh = SshEnvironmentLauncher(version: ServerVersionSkewLogic.clientVersion)
+    /// The launcher id lives beside this app's other state, like T3's `ssh-launcher-id` in its state dir (desktop main.ts:123-127).
+    let ssh = SshEnvironmentLauncher(version: ServerVersionSkewLogic.clientVersion, launcherId: SshEnvironmentLauncher.readOrCreateLauncherId(
+        at: URL.applicationSupportDirectory.appending(path: (Bundle.main.bundleIdentifier ?? "CandyWrapper") + "/ssh-launcher-id")))
     /// A toast for an SSH environment that could not connect or lost its tunnel: title and detail.
     var onSshFailure: ((String, String) -> Void)?
     let catalog: EnvironmentCatalog
@@ -95,7 +97,7 @@ final class Environments {
         // Changes that waited through a relaunch read "Pending" until their environment syncs.
         defer { publishTriagePending() }
         ssh.onTunnelExit = { [weak self] target in
-            guard let self, let saved = self.saved.first(where: { $0.sshTarget?.stateKey == target.stateKey }) else { return }
+            guard let self, let saved = self.saved.first(where: { $0.sshTarget.map { target.isResolution(of: $0) } ?? false }) else { return }
             self.drop(saved.environmentId)
             // ponytail: T3's supervisor prepares the SSH route again on its retry ladder; this drops the session and the
             // row's switch reconnects. Re-run `connectSaved` on the retry ladder if tunnels drop often.
@@ -105,6 +107,10 @@ final class Environments {
         // without an idle timer: coming back to the app, another network, and input after a quiet socket.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkRoutes() }
+        }
+        // A tunnel's ssh may hold a dead connection after sleep (desktop DesktopSshEnvironment.ts:191).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ssh.markTunnelsUnverified() }
         }
         InputQuietGate.shared.observeQuietInput { [weak self] in self?.checkRoutes() }
         InputQuietGate.shared.observePathChanges { [weak self] in

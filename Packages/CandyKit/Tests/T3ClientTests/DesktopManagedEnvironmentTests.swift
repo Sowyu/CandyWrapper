@@ -17,10 +17,122 @@ struct DesktopManagedEnvironmentTests {
         let resolved = try SshEnvironmentTarget.resolved(alias: "devbox", output: "hostname example.invalid\nuser first\nuser ignored\nport 2222\n")
         #expect(resolved.hostname == "example.invalid" && resolved.username == "first" && resolved.port == 2222)
         let args = try SshEnvironmentCommand.tunnel(resolved, localPort: 54321, remotePort: 3773, interactive: true)
-        #expect(args.suffix(5) == ["-n", "-N", "-L", "54321:127.0.0.1:3773", "first@devbox"])
+        #expect(args.suffix(6) == ["-n", "-N", "-L", "54321:127.0.0.1:3773", "--", "first@devbox"])
         #expect(args.contains("ControlPath=none") && args.contains("ExitOnForwardFailure=yes") && args.contains("BatchMode=no"))
-        #expect(SshEnvironmentCommand.launch(resolved, interactive: false).suffix(5) == ["sh", "-l", "-s", "--", resolved.stateKey])
-        #expect(try SshEnvironmentCommand.resolve("devbox").suffix(2) == ["-G", "devbox"])
+        #expect(args.contains("RemoteCommand=none") && args.contains("RequestTTY=no"))
+        #expect(try SshEnvironmentCommand.resolve("devbox").suffix(3) == ["-G", "--", "devbox"])
+    }
+    /// tunnel.ts:1375-1383 and 1405-1416, command.ts:267-280, and the forward host from tunnel.ts:1706.
+    @Test func sshArgumentsMatchT3() throws {
+        let target = try SshEnvironmentTarget(alias: "devbox", username: "alice", port: 2222)
+        let key = target.stateKey
+        func login(_ args: String) -> String {
+            let rest = args.isEmpty ? "" : " -- \(args)"
+            return "'case \"${SHELL##*/}\" in bash|zsh|ksh|fish|nu) exec \"$SHELL\" -l -c \"exec sh -s\(rest)\" ;; *) exec sh -l -s\(rest) ;; esac'"
+        }
+        let id = String(repeating: "a", count: 32)
+        let cases: [(name: String, args: [String], tail: [String])] = [
+            ("launch", SshEnvironmentCommand.launch(target, interactive: false), ["--", "alice@devbox", "sh", "-c", login(key)]),
+            ("launch with id", SshEnvironmentCommand.launch(target, interactive: false, launcherId: id), ["--", "alice@devbox", "sh", "-c", login("\(key) \(id)")]),
+            ("launch with bad id", SshEnvironmentCommand.launch(target, interactive: false, launcherId: "x;rm -rf ~"), ["--", "alice@devbox", "sh", "-c", login(key)]),
+            ("pairing", SshEnvironmentCommand.pairing(target, interactive: true), ["--", "alice@devbox", "sh", "-c", login("")]),
+            ("stop", SshEnvironmentCommand.stop(target, interactive: false), ["--", "alice@devbox", "sh", "-s"]),
+        ]
+        for c in cases {
+            #expect(Array(c.args.suffix(c.tail.count)) == c.tail, "\(c.name)")
+            #expect(Array(c.args.prefix(14)) == ["-o", "BatchMode=\(c.name == "pairing" ? "no" : "yes")", "-o", "ConnectTimeout=10", "-o", "RemoteCommand=none",
+                                                 "-o", "RequestTTY=no", "-p", "2222", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"], "\(c.name)")
+        }
+        let hosts: [(remoteHost: String, forward: String?)] = [("127.0.0.1", "41773:127.0.0.1:3774"), ("::1", "41773:[::1]:3774"), ("localhost", nil), ("0.0.0.0", nil)]
+        for h in hosts {
+            let args = try? SshEnvironmentCommand.tunnel(target, localPort: 41773, remotePort: 3774, remoteHost: h.remoteHost, interactive: false)
+            #expect(args.map { $0[$0.firstIndex(of: "-L")! + 1] } == h.forward, "\(h.remoteHost)")
+        }
+    }
+    /// `validLauncherId` (tunnel.ts:1357-1359) and `readOrCreateLauncherId` (desktop DesktopSshEnvironment.ts:103-123).
+    @Test func launcherIdIsHexAndPersists() throws {
+        let ids: [(String?, Bool)] = [(String(repeating: "0123456789abcdef", count: 2), true), (String(repeating: "A", count: 32), false),
+                                      (String(repeating: "a", count: 31), false), (String(repeating: "a", count: 33), false), ("", false), (nil, false),
+                                      ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;", false), ("ａ" + String(repeating: "a", count: 31), false)]
+        for (id, valid) in ids { #expect((SshEnvironmentCommand.validLauncherId(id) != nil) == valid, "\(id ?? "nil")") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cw-launcher-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("state/ssh-launcher-id")
+        let first = try #require(SshEnvironmentLauncher.readOrCreateLauncherId(at: file))
+        #expect(SshEnvironmentCommand.validLauncherId(first) == first)
+        #expect(try String(contentsOf: file, encoding: .utf8) == first + "\n")
+        #expect(SshEnvironmentLauncher.readOrCreateLauncherId(at: file) == first)
+        try "not an id\n".write(to: file, atomically: true, encoding: .utf8)
+        let second = try #require(SshEnvironmentLauncher.readOrCreateLauncherId(at: file))
+        #expect(second != first && SshEnvironmentCommand.validLauncherId(second) == second)
+        // A file it can't read as text keeps its contents.
+        try FileManager.default.removeItem(at: file); try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        #expect(SshEnvironmentLauncher.readOrCreateLauncherId(at: file) == nil)
+    }
+    /// The timeouts tunnel.ts:64-115 computes, and the archive launch budget of tunnel.ts:1411-1413.
+    @Test func launchBudgetsMatchT3() {
+        #expect(SshEnvironmentCommand.launchLockWait == 335)
+        #expect(SshEnvironmentCommand.archiveLaunchTimeout == 1140)
+        #expect(SshEnvironmentCommand.archivePairingTimeout == 900)
+        #expect(SshEnvironmentLauncher.tunnelProbeTimeout == 5 && SshEnvironmentLauncher.forwardBindTimeout == 90)
+    }
+    @Test func scriptsFillEveryPlaceholderAndParse() throws {
+        let target = try SshEnvironmentTarget(alias: "fixture")
+        let scripts = try SshEnvironmentCommand.scripts(version: "0.1.17-nightly.20261217.6360", stateKey: target.stateKey, launcherId: String(repeating: "b", count: 32))
+        let launch = scripts.launch
+        for (name, text) in [("launch", launch), ("pairing", scripts.pairing), ("stop", scripts.stop)] {
+            #expect(!text.contains("@@"), "\(name)")
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("cw-ssh-\(UUID().uuidString).sh")
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let check = Process(); check.executableURL = URL(fileURLWithPath: "/bin/sh"); check.arguments = ["-n", file.path]
+            try check.run(); check.waitUntilExit()
+            #expect(check.terminationStatus == 0, "\(name) does not parse")
+        }
+        // The 2 minute grace a migrating server gets (#57950), the lock wait and the exit wait ticks.
+        for value in [#"server_migrating && wait_ready "120000""#, #"-ge 335 ]"#, #"-lt 20 ]"#, "desktop-update-in-progress", "pid_ours()", #"[ -L "$HOME/.t3" ]"#] { #expect(launch.contains(value), "\(value)") }
+        #expect(scripts.pairing.contains(#"[ -L "$HOME/.t3" ]"#))
+        #expect(scripts.stop.contains(#"LAUNCHER_ID="\#(String(repeating: "b", count: 32))""#) && scripts.stop.contains("managed_server_running()"))
+    }
+    /// T3's "another desktop with the same connection details neither owns nor stops the server" (tunnel.test.ts:1225-1260),
+    /// against the stop script alone in an empty HOME.
+    @Test func stopScriptLeavesAnotherLaunchersServer() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cw-ssh-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let target = try SshEnvironmentTarget(alias: "fixture")
+        let state = home.appendingPathComponent(".t3/ssh-launch/\(target.stateKey)")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try (String(repeating: "a", count: 32) + "\n").write(to: state.appendingPathComponent("launcher"), atomically: true, encoding: .utf8)
+        try "12345\n".write(to: state.appendingPathComponent("port"), atomically: true, encoding: .utf8)
+        func stop(_ id: String?) throws -> String {
+            let script = try SshEnvironmentCommand.scripts(version: "1.2.3", stateKey: target.stateKey, launcherId: id).stop
+            let p = Process(), out = Pipe(), input = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-s"]
+            p.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+            p.standardInput = input; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            try p.run()
+            try input.fileHandleForWriting.write(contentsOf: Data(script.utf8)); try input.fileHandleForWriting.close()
+            p.waitUntilExit()
+            return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        #expect(try stop(String(repeating: "b", count: 32)) == "{\"stopped\":false}\n")
+        #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("port").path))
+        #expect(try stop(String(repeating: "a", count: 32)) == "{\"stopped\":true}\n")
+        #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent("port").path))
+    }
+    @Test func hostKeyAndAgentFailures() {
+        let unknown = SshEnvironmentCommand.failureMessage(stdout: "", stderr: "Host key verification failed.\n", destination: "alice@devbox", status: 255, port: 2222)
+        #expect(unknown.hasPrefix("SSH could not verify the host key for alice@devbox. Run `ssh -p 2222 alice@devbox` in a terminal"))
+        #expect(unknown.hasSuffix("\n\nHost key verification failed."))
+        let changed = SshEnvironmentCommand.failureMessage(stdout: "", stderr: "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.", destination: "odd host", status: 255)
+        #expect(changed.hasPrefix("The host key for odd host has changed") && changed.contains("run `ssh 'odd host'` in a terminal"))
+        #expect(SshEnvironmentCommand.isAgentSigningFailure("sign_and_send_pubkey: signing failed for ED25519 \"key\" from agent: agent refused operation\nalice@devbox: Permission denied (publickey)."))
+        #expect(!SshEnvironmentCommand.isAgentSigningFailure("alice@devbox: Permission denied (publickey,password)."))
+    }
+    @Test func preferredLocalPortIsReusedWhileFree() throws {
+        let port = try SshEnvironmentLauncher.reservePort()
+        #expect(try SshEnvironmentLauncher.reservePort(preferred: port) == port)
+        #expect(!SshEnvironmentLauncher.listening(on: port))
     }
     @Test func scriptsArePinnedQuotedAndNotExecuted() throws {
         let target = try SshEnvironmentTarget(alias: "fixture")
