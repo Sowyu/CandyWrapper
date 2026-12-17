@@ -157,7 +157,7 @@ final class ThreadLineageRowView: ControlView {
     init(_ row: ThreadRelationships.Lineage.Row, driver: String?, providerName: String, nowMs: Int64,
          mergeEnabled: Bool, mergeBusy: Bool, mergeTooltip: String, mergeLabel: String, stopping: Bool,
          workflowExpanded: Bool = false, canStopWorkflow: Bool = false, badge: ProviderBadge? = nil, dotOnTop: Bool = false,
-         remoteHint: String? = nil) {
+         remoteHint: String? = nil, effort: String? = nil) {
         self.row = row
         super.init(frame: .zero)
         fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -252,6 +252,7 @@ final class ThreadLineageRowView: ControlView {
                 t.content = {
                     var card = SubagentCardPresentation(agent: agent, title: title)
                     if let selection { card.model = selection.model }
+                    card.effort = effort
                     return SubagentCardHoverView(card)
                 }
             }
@@ -386,6 +387,8 @@ public final class ThreadLineageSectionView: DSView {
     public var provider: ((String) -> (driver: String, name: String)?)?
     /// An instance's account badge (#24833), and whether any instance shows one, which moves the status dots up.
     public var providerBadge: ((String) -> ProviderBadge?)?
+    /// A subagent's reasoning label for its hover card, from its model and selection (SubagentTooltipContent.tsx at 6360).
+    public var subagentEffort: ((_ model: String?, _ selection: ModelSelection?, _ providerInstanceId: String) -> String?)?
     public var anyInstanceBadge = false { didSet { if anyInstanceBadge != oldValue { rebuild() } } }
     public var onOpen: ((ThreadId) -> Void)?
     /// Opens a linked environment's task thread, titled; in place when connected there, else read only.
@@ -515,7 +518,8 @@ public final class ThreadLineageSectionView: DSView {
                                              workflowExpanded: turning == r.threadId ? !open : open, canStopWorkflow: canStopWorkflow,
                                              badge: (r.agent?.providerInstanceId ?? r.child?.providerInstanceId.rawValue).flatMap { providerBadge?($0) },
                                              dotOnTop: anyInstanceBadge,
-                                             remoteHint: r.remote.map { remoteReadsLinked?($0) == false ? "Open on \($0.label)" : "Read the thread on \($0.label)" })
+                                             remoteHint: r.remote.map { remoteReadsLinked?($0) == false ? "Open on \($0.label)" : "Read the thread on \($0.label)" },
+                                             effort: r.agent.flatMap { a in subagentEffort?(childSelection?.model ?? a.model, childSelection ?? a.modelSelection, a.providerInstanceId) })
                 v.action = { [weak self] in
                     if let remote = r.remote { self?.onOpenRemote?(remote, r.title) } else { self?.onOpen?(r.threadId) }
                 }

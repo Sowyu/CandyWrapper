@@ -551,7 +551,8 @@ final class WorkRowView: WorkRowBase {
         }
         groupTrace?.isHidden = true
         for (i, (e, detail, open)) in entries.enumerated() {
-            if let card = SubagentCardPresentation.notificationCard(e, records: item.ui.subagentRecords) {
+            if var card = SubagentCardPresentation.notificationCard(e, records: item.ui.subagentRecords) {
+                card.resolveEffort(context.model?.providers ?? [])
                 let view = cards[i] ?? SubagentLineView()
                 if cards[i] == nil { cards[i] = view; addSubview(view) }
                 view.isHidden = false

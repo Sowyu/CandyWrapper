@@ -94,6 +94,11 @@ public final class ThreadLineageController {
                       let p = providers?(env).first(where: { $0.instanceId.rawValue == instance }) else { return nil }
                 return (p.driver, p.displayName ?? p.driver)
             }
+            section.subagentEffort = { [weak self] model, selection, instance in
+                guard let self, let env = threadId?.environmentId else { return nil }
+                return ThreadRelationships.subagentEffort(model: model, selection: selection, providerInstanceId: instance,
+                                                          providers: providers?(env) ?? [])
+            }
             section.providerBadge = { [weak self] instance in
                 guard let self, let env = threadId?.environmentId else { return nil }
                 let catalog = ProviderCatalog(providers?(env) ?? [])
