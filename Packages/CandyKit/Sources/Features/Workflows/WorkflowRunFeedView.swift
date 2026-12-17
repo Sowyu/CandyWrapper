@@ -181,7 +181,7 @@ final class WorkflowRunFeedView: DSView {
         meta.parts = ([run.workflow] + WorkflowsPageLogic.metaLine(run, nowMs: clock)).flatMap { [$0, "·"] }.dropLast().map { $0 }
         setReferences(detail?.run.runId == run.runId ? detail?.references ?? [] : [], runTitle: run.title)
         let rows = detail.map { d in
-            WorkflowTimeline.feed(WorkflowTimeline.rows(run: run, steps: d.steps, children: node.children.map(\.run), nowMs: nowMs))
+            WorkflowTimeline.feed(WorkflowTimeline.rows(run: run, steps: d.steps, children: node.invokedRuns(d), nowMs: nowMs))
         }
         hasFeed = error == nil && rows != nil && !(rows!.isEmpty && run.status == "paused" && node.questions.isEmpty)
         status.isHidden = !(error != nil || rows == nil)

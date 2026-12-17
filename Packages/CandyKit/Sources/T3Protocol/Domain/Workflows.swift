@@ -250,6 +250,8 @@ public struct WorkflowRunDetail: Codable, Hashable, Sendable {
     public var run: WorkflowRun
     public var steps: [WorkflowStep]
     public var references: [WorkflowRunReference]
+    /// Summaries of the runs it directly invoked, the list's older ones too. Absent before 6347 (#49437).
+    public var children: [WorkflowRun]?
 }
 
 /// `WorkflowRunsAbout` (:250-254): runs about one subject, newest first and 500 at most, with their open questions.
