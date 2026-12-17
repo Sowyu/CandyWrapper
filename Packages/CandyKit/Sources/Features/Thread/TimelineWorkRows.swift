@@ -588,7 +588,9 @@ final class WorkRowView: WorkRowBase {
             if i < signInCards.count { signInCards[i]?.isHidden = true }
             let thought = e.itemType == .reasoning
             // An open thought's heading steps back to Thinking or Thought; the trace below holds the text (:5491-5496).
-            let label = thought && open ? (e.toolLifecycleStatus == .inProgress ? "Thinking" : "Thought")
+            let thinking = e.toolLifecycleStatus == .inProgress ? "Thinking" : "Thought"
+            // A closed thought shows its Markdown flattened to one line (TimelineWorkEntryRow.tsx:778-789 at 6360).
+            let label = thought ? (open ? thinking : MarkdownPreviewText.line(e.detail ?? "", fallback: thinking))
                 : Self.failedErrorLabel(e) ?? (!isGroup ? displayLabel : nil) ?? WorkLog.displayLabel(e, workspaceRoot: root)
             let failed = WorkLog.displayIndicatesFailure(e)
             let toolLike = WorkLog.isToolLike(e)

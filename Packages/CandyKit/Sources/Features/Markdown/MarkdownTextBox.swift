@@ -134,9 +134,17 @@ final class MarkdownTextBox {
     }
 
     /// The ranges of `text` that find matches for `query`.
-    func findRanges(_ query: String) -> [NSRange] {
+    /// `stopsAtLineBreaks`: a sent message's lines are separate find segments, so no match spans a line break
+    /// (threadFindText.ts at 6360, #53022).
+    func findRanges(_ query: String, stopsAtLineBreaks: Bool = false) -> [NSRange] {
         let index = findIndex
-        return ThreadFindText.occurrences(index.text, query).map { match in
+        var text = index.text
+        if stopsAtLineBreaks, text.utf16.contains(where: { $0 == 10 || $0 == 0x2028 }) {
+            // A non-space unit in place of each break keeps the offsets and never matches a query.
+            let units = text.utf16.map { $0 == 10 || $0 == 0x2028 ? 0xFFFF : $0 }
+            text = String(utf16CodeUnits: units, count: units.count)
+        }
+        return ThreadFindText.occurrences(text, query).map { match in
             let first = index.sources[match.location], last = index.sources[match.upperBound - 1]
             return NSRange(location: first.location, length: max(first.upperBound, last.upperBound) - first.location)
         }

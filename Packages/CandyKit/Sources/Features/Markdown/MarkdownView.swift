@@ -245,8 +245,12 @@ public final class MarkdownView: DSView {
     private var diagramObserver: NSObjectProtocol?
     private var hasDiagrams: Bool { document.blocks.contains { if case .code(let l, _, _) = $0 { l.lowercased() == "mermaid" } else { false } } }
 
+    /// A sent message: Find never matches across one of its line breaks.
+    public var findStopsAtLineBreaks = false
+
     /// Parses and shows `markdown`. User messages pass `preservesLineBreaks`.
     public func setMarkdown(_ markdown: String, preservesLineBreaks: Bool = false) {
+        findStopsAtLineBreaks = preservesLineBreaks
         document = MarkdownDocument(parsing: markdown, preservesLineBreaks: preservesLineBreaks,
                                     math: ClientSettingsStore.shared.current.bool("mathRenderingEnabled"))
     }
@@ -1868,7 +1872,7 @@ public final class MarkdownView: DSView {
             case .scroll(let index, let viewport, let width): scroller = (index, viewport, width)
             case .endClip: scroller = nil
             case .text(let box, let origin):
-                let ranges = box.findRanges(threadFindQuery)
+                let ranges = box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks)
                 if active < seen + ranges.count, let span = box.spans(ranges[active - seen]).first {
                     let area = box.contentArea(at: ranges[active - seen].location, baseline: MarkdownTextBox.snappedBaseline(origin.y + span.baseline))
                     var x = origin.x + span.x0
@@ -1907,7 +1911,7 @@ public final class MarkdownView: DSView {
         for item in layout(forWidth: bounds.width).items {
             switch item {
             case .text(let box, let origin):
-                for range in box.findRanges(threadFindQuery) {
+                for range in box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks) {
                     out.append(box.spans(range).last.map { origin.y + box.lineTop(baseline: $0.baseline) + box.lineHeight(baseline: $0.baseline) })
                 }
             case .hiddenText(let code, _): out += Array(repeating: nil, count: ThreadFindText.count(code, threadFindQuery))
@@ -1922,7 +1926,7 @@ public final class MarkdownView: DSView {
         guard !threadFindQuery.isEmpty, bounds.width > 0 else { return 0 }
         return layout(forWidth: bounds.width).items.reduce(0) { sum, item in
             switch item {
-            case .text(let box, _): sum + box.findRanges(threadFindQuery).count
+            case .text(let box, _): sum + box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks).count
             case .hiddenText(let code, _): sum + ThreadFindText.count(code, threadFindQuery)
             default: sum
             }
@@ -1988,7 +1992,7 @@ public final class MarkdownView: DSView {
                 let visible = origin.y <= dirtyRect.maxY && origin.y + box.height >= dirtyRect.minY
                 if visible { box.draw(in: ctx, at: origin, clip: dirtyRect) }
                 if !threadFindQuery.isEmpty {
-                    for range in box.findRanges(threadFindQuery) {
+                    for range in box.findRanges(threadFindQuery, stopsAtLineBreaks: findStopsAtLineBreaks) {
                         let active = findOccurrence == threadFindOccurrence
                         findOccurrence += 1
                         guard visible else { continue }

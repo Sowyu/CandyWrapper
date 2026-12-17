@@ -325,6 +325,7 @@ final class UserMessageRowView: TimelineRowView {
         markdown.windowsDrivePaths = context.model?.windowsDrivePaths
         markdown.homeDirectory = context.model?.homeDirectory
         markdown.offersOpenInDiff = !context.guest
+        markdown.findStopsAtLineBreaks = true
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
         // `renderContextReference` (MessagesTimeline.tsx:2305-2345): context links draw as chips.
