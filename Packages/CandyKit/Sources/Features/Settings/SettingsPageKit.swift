@@ -89,6 +89,8 @@ public final class SettingsPageContext {
     public var closeSettings: (() -> Void)?
     /// Closes Settings and opens the sidebar's add-project flow.
     public var addProject: (() -> Void)?
+    /// Closes Settings and opens the Welcome page's project import for an environment (`/welcome#projects:<id>`).
+    public var openWelcome: ((String) -> Void)?
     /// Copies text and shows a toast with the title.
     public var copy: ((String, String) -> Void)?
     /// `projects.mutate project.update` on every member, stopping at the first failure (`updateAllMembers`).

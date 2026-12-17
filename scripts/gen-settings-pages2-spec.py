@@ -74,7 +74,6 @@ overview = (f'<section class=""><h2 class="sr-only">Project</h2><div class="{GRO
             + "</div></section>")
 
 # --- Project: Actions (ProjectActionsSettings.tsx:139-212, ProjectActionsList.tsx).
-ADD_ACTION = button("outline", "xs", lucide("plus", "size-3.5") + "Add action")
 ROLE = "shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground"
 action_title = (f'<span class="flex min-w-0 items-center gap-2">{lucide("list-checks", "size-4 shrink-0 text-muted-foreground")}'
                 f'<span class="min-w-0 truncate">Lint</span><span class="{ROLE}">setup</span></span>')
@@ -83,8 +82,10 @@ action_control = ('<span class="text-xs text-muted-foreground">⇧⌘L</span><sp
 action_row = row("", "", action_control, title_html=action_title,
                  desc_html='<p class="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground"><code class="block max-w-full truncate font-mono">bun run lint</code></p>')
 action_row = action_row.replace(f'class="{ROW}"', f'class="{ROW.replace(" py-3", "")} group py-2"', 1)
-actions = section("Actions", server_row("Actions", "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-                                        f'<div class="flex flex-wrap items-center gap-1.5">{ADD_ACTION}</div>') + action_row)
+# 6316 (ProjectActionsSettings.tsx:180-235): the list first, then an "Add action" row with an outline `sm` Add button.
+ADD = button("outline", "sm", lucide("plus", "size-3.5") + "Add")
+add_title = f'<span class="inline-flex items-center gap-2">{lucide("plus", "size-3.5 text-muted-foreground")}Add action</span>'
+actions = section("Actions", action_row + server_row(add_title, "Runs in this checkout or its worktree, with an optional shortcut.", ADD))
 
 # --- Source Control: Repositories (ProjectDefaultsSettings.tsx:408-520).
 repositories = section("Repositories", "".join([

@@ -19,6 +19,10 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
     private let title: LabelView
     private let detail = TextBlockView()
     private let tiles: [PageEmptyTileView]
+    /// Children that are a single control, such as Projects' Add project button, centred `gap-7` under the text.
+    var accessory: NSView? {
+        didSet { oldValue?.removeFromSuperview(); accessory.map(addSubview); needsLayout = true }
+    }
     /// Space above the column (`pt-20` on the archive's empty section, `py-12` on a no-match state).
     var topPadding: CGFloat = 0
     var bottomPadding: CGFloat = 0
@@ -57,7 +61,8 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
         let w = min(width, 600)
         let text = 20 + 6 + detail.height(forWidth: min(w, 480))
         let t = tilesFrame(w).height
-        return topPadding + 36 + 28 + text + (tiles.isEmpty ? 0 : 28 + t) + bottomPadding
+        let a = accessory.map { 28 + $0.intrinsicContentSize.height } ?? 0
+        return topPadding + 36 + 28 + text + (tiles.isEmpty ? 0 : 28 + t) + a + bottomPadding
     }
 
     override func layout() {
@@ -73,6 +78,11 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
         let dh = detail.height(forWidth: tw)
         detail.frame = NSRect(x: (bounds.width - tw) / 2, y: y, width: tw, height: dh)
         y += dh + 28
+        if let accessory {
+            let s = accessory.intrinsicContentSize
+            accessory.frame = NSRect(x: ((bounds.width - s.width) / 2).rounded(), y: y, width: s.width, height: s.height)
+            y += s.height + 28
+        }
         guard !tiles.isEmpty else { return }
         let f = tilesFrame(w)
         var x = x0 + (w - f.width) / 2
