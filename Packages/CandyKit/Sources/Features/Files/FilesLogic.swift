@@ -471,6 +471,9 @@ public final class FileSaveCoordinator {
         latestContents = contents
         latestRevision += 1
         lastChangeAt = Date()
+        // An edit after a flush debounces again (#58094).
+        flushing = false
+        retryFailedWrite = false
         onPendingChange(true)
         schedule(debounceInterval)
     }

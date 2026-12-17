@@ -209,6 +209,27 @@ struct FilesLogicTests {
         #expect(!writes.dropFirst().contains("edit-2") || writes.firstIndex(of: "edit-2")! < writes.lastIndex(of: "edit-3-newest")!)
     }
 
+    /// #58094 (6360): an edit right after a flush waits for the debounce instead of writing as soon as the
+    /// flushed write lands.
+    @MainActor @Test func saveCoordinatorDebouncesEditsAfterAFlush() async throws {
+        var writes: [String] = []
+        var gate: CheckedContinuation<Void, Never>?
+        let c = FileSaveCoordinator(debounce: 0.4, persist: { text in
+            writes.append(text)
+            if writes.count == 1 { await withCheckedContinuation { gate = $0 } }
+            return true
+        }, onPendingChange: { _ in })
+        c.change("first")
+        try await Self.waitUntil { gate != nil }
+        c.flush()
+        c.change("typed after flush")
+        gate?.resume()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(writes == ["first"])
+        try await Self.waitUntil { writes.count == 2 }
+        #expect(writes.last == "typed after flush")
+    }
+
     /// Closing during a failing write retries the newest draft once, even when an older write finishes first
     /// (6347 fileSaveCoordinator.ts, #46896, #48140).
     @MainActor @Test func saveCoordinatorRetriesNewestDraftOnClose() async throws {
