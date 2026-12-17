@@ -608,6 +608,10 @@ public final class ComposerView: DSView {
         get { editor.onPasteFragment }
         set { editor.onPasteFragment = newValue }
     }
+    public var pastedThreadTitle: ((String, String) -> String?)? {
+        get { editor.pastedThreadTitle }
+        set { editor.pastedThreadTitle = newValue }
+    }
     /// An edit (true) or a caret move alone (false); the menu controller follows the trigger.
     var onCaretChange: ((Bool) -> Void)?
 

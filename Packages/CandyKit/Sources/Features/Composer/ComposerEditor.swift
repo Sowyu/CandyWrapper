@@ -899,8 +899,28 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
             if !dropped { super.pasteAsPlainText(nil) }
             return false
         }
+        // Pasted thread links join the copied records, and become chips once the draft takes them
+        // (`readPastedComposerClipboard`, `importPastedComposerText`, composerInlineTokenPaste.ts:33-100 at 6347).
+        let title = pastedThreadTitle ?? { _, _ in nil }
+        var context = fragment
+        let threads = ComposerThreadLinks.contextReferences(text, copied: fragment?.records ?? [], title: title)
+        if let source = fragment?.sourceEnvironmentId ?? threads.records.first?["environmentId"]?.stringValue, !threads.records.isEmpty {
+            let pasted = Set(ComposerContext.referencedIds(threads.text))
+            var records = fragment?.records ?? []
+            for record in threads.records {
+                records.removeAll { $0["contextId"] == record["contextId"] }
+                records.append(record)
+            }
+            context = ComposerContextImport.Fragment(records: records.filter { pasted.contains($0["contextId"]?.stringValue ?? "") },
+                                                     sourceEnvironmentId: source)
+        }
         // The draft takes the records under its own ids and the text follows (`importPastedComposerText`).
-        if let fragment, let ids = onPasteFragment?(fragment) { text = ComposerContextImport.rewrite(text, ids: ids) }
+        if let context, let ids = onPasteFragment?(context), !ids.isEmpty {
+            text = ComposerContextImport.rewrite(text, ids: ids)
+            // A thread the import refused, on a machine this agent cannot read, stays the link it was.
+            text = ComposerThreadLinks.contextReferences(text, copied: context.records, title: title,
+                                                        accept: { $0["contextId"]?.stringValue.flatMap { ids[$0] } }).text
+        }
         // T3 reads only the plain text flavor (handlePaste): a page's HTML arrives as the text the
         // browser wrote beside it, and Markdown in it becomes blocks and marks.
         breakUndoCoalescing()
@@ -917,6 +937,8 @@ final class ComposerEditor: NSTextView, NSTextViewDelegate, FontRuntimeConsumer 
     var onPasteAttachments: ((NSPasteboard) -> Bool)?
     /// Pasted text and whether Cmd+Shift+V asked to keep it inline; true when the composer took it.
     var onPasteText: ((String, Bool) -> Bool)?
+    /// The title of a thread this app has loaded, by environment and thread id, for chips made from pasted links.
+    var pastedThreadTitle: ((String, String) -> String?)?
     /// Cmd+Shift+V (`isPasteAsTextShortcut`): the next paste stays text.
     private var pasteAsTextPending = false
     private var enclosingComposer: ComposerView? {
