@@ -38,7 +38,10 @@ final class ThemeImportDialog: DialogView {
     private let divider = CloudVoiceDivider("OR IMPORT A FILE")
     private let dropZone = ThemeImportDropZone()
     private let jsonLabel = LabelView("Theme JSON", font: DSFont.ui(14, weight: .medium))
-    let editor = TextareaView(placeholder: "{\n  \"version\": 1,\n  \"name\": \"Rosewood\",\n  \"appearance\": \"light\",\n  \"colors\": { ... }\n}")
+    let editor = TextareaView()
+    /// T3's six-line example placeholder. A field placeholder is one line, so this draws over the empty editor.
+    private let hint = TextBlockView("{\n  \"version\": 1,\n  \"name\": \"Rosewood\",\n  \"appearance\": \"light\",\n  \"colors\": { ... }\n}",
+                                     font: DSFont.mono(12), lineHeight: 20, color: Themed.color(\.mutedForeground))
     private let cancel = ButtonView("Cancel", variant: .ghost)
     let add = ButtonView("Add theme")
     private let actions = ThemeImportRow(trailing: true)
@@ -91,8 +94,12 @@ final class ThemeImportDialog: DialogView {
         editor.setAccessibilityLabel("Theme JSON")
         editor.setFont(DSFont.mono(12), lineHeight: 20)
         editor.ligatures = false
+        editor.rows = 8 // `min-h-44`
+        hint.frame = NSRect(x: 12, y: 6, width: 400, height: 120)
+        editor.addSubview(hint)
         editor.colorRuns = { json in ThemeImport.tokens(json).map { ($0.range, ThemeImport.color($0.token)) } }
-        editor.onChange = { [weak self] _ in
+        editor.onChange = { [weak self] text in
+            self?.hint.isHidden = !text.isEmpty
             // Editing clears a stale error (#45517).
             guard let self, self.error != nil else { self?.syncButtons(); return }
             self.error = nil
@@ -324,6 +331,7 @@ final class ThemeImportDialog: DialogView {
                 return self.apply()
             }
             self.editor.text = text
+            self.hint.isHidden = !text.isEmpty
             self.fileName = file.name
             self.error = nil
             self.apply()
