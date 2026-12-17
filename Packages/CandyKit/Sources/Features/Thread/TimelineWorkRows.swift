@@ -272,6 +272,23 @@ final class WorkLineView: DSView {
         needsLayout = true
     }
 
+    /// A command notice's outcome, flush after its truncating command so it stays visible
+    /// (TimelineWorkEntryRow.tsx `commandNotice` at 6347, #57355); nil hides it.
+    private var suffix: LabelView?
+    func setSuffix(_ text: String?) {
+        if text != nil, suffix == nil {
+            let l = LabelView("", font: label.font, color: label.base.color)
+            l.lineHeight = 24
+            addSubview(l)
+            suffix = l
+        }
+        suffix?.font = label.font
+        suffix?.color = label.base.color
+        suffix?.text = text ?? ""
+        suffix?.isHidden = text == nil
+        needsLayout = true
+    }
+
     /// Shows `prefix “title”` with the title opening its thread; nil restores the plain label.
     func setThreadLink(prefix: String?, title: String?, _ action: (@MainActor () -> Void)?) {
         if let prefix, let title {
@@ -352,8 +369,12 @@ final class WorkLineView: DSView {
         let afterWidth = width(after)
         let offer = mcpOffer.flatMap { $0.isHidden ? nil : $0 }
         let offerWidth = offer == nil ? 0 : width(offer) + 6
-        let labelRoom = right - 30 - (after == nil ? 0 : afterWidth + 6) - offerWidth
+        let suffixWidth = suffix.flatMap { $0.isHidden ? nil : ceil($0.textWidth) + 1 } ?? 0
+        let labelRoom = right - 30 - (after == nil ? 0 : afterWidth + 6) - offerWidth - suffixWidth
         label.frame = NSRect(x: 30, y: 0, width: max(0, min(ceil(label.textWidth) + 1, labelRoom)), height: h)
+        if suffixWidth > 0 {
+            suffix?.frame = NSRect(x: min(label.frame.maxX, 30 + label.textWidth), y: 0, width: suffixWidth, height: h)
+        }
         after?.frame = NSRect(x: label.frame.maxX + 6, y: 0, width: afterWidth, height: h)
         offer?.frame = NSRect(x: (after?.frame.maxX ?? label.frame.maxX) + 6, y: 0, width: offerWidth - 6, height: h)
         if let link = threadLink, !link.isHidden {
@@ -575,6 +596,9 @@ final class WorkRowView: WorkRowBase {
             let icon: IconName = warning || severe ? .circleAlert : WorkIcons.entry(e)
             let l = line(i)
             l.configure(icon: icon, text: label, style: style, failed: failed, time: e.createdAt, expanded: open, now: context.now(), animated: sameRow)
+            let commandNotice = !open ? notice.flatMap { $0.string("summary") == label ? WorkLog.commandNotificationLabel($0) : nil } : nil
+            if let commandNotice { l.label.text = commandNotice.label }
+            l.setSuffix(commandNotice?.suffix)
             l.expandable = expandable(i)
             l.timeOnlyTrailing = Self.failedError(e) != nil
             let model = context.model
@@ -613,8 +637,13 @@ final class WorkRowView: WorkRowBase {
             details[i].detail = detail
             details[i].groupImages = groupImages
             details[i].onAction = { [weak self] action in self?.context.model?.perform(action) }
+            details[i].onResize = { [weak self] in
+                guard let self, let id = self.item?.row.id else { return }
+                self.context.disclosure(id)
+                self.context.onMarkdownHeightChange?(id)
+            }
             let failedError = Self.failedError(e)
-            details[i].isHidden = !open || detail.blocks.isEmpty || thought || failedError != nil
+            details[i].isHidden = !open || !detail.shows || thought || failedError != nil
             while failures.count <= i { failures.append(nil) }
             let retry = failedError?.runId.flatMap { item.ui.retryRunIds.contains($0) ? $0 : nil }
             let verify = e.projectedItem?.item.failureVerificationURL.flatMap(SafeExternalURL.parse)
@@ -699,18 +728,18 @@ final class WorkRowView: WorkRowBase {
     private var rowPad: CGFloat { isGroupBody ? 0 : 2 }
 
     /// The default look at 6316 (#53250, #53251): open group rows sit under `WorkLogList`'s `ps-4` in a `min-h-7` box
-    /// (TimelineWorkGroupRows.tsx:291, WorkLog.tsx:40-44), and panels start under the row's text (`ms-7.5`, WorkLog.tsx:
-    /// 177-185). Redesign takes the indent and keeps its own spacing.
+    /// (TimelineWorkGroupRows.tsx:291, WorkLog.tsx:40-44), and panels start `ms-1` in at 6347 (#57613, WorkLog.tsx:
+    /// 181-187). Redesign takes the indent and keeps its own spacing.
     private var plainLook: Bool { !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
     private var indent: CGFloat { isGroupBody ? 16 : 0 }
     private var minEntryHeight: CGFloat { isGroupBody && plainLook ? 28 : 0 }
-    private var detailX: CGFloat { indent + 2 + (plainLook ? 30 : 0) }
+    private var detailX: CGFloat { indent + 2 + (plainLook ? 4 : 0) }
     private func detailWidth(_ width: CGFloat) -> CGFloat { max(0, width - detailX - 2) }
 
-    /// Detail box `mt-0.5 mb-1.5`, `ms-7.5` for panels; reasoning text keeps `ms-7`.
+    /// Detail box `mt-0.5 mb-1.5`, `ms-1` for panels; reasoning text keeps `ms-7`.
     private func detailHeight(_ i: Int, _ width: CGFloat) -> CGFloat {
         if hasTrace(i), let t = traces[i] { return t.height(forWidth: ReasoningTraceView.width(in: width - indent)) }
-        guard entries[i].open, !entries[i].detail.blocks.isEmpty else { return 0 }
+        guard entries[i].open, entries[i].detail.shows else { return 0 }
         return 2 + details[i].height(forWidth: detailWidth(width)) + 6
     }
 

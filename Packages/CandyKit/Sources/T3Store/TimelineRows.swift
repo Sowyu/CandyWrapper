@@ -529,8 +529,21 @@ public enum TimelineRows {
         return entry.work?.itemType == .notification
     }
 
+    /// `lastResponseBoundaryIndex` (MessagesTimeline.logic.ts at 6347, #57355): a command completion delivered during
+    /// its turn doesn't start a new response. A wake after the answer does.
     static func lastResponseBoundaryIndex(_ entries: [TimelineEntry]) -> Int {
-        entries.lastIndex(where: startsResponse) ?? -1
+        var index = entries.count - 1
+        while index >= 0 {
+            let entry = entries[index]
+            if startsResponse(entry) {
+                guard let work = entry.work, WorkLog.isCommandCompletion(work.structuredPayload) else { return index }
+                let previous = index > 0 ? entries[index - 1] : nil
+                let previousRun = previous.flatMap { $0.message.map(\.runId) ?? $0.work?.runId }
+                if previous == nil || work.runId == nil || previousRun != work.runId { return index }
+            }
+            index -= 1
+        }
+        return -1
     }
 
     /// `liveAnswerPreview` (MessagesTimeline.logic.ts:1485-1498 at 4928): the first sentence of the newest assistant
@@ -1072,6 +1085,11 @@ public enum TimelineRows {
         func runIsActiveResponse(_ runId: RunId?) -> Bool {
             runId.map { activeResponseRunIds.contains($0) } ?? runlessWorkActive
         }
+        // A command that finishes during its turn joins the turn's work instead of a row of its own (#57355).
+        func isStandaloneNotification(_ work: WorkLogEntry) -> Bool {
+            work.itemType == .notification
+                && !(input.isWorking && runIsActiveResponse(work.runId) && WorkLog.isCommandCompletion(work.structuredPayload))
+        }
 
         // Each subagent is its own row in its turn's work (MessagesTimeline.logic.ts:2023-2083 at 6316, #54172): at most
         // three, running first, then "Show N more". Failed, waiting and needs-your-input ones always show, also in a
@@ -1143,7 +1161,7 @@ public enum TimelineRows {
             while index >= activeTurnHeaderIndex {
                 let entry = entries[index]
                 guard let w = entry.work, w.tone != .error, w.sourceActivityKind != "runtime.error",
-                    w.itemType != .systemNotice, w.itemType != .notification, w.itemType != .todoList, w.questionAnswer == nil, pendingApproval(entry) == nil, runIsActiveResponse(w.runId),
+                    w.itemType != .systemNotice, !isStandaloneNotification(w), w.itemType != .todoList, w.questionAnswer == nil, pendingApproval(entry) == nil, runIsActiveResponse(w.runId),
                     w.sourceActivityKind != "context-compaction", !collapsed.contains(entry.id),
                     !collapsedSuperseded.contains(entry.id), folds[entry.id] == nil, attemptFolds[entry.id] == nil
                 else { break }
@@ -1158,7 +1176,7 @@ public enum TimelineRows {
         }
         let visibleActive = activeToolEntries.filter { WorkLog.isVisibleInGroup($0.work!, expandedToolGroupEntry: true) }
         let activeAnchor = activeToolEntries.first
-        let latestVisible = visibleActive.last
+        let latestVisible = visibleActive.last { $0.work!.itemType != .notification }
         let latestRunning = visibleActive.last { WorkLog.isActiveTurnActivity($0.work!) }
         let keepsActivityLive = latestRunning != nil || ((latestVisible.map { WorkLog.indicatesSuccess($0.work!) } ?? false) && approvals.isEmpty)
         let latestToolFailed = latestRunning == nil && latestVisible.map {
@@ -1306,7 +1324,7 @@ public enum TimelineRows {
             case .work(let work):
                 if (work.itemType == .error && work.toolLifecycleStatus == .failed)
                     || work.tone == .error || work.sourceActivityKind == "runtime.error" || work.itemType == .systemNotice
-                    || work.itemType == .notification || work.itemType == .todoList || work.questionAnswer != nil
+                    || isStandaloneNotification(work) || work.itemType == .todoList || work.questionAnswer != nil
                 {
                     rows.append(TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .work(groupedEntries: [work], isExpandedToolGroup: false, displayLabel: nil)))
                     continue
@@ -1314,12 +1332,12 @@ public enum TimelineRows {
                 var grouped = [work]
                 var cursor = index + 1
                 // Running or failed work after a folding turn's reply stays on its own (MessagesTimeline.logic.ts:2460-2466).
-                while cursor < entries.count, !standaloneTrailing.contains(entry.id) {
+                while cursor < entries.count, cursor != activeTurnHeaderIndex, !standaloneTrailing.contains(entry.id) {
                     let next = entries[cursor]
                     guard let nextWork = next.work, !standaloneTrailing.contains(next.id),
                         nextWork.sourceActivityKind != "context-compaction", nextWork.tone != .error,
                         nextWork.sourceActivityKind != "runtime.error", nextWork.itemType != .systemNotice,
-                        nextWork.itemType != .notification, nextWork.itemType != .todoList, nextWork.questionAnswer == nil, pendingApproval(next) == nil, !activeWorkEntryIds.contains(next.id), !collapsed.contains(next.id),
+                        !isStandaloneNotification(nextWork), nextWork.itemType != .todoList, nextWork.questionAnswer == nil, pendingApproval(next) == nil, !activeWorkEntryIds.contains(next.id), !collapsed.contains(next.id),
                         !collapsedSuperseded.contains(next.id), folds[next.id] == nil, attemptFolds[next.id] == nil,
                         nextWork.runId == work.runId, next.attempt?.id == entry.attempt?.id
                     else { break }
@@ -1338,7 +1356,7 @@ public enum TimelineRows {
                         kind: .workLive(entry: latestActive, groupedEntries: visible, groupId: groupId, expanded: expanded, active: true, thought: nil)))
                     hasActivityRow = true
                     if expanded { rows.append(expandedBody(groupId, entry.createdAt, visible)) }
-                } else if visible.count == 1, WorkLog.isToolLike(visible[0]) {
+                } else if visible.count == 1, WorkLog.isToolLike(visible[0]) || visible[0].itemType == .notification {
                     let single = visible[0]
                     let label = WorkLog.toolGroupAction(single) == .edit
                         ? WorkLog.summarizeToolGroup(visible).summary : WorkLog.singleToolCallLabel(single)

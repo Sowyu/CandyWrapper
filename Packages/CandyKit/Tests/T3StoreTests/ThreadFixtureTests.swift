@@ -58,7 +58,8 @@ private func foldLabels(_ rows: [TimelineRow]) -> [String] {
         let expanded = try threadRows("03-turn2.jsonl", titled: "Add notes") { input, p in input.expandedRunIds = [p.runs.min { $0.ordinal < $1.ordinal }!.id] }
         #expect(expanded.map(describe).prefix(4) == ["user", "turn-fold", "work-toggle", "assistant"])
         guard case .workToggle(let toggle) = expanded[2].kind else { Issue.record("expected a group"); return }
-        #expect(toggle.summary == "Ran 1 command, changed 2 files, and performed 3 other actions")
+        // Its two approval requests don't count as steps (presentation.ts summarizedSteps at 6347).
+        #expect(toggle.summary == "Ran 1 command, changed 2 files, and performed 1 other action")
         #expect(toggle.summaryKind == "mixed" && toggle.hiddenCount == 8 && !toggle.hasFailure)
     }
 
