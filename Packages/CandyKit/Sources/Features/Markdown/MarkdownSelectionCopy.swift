@@ -65,7 +65,6 @@ enum MarkdownSelectionCopy {
         (run.bold ? bold : 0) | (run.italic ? italic : 0) | (run.strikethrough ? strike : 0) | (run.code ? code : 0)
     }
 
-    /// One run of the same style and link, with its markers (`wrapInlineMarker`, `wrapInlineCode`, `serializeAnchor`).
     /// Serializes runs, keeping a bare address bare only where GFM links the same address again with the text after
     /// it (`autolinksBare`, 6360 markdown-clipboard.ts, #55623, #57108, #46780); elsewhere it gets a destination.
     static func serialize(_ segments: [(text: String, style: Int, link: URL?)]) -> String {
@@ -83,7 +82,13 @@ enum MarkdownSelectionCopy {
             // A character reference in the address would decode on paste.
             // The label is the escaped prose the bare form unescaped.
             if part.contains(#/&#?[A-Za-z0-9]+;/#) { out += anchor(segments[i].text, href: part); continue }
-            let after = parts[(i + 1)...].joined().prefix { !$0.isWhitespace && $0 != "<" }.prefix(256)
+            // Only as much of the following text as the check reads, so a paragraph of many links stays linear.
+            var next = ""
+            for part in parts[(i + 1)...] {
+                next += part.prefix(256)
+                if next.count >= 256 { break }
+            }
+            let after = next.prefix { !$0.isWhitespace && $0 != "<" }.prefix(256)
             let runs = MarkdownDocument(parsing: part + after).blocks.first.flatMap { block -> [InlineRun]? in
                 if case .paragraph(let r) = block { r } else { nil }
             }
@@ -116,6 +121,7 @@ enum MarkdownSelectionCopy {
         return "![\(label)](\(destination))"
     }
 
+    /// One run of the same style and link, with its markers (`wrapInlineMarker`, `wrapInlineCode`, `serializeAnchor`).
     static func wrap(_ text: String, style: Int, link: URL?) -> String {
         guard !text.isEmpty else { return "" }
         var t = text
@@ -136,7 +142,7 @@ enum MarkdownSelectionCopy {
         guard fragment || ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") else { return t }
         let label = t.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return t }
-        // A bare address goes out as shown, since GFM links it again; `bareLinks` checks that against what follows.
+        // A bare address goes out as shown, since GFM links it again; `serialize` checks that against what follows.
         if !fragment, label == t, unescaped(label) == href, href.hasPrefix("http") { return unescaped(label) }
         return anchor(t, href: href)
     }
