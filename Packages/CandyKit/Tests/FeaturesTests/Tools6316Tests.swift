@@ -267,7 +267,8 @@ struct Tools6316Tests {
         #expect(add.title == "Add server")
         let row = try #require(page.rows.first { $0.server.name == "sentry" })
         let labels = Self.find(ButtonView.self, in: try #require(row.control)).map { $0.accessibilityLabel() }
-        #expect(labels == ["Sign in to sentry", "Edit sentry", "Remove sentry from T3 Code"])
+        // Switched off here, so 6360 offers Turn on before Edit.
+        #expect(labels == ["Sign in to sentry", "Turn sentry back on for agents in T3 Code", "Edit sentry", "Remove sentry from T3 Code"])
         let agentRows = page.body.flatMap { Self.find(McpAgentServerRowView.self, in: $0) }
         #expect(agentRows.map(\.server.name) == ["github", "sentry", "events", "legacy"])
         #expect((agentRows[0].control as? ButtonView)?.title == "Add")
