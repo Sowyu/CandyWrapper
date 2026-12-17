@@ -321,10 +321,28 @@ import T3Protocol
     @Test func threadSearchPullRequestBadge() {
         let thread = ComposerFeedbackTests.shell(#""status":"idle","linkedPullRequest":{"projectId":"p","repository":"o/r","number":123,"url":"https://github.com/o/r/pull/123"}"#)
         #expect(ThreadPullRequests.searchTerms(thread) == ["#123", "o/r#123", "https://github.com/o/r/pull/123"])
-        #expect(SidebarPullRequestBadge.search(thread, query: "#123")?.text == "123")
-        #expect(SidebarPullRequestBadge.search(thread, query: "o/r 123")?.text == "123")
-        #expect(SidebarPullRequestBadge.search(thread, query: "#124") == nil)
-        #expect(SidebarPullRequestBadge.search(thread, query: " ") == nil)
+        #expect(PalettePullRequestNumber.make(thread, query: "#123")?.number == 123)
+        #expect(PalettePullRequestNumber.make(thread, query: "o/r 123")?.number == 123)
+        #expect(PalettePullRequestNumber.make(thread, query: "#124") == nil)
+        #expect(PalettePullRequestNumber.make(thread, query: " ") == nil)
+    }
+
+    /// 6347 `ThreadSearchPullRequestNumber` (#53569, #55228, #55268): the pull request the query names shows, and a
+    /// branch match outside the linked group keeps the group's state and count off.
+    @Test func threadSearchNamedPullRequest() {
+        func link(_ n: Int, state: String = "open") -> String {
+            #"{"host":"github.com","repository":"o/r","number":\#(n),"url":"https://github.com/o/r/pull/\#(n)","source":"manual","linkedAt":"2026-01-01T00:00:00Z","#
+                + #""snapshot":{"state":"\#(state)","title":"T\#(n)","headBranch":"h","baseBranch":"main","isDraft":false,"syncedAt":"2026-01-01T00:00:00Z"}}"#
+        }
+        let branch = #""branchPullRequest":{"projectId":"p","repository":"o/r","number":9,"url":"https://github.com/o/r/pull/9"}"#
+        let one = ComposerFeedbackTests.shell(#""status":"idle",\#(branch),"pullRequests":[\#(link(7))]"#)
+        let current = PalettePullRequestNumber.make(one, query: "#7")
+        #expect(current?.number == 7 && current?.more == 0 && current?.tone == .open)
+        let other = PalettePullRequestNumber.make(one, query: "#9")
+        #expect(other?.number == 9 && other?.more == 0 && other?.tone == nil)
+        let two = ComposerFeedbackTests.shell(#""status":"idle","pullRequests":[\#(link(7)),\#(link(8, state: "merged"))]"#)
+        let named = PalettePullRequestNumber.make(two, query: "o/r#8")
+        #expect(named?.number == 8 && named?.more == 1)
     }
 
     /// 6347 threadPullRequests.test.ts: the branch's PR linked through a comment URL keeps its title, and an

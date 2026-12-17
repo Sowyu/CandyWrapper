@@ -55,7 +55,7 @@ public struct PaletteEntry {
     public var trailingCheckbox: Bool?
     public var noteIsWarning = false
     /// `ThreadSearchPullRequestNumber`: a thread row's pull request badge, drawn without its controls.
-    public var pullRequestBadge: SidebarPullRequestBadge?
+    public var pullRequestBadge: PalettePullRequestNumber?
     /// The thread is settled: the badge takes `text-secondary-label`.
     public var pullRequestBadgeSettled = false
 

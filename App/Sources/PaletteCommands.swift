@@ -977,7 +977,7 @@ final class PaletteCommands {
             // Last in its group: picking the thread already open does nothing.
             entry.secondary = thread.id == open
             if let query {
-                entry.pullRequestBadge = SidebarPullRequestBadge.search(thread, query: query)
+                entry.pullRequestBadge = PalettePullRequestNumber.make(thread, query: query)
                 entry.pullRequestBadgeSettled = thread.settledOverride == .settled
             }
             return entry
