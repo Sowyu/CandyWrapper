@@ -137,6 +137,8 @@ public final class PullRequestDetailView: DSView {
     }
     /// The description's Save, then `finishBodyEdit` once the host took it.
     public var onSaveBody: ((String) -> Void)? { get { summary.onSaveBody } set { summary.onSaveBody = newValue } }
+    /// `assets.createUrl` for a `github-media` fetch URL in the description, as an absolute signed URL.
+    public var signMedia: ((String) async -> URL?)? { get { summary.signMedia } set { summary.signMedia = newValue } }
     public var bodySaving: Bool { get { summary.bodySaving } set { summary.bodySaving = newValue } }
     public func finishBodyEdit() { summary.finishBodyEdit() }
     /// A comment's Save (`pullRequests.updateComment`), then `finishCommentEdit`.

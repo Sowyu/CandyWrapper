@@ -146,6 +146,15 @@ final class PullRequestDetailBinding {
             view.onCommentAction = { [weak self] body, action in self?.commentAction(body, action) }
             view.onSaveTitle = { [weak self] title in self?.update(title: title) }
             view.onSaveBody = { [weak self] body in self?.update(body: body) }
+            // `PullRequestHostMedia`: the server reads host media with the repository's credential (6360 assets.ts:70-80).
+            view.signMedia = { [weak self] fetchURL in
+                guard let self, let shell = self.shell, let d = self.detail, !d.workspaceRoot.isEmpty else { return nil }
+                var resource: [String: JSONValue] = ["_tag": .string("github-media"), "cwd": .string(d.workspaceRoot), "url": .string(fetchURL)]
+                if !d.repository.isEmpty { resource["repository"] = .string(d.repository) }
+                guard let reply = try? await shell.supervisor.request("assets.createUrl", payload: .object(["resource": .object(resource)])),
+                      let relative = reply["relativeUrl"]?.stringValue else { return nil }
+                return URL(string: relative, relativeTo: shell.http.baseURL)?.absoluteURL
+            }
             view.onMaintainerEdits = { [weak self] value in self?.update(maintainerCanModify: value) }
             view.onSaveComment = { [weak self] comment, body in self?.updateComment(comment, body) }
             view.onReact = { [weak self] subject, content, reacted, bar in self?.react(subject, content, reacted, bar) }
