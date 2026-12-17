@@ -87,18 +87,21 @@ public class SettingsPageBase: SettingsStackView {
 
     // MARK: Server rows
 
-    /// Wires a server row's inheritance indicator, reset arrow and inert state.
-    func bindServerRow(_ r: SettingsRowView, keys: [String], reset: String?, isDefault: (() -> Bool)? = nil,
+    /// Wires a server row's inheritance indicator, reset arrow and inert state. `fields` names the fields of an object
+    /// setting the row edits, so a project reset keeps the other rows' fields (#52540).
+    func bindServerRow(_ r: SettingsRowView, keys: [String], reset: String?, fields: [String]? = nil, isDefault: (() -> Bool)? = nil,
                        resetPatch: (() -> [String: JSONValue])? = nil, extra: [NSView] = []) -> ResetSlot {
         let inheritance = InheritanceButton()
         let slot = ResetSlot(label: reset ?? "")
         r.accessories = extra + [inheritance, slot]
-        inheritance.onOpen = { [weak self] trigger in self?.showChain(keys: keys, from: trigger) }
+        // A row that edits one field of an object setting shows that field (#52338).
+        let field = fields?.count == 1 ? fields?.first : nil
+        inheritance.onOpen = { [weak self] trigger in self?.showChain(keys: keys, field: field, from: trigger) }
         let scoped = keys.filter(ProjectSettings.isScoped)
         slot.action = { [weak self] in
             guard let self else { return }
             if self.context.scope.isProjectScope, !scoped.isEmpty {
-                self.context.clearServer?(scoped)
+                self.context.clearServer?(scoped, fields)
             } else {
                 self.context.patchServer(resetPatch?() ?? Dictionary(uniqueKeysWithValues: keys.map { ($0, ServerSettingsValues.fields[$0]?.defaultValue ?? .null) }))
             }
@@ -186,27 +189,31 @@ public class SettingsPageBase: SettingsStackView {
 
     /// `SettingInheritance`'s popover: per environment, the environment value and the built-in default,
     /// the effective one checked.
-    func showChain(keys: [String], from trigger: NSView) {
+    func showChain(keys: [String], field: String? = nil, from trigger: NSView) {
         guard let key = keys.first else { return }
         let stack = ChainView()
         let scope = context.scope
+        func pick(_ v: JSONValue) -> JSONValue { field.map { v[$0] ?? .null } ?? v }
+        let defaults = ServerSettingsValues(nil)
         for t in scope.targets {
             guard let e = scope.environments.first(where: { $0.id == t.environmentId }), let s = e.settings else { continue }
             // `settingInheritanceLayers` (SettingInheritance.tsx:80-136): the project override, the environment's
             // value, the checkout's t3.json for file-backed keys, the built-in default.
             let source = ProjectSettings.isScoped(key) ? t.sources[key] ?? .environment : .environment
-            let set = !s.isDefault(key)
+            // `isEnvironmentSettingCustomized` (6347): compares the field the row edits, and idle compaction as its mode.
+            let envValue = pick(Self.layerValue(s, key)), defaultValue = pick(Self.layerValue(defaults, key))
+            let set = envValue != defaultValue
             let fileBacked = ProjectSettings.fileBacked[key]
             var layers: [(label: String, value: String, effective: Bool, set: Bool)] = []
             if t.projectId != nil, ProjectSettings.isScoped(key) {
-                layers.append(("Project", source == .project ? Self.format(key, t.settings[key]) : "Inherits", source == .project, source == .project))
+                layers.append(("Project", source == .project ? Self.format(key, pick(t.settings[key])) : "Inherits", source == .project, source == .project))
             }
-            layers.append((t.label, set ? Self.format(key, s[key]) : "Inherits", source == .environment && set, set))
+            layers.append((t.label, set ? Self.format(key, envValue) : "Inherits", source == .environment && set, set))
             if fileBacked != nil, t.projectId != nil {
-                layers.append(("t3.json", source == .t3json ? Self.format(key, t.settings[key]) : "Inherits", source == .t3json, source == .t3json))
+                layers.append(("t3.json", source == .t3json ? Self.format(key, pick(t.settings[key])) : "Inherits", source == .t3json, source == .t3json))
             }
             // A file-backed key's built-in is what the resolver fills in, not the null the schema decodes to.
-            let builtIn = fileBacked.map { JSONValue.string($0) } ?? ServerSettingsValues.fields[key]?.defaultValue ?? .null
+            let builtIn = fileBacked.map { JSONValue.string($0) }.map(pick) ?? defaultValue
             layers.append(("Default", Self.format(key, builtIn), source == .environment && !set, true))
             stack.add(header: scope.environmentLabel(e), machine: e.machine, layers: layers)
         }
@@ -217,13 +224,19 @@ public class SettingsPageBase: SettingsStackView {
         popup?.onClose = { [weak marker] in marker?.refreshVisibility() }
     }
 
-    /// `formatValue` (SettingInheritance.tsx) for the keys these pages show.
+    /// `settingValueForLayer` (6347 SettingInheritance.tsx, #49303): idle compaction as the mode the server runs.
+    static func layerValue(_ s: ServerSettingsValues, _ key: String) -> JSONValue {
+        key == "idleCompaction" || key == "compactIdleThreads" ? .string(s.globalIdleCompaction) : s[key]
+    }
+
+    /// `formatValue` (6347 SettingInheritance.tsx) for the keys these pages show.
     static func format(_ key: String, _ value: JSONValue) -> String {
         switch value {
         case .null:
             switch key {
             case "pullRequestMergeMethod": return "Last selected"
             case "sourceControlWriterModelSelection": return "Text generation model"
+            case "reviewGuideModelSelection": return "Source control writer model"
             case "sidebarAutoSettleAfterDays": return "Never"
             case "defaultModelSelection": return "Automatic"
             case "defaultThreadEnvMode", "worktreeSubmodules": return "Inherit"
@@ -237,6 +250,8 @@ public class SettingsPageBase: SettingsStackView {
             if key == "defaultThreadEnvMode" { return s == "worktree" ? "New worktree" : "Current checkout" }
             if key == "worktreeSubmodules" { return ["recursive": "Recursive", "top-level": "Top level only", "none": "Skip"][s] ?? s }
             if key == "pullRequestMergeMethod" { return ["merge": "Merge commit", "squash": "Squash and merge", "rebase": "Rebase and merge"][s] ?? s }
+            if key == "idleCompaction" || key == "compactIdleThreads",
+               let mode = ServerSettingsValues.idleCompactionModes.first(where: { $0.value == s }) { return mode.label }
             return s.isEmpty ? "Empty" : s
         case .array(let a): return "\(a.count) \(a.count == 1 ? "item" : "items")"
         case .object(let o):
@@ -246,7 +261,13 @@ public class SettingsPageBase: SettingsStackView {
                 return ["balanced": "Balanced", "performance": "Performance", "battery-saver": "Battery saver", "custom": "Advanced"][profile] ?? profile
             }
             if let mode = o["mode"]?.stringValue {
-                return ["repo_conventions": "Repository conventions", "conventional_commits": "Conventional Commits", "custom": "Custom instructions"][mode] ?? mode
+                switch key {
+                case "worktreeCleanup": return mode == "off" ? "Off" : "Custom"
+                case "agentFeedback": return ["off": "Off", "on-request": "When I ask", "auto": "Automatic"][mode] ?? mode  // #49891
+                case "sourceControlWritingStyle":
+                    return ["repo_conventions": "Repository conventions", "conventional_commits": "Conventional Commits", "custom": "Custom instructions"][mode] ?? mode
+                default: return mode
+                }
             }
             return "Custom"
         }

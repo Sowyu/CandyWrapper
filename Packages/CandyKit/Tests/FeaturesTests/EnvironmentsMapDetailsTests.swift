@@ -151,6 +151,16 @@ struct EnvironmentsMapDetailsTests {
         let text = FleetTimestamp.format("2027-01-01T00:00:00.000Z")
         #expect(!text.contains(" at "))
         #expect(text.contains("2026") || text.contains("2027"))
+        // #45332: the Time format setting picks the hour cycle.
+        #expect(FleetTimestamp.format("2027-01-01T15:00:00.000Z", format: "24-hour").range(of: #"\b(AM|PM)\b"#, options: .regularExpression) == nil)
+        #expect(FleetTimestamp.format("2027-01-01T15:00:00.000Z", format: "12-hour").range(of: #"AM|PM"#, options: .regularExpression) != nil)
+    }
+
+    // environmentsMap.logic.test.ts (#52392).
+    @Test func namesMatchWithoutAccents() {
+        #expect(fleetNameMatches("Büro-Mac", "buro"))
+        #expect(!fleetNameMatches("Büro-Mac", "kitchen"))
+        #expect(!fleetNameMatches("Büro-Mac", "  "))
     }
 
     @Test func snapshots() throws {

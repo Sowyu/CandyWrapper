@@ -6,6 +6,13 @@ import T3Store
 /// Settings > Providers logic (ProviderSettingsPanel.tsx, ProviderInstanceCard.tsx, ProviderModelsSection.tsx,
 /// providerStatus.ts, providerDriverMeta.ts).
 public enum ProvidersLogic {
+    /// `providerInstanceFieldsDropped` (#48964): an older server saves an instance without the fields its schema
+    /// lacks, like `usageAccess`.
+    public static func fieldsDropped(sent: JSONValue, saved: JSONValue?) -> Bool {
+        guard let saved, let fields = sent.objectValue else { return false }
+        return fields.contains { key, value in key != "config" && value != .null && saved[key] == nil }
+    }
+
     /// `providerClients` in presentation order: driver, label, whether it has a default instance
     /// (6316 client-runtime providerClients.ts:50-74). 6316 dropped Grok's client, so its instances list last.
     public static let drivers: [(driver: String, label: String, hasDefault: Bool)] = [
@@ -73,7 +80,9 @@ public enum ProvidersLogic {
             let explicit = configured[d.driver]
             let effective = explicit ?? .object(["driver": .string(d.driver)])
             let isDirty = explicit != nil
-            if (d.hasDefault || isDirty) && (d.driver == "codex" || d.driver == "claudeAgent" || isDirty
+            // An instance of another driver can own this id; it is listed under its own driver (#51499).
+            let takenByOtherDriver = explicit != nil && explicit?["driver"]?.stringValue != d.driver
+            if (d.hasDefault || isDirty) && !takenByOtherDriver && (d.driver == "codex" || d.driver == "claudeAgent" || isDirty
                                              || ProjectSettings.providerInstanceEnabled(effective) || d.driver == target) {
                 rows.append(Row(instanceId: d.driver, instance: effective, driver: d.driver, isDefault: true, isDirty: isDirty))
             }
@@ -84,7 +93,7 @@ public enum ProvidersLogic {
         let known = Set(visible.map(\.driver))
         for (driver, list) in byDriver.sorted(by: { $0.key < $1.key }) where !known.contains(driver) {
             for (id, instance) in list {
-                rows.append(Row(instanceId: id, instance: instance, driver: driver, isDefault: visible.contains { $0.driver == id }, isDirty: true))
+                rows.append(Row(instanceId: id, instance: instance, driver: driver, isDefault: false, isDirty: true))
             }
         }
         return rows
@@ -313,6 +322,7 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
     let providers = ProvidersSectionView()
     private var healthRow: SettingsRowView!
     private let health = NumberFieldView(value: 300, size: .sm)
+    private let healthUnit = LabelView("seconds", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
     private var selected: String?
     private var refreshing = false
     private var expandedModelAdd: Set<String> = []
@@ -532,6 +542,8 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         let seconds = (BackgroundActivity.resolveServer(s).providerHealthRefreshInterval / 1000).rounded()
         let preset = (BackgroundActivity.presets[BackgroundActivity.resolveServer(s).profile]!.providerHealthRefreshInterval / 1000).rounded()
         if !health.isFirstResponderInside { health.value = seconds }
+        healthUnit.text = seconds == 1 ? "second" : "seconds"  // #53372
+        healthUnit.frame.size.width = ceil(healthUnit.textWidth) + 1
         (healthRow.accessories.last as? ResetSlot)?.isShown = seconds != preset && env.canWrite
         health.isEnabled = env.canWrite
         updateUsageProviders(env, settings: s)
@@ -687,6 +699,10 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
             do {
                 let result = try await request(env, "server.updateSettings", .object(["patch": .object(patch), "providerInstanceMutation": mutation]))
                 self?.context.applySettings?(env, result)
+                if let id = mutation["instanceId"]?.stringValue, let sent = mutation["instance"],
+                   ProvidersLogic.fieldsDropped(sent: sent, saved: result["providerInstances"]?[id]) {
+                    self?.context.toast?(failure, "This environment does not support this setting. Update T3 Code on it.", .error)
+                }
             } catch {
                 self?.context.toast?(failure, "\(error)", .error)
             }
@@ -785,11 +801,10 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         health.range = 0 ... .infinity
         health.frame.size = NSSize(width: 128, height: 28)
         health.setAccessibilityLabel("Provider health check interval in seconds")
-        let unit = LabelView("seconds", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-        unit.lineHeight = 16
-        unit.frame.size = NSSize(width: ceil(unit.textWidth) + 1, height: 16)
+        healthUnit.lineHeight = 16
+        healthUnit.frame.size = NSSize(width: ceil(healthUnit.textWidth) + 1, height: 16)
         let r = row("provider-health-check-interval", detail: "Refresh provider status, versions, and models in the background. Set to 0 to disable.",
-                    control: SettingsControlGroup([health, unit]))
+                    control: SettingsControlGroup([health, healthUnit]))
         let info = ButtonView(nil, icon: .info, variant: .ghostMuted, size: .iconMicro)
         info.iconSize = 14
         info.setAccessibilityLabel("Background policy details")

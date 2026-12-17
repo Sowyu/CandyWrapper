@@ -38,9 +38,9 @@ extension SettingsController {
             return host
         }
         c.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        c.clearServer = { [weak self] keys in
+        c.clearServer = { [weak self] keys, fields in
             guard let self else { return }
-            self.run { $0.planClear(keys) }
+            self.run { $0.planClear(keys, fields: fields) }
         }
         c.request = { [weak self] env, method, payload in
             guard let self else { throw CancellationError() }
@@ -81,6 +81,9 @@ extension SettingsController {
         c.deleteProjects = { [weak self] members, leave, done in self?.deleteProjects(members, leave: leave, done: done) }
         c.threadCount = { [weak self] env, projectId in
             self?.environments.snapshot(env)?.threads.filter { $0.projectId.rawValue == projectId && $0.archivedAt == nil }.count ?? 0
+        }
+        c.liveThreadIds = { [weak self] env in
+            Set((self?.environments.snapshot(env)?.threads ?? []).lazy.filter { $0.archivedAt == nil }.map(\.id.rawValue))
         }
         c.openThread = { [weak self] env, id in self?.onOpenThread?(ThreadId(EnvironmentScope.key(env, id))) }
         c.schedulableThreads = { [weak self] env in
@@ -390,13 +393,15 @@ extension SettingsController {
         return SidebarModel.buildProjectGroups(projects, preferredEnvironmentId: environments.primaryId).map { g in
             SettingsScopeProject(key: g.key, displayName: g.label, members: g.members.map { p in
                 let env = p.id.environmentId ?? ""
-                return SettingsScopeProject.Member(
+                var member = SettingsScopeProject.Member(
                     environmentId: env, projectId: EnvironmentScope.localId(of: p.id.rawValue), title: p.title, workspaceRoot: p.workspaceRoot,
                     environmentLabel: environments.label(env), faviconPath: p.faviconPath, projectIcon: p.projectIcon,
                     scripts: p.scripts.compactMap(ProjectScript.init),
                     legacy: ProjectSettings.Legacy(defaultModelSelection: p.defaultModelSelection.flatMap { try? JSONValue(encoding: $0) },
                                                    defaultThreadEnvMode: p.defaultThreadEnvMode),
                     trackedFolders: p.trackedFolders ?? [])
+                member.shell = p
+                return member
             }, icon: ProjectIconSource(g.representative),
                threadCount: g.members.reduce(0) { $0 + threads[($1.id.environmentId ?? "") + "\u{0}" + EnvironmentScope.localId(of: $1.id.rawValue), default: 0] },
                pinned: g.members.contains { $0.pinnedAt != nil },
@@ -486,7 +491,12 @@ extension SettingsController {
                 composer?.applySettings(w.environmentId, result)
                 // An older server drops a key it does not know and still succeeds (scopedSettings.ts, 8ac4b97da).
                 if let previous, !SettingsScopeState.droppedKeys(w.patch, previous: previous, saved: result).isEmpty {
-                    failures.append("Could not save on \(w.label): This environment does not support this setting. Update T3 Code on it.")
+                    // A newer server drops keys it retired, so only an older one is fixed by updating it (#55503).
+                    let version = serverUpdates?.descriptor(w.environmentId)?.serverVersion
+                    let reason = version != nil && !ServerVersionSkewLogic.serverIsBehind(version)
+                        ? "This setting no longer exists in the T3 Code version this environment runs."
+                        : "This environment does not support this setting. Update T3 Code on it."
+                    failures.append("Could not save on \(w.label): \(reason)")
                     continue
                 }
                 saved.append(w.label)
@@ -610,7 +620,7 @@ extension SettingsController {
             if let failure {
                 toast("Unable to save keybinding", Self.rpcMessage(failure, fallback: "The keybinding was not saved."), .error)
             } else {
-                keybindingsPage?.hideNewRow()
+                keybindingsPage?.keybindingSaved()
             }
             refreshPages()
         }
@@ -666,10 +676,16 @@ extension SettingsController {
         labels += client("sidebarProjectSortOrder", "Project order") + client("sidebarWorkingShelfEnabled", "Working section")
         labels += server("sidebarAutoSettleAfterDays", "Auto-settle inactive threads") + server("sidebarAutoSettleOnMerge", "Auto-settle merged threads")
         labels += server("autoResumeLimitedThreads", "Auto-resume limited threads") + server("snoozeLimitedThreads", "Snooze limited threads")
+        // `sameSnoozePresets` (#47853): the row order alone is no change.
+        labels += SnoozePresets.same(SnoozePresetSetting.decode(s["snoozePresets"]), SnoozePresetSetting.defaults) ? [] : ["Snooze options"]
         labels += client("mathRenderingEnabled", "Render math") + client("wordWrap", "Word wrap") + client("persistComposerContextStrip", "Composer context")
         for (family, size, label) in [("fontFamilySans", "fontSizeInterface", "Interface font"), ("fontFamilyComposer", "fontSizePrompt", "Prompt font"),
                                       ("fontFamilyCode", "fontSizeCode", "Code font"), ("fontFamilyTerminal", "fontSizeTerminal", "Terminal font")]
         where !c.isDefault(family) || !c.isDefault(size) { labels.append(label) }
+        labels += client("fontSmoothing", "Font smoothing")  // #47970
+        // #47764
+        labels += SidebarRowLayouts.isDefault(SidebarRowLayouts.resolve(SidebarRowLayouts.stored(c["sidebarRowLayout"]))) ? [] : ["Sidebar thread rows"]
+        labels += ThreadDetailsItems.isDefault(ThreadDetailsItems.visibility(c)) ? [] : ["Thread details"]
         labels += client("diffFilesCollapsed", "Default diff file state") + client("diffIgnoreWhitespace", "Diff whitespace changes")
         labels += client("diffLayout", "Diff layout") + client("proactivePanelsEnabled", "Open pull requests and changes panels proactively")
         labels += client("showSkillsInSlashMenu", "Show skills in slash menu")
@@ -724,11 +740,12 @@ extension SettingsController {
                           "toolCallVisibility", "confirmThreadUnpin", "confirmThreadArchive", "confirmThreadDelete", "confirmQuit",
                           "confirmTerminalClose", "language",
                           "menuBarItemEnabled", "trackpadHaptics", "messageRailHaptic", "tooltips", "titleRewriteModel", "titleRewriteOptions",
-                          "redesignReadingWidth", "redesignPickerPaneWidth"]
-        ClientSettingsStore.shared.update(Dictionary(uniqueKeysWithValues: clientKeys.map { ($0, ClientSettings.fields[$0]!.defaultValue) }))
+                          "redesignReadingWidth", "redesignPickerPaneWidth", "fontSmoothing", "sidebarRowLayout"]
+        ClientSettingsStore.shared.update(Dictionary(uniqueKeysWithValues: clientKeys.map { ($0, ClientSettings.fields[$0]!.defaultValue) })
+            .merging(ThreadDetailsItems.reset) { $1 })
         let s = pageContext.scope.values
         var patch: [String: JSONValue] = [:]
-        for key in ["sidebarAutoSettleAfterDays", "sidebarAutoSettleOnMerge", "autoResumeLimitedThreads", "snoozeLimitedThreads", "responseStreamingMode",
+        for key in ["sidebarAutoSettleAfterDays", "sidebarAutoSettleOnMerge", "autoResumeLimitedThreads", "snoozeLimitedThreads", "snoozePresets", "responseStreamingMode",
                     "enableProviderUpdateChecks", "continueThreadsAfterServerUpdate", "defaultThreadEnvMode", "newWorktreesStartFromOrigin",
                     "addProjectBaseDirectory", "textGenerationModelSelection", "threadTitleInstructions"] where !s.isDefault(key) {
             patch[key] = ServerSettingsValues.fields[key]!.defaultValue

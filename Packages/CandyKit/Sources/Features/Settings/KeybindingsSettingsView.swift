@@ -37,6 +37,7 @@ public final class KeybindingsSettingsView: SettingsPageBase, RouteModalEscapeHa
     /// The command being saved (`savingCommand`): its rows' actions wait.
     public var savingCommand: String? { didSet { rowViews.values.forEach { $0.isSaving = $0.row.command == savingCommand }; newRowView?.isSaving = savingCommand != nil } }
     private weak var newRowView: NewKeybindingRowView?
+    private var newRowSaving = false
     var query = "" { didSet { if query != oldValue { rebuild() } } }
 
     public override init(context: SettingsPageContext) {
@@ -77,7 +78,7 @@ public final class KeybindingsSettingsView: SettingsPageBase, RouteModalEscapeHa
         guard newRow == nil else { return }
         let r = NewKeybindingRowView(commands: KeybindingsLogic.commandOptions(keybindings))
         r.allRows = { [weak self] in self?.catalog.rows ?? [] }
-        r.onSave = { [weak self] target in self?.context.saveKeybinding?(target, nil) }
+        r.onSave = { [weak self] target in self?.newRowSaving = true; self?.context.saveKeybinding?(target, nil) }
         r.onCancel = { [weak self] in self?.hideNewRow() }
         newRowView = r
         newRow = SettingsGroupView(rows: [r])
@@ -86,8 +87,13 @@ public final class KeybindingsSettingsView: SettingsPageBase, RouteModalEscapeHa
         DispatchQueue.main.async { [weak r] in r?.focusCommand() }
     }
 
-    /// The save went through (`setIsAddingBinding(false)` on success).
+    /// A save went through. Only the new row's own save closes it; saving another row keeps its draft (#45593).
+    public func keybindingSaved() {
+        if newRowSaving { hideNewRow() }
+    }
+
     public func hideNewRow() {
+        newRowSaving = false
         newRow = nil
         newRowView = nil
         rebuildItems()
@@ -338,7 +344,9 @@ final class ShortcutRecorderView: ControlView, ShortcutCaptureResponder, RouteMo
             window?.makeFirstResponder(superview)
             return
         }
-        if deleteClears, event.keyCode == 51 || event.keyCode == 117 {
+        // Shift, Option, Control or Command with Backspace or Delete records a shortcut instead (#45427).
+        if deleteClears, event.keyCode == 51 || event.keyCode == 117,
+           event.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty {
             value = ""
             onRecord?("")
             return
@@ -461,6 +469,9 @@ final class WhenEditorView: DSView {
         error.text = parseError ?? ""
         error.isHidden = parseError == nil
         input.isInvalid = parseError != nil
+        // An unparsed expression blocks visual edits (#45553).
+        addCondition.isEnabled = parseError == nil
+        addGroup.isEnabled = parseError == nil
         let names = parseError == nil ? KeybindingsLogic.unknownVariables(value) : []
         unknown.text = names.isEmpty ? "" : names.count == 1 ? "Unknown condition: \(names[0])" : "Unknown conditions: \(names.joined(separator: ", "))"
         unknown.isHidden = names.isEmpty
@@ -525,7 +536,7 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
     init(row: KeybindingRow) {
         self.row = row
         keyDraft = row.key
-        whenDraft = row.binding.whenAst
+        whenDraft = row.binding?.whenAst
         badge = row.source == .default ? nil : BadgeView(row.source.rawValue, variant: .outline, size: .sm)
         unassigned.lineHeight = 20
         unassignedNote.lineHeight = 16
@@ -546,7 +557,7 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
         actionsButton.setAccessibilityLabel("Actions for \(KeybindingsLogic.commandLabel(row.command))")
         actionsButton.action = { [weak self] in self?.openMenu() }
         pill.value = row.key
-        pill.setAccessibilityLabel("Edit shortcut for \(KeybindingsLogic.commandLabel(row.command)): \(row.binding.shortcut.label)")
+        pill.setAccessibilityLabel("Edit shortcut for \(KeybindingsLogic.commandLabel(row.command)): \(row.binding?.shortcut.label ?? "Unassigned")")
         pill.action = { [weak self] in self?.startRecording() }
         unassignedPill.action = { [weak self] in self?.startRecording() }
         unassignedPill.setAccessibilityLabel("Edit shortcut for \(KeybindingsLogic.commandLabel(row.command)): Unassigned")
@@ -557,7 +568,13 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
             if self.row.isUnassigned, self.whenExpression == "false" { self.whenDraft = KeybindingWhenNode.parse(self.row.defaultWhen) }
             self.keyDraft = key; self.recording = false; self.update()
         }
-        recorder.onCancel = { [weak self] in guard let self else { return }; self.keyDraft = self.row.key; self.recording = false; self.update() }
+        recorder.onCancel = { [weak self] in
+            guard let self else { return }
+            self.keyDraft = self.row.key; self.recording = false
+            // Escape takes back the default condition a recorded key brought back (6347 KeybindingsSettings.tsx:812-821).
+            if self.row.isUnassigned, self.whenExpression == self.row.defaultWhen { self.whenDraft = KeybindingWhenNode.parse(self.row.when) }
+            self.update()
+        }
         recorder.onEnd = { [weak self] in self?.recording = false; self?.update() }
         save.action = { [weak self] in self?.commit() }
         when.expression = row.when
@@ -591,7 +608,7 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
         warning.isHidden = description == nil
         warningTip?.text = (description ?? "") + " The most recent matching binding wins when both conditions can apply."
         warning.setAccessibilityLabel(description ?? "")
-        let showPill = !recording && keyDraft == row.key && !row.key.isEmpty && !isDirty
+        let showPill = !recording && !isDirty
         pill.isHidden = !showPill || row.isUnassigned
         unassignedPill?.isHidden = !showPill || !row.isUnassigned
         unassignedPill?.isEnabled = isEditable
@@ -614,7 +631,10 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
     /// `KeybindingHoverRowMenu`: fades in over 150 ms while the row is hovered, holds keyboard focus or has
     /// the menu open (KeybindingsSettings.tsx:989); only for rows it can act on.
     private func updateMenu() {
-        let canAct = true  // a default can Unassign, anything else Remove or Reset (KeybindingsSettings.tsx, #28687)
+        // A bound default can Unassign, anything else Remove or Reset; a command with no shortcut has no menu
+        // (6347 KeybindingsSettings.tsx:1015-1019).
+        let canAct = (row.source == .custom && row.defaultKey != nil) || (row.source == .default && row.binding != nil)
+            || (row.source != .default && !row.isUnassigned)
         actionsButton.isHidden = !canAct || !isEditable
         HoverReveal.fade([actionsButton], visible: hovering || focusWithin || actionsButton.state.popupOpen)
         actionsButton.isEnabled = !isSaving
@@ -628,7 +648,7 @@ final class KeybindingRowView: DSView, SettingsGroupRow, FocusWithinObserver {
             items.append(reset)
         }
         // Unassign turns a default off; Reset to default is the way back, so it never offers Remove.
-        if row.source == .default {
+        if row.source == .default && row.binding != nil {
             var unassign = MenuItem("Unassign", destructive: true)
             unassign.action = { [weak self] in guard let self else { return }; self.onUnassign?(self.row) }
             items.append(unassign)

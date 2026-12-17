@@ -50,11 +50,14 @@ public enum ArchiveLogic {
     }
 
     /// `selected` is the set of `<environmentId>:<projectId>` at a project scope, nil otherwise.
-    public static func groups(_ snapshots: [ArchivedSnapshot], selected: Set<String>?) -> [Group] {
+    /// `live` gives an environment's unarchived thread ids: unarchiving elsewhere doesn't refetch the page, so a thread
+    /// live again leaves it (archivedThreads.ts at 6347, #52275).
+    public static func groups(_ snapshots: [ArchivedSnapshot], selected: Set<String>?, live: (String) -> Set<String> = { _ in [] }) -> [Group] {
         var out: [Group] = []
         for s in snapshots {
+            let liveIds = live(s.environmentId)
             for p in s.projects where selected?.contains("\(s.environmentId):\(p.id)") ?? true {
-                let threads = s.threads.filter { $0.projectId == p.id }.sorted { l, r in
+                let threads = s.threads.filter { $0.projectId == p.id && !liveIds.contains($0.id) }.sorted { l, r in
                     let lk = l.archivedAt ?? l.createdAt, rk = r.archivedAt ?? r.createdAt
                     return lk != rk ? lk > rk : l.id > r.id
                 }
@@ -119,7 +122,7 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
 
     public override func refresh() {
         let ids = context.scope.connected.map(\.id)
-        if ids != loadedFor { reload() }
+        if ids != loadedFor { reload() } else if !loading { update() }
         super.refresh()
     }
 
@@ -148,7 +151,8 @@ public final class ArchiveSettingsView: ScopedSettingsPage {
     private func update() {
         let scope = context.scope
         let selected: Set<String>? = scope.isProjectScope ? Set(scope.members.map { "\($0.environmentId):\($0.projectId)" }) : nil
-        let all = ArchiveLogic.groups(loadedFor.compactMap { snapshots[$0] }, selected: selected)
+        let live = context.liveThreadIds
+        let all = ArchiveLogic.groups(loadedFor.compactMap { snapshots[$0] }, selected: selected, live: { live?($0) ?? [] })
         let nowMs = TimestampFormat.nowMs()
         // 6316 ArchivedThreadsPanel.tsx:387-416 (#55246): nothing archived is a page empty state with two hint tiles.
         if all.isEmpty, !loading, error == nil {

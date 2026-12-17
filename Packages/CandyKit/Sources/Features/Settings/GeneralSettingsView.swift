@@ -173,7 +173,7 @@ public final class GeneralSettingsView: SettingsPageBase {
         slot.button.setAccessibilityLabel("Reset \(label) to default")
         slot.action = { [weak self] in
             guard let self else { return }
-            if self.context.scope.isProjectScope { self.context.clearServer?([key]) } else { self.context.patchServer([key: .null]) }
+            if self.context.scope.isProjectScope { self.context.clearServer?([key], nil) } else { self.context.patchServer([key: .null]) }
         }
         binder.add { [weak self] in
             guard let self, !self.context.scope.isProjectScope else { return }

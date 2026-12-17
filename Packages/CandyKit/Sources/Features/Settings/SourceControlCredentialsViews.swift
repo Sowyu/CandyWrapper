@@ -122,9 +122,20 @@ final class BitbucketCredentialsView: DSView, SettingsGroupRow {
     private static let methods: [Info] = [
         Info(label: "Access token", description: "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
              link: "https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/", linkLabel: "Learn more"),
-        Info(label: "API token", description: "Uses your Atlassian account, so it reaches every repository you can. Give it read and write access to repositories and pull requests, and read:user:bitbucket.",
-             link: "https://id.atlassian.com/manage-profile/security/api-tokens", linkLabel: "Create an API token"),
+        Info(label: "API token", description: "Reaches every repository your Atlassian account can.",
+             link: apiTokenCreationURL, linkLabel: "Create an API token"),
     ]
+
+    /// `apiTokenCreationUrl` (6347 source-control-bitbucket definition.ts, #52947): Atlassian's token page with the
+    /// Bitbucket app, every scope T3 uses and a 30-day expiry selected.
+    static let apiTokenCreationURL: String = {
+        let scopes = ["read:user", "read:workspace", "read:repository", "write:repository", "admin:repository", "read:pullrequest", "write:pullrequest"]
+            .map { "\"\($0):bitbucket\"" }.joined(separator: ",")
+        var c = URLComponents(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!
+        c.queryItems = [URLQueryItem(name: "autofillToken", value: ""), URLQueryItem(name: "appId", value: "bitbucket"),
+                        URLQueryItem(name: "selectedScopes", value: "[\(scopes)]"), URLQueryItem(name: "expiryDays", value: "30")]
+        return c.string!
+    }()
 
     private let methodGroup = ToggleGroupView(variant: .segmented, items: methods.map { ($0.label, nil) }, selected: 0)
     private let info = TextBlockView()

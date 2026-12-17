@@ -27,6 +27,8 @@ public final class ProjectSettingsView: ScopedSettingsPage {
     private var savingActions = false
     /// The open Add/Edit Action dialog.
     private var openEditor: ProjectActionEditor?
+    private var editedActionId: String?
+    private var editedActionRemoved = false
     /// The project the page shows, so a new selection rebuilds the name field.
     private var shownKey: String?
     private let importAction = ButtonView("Import scripts", icon: .chevronDown, variant: .ghost, size: .xs).menuTrigger()
@@ -145,7 +147,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
             : "This connection cannot change this project."
         permissionNote.isHidden = canEditGroup
         if shownKey != group.key || !nameInput.state.focused {
-            nameInput.text = group.displayName
+            nameInput.text = context.scope.groupDisplayName ?? group.displayName
             nameEdited = false
         }
         shownKey = group.key
@@ -317,7 +319,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         guard title.isEmpty || wasEdited else { return }
         if title.isEmpty {
             context.toast?("Project title cannot be empty", nil, .warning)
-            nameInput.text = group?.displayName ?? ""
+            nameInput.text = context.scope.groupDisplayName ?? ""
             return
         }
         guard members.contains(where: { $0.title != title }) else { return }
@@ -395,6 +397,9 @@ public final class ProjectSettingsView: ScopedSettingsPage {
     private var shownScripts: [ProjectScript] { ProjectScript.list(context.scope.values["defaultProjectScripts"]) }
 
     private func updateActions() {
+        // Another window can delete the action and add one with the same name, so the same id. Once gone it
+        // stays gone, so Save never overwrites the replacement (#52462, #46729).
+        if let id = editedActionId, actionTargets.contains(where: { t in !t.current.contains { $0.id == id } }) { editedActionRemoved = true }
         let targets = context.scope.targets
         let scripts = shownScripts
         let mixed = targets.contains { ProjectScript.list($0.settings["defaultProjectScripts"]) != scripts }
@@ -465,18 +470,30 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         host.closesOnBackdropClick = false
         // The dialog lives as long as its host; keep the editor that drives it until then.
         openEditor = editor
+        editedActionId = script?.id
+        editedActionRemoved = false
         let previous = host.onDismiss
         host.onDismiss = { [weak self] in
             previous?()
             self?.openEditor = nil
+            self?.editedActionId = nil
         }
         editor.onCancel = { [weak host] in host?.close() }
+        var createdId: String?
         editor.onSubmit = { [weak self, weak host, weak editor] input in
             guard let self, let editor else { return }
             let targets = self.actionTargets
-            let id = script?.id ?? ProjectActionsLogic.newId(input.name, targets: targets)
+            if let script, self.editedActionRemoved || targets.contains(where: { t in !t.current.contains { $0.id == script.id } }) {
+                self.editedActionRemoved = true
+                editor.error = "Script not found."
+                return
+            }
+            // A retry after the action saved but its shortcut failed edits that action instead of adding a copy (#44455).
+            let id = script?.id ?? createdId ?? ProjectActionsLogic.newId(input.name, targets: targets)
+            let isNew = script == nil && !targets.contains { t in t.current.contains { $0.id == id } }
+            if script == nil { createdId = id }
             editor.isSaving = true
-            self.persist(transform: { ProjectScripts.applySubmit($0, id: id, isNew: script == nil, input: input) },
+            self.persist(transform: { ProjectScripts.applySubmit($0, id: id, isNew: isNew, input: input) },
                          scriptId: id, keybinding: input.keybinding) { error in
                 editor.isSaving = false
                 if let error { editor.error = error } else { host?.close() }

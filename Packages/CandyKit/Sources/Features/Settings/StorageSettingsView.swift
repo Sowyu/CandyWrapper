@@ -375,7 +375,7 @@ public final class StorageSettingsView: ScopedSettingsPage {
         modeSelect.onChange = { [weak self] i in
             guard let self else { return }
             switch i {
-            case 0: self.context.clearServer?(["worktreeCleanup"])
+            case 0: self.context.clearServer?(["worktreeCleanup"], nil)
             case 1: self.context.patchServer(["worktreeCleanup": .object(["mode": .string("off")])])
             default: self.context.patchServer(["worktreeCleanup": .object(["mode": .string("custom"), "rules": .object([:])])])
             }

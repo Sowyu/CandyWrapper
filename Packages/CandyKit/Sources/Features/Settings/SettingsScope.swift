@@ -1,5 +1,6 @@
 import Foundation
 import T3Protocol
+import T3Store
 
 /// One environment as the settings scope sees it (`EnvironmentPresentation` plus its server config).
 public struct SettingsScopeEnvironment: Equatable, Sendable {
@@ -43,6 +44,8 @@ public struct SettingsScopeProject: Equatable, Sendable {
         public var legacy: ProjectSettings.Legacy
         /// `ProjectShell.trackedFolders` (5258 project.ts:56-65), the project's own copy of its folder list.
         public var trackedFolders: [ProjectTrackedFolder] = []
+        /// The project as the sidebar groups it, to name a scope that holds only some of the checkouts.
+        public var shell: ProjectShell?
 
         public init(environmentId: String, projectId: String, title: String, workspaceRoot: String, environmentLabel: String? = nil,
                     faviconPath: String? = nil, projectIcon: JSONValue? = nil, scripts: [ProjectScript] = [],
@@ -179,6 +182,17 @@ public struct SettingsScopeState: Equatable, Sendable {
         let all = members(of: group)
         if case .checkout = kind { return Array(all.prefix(1)) }
         return all
+    }
+
+    /// `scopeProjectSettingsGroup` at 6347 (#51520): a scope holding some of the checkouts is named from them, so a
+    /// renamed checkout shows its own name.
+    public var groupDisplayName: String? {
+        guard let group else { return nil }
+        let scoped = members
+        let shells = scoped.compactMap(\.shell)
+        guard scoped.count != group.members.count, !shells.isEmpty, shells.count == scoped.count else { return group.displayName }
+        let representative = shells.first { $0.workspaceRoot == group.workspaceRoot } ?? shells[0]
+        return SidebarModel.deriveProjectGroupLabel(groupKey: group.key, representative: representative, members: shells)
     }
 
     public var label: String {
@@ -326,7 +340,17 @@ public struct SettingsScopeState: Equatable, Sendable {
             let unchanged = value.stringValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == before.stringValue } ?? (value == before)
             return !unchanged && after == before
         }
-        return patch.keys.sorted().filter { dropped(patch[$0], previous[$0], saved[$0]) }
+        return patch.keys.sorted().filter { key in
+            // Servers normalize `backgroundActivity`, so compare effective values, not the raw patch (#49153).
+            if key == "backgroundActivity", let value = patch[key], case .object(var applied) = previous {
+                applied[key] = value
+                let before = BackgroundActivity.resolveServer(ServerSettingsValues(previous)).fields
+                let expected = BackgroundActivity.resolveServer(ServerSettingsValues(.object(applied))).fields
+                let after = BackgroundActivity.resolveServer(ServerSettingsValues(saved)).fields
+                return before.keys.contains { expected[$0] != before[$0] && after[$0] == before[$0] }
+            }
+            return dropped(patch[key], previous[key], saved[key])
+        }
     }
 
     /// `projectOverrideWrites`: one patch per environment that names each member's new override entry
@@ -363,6 +387,11 @@ public struct SettingsScopeState: Equatable, Sendable {
                         var rules = ProjectSettings.worktreeCleanup(settings, projectId: projectId)
                         for (k, v) in value["rules"]?.objectValue ?? [:] { rules[k] = v }
                         next[key] = .object(["mode": .string("custom"), "rules": .object(rules)])
+                        continue
+                    }
+                    // Off stores no rules, so it never reads as an unsupported setting (#47641).
+                    if key == "worktreeCleanup", value != .null {
+                        next[key] = .object(["mode": .string("off")])
                         continue
                     }
                     // A picker's "Inherit" sends null; for keys whose override can't be null that removes it.
@@ -405,9 +434,9 @@ public struct SettingsScopeState: Equatable, Sendable {
     }
 
     /// `planScopedSettingsClear`: drops the keys' overrides so the selected checkouts inherit again.
-    public func planClear(_ keys: [String]) -> (writes: [Write], unavailableReason: String?) {
+    public func planClear(_ keys: [String], fields: [String]? = nil) -> (writes: [Write], unavailableReason: String?) {
         guard isProjectScope else { return ([], nil) }
-        let writes = overrideWrites { _, settings, projectId in ProjectSettings.clear(settings, projectId: projectId, keys: keys) }
+        let writes = overrideWrites { _, settings, projectId in ProjectSettings.clear(settings, projectId: projectId, keys: keys, fields: fields) }
         return writes.isEmpty ? ([], "Connect the selected checkouts, or update their environments, to reset this override.") : (writes, nil)
     }
 

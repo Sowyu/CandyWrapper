@@ -53,16 +53,22 @@ public enum ProviderEnvironmentLogic {
         }
     }
 
+    /// `environmentRowBlocksPublish` (6347, #45526, #46071): a blank row is skipped; any other row with a bad name,
+    /// or a saved secret with no name, holds back every edit.
+    public static func blocksPublish(_ row: Draft) -> Bool {
+        let name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isValidName(name) { return false }
+        return !name.isEmpty || !row.value.isEmpty || !row.sensitive || row.valueRedacted == true
+    }
+
     /// `publishRows`: the variables the rows describe, or nil while a row has a name that isn't valid yet (or an
     /// unnamed row has content), so a half-typed row never saves. Untouched blank rows are skipped.
     public static func publish(_ rows: [Draft]) -> [Variable]? {
         var out: [Variable] = []
         for row in rows {
             let name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isValidName(name) else {
-                if !name.isEmpty || !row.value.isEmpty || !row.sensitive || row.valueRedacted != nil { return nil }
-                continue
-            }
+            if blocksPublish(row) { return nil }
+            guard isValidName(name) else { continue }
             out.append(Variable(name: name, value: row.value, sensitive: row.sensitive, valueRedacted: row.valueRedacted))
         }
         return out
@@ -266,6 +272,8 @@ final class ProviderEnvironmentVariablesView: DSView, SettingsGroupRow {
             plain.placeholder = placeholder
             if !secret.isFirstResponderInside { secret.text = shown }
             secret.placeholder = placeholder
+            // `aria-invalid` (#45526): a name that holds back every edit.
+            name.isInvalid = row.valueRedacted != true && ProviderEnvironmentLogic.blocksPublish(row)
             lock.icon = row.sensitive ? .lock : .lockOpen
             lock.setAccessibilityLabel("Mark environment variable \(row.name.isEmpty ? "" : row.name + " ")as sensitive")
             lockTip?.text = row.sensitive ? "Sensitive, stored separately" : "Plain text"

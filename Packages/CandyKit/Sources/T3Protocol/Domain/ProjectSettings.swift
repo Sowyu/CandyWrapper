@@ -102,9 +102,18 @@ public enum ProjectSettings {
     }
 
     /// `clearProjectSettingsOverrides`: the entry without `keys`, nil when that leaves it empty.
-    public static func clear(_ settings: ServerSettingsValues, projectId: String, keys: [String]) -> [String: JSONValue]? {
+    /// With `fields`, a row that edits those fields of an object setting resets only them and keeps the rest of
+    /// the override (`clearProjectOverrideField`, 6347 scopedSettings.ts:461-493, #52540).
+    public static func clear(_ settings: ServerSettingsValues, projectId: String, keys: [String], fields: [String]? = nil) -> [String: JSONValue]? {
         guard var entry = settings["projectSettingsOverrides"][projectId]?.objectValue else { return nil }
-        for k in keys { entry.removeValue(forKey: k) }
+        for k in keys {
+            if let fields, case .object(var kept)? = entry[k], case .object(let inherited) = settings[k],
+               fields.allSatisfy({ inherited[$0] != nil }) {
+                for f in fields { kept[f] = inherited[f] }
+                if kept != inherited { entry[k] = .object(kept); continue }
+            }
+            entry.removeValue(forKey: k)
+        }
         return entry.isEmpty ? nil : entry
     }
 

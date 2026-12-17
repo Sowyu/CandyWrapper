@@ -45,6 +45,9 @@ struct ProviderSetupTests {
         #expect(ProviderSetupLogic.instanceID(driver: "codex", label: "Codex", existing: reserved) == "codex_3")
         #expect(ProviderSetupLogic.instanceID(driver: "codex", label: " Work / account! ", existing: []) == "codex_work_account")
         #expect(ProviderSetupLogic.instanceID(driver: "acpRegistry", label: "ACP Registry", existing: []) == "acpRegistry_custom")
+        // #45964: a label with no Latin letter or digit falls back.
+        #expect(ProviderSetupLogic.instanceID(driver: "codex", label: "Работа", existing: []) == "codex")
+        #expect(ProviderSetupLogic.instanceID(driver: "acpRegistry", label: "作業", existing: []) == "acpRegistry_custom")
         #expect(ProviderSetupLogic.validation("1bad", existing: []) != nil)
         #expect(ProviderSetupLogic.validation("é", existing: []) != nil)
         #expect(ProviderSetupLogic.validation(String(repeating: "a", count: 65), existing: []) != nil)

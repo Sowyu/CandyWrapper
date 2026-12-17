@@ -439,6 +439,9 @@ extension SettingsController {
         let canRead = grants(id, AuthScopes.accessRead), canWrite = grants(id, AuthScopes.accessWrite)
         guard canRead || canWrite else { return nil }
         let now = Date()
+        // #45332: access times follow the Time format setting.
+        let format = ClientSettingsStore.shared.current.string("timestampFormat")
+        let absolute = { (d: Date) in AccessTime.absolute(d, format: format) }
         let route = environments.routeInUse(id)
         let links = access.sortedLinks.compactMap { l -> ConnectionsPageModel.Access.PairingLink? in
             guard let expires = l.expiresAt.date, expires > now else { return nil }
@@ -446,8 +449,8 @@ extension SettingsController {
             // `resolveDesktopPairingUrl` on the route in use: `<origin>/pair#token=<credential>`.
             let share = credential.flatMap { c in route.map { EnvironmentRoute.origin($0) + "/pair#" + Self.formEncode("token", c) } }
             return .init(id: l.id, label: l.label ?? "Pairing link",
-                         createdTooltip: "Link created at \(l.createdAt.date.map(AccessTime.absolute) ?? l.createdAt.raw)",
-                         expires: AccessTime.expiresIn(expires, now: now), expiresAbsolute: AccessTime.absolute(expires),
+                         createdTooltip: "Link created at \(l.createdAt.date.map(absolute) ?? l.createdAt.raw)",
+                         expires: AccessTime.expiresIn(expires, now: now), expiresAbsolute: absolute(expires),
                          scopes: l.granted, credential: credential, shareURL: share,
                          qrShareable: route.map { EnvironmentRoute.kind($0) != .loopback } ?? false, revoking: revokingLink == l.id)
         }
@@ -455,7 +458,7 @@ extension SettingsController {
             let live = c.current || c.connected
             let last = c.lastConnectedAt?.date
             let tooltip = live ? (last.map { "Connected for \(AccessTime.elapsed(since: $0, now: now))" } ?? "Connected")
-                : (last.map { "Last connected at \(AccessTime.absolute($0))" } ?? "Not connected yet.")
+                : (last.map { "Last connected at \(absolute($0))" } ?? "Not connected yet.")
             let device = c.client.deviceType == "unknown" ? nil : c.client.deviceType.prefix(1).uppercased() + c.client.deviceType.dropFirst()
             let bits = [device, c.client.os, c.client.browser, c.client.ipAddress].compactMap { $0 }
             let fallback = [c.client.os, c.client.browser].compactMap { $0 }.joined(separator: " · ")
@@ -698,7 +701,8 @@ extension SettingsController {
         }
         rows += devices.map { d in
             .init(id: d.proofKeyThumbprint, pending: false, device: ConnectDeviceNames.describe(d.client), code: d.verificationCode,
-                  trustedSince: d.approvedAt.date.map(AccessTime.absolute) ?? d.approvedAt.raw, busy: connectDeviceBusy == d.proofKeyThumbprint)
+                  trustedSince: d.approvedAt.date.map { AccessTime.absolute($0, format: ClientSettingsStore.shared.current.string("timestampFormat")) }
+                      ?? d.approvedAt.raw, busy: connectDeviceBusy == d.proofKeyThumbprint)
         }
         return .init(rows: rows, canWrite: grants(id, AuthScopes.accessWrite))
     }

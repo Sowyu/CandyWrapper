@@ -16,9 +16,10 @@ public enum ProviderSetupLogic {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = trimmed.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        let base = trimmed.isEmpty || trimmed == ProvidersLogic.label(driver)
-            ? (driver == "acpRegistry" ? "acpRegistry_custom" : driver)
-            : (slug.isEmpty ? "" : driver + "_" + String(slug.prefix(48)))
+        // A label with no Latin letter or digit has no slug, so it takes the fallback too (#45964).
+        let fallback = driver == "acpRegistry" ? "acpRegistry_custom" : driver
+        let base = trimmed.isEmpty || trimmed == ProvidersLogic.label(driver) || slug.isEmpty
+            ? fallback : driver + "_" + String(slug.prefix(48))
         guard !base.isEmpty, existing.contains(base) else { return base }
         var suffix = 2
         while true {

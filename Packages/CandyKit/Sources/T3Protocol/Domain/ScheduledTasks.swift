@@ -505,11 +505,7 @@ public enum ScheduledTaskLogic {
         d.threadId = t.threadId ?? ""
         d.savedThreadId = d.threadId
         d.threadMode = t.effectiveThreadMode
-        let strategy = t.workspaceStrategy
-        d.workspaceMode = ScheduledTaskDraft.WorkspaceMode(rawValue: strategy["type"]?.stringValue ?? "root") ?? .root
-        d.baseRef = d.workspaceMode == .worktree ? strategy["baseRef"]?.stringValue ?? "" : ""
-        d.startFromOrigin = d.workspaceMode == .worktree ? strategy["startFromOrigin"]?.boolValue ?? false : true
-        d.existingWorktreePath = d.workspaceMode == .existingWorktree ? strategy["worktreePath"]?.stringValue ?? "" : ""
+        applyWorkspace(&d, t.workspaceStrategy)
         d.modelKey = "\(t.modelSelection["instanceId"]?.stringValue ?? ""):\(t.modelSelection["model"]?.stringValue ?? "")"
         d.runtimeMode = t.runtimeMode
         d.interactionMode = t.interactionMode
@@ -543,11 +539,28 @@ public enum ScheduledTaskLogic {
         return d
     }
 
-    /// `changeDraftProject` (logic.ts:396-399).
-    public static func changeProject(_ d: ScheduledTaskDraft, to projectId: String) -> ScheduledTaskDraft {
+    /// `workspaceDraft` (scheduledTasksSettings.logic.ts at 6347).
+    static func applyWorkspace(_ d: inout ScheduledTaskDraft, _ strategy: JSONValue) {
+        d.workspaceMode = ScheduledTaskDraft.WorkspaceMode(rawValue: strategy["type"]?.stringValue ?? "root") ?? .root
+        d.baseRef = d.workspaceMode == .worktree ? strategy["baseRef"]?.stringValue ?? "" : ""
+        d.startFromOrigin = d.workspaceMode == .worktree ? strategy["startFromOrigin"]?.boolValue ?? false : true
+        d.existingWorktreePath = d.workspaceMode == .existingWorktree ? strategy["worktreePath"]?.stringValue ?? "" : ""
+    }
+
+    /// `changeDraftProject` at 6347 (#53892): back in the task's own project, its saved thread and workspace return.
+    public static func changeProject(_ d: ScheduledTaskDraft, to projectId: String, saved: ScheduledTask? = nil) -> ScheduledTaskDraft {
         guard projectId != d.projectId else { return d }
+        if let saved, projectId == saved.projectId {
+            var restored = d
+            applyWorkspace(&restored, saved.workspaceStrategy)
+            restored.projectId = projectId
+            restored.threadId = saved.threadId ?? ""
+            return d.threadMode == "new_thread" ? unbind(restored) : restored
+        }
         var d = unbind(d)
         d.projectId = projectId
+        d.baseRef = ""
+        d.existingWorktreePath = ""
         return d
     }
 

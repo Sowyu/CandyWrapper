@@ -41,6 +41,30 @@ struct DeviceSourcesTests {
         #expect(L.group([("a", "A", [Self.studio, Self.studio])]) == nil)
     }
 
+    // 6347 deviceHostsSettings.logic.test.ts (#51537): grouped by full SSH destination, not by target alone.
+    @Test func hostsGroupByFullDestination() {
+        let tunnel = Self.json(#"{"id":"tunnel","kind":"ssh","label":"Mac mini (tunnel)","target":"me@studio.local","port":2222}"#)
+        let groups = L.group([("a", "A", [Self.studio, tunnel]), ("b", "B", [Self.studio, tunnel])])
+        #expect(groups?.map { [$0.host["id"]?.stringValue ?? "", "\($0.members.count)"] } == [["h1", "2"], ["tunnel", "2"]])
+        let renamed = Self.json(#"{"id":"renamed","kind":"ssh","label":"Studio B","target":"me@studio.local"}"#)
+        #expect(L.group([("a", "A", [Self.studio]), ("b", "B", [renamed])]) == nil)
+    }
+
+    // 6347 deviceHostsSettings.logic.test.ts (#52417, #52916): an edit never brings back or overwrites a removed host.
+    @Test func editingARemovedHostIsRefused() throws {
+        let replacement = Self.json(#"{"id":"h2","kind":"ssh","label":"Other","target":"me@studio.local"}"#)
+        let sameName = Self.json(#"{"id":"h9","kind":"ssh","label":"Studio","target":"me@studio.local"}"#)
+        #expect(DeviceHostEditing.removed([[]], original: Self.studio))
+        #expect(!DeviceHostEditing.removed([], original: Self.studio))
+        #expect(DeviceHostEditing.removed([[replacement]], original: Self.studio))
+        #expect(!DeviceHostEditing.removed([[sameName]], original: Self.studio))
+        #expect(throws: DeviceHostEditing.DeviceHostEditError.self) {
+            try DeviceHostEditing.update([replacement], host: Self.studio, original: Self.studio, remove: false, edited: true)
+        }
+        let renamed = try DeviceHostEditing.update([sameName], host: Self.studio, original: Self.studio, remove: false, edited: true)
+        #expect(renamed.map { $0["id"]?.stringValue } == ["h9"])
+    }
+
     @Test func rowsCarryStatusRetryAndPlatforms() {
         let rows = L.rows([.init(environmentId: "a", label: "Mac", settings: Self.settings(), state: Self.ready)], supportsEas: false)
         #expect(rows.map(\.title) == ["Local simulators", "Studio"])

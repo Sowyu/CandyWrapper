@@ -22,6 +22,9 @@ final class ProjectScriptsController {
     private var editor: ProjectActionEditor?
     /// `editorRequestIdRef` (#39312, ProjectScriptsControl.tsx:112-160): a form opened after an import started is newer.
     private var editorRequest = 0
+    /// Action saves run one at a time and each plans from the settings the one before returned, so two quick
+    /// imports keep both (#45406).
+    private var saveQueue: Task<Void, Never>?
     var openProjectSettings: ((String) -> Void)?
     /// `useT3ProjectFileScripts`: the scripts of the workspace's `t3.json`, keyed by environment and cwd.
     private var fileScripts: (key: String, scripts: [T3ProjectFile.Script])?
@@ -174,15 +177,16 @@ final class ProjectScriptsController {
 
     /// `importFileScript`: adds the script as a new action; a failure reopens the add form prefilled with the error.
     private func importFileScript(_ fileScript: T3ProjectFile.Script) {
-        guard let saveActions, let target = actionsTarget() else { return }
+        guard let saveActions, actionsTarget() != nil else { return }
         // A new action has no shortcut to clear, so T3's `keybinding: null` (write scope only) changes nothing here.
         let input = T3ProjectFile.importInput(fileScript, canWriteSettings: false)
-        let id = ProjectActionsLogic.newId(input.name, targets: [target])
-        let writes = ProjectActionsLogic.plan([target], transform: { ProjectScripts.applySubmit($0, id: id, isNew: true, input: input) },
-                                              scriptId: id, keybinding: input.keybinding)
         editorRequest += 1
         let request = editorRequest
-        Task { [weak self] in
+        enqueueSave { [weak self] in
+            guard let target = self?.actionsTarget() else { return }
+            let id = ProjectActionsLogic.newId(input.name, targets: [target])
+            let writes = ProjectActionsLogic.plan([target], transform: { ProjectScripts.applySubmit($0, id: id, isNew: true, input: input) },
+                                                  scriptId: id, keybinding: input.keybinding)
             if let error = await saveActions(writes) {
                 guard let self else { return }
                 // A form opened meanwhile keeps its draft; the failure becomes a toast instead.
@@ -194,6 +198,14 @@ final class ProjectScriptsController {
             } else {
                 self?.refresh()
             }
+        }
+    }
+
+    private func enqueueSave(_ work: @escaping @MainActor () async -> Void) {
+        let previous = saveQueue
+        saveQueue = Task { @MainActor in
+            await previous?.value
+            await work()
         }
     }
 
@@ -220,10 +232,23 @@ final class ProjectScriptsController {
         editor.dialog.onClose = { [weak host] in host?.close() }
         host.onDismiss = { [weak self] in self?.editor = nil }
         editor.onCancel = { [weak host] in host?.close() }
+        var createdId: String?
+        var removed = false
         editor.onSubmit = { [weak self, weak editor, weak host] input in
             guard let self, let editor, let saveActions = self.saveActions else { return }
-            let id = script?.id ?? ProjectActionsLogic.newId(input.name, targets: [target])
-            let writes = ProjectActionsLogic.plan([target], transform: { ProjectScripts.applySubmit($0, id: id, isNew: script == nil, input: input) },
+            let target = self.actionsTarget() ?? target
+            // Another window may have deleted the action, or deleted it and added one with the same id; once
+            // gone it stays gone, so Save never overwrites the replacement (#46729, #52462).
+            if let script, removed || !target.current.contains(where: { $0.id == script.id }) {
+                removed = true
+                editor.error = "Script not found."
+                return
+            }
+            // A retry after the action saved but its shortcut failed edits that action instead of adding a copy (#44455).
+            let id = script?.id ?? createdId ?? ProjectActionsLogic.newId(input.name, targets: [target])
+            let isNew = script == nil && !target.current.contains { $0.id == id }
+            if script == nil { createdId = id }
+            let writes = ProjectActionsLogic.plan([target], transform: { ProjectScripts.applySubmit($0, id: id, isNew: isNew, input: input) },
                 scriptId: id, keybinding: input.keybinding)
             editor.isSaving = true
             Task { [weak self, weak editor, weak host] in

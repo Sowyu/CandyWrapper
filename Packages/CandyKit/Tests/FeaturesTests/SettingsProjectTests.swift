@@ -130,6 +130,41 @@ struct SettingsProjectTests {
         #expect(s.planClear(["defaultAutoPull", "enableAgentBrowserAccess"]).writes[0].patch == ["projectSettingsOverrides": Self.json(#"{"fleet": null}"#)])
     }
 
+    // 6347 scopedSettings.ts:461-493 (#52540): resetting the writing row keeps the templates choice, and the
+    // templates row resets only its own field.
+    @Test func clearOneRowsFieldsKeepsTheOthers() {
+        let s = Self.scope([Self.env("server", #"""
+        {"sourceControlWritingStyle": {"mode": "repo_conventions", "customInstructions": "", "followChangeRequestTemplates": true},
+         "projectSettingsOverrides": {"fleet": {"sourceControlWritingStyle": {"mode": "custom", "customInstructions": "Short.", "followChangeRequestTemplates": false}}}}
+        """#)], machine: "server")
+        #expect(s.planClear(["sourceControlWritingStyle"], fields: ["mode", "customInstructions"]).writes[0].patch == ["projectSettingsOverrides": Self.json(#"""
+        {"fleet": {"sourceControlWritingStyle": {"mode": "repo_conventions", "customInstructions": "", "followChangeRequestTemplates": false}}}
+        """#)])
+        // What is left matches the environment, so the override goes.
+        let one = Self.scope([Self.env("server", #"""
+        {"sourceControlWritingStyle": {"mode": "repo_conventions", "customInstructions": "", "followChangeRequestTemplates": true},
+         "projectSettingsOverrides": {"fleet": {"sourceControlWritingStyle": {"mode": "repo_conventions", "customInstructions": "", "followChangeRequestTemplates": false}}}}
+        """#)], machine: "server")
+        #expect(one.planClear(["sourceControlWritingStyle"], fields: ["followChangeRequestTemplates"]).writes[0].patch
+            == ["projectSettingsOverrides": Self.json(#"{"fleet": null}"#)])
+    }
+
+    // 6347 scopedSettings.ts (#47641): turning project worktree cleanup off stores off, without rules.
+    @Test func projectWorktreeCleanupOffStoresNoRules() {
+        let s = Self.scope([Self.env("server", #"{"storageCleanup": {"worktreeAfterDays": 30}}"#)], machine: "server")
+        #expect(s.plan(["worktreeCleanup": Self.json(#"{"mode": "off"}"#)]).writes[0].patch["projectSettingsOverrides"]?["fleet"]?["worktreeCleanup"]
+            == Self.json(#"{"mode": "off"}"#))
+    }
+
+    // 6347 scopedSettings.ts (#49153): a normalized background activity save is not a dropped key; an ignored one is.
+    @Test func backgroundActivityDropsCompareEffectiveValues() {
+        let previous = Self.json(#"{"backgroundActivity": {"schemaVersion": 1, "profile": "balanced", "overrides": {}}}"#)
+        let patch: [String: JSONValue] = ["backgroundActivity": Self.json(#"{"schemaVersion": 1, "profile": "custom", "baseProfile": "balanced", "overrides": {"automaticGitFetchInterval": 15000}}"#)]
+        let normalized = Self.json(#"{"backgroundActivity": {"schemaVersion": 1, "profile": "custom", "baseProfile": "balanced", "overrides": {"automaticGitFetchInterval": 15000}, "extra": 1}}"#)
+        #expect(SettingsScopeState.droppedKeys(patch, previous: previous, saved: normalized).isEmpty)
+        #expect(SettingsScopeState.droppedKeys(patch, previous: previous, saved: previous) == ["backgroundActivity"])
+    }
+
     @Test func worktreeCleanupResolution() {
         let s = ServerSettingsValues(Self.json(#"{"storageCleanup": {"worktreeAfterDays": 5, "worktreeOnMerge": true}, "projectSettingsFolded": true, "projectSettingsOverrides": {"off": {"worktreeCleanup": {"mode": "off"}}}}"#))
         #expect(ProjectSettings.worktreeCleanup(s, projectId: nil)["worktreeAfterDays"] == .number(5))

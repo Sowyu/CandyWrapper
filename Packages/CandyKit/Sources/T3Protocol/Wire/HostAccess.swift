@@ -430,8 +430,12 @@ public enum AccessTime {
     }
 
     /// `formatAccessTimestamp`: `dateStyle: medium, timeStyle: short` in the user's locale.
-    public static func absolute(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .shortened)
+    /// `formatAccessTimestamp` (6347, #45332): the date with the time in the `timestampFormat` setting's hour cycle.
+    public static func absolute(_ date: Date, format: String = "locale") -> String {
+        guard format == "12-hour" || format == "24-hour" else { return date.formatted(date: .abbreviated, time: .shortened) }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(format == "12-hour" ? "yMMMdhmma" : "yMMMdHHmm")
+        return f.string(from: date)
     }
 }
 

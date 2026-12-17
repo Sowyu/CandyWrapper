@@ -1337,11 +1337,18 @@ public func fleetLinkAction(_ graph: FleetGraph, _ stacks: [FleetStack], selecte
     return nil
 }
 
+/// `fleetNameMatches` (6347, #52392): `normalizeSearchText`, so "buro" finds "Büro-Mac".
+public func fleetNameMatches(_ label: String, _ query: String) -> Bool {
+    func normalized(_ s: String) -> String {
+        SettingsSearch.normalize(s).replacing(#/\s+/#, with: " ").trimmingCharacters(in: .whitespaces)
+    }
+    let needle = normalized(query)
+    return !needle.isEmpty && normalized(label).contains(needle)
+}
+
 /// Machines whose name holds the query, drawn or folded, in name order (:1804).
 public func fleetSearch(_ graph: FleetGraph, _ query: String) -> [String] {
-    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if needle.isEmpty { return [] }
-    return jsSorted(graph.nodes.filter { $0.kind != .client && $0.label.lowercased().contains(needle) }) {
+    return jsSorted(graph.nodes.filter { $0.kind != .client && fleetNameMatches($0.label, query) }) {
         Double(fleetLabelCompare($0.label, $1.label))
     }.map(\.id)
 }

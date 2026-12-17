@@ -325,7 +325,14 @@ public final class SettingsSidebarView: DSView {
     /// The search consumes its first Escape before the route modal dismisses (SettingsSidebarNav.tsx:227-233).
     func consumeSearchEscape() -> Bool {
         // Any typed text, spaces too, clears before Esc closes Settings (#42093, SettingsSidebarNav.tsx at 5258).
-        guard !search.text.isEmpty, let editor = search.field.currentEditor(), window?.firstResponder === editor else { return false }
+        guard !search.text.isEmpty else { return false }
+        // Escape on the Clear button clears too and returns to the field (#53280).
+        if window?.firstResponder === search.clearButton {
+            _ = searchCommand(#selector(NSResponder.cancelOperation(_:)))
+            focusSearch()
+            return true
+        }
+        guard let editor = search.field.currentEditor(), window?.firstResponder === editor else { return false }
         return searchCommand(#selector(NSResponder.cancelOperation(_:)))
     }
 
@@ -361,10 +368,8 @@ public final class SettingsSidebarView: DSView {
         for (j, row) in resultRows.enumerated() { row.isActive = j == i }
     }
 
+    /// The query stays after opening a result (#52955); T3 clears it only in the narrow icon rail, which we lack.
     private func choose(_ item: SettingsSearchItem) {
-        search.text = ""
-        activeResult = 0
-        runSearch()
         onSearchResult?(item)
     }
 
