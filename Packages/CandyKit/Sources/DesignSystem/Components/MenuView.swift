@@ -999,7 +999,11 @@ final class MenuRowView: DSView {
         }
         if let leadingView {
             let size = item.leadingSize
-            leadingView.frame = NSRect(x: x, y: (bounds.height - item.extraBottom - size) / 2, width: size, height: size)
+            // `PickerRowContent` (picker-row-content.tsx at 6360, #48079): over a subtitle the icon centers on the title
+            // line. Redesign keeps it centered on the row.
+            let y = item.subtitle != nil && !DesignGeometry.usesClassic(self)
+                ? 4 + ((label.lineHeight ?? 20) - size) / 2 : (bounds.height - item.extraBottom - size) / 2
+            leadingView.frame = NSRect(x: x, y: y, width: size, height: size)
             x += size + 8
         }
         if let glyphView {
