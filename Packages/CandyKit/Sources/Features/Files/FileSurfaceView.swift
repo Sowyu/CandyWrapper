@@ -407,7 +407,7 @@ public final class FileSurfaceView: DSView {
         case .failure(let message, let attempted, let cwd):
             view = FileFailureView(message: message, attemptedPath: attempted, cwd: cwd)
         case .text(let text, let truncated, let bytes, let editable):
-            if truncated, kind != .notebook, kind != .rtf {
+            if truncated, kind != .notebook {
                 if let attachment {
                     // AttachmentFilePreview.tsx:342-348.
                     notice.text = "Preview limited to the first 1 MB"
@@ -424,12 +424,6 @@ public final class FileSurfaceView: DSView {
                     ? tooLarge(bytes, offerLoad: !truncated)
                     : truncated ? Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
                     : NotebookFileView(text: text, sizeBytes: bytes, allowLarge: allowsLarge)
-            } else if kind == .rtf, !truncated || (bytes > RTFFileView.maxBytes && !allowsLarge) {
-                view = bytes > RTFFileView.maxBytes && !allowsLarge
-                    ? tooLarge(bytes, offerLoad: !truncated)
-                    : RTFFileView(source: text, allowLarge: allowsLarge)
-            } else if kind == .rtf {
-                view = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
             } else if kind == .markdown, rendered {
                 // Past the 1 MB read, T3 renders Markdown in pieces (LargeFilePreview.tsx:71-87 at 5258).
                 view = ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd),
@@ -554,6 +548,10 @@ public final class FileSurfaceView: DSView {
             return EpubFileView(url: url)
         case .office where path.lowercased().hasSuffix(".ods"):
             return OdsFileView(url: url)
+        case .rtf:
+            return DocumentPagesView(url: url, name: path, limit: Rtf.maxBytes) { data in
+                do throws(Rtf.Failure) { return .success(try Rtf.open(data)) } catch { return .failure(.init(message: error.message)) }
+            }
         default:
             return NativeFilePreviewView(source: url, name: path)
         }

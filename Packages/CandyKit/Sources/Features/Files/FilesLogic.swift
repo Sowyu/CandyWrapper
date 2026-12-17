@@ -66,7 +66,7 @@ public enum FilePreviewKind: Equatable, Sendable {
     }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office, .epub].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .rtf, .sqlite, .office, .epub].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {
