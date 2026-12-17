@@ -220,7 +220,10 @@ public struct ProjectScript: Equatable, Sendable {
 
     /// `projectScriptTerminalInput` (packages/shared/src/projectScripts.ts:83-90): a leading space keeps the
     /// script out of the history of bash with ignorespace, zsh with HIST_IGNORE_SPACE, and fish.
-    public static func terminalInput(_ command: String) -> String { " \(command)\r" }
+    /// Lines end in CR, the byte Enter sends: PSReadLine does not run a line on a typed LF (6360, #58207).
+    public static func terminalInput(_ command: String) -> String {
+        " " + command.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r") + "\r"
+    }
 
     /// Optional keys stay off the wire when unset, as T3 builds them.
     public var json: JSONValue {

@@ -39,6 +39,17 @@ public struct WorkflowRunNode: Hashable, Sendable {
     public init(run: WorkflowRun, children: [WorkflowRunNode] = [], questions: [WorkflowQuestion] = []) {
         self.run = run; self.children = children; self.questions = questions
     }
+
+    /// `workflowRunChildren` (client-runtime workflows.ts:123-131 at 6347, #49437): the runs it invoked. The detail
+    /// reaches past the list's window, and the list's copies are live.
+    public func invokedRuns(_ detail: WorkflowRunDetail?) -> [WorkflowRun] {
+        var order: [String] = [], byId: [String: WorkflowRun] = [:]
+        for run in (detail?.children ?? []) + children.map(\.run) {
+            if byId[run.runId] == nil { order.append(run.runId) }
+            byId[run.runId] = run
+        }
+        return order.compactMap { byId[$0] }
+    }
 }
 
 /// One workflow and its runs that nobody has to act on (`WorkflowSection`, :112-122).

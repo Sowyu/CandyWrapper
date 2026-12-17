@@ -38,6 +38,41 @@ extension ThreadShell {
     }
 }
 
+extension ThreadShell {
+    /// `threadPullRequestsOf` as (number, key id, source) rows: the links, else the legacy link.
+    fileprivate var linkKeys: [(number: Int, id: String, source: PullRequestLinkSource)] {
+        if let links = pullRequests { return links.map { ($0.number, $0.key.id, $0.source) } }
+        guard let linked = linkedPullRequest else { return [] }
+        return [(linked.number, ChangeRequestURL.parse(linked.url)?.key.id ?? "\(linked.repository)#\(linked.number)", .manual)]
+    }
+
+    /// `withoutBranchPullRequestsLinkedElsewhere` (6360 client-runtime state/threadLifecycle.ts:30-46 and
+    /// threadPullRequests.ts:37-75, #57983): threads in a project's own checkout all find the branch's pull request.
+    /// Once one of them links it (stack layers don't count), the others drop it.
+    public static func releasingBranchPullRequestsLinkedElsewhere(_ threads: [ThreadShell]) -> [ThreadShell] {
+        guard threads.contains(where: { $0.worktreePath == nil && $0.branchPullRequest != nil }) else { return threads }
+        var numbers: Set<String> = [], keys: Set<String> = []
+        for thread in threads {
+            for link in thread.linkKeys where link.source != .stack && link.source != .stackDismissed {
+                numbers.insert("\(thread.projectId.rawValue)#\(link.number)")
+                keys.insert("\(thread.projectId.rawValue) \(link.id)")
+            }
+        }
+        guard !numbers.isEmpty else { return threads }
+        var result = threads
+        for i in result.indices {
+            let thread = result[i]
+            // The number alone rules out most branch pull requests without parsing their URLs.
+            guard thread.worktreePath == nil, let pr = thread.branchPullRequest,
+                  numbers.contains("\(thread.projectId.rawValue)#\(pr.number)"),
+                  let key = ChangeRequestURL.parse(pr.url)?.key.id, keys.contains("\(thread.projectId.rawValue) \(key)"),
+                  !thread.linkKeys.contains(where: { $0.id == key }) else { continue }
+            result[i].branchPullRequest = nil
+        }
+        return result
+    }
+}
+
 /// A change request named by its URL (`ChangeRequestLink`, changeRequestUrl.ts).
 public enum ChangeRequestURL {
     public struct Link: Hashable, Sendable {

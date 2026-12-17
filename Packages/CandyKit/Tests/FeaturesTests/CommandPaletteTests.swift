@@ -209,6 +209,10 @@ import T3Protocol
         let n = PaletteAddProjectPaths.normalizePastedCloneUrl
         #expect(n("https://github.com/acme/app/tree/main/src") == "https://github.com/acme/app")
         #expect(n("https://github.com/acme/app/blob/main/README.md#L3") == "https://github.com/acme/app")
+        // 6360 #57995: pull request, issue and commit pages.
+        #expect(n("https://github.com/pingdotgg/pull/pull/3/files") == "https://github.com/pingdotgg/pull")
+        #expect(n("https://github.com/acme/app/issues/12") == "https://github.com/acme/app")
+        #expect(n("https://github.com/acme/app/commit/abc123") == "https://github.com/acme/app")
         #expect(n("https://gitlab.com/group/sub/app/-/tree/main") == "https://gitlab.com/group/sub/app")
         #expect(n("https://bitbucket.org/acme/app/src/main/") == "https://bitbucket.org/acme/app")
         #expect(n("https://codeberg.org/acme/app/src/branch/main/x") == "https://codeberg.org/acme/app")
@@ -340,5 +344,17 @@ import T3Protocol
         let unlinked = ComposerFeedbackTests.shell(#""status":"idle",\#(branch),"pullRequests":[\#(link("https://github.com/o/r/pull/7#issuecomment-1", source: "stack-dismissed", title: "Fix"))]"#)
         #expect(unlinked.shownBranchPullRequest == nil)
         #expect(ThreadPullRequests.searchTerms(unlinked).isEmpty)
+
+        // 6360 #57983: a branch pull request another thread on the shared checkout linked leaves this thread's row.
+        var sibling = ComposerFeedbackTests.shell(#""status":"idle",\#(branch)"#)
+        sibling.id = ThreadId("t2")
+        let released = ThreadShell.releasingBranchPullRequestsLinkedElsewhere([linked, sibling])
+        #expect(released[0].branchPullRequest != nil)
+        #expect(released[1].branchPullRequest == nil)
+        var worktree = sibling
+        worktree.worktreePath = "/w"
+        #expect(ThreadShell.releasingBranchPullRequestsLinkedElsewhere([linked, worktree])[1].branchPullRequest != nil)
+        let stacked = ComposerFeedbackTests.shell(#""status":"idle",\#(branch),"pullRequests":[\#(link("https://github.com/o/r/pull/7", source: "stack", title: "S"))]"#)
+        #expect(ThreadShell.releasingBranchPullRequestsLinkedElsewhere([stacked, sibling])[1].branchPullRequest != nil)
     }
 }

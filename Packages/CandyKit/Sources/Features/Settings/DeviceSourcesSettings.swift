@@ -385,7 +385,8 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
     var onAction: ((String, String?) -> Void)?
     private let title: LabelView
     private let badge: LabelView?
-    private let detail: LabelView
+    /// `break-words`: the description wraps in a narrow window (6360, #58100).
+    private let detail: McpText
     private var problemViews: [(McpText, [McpTextButton])] = []
     private var trailing: [NSView] = []
     private var actionViews: [NSView] = []
@@ -395,9 +396,9 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
     init(row: DeviceSourcesLogic.Row, testing: Set<String>) {
         title = LabelView(row.title, font: DSFont.ui(14, weight: .medium), color: Themed.color(\.foreground))
         badge = row.badge.map { LabelView($0.uppercased(), font: DSFont.ui(10), color: Themed.color(\.mutedForeground)) }
-        detail = LabelView(row.description, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+        detail = McpText(row.description, size: 12, muted: true)
         super.init(frame: .zero)
-        title.lineHeight = 20; detail.lineHeight = 16; badge?.lineHeight = 14; badge?.tracking = 0.25
+        title.lineHeight = 20; badge?.lineHeight = 14; badge?.tracking = 0.25
         for v in [title, detail] as [NSView] { addSubview(v) }
         if let badge {
             badge.wantsLayer = true
@@ -512,7 +513,7 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
     func height(forWidth width: CGFloat) -> CGFloat {
         let textWidth = max(0, width - 32 - trailingWidth - 12)
         let problems = problemViews.reduce(CGFloat(0)) { $0 + 4 + $1.0.height(forWidth: textWidth - CGFloat($1.1.count) * 60) }
-        return 24 + 20 + 16 + problems + (topBorder ? 1 : 0)
+        return 24 + 20 + detail.height(forWidth: textWidth) + problems + (topBorder ? 1 : 0)
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -549,8 +550,9 @@ final class DeviceSourceRowView: DSView, SettingsGroupRow {
             badge.layer?.cornerRadius = 4
             badge.layer?.borderColor = Themed.color(\.border).cgColor(in: self)
         }
-        detail.frame = NSRect(x: 16, y: top + 32, width: textWidth, height: 16)
-        var y = top + 48
+        let detailHeight = detail.height(forWidth: textWidth)
+        detail.frame = NSRect(x: 16, y: top + 32, width: textWidth, height: detailHeight)
+        var y = top + 32 + detailHeight
         for (line, actions) in problemViews {
             let lw = textWidth - CGFloat(actions.count) * 60
             let h = line.height(forWidth: lw)

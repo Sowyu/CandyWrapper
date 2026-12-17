@@ -2526,7 +2526,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     open func paste(_ sender: Any)
     {
         let clipboard = NSPasteboard.general
-        let text = clipboard.string(forType: .string)
+        // Windows clipboards hold CRLF, and a shell reads \r and \n each as Enter, doubling every line break
+        // (CandyWrapper: T3 6360 ghostty/core.ts:738, #57979).
+        let text = clipboard.string(forType: .string)?.replacingOccurrences(of: "\r\n", with: "\n")
         insertText(text ?? "", replacementRange: NSRange(location: 0, length: 0), isPaste: true)
     }
     

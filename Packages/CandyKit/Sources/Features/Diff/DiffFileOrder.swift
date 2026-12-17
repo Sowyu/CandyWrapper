@@ -189,6 +189,10 @@ enum DiffFileOrder {
             byModuleName[name] = path
         }
         for name in ambiguous { byModuleName[name] = nil }
+        // `./z` also names `z.d.ts` when the diff holds no real `z` module (6360 diffFileOrder.ts:290, #58206).
+        for path in sources {
+            if let m = path.wholeMatch(of: /(.+)\.d\.[cm]?ts/), byModulePath[String(m.1)] == nil { byModulePath[String(m.1)] = path }
+        }
         var imports: [String: Set<String>] = [:]
         for path in sources {
             imports[path] = importedPaths(path, byPath[path]!.flatMap(lines), exactPaths: exactPaths,

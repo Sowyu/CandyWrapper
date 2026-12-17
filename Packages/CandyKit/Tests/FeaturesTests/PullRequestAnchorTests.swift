@@ -14,6 +14,8 @@ struct PullRequestAnchorTests {
         #expect(A.matches("IssueComment-5", url: "\(Self.url)#issuecomment-5"))
         let sha = String(repeating: "AB", count: 20)
         #expect(A.linkCommit("\(Self.url)/commits/\(sha)") == sha.lowercased())
+        // 6360 #57996: a Bitbucket pull request commit link.
+        #expect(A.linkCommit("https://bitbucket.org/ws/repo/pull-requests/7/commits/\(sha)") == sha.lowercased())
         #expect(A.pathTab("/ws/repo/pull-requests/7/diff") == .code)
         #expect(A.pathTab("/ws/repo/pull-requests/7/commits") == .commits)
     }

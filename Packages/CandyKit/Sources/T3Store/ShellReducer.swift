@@ -188,16 +188,19 @@ public struct ShellReducer: Sendable {
     /// T3 5b35402623, client-runtime/state/threadFamilies.ts:69-89.
     public var displaySnapshot: ShellSnapshot? {
         guard var result = snapshot else { return nil }
-        guard !supplemental.isEmpty else { return result }
-        guard !supplemental.isEmpty else { return result }
-        let base = Set(result.threads.map(\.id))
-        var additions: [ThreadId: (Int, ThreadShell)] = [:]
-        for read in supplemental.values {
-            for thread in read.threads where !base.contains(thread.id) && (changedAt[thread.id] ?? -1) <= read.snapshotSequence {
-                if (additions[thread.id]?.0 ?? -1) <= read.snapshotSequence { additions[thread.id] = (read.snapshotSequence, thread) }
+        if !supplemental.isEmpty {
+            let base = Set(result.threads.map(\.id))
+            var additions: [ThreadId: (Int, ThreadShell)] = [:]
+            for read in supplemental.values {
+                for thread in read.threads where !base.contains(thread.id) && (changedAt[thread.id] ?? -1) <= read.snapshotSequence {
+                    if (additions[thread.id]?.0 ?? -1) <= read.snapshotSequence { additions[thread.id] = (read.snapshotSequence, thread) }
+                }
             }
+            if !additions.isEmpty { result.threads += additions.values.map(\.1).sorted { $0.id.rawValue < $1.id.rawValue } }
         }
-        if !additions.isEmpty { result.threads += additions.values.map(\.1).sorted { $0.id.rawValue < $1.id.rawValue } }
+        // A branch pull request another thread on the shared checkout linked (6360 threadLifecycle.ts:78, #57983).
+        // ponytail: recomputed on each read, one pass over the threads' links; cache by generation if shells reach thousands
+        result.threads = ThreadShell.releasingBranchPullRequestsLinkedElsewhere(result.threads)
         return result
     }
 

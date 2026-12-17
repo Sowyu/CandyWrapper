@@ -137,7 +137,8 @@ public enum PullRequestAnchor: Equatable, Sendable {
         guard let url, let c = URLComponents(string: url) else { return nil }
         let commit = match(#"/-/merge_requests/\d+/diffs/?$"#, c.path) != nil
             ? c.queryItems?.first { $0.name == "commit_id" }?.value
-            : match(#"/pulls?/\d+/commits/([a-f0-9]{40})/?$"#, c.path)?[1] ?? nil
+            // Bitbucket's `pull-requests/N/commits/<sha>` too (6360, #57996).
+            : match(#"/(?:pulls?|pull-requests)/\d+/commits/([a-f0-9]{40})/?$"#, c.path)?[1] ?? nil
         guard let commit, match(#"^[a-f0-9]{40}$"#, commit) != nil else { return nil }
         return commit.lowercased()
     }

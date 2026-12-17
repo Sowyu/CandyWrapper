@@ -39,6 +39,36 @@ final class TerminalController {
     private var metadata: [String: (session: ShellSession, task: Task<Void, Never>, activity: TerminalActivity)] = [:]
     private var modal: ModalHost?
     private var resizeObserver: NSObjectProtocol?
+    /// `pendingOpens` (6347 client-runtime state/terminal.ts, #56070): an attach that reaches the server before a pending
+    /// open is answered from the session that open replaces, and an ended one closed a project action's new terminal.
+    private var pendingOpens: [String: Int] = [:]
+    private var openWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    private static func openKey(_ threadId: ThreadId, _ terminalId: String) -> String { "\(threadId)\u{0}\(terminalId)" }
+
+    /// Holds attaches to the terminal from now on, before its views exist and subscribe.
+    private func reserveOpen(_ threadId: ThreadId, _ terminalId: String) -> String {
+        let key = Self.openKey(threadId, terminalId)
+        pendingOpens[key, default: 0] += 1
+        return key
+    }
+
+    /// `terminal.open` for a reserved key; attaches go ahead once it answers or fails.
+    private func requestOpen(_ shell: ShellSession, _ key: String, _ payload: JSONValue) async throws {
+        defer {
+            pendingOpens[key, default: 1] -= 1
+            if pendingOpens[key] == 0 {
+                pendingOpens[key] = nil
+                openWaiters.removeValue(forKey: key)?.forEach { $0.resume() }
+            }
+        }
+        _ = try await shell.supervisor.request(TerminalRPC.open, payload: payload)
+    }
+
+    private func awaitPendingOpens(_ key: String) async {
+        guard pendingOpens[key] != nil else { return }
+        await withCheckedContinuation { openWaiters[key, default: []].append($0) }
+    }
     isolated deinit {
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
         // A pop-out window's controller goes with its window: its attach and metadata streams end with it.
@@ -345,9 +375,10 @@ final class TerminalController {
     private func openOnServer(_ threadId: ThreadId, _ terminalId: String) {
         guard let launch = launch(threadId), let shell = environments.session(threadId.environmentId) else { return }
         let payload = TerminalRPC.openInput(threadId: threadId.localId.rawValue, terminalId: terminalId, launch: launch)
+        let key = reserveOpen(threadId, terminalId)
         Task { [weak self] in
             do {
-                _ = try await shell.supervisor.request(TerminalRPC.open, payload: payload)
+                try await self?.requestOpen(shell, key, payload)
             } catch {
                 self?.panel.toasts.show(ToastView(title: "Could not open terminal", message: "\(error)", kind: .error))
             }
@@ -470,6 +501,7 @@ final class TerminalController {
         let terminalId = reusable ?? allocateTerminalId(threadId)
         if busy || !state.terminalIds.contains(terminalId) { state.newTerminal(terminalId) } else { state.activate(terminalId); state.open = true }
         self.state = state
+        let key = reserveOpen(threadId, terminalId)
         refresh()
         focusActive(drawerHost, terminalId)
         var payload = TerminalRPC.openInput(threadId: threadId.localId.rawValue, terminalId: terminalId, launch: launch)
@@ -481,7 +513,7 @@ final class TerminalController {
         let input = preserveHistory ? script.command + "\r" : ProjectScript.terminalInput(script.command)
         Task { [weak self] in
             do {
-                _ = try await shell.supervisor.request(TerminalRPC.open, payload: payload)
+                try await self?.requestOpen(shell, key, payload)
                 // A script longer than one write goes in framed pieces (`writeInitialInput`, #51807 at 6347).
                 if let error = await Self.write(input, generation: 0, supervisor: shell.supervisor, attachment: nil,
                                                 threadId: local, terminalId: terminalId) { throw error }
@@ -625,7 +657,11 @@ final class TerminalController {
         let payload = TerminalRPC.attachInput(threadId: local, terminalId: terminalId, launch: launch)
         let resumed = TerminalRPC.attachInput(threadId: local, terminalId: terminalId, launch: launch, resume: true)
         let replied = OSAllocatedUnfairLock(initialState: false)
-        attachment.stream = supervisor.subscribe(TerminalRPC.attach, payload: { replied.withLock { $0 } ? resumed : payload }, handler: { [weak self, weak host, weak attachment] event in
+        let openKey = Self.openKey(threadId, terminalId)
+        attachment.stream = supervisor.subscribe(TerminalRPC.attach, payload: { [weak self] in
+            await self?.awaitPendingOpens(openKey)
+            return replied.withLock { $0 } ? resumed : payload
+        }, handler: { [weak self, weak host, weak attachment] event in
             guard case .value(let json) = event else { return }
             replied.withLock { $0 = true }
             guard let item = TerminalAttachEvent(json: json) else { return }

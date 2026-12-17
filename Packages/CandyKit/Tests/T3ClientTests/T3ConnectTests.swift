@@ -735,6 +735,7 @@ struct ConnectRoutesTests {
 
     @Test func hostKinds() {
         #expect(ConnectRoutes.kind(host: "localhost") == .loopback)
+        #expect(ConnectRoutes.kind(host: "nas.lan.") == .lan)
         #expect(ConnectRoutes.kind(host: "mac.tail1234.ts.net") == .tailnet)
         #expect(ConnectRoutes.kind(host: "fd7a:115c:a1e0::5") == .tailnet)
         #expect(ConnectRoutes.kind(host: "10.0.0.2") == .lan)

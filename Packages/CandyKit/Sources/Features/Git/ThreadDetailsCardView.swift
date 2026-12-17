@@ -507,8 +507,8 @@ public final class DiffTotalsView: DSView {
 
     private func update() {
         updateMetrics()
-        plus.text = "+\(insertions)"
-        minus.text = "-\(deletions)"
+        plus.text = "+" + DiffStatView.total(insertions)
+        minus.text = "-" + DiffStatView.total(deletions)
         invalidateIntrinsicContentSize()
         superview?.needsLayout = true
         needsLayout = true

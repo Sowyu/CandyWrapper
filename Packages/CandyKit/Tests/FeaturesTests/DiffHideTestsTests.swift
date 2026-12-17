@@ -25,6 +25,9 @@ struct DiffHideTestsTests {
         let cases: [(Int, String)] = [(999, "999"), (1_000, "1k"), (1_150, "1.2k"), (1_250, "1.3k"), (9_950, "10k"),
                                       (21_400, "21k"), (999_499, "999k"), (999_500, "1m"), (1_250_000, "1.3m")]
         for (value, text) in cases { #expect(DiffStatView.compact(value) == text, "\(value)") }
+        // Thread details totals stay exact below 100,000 (6360, #58156).
+        let totals: [(Int, String)] = [(999, "999"), (99_999, 99_999.formatted()), (100_000, "100k"), (123_456, "123k"), (2_345_678, "2.3m")]
+        for (value, text) in totals { #expect(DiffStatView.total(value) == text, "\(value)") }
     }
 
     /// 6347 packages/shared/src/changedFileKind.test.ts, plus the cases from the commits that built it.

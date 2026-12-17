@@ -28,7 +28,8 @@ public enum EnvironmentRoute {
         guard let host = url.host else { return .public }
         if HostClass.isLoopback(host) { return .loopback }
         if HostClass.isTailnet(host) { return .tailnet }
-        return HostClass.isPrivateNetwork(host) ? .lan : .public
+        // OpenWrt and many home routers name LAN hosts under `.lan` (6360 routes.ts:128, #58192).
+        return HostClass.isPrivateNetwork(host) || HostClass.normalize(host).hasSuffix(".lan") ? .lan : .public
     }
 
     /// `connectionRouteLabel`: "This device", "LAN", "Tailscale", or the hostname.

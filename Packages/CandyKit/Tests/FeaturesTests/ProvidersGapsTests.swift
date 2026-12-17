@@ -43,6 +43,15 @@ struct ProvidersGapsTests {
         #expect(ProvidersLogic.statusKey(p) == "warning")
     }
 
+    /// A provider's first check reports installed false with unknown auth: Checking, not Not found (6360, #58182).
+    @Test func firstCheckSaysChecking() {
+        var p = ServerProvider(instanceId: .init("codex"), driver: "codex", installed: false, status: .warning)
+        p.auth = .object(["status": .string("unknown")])
+        #expect(ProvidersLogic.summary(p).headline == "Checking provider status")
+        p.status = .error
+        #expect(ProvidersLogic.summary(p).headline == "Not found")
+    }
+
     /// #40494: Antigravity lists only the fields its sign-in method uses, plus any field that still holds a value.
     @Test func antigravityFieldsFollowTheSignInMethod() {
         let keys = { (config: JSONValue?) in ProvidersLogic.fields("antigravity", config: config).map(\.key) }

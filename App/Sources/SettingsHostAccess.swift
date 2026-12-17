@@ -452,7 +452,9 @@ extension SettingsController {
                          createdTooltip: "Link created at \(l.createdAt.date.map(absolute) ?? l.createdAt.raw)",
                          expires: AccessTime.expiresIn(expires, now: now), expiresAbsolute: absolute(expires),
                          scopes: l.granted, credential: credential, shareURL: share,
-                         qrShareable: route.map { EnvironmentRoute.kind($0) != .loopback } ?? false, revoking: revokingLink == l.id)
+                         // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device (6360, #58194).
+                         qrShareable: route.map { EnvironmentRoute.kind($0) != .loopback && !Self.isDotLocalhost($0.host) } ?? false,
+                         revoking: revokingLink == l.id)
         }
         let clients = access.sortedSessions.map { c -> ConnectionsPageModel.Access.Client in
             let live = c.current || c.connected
@@ -475,6 +477,13 @@ extension SettingsController {
     }
 
     /// `URLSearchParams([[key, value]]).toString()`.
+    /// `t3.localhost` and `t3.localhost.`: `(?:^|\.)localhost\.?$` (ConnectionsSettings.logic.ts:466 at 6360).
+    static func isDotLocalhost(_ host: String?) -> Bool {
+        var h = (host ?? "").lowercased()
+        if h.hasSuffix(".") { h.removeLast() }
+        return h == "localhost" || h.hasSuffix(".localhost")
+    }
+
     static func formEncode(_ key: String, _ value: String) -> String {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*-._")
         let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value

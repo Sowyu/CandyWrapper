@@ -86,7 +86,9 @@ final class McpServerDialog: DialogView {
         let name = form.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         var previous: McpServerConfig?
         if case let .edit(_, config) = mode { previous = config }
-        let config = McpServerForm.config(form.draft, previous: previous)
+        var config = McpServerForm.config(form.draft, previous: previous)
+        // An import is off only when every agent that names it has it switched off (6360 McpServerDialog.tsx:136, #58014).
+        if case let .importing(_, server) = mode { config.enabled = server.sources.contains { !$0.disabled } }
         saving = true
         form.failure = nil
         Task { [weak self] in

@@ -62,6 +62,11 @@ struct DesktopManagedEnvironmentTests {
         let inline = try SshEnvironmentTarget.manual(host: "alice@devbox:2222", username: "", port: "")
         #expect(inline.alias == "devbox" && inline.username == "alice" && inline.port == 2222)
         #expect(try SshEnvironmentTarget.manual(host: "[fe80::1]", username: "", port: "").alias == "fe80::1")
+        // ssh:// URIs keep their user and host, the user percent-decoded (6360, #58195).
+        let uri = try SshEnvironmentTarget.manual(host: "SSH://j%2Edoe@devbox:2222/", username: "", port: "")
+        #expect(uri.alias == "devbox" && uri.username == "j.doe" && uri.port == 2222)
+        #expect(try SshEnvironmentTarget.manual(host: "ssh://box", username: "", port: "").alias == "box")
+        #expect(try SshEnvironmentTarget.manual(host: "j%2Edoe@box", username: "", port: "").username == "j%2Edoe")
         #expect(try SshEnvironmentTarget.manual(host: "box", username: "", port: "22junk").port == 22)
         #expect(throws: (any Error).self) { try SshEnvironmentTarget.manual(host: "  ", username: "", port: "") }
         #expect(throws: (any Error).self) { try SshEnvironmentTarget.manual(host: "box", username: "", port: "70000") }

@@ -46,6 +46,19 @@ extension JSONValue: ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, E
         ["name": "report", "version": 2, "triggers": ["daily at 09:00"]],
     ])
 
+    /// 6347 workflows.test.ts `workflowRunChildren` (#49437): invoked runs the list dropped stay, the list's copy wins.
+    @Test func invokedRunsKeepOlderChildren() {
+        let parent = Self.run("r", ["status": "completed"])
+        let old = Self.run("old", ["parentRunId": "r", "parentStep": "a", "status": "completed"])
+        let stale = Self.run("now", ["parentRunId": "r", "parentStep": "b", "status": "running"])
+        let live = Self.run("now", ["parentRunId": "r", "parentStep": "b", "status": "completed"])
+        let node = WorkflowRunNode(run: parent, children: [WorkflowRunNode(run: live)])
+        let detail: WorkflowRunDetail = Self.decode(["run": JSONValue(parent), "steps": [], "references": [],
+                                                     "children": [JSONValue(old), JSONValue(stale)]])
+        #expect(node.invokedRuns(detail).map { "\($0.runId):\($0.status)" } == ["old:completed", "now:completed"])
+        #expect(node.invokedRuns(nil).map(\.runId) == ["now"])
+    }
+
     @Test func whatWaitsOnAPersonComesFirstThenEachWorkflow() {
         let g = WorkflowRuns.group(Self.registered, [
             Self.run("done", ["status": "completed", "endedAt": .string(Self.at(9))]),
