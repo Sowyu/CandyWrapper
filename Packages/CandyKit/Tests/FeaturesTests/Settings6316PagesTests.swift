@@ -76,4 +76,19 @@ struct Settings6316PagesTests {
         // A narrow table gives the From column its 9rem floor first.
         #expect(McpAgentTableView.columns(width: 672, action: 300)?.fromWidth == 144)
     }
+
+    /// `TOOLS_GRID_ACTIONS`: the note and the actions end the row, and a reader without actions gets no column for them.
+    @Test func serverTableColumns() {
+        #expect(McpServerTableView.columns(width: 671, note: 80, action: 60) == nil)
+        #expect(McpServerTableView.columns(width: 800, note: 80, action: 60)?.note == 628)
+        #expect(McpServerTableView.columns(width: 800, note: 80, action: nil)?.note == 704)
+    }
+
+    /// A row is 42pt with its border, and a server right under its group's heading has none.
+    @Test func serverTableHeights() {
+        func server(_ name: String) -> McpServerRowView { McpServerRowView(McpGatewayServer(name: name, summary: "https://a.example", signIn: .noSignIn)) }
+        #expect(McpServerTableView(rows: [server("a"), server("b")]).height(forWidth: 800) == 117) // 33 + 42 + 42
+        #expect(McpServerTableView(rows: [McpServerGroupHeading("Ready"), server("a"), server("b")]).height(forWidth: 800) == 147) // 33 + 30 + 42 + 42
+        #expect(McpServerTableView(rows: [server("a"), server("b")]).height(forWidth: 500) == 117) // 58 + 59
+    }
 }

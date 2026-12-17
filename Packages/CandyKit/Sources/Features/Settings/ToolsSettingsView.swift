@@ -261,10 +261,12 @@ public final class ToolsSettingsView: ScopedSettingsPage {
         }
         notice.map { rows.append($0) }
         let (groups, headed) = McpServerList.grouped(list.servers)
+        var table: [any SettingsGroupRow] = []
         for g in groups {
-            if headed { rows.append(McpServerGroupHeading(McpServerList.heading(g.group))) }
-            rows += g.servers.map { makeRow($0, config: configs[$0.name], project: project, canManage: canManage, canEdit: canEdit) }
+            if headed { table.append(McpServerGroupHeading(McpServerList.heading(g.group))) }
+            table += g.servers.map { makeRow($0, config: configs[$0.name], project: project, canManage: canManage, canEdit: canEdit) as any SettingsGroupRow }
         }
+        rows.append(McpServerTableView(rows: table))
         return mcpSection(title, rows, anchor)
     }
 
@@ -715,11 +717,9 @@ final class McpServerIconView: DSView {
     }
 }
 
-/// `McpGatewayServerRow` in T3's narrow layout (under 42rem): icon and name with its note badge, the address under it in
-/// `font-mono text-xs`, the actions on the right.
-// ponytail: the narrow stacked layout at every width; T3 switches to a four-column table at 42rem. Add the table if
-// several servers make the stacked list hard to scan.
-final class McpServerRowView: DSView, SettingsGroupRow {
+/// `McpGatewayServerRow`: under 42rem the icon and name with its note badge, the address under it in `font-mono text-xs`
+/// and the actions on the right. Wider, one line on `McpServerTableView`'s columns.
+final class McpServerRowView: McpTableRow, SettingsGroupRow {
     let server: McpGatewayServer
     let icon: McpServerIconView
     let name: LabelView
@@ -778,9 +778,17 @@ final class McpServerRowView: DSView, SettingsGroupRow {
         }
     }
 
-    func height(forWidth width: CGFloat) -> CGFloat { 8 + 20 + 2 + 20 + 8 }
+    func height(forWidth width: CGFloat) -> CGFloat {
+        width >= McpTableView.wideWidth ? 12 + max(20, control?.intrinsicContentSize.height ?? 0) : 8 + 20 + 2 + 20 + 8
+    }
+
+    /// The note badge: its dot, `gap-1.5` and the label. 0 without one.
+    var noteWidth: CGFloat { noteLabel.map { 8 + 6 + ceil($0.textWidth) + 1 } ?? 0 }
+    /// The table's note and action columns, each as wide as its widest cell; no action column for a read-only reader.
+    var columnWidths: (note: CGFloat, action: CGFloat?) = (0, nil)
 
     override func updateLayer() {
+        super.updateLayer()
         let color: NSColor = switch tone {
         case .ready?: Themed.color(\.mutedForeground, 0.45)
         case .muted?: Themed.color(\.mutedForeground, 0.3)
@@ -798,6 +806,19 @@ final class McpServerRowView: DSView, SettingsGroupRow {
             let s = control.intrinsicContentSize
             control.frame = NSRect(x: right - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
             right -= s.width + 12
+        }
+        if let c = McpServerTableView.columns(width: bounds.width, note: columnWidths.note, action: columnWidths.action) {
+            let y = (bounds.height - 20) / 2
+            icon.frame = NSRect(x: 16, y: y + 2, width: 16, height: 16)
+            let nameWidth = min(ceil(name.textWidth) + 1, 208 - 24 - (lock == nil ? 0 : 8 + 14))
+            name.frame = NSRect(x: 40, y: y, width: nameWidth, height: 20)
+            lock?.frame = NSRect(x: 40 + nameWidth + 8, y: y + 3, width: 14, height: 14)
+            // Without a note the address also takes the note's column (`col-span-2`).
+            let end = noteLabel == nil ? c.note + c.noteWidth : c.note - 16
+            address.frame = NSRect(x: c.address, y: y, width: max(0, end - c.address), height: 20)
+            dot.frame = CGRect(x: c.note, y: y + 6, width: 8, height: 8)
+            noteLabel?.frame = NSRect(x: c.note + 14, y: y, width: max(0, noteWidth - 14), height: 20)
+            return
         }
         let textWidth = max(0, right - 16)
         icon.frame = NSRect(x: 16, y: 8 + 2, width: 16, height: 16)
@@ -818,7 +839,7 @@ final class McpServerRowView: DSView, SettingsGroupRow {
 
 /// A row of `Found in your agents` in T3's narrow layout: icon and name, the address or `SSE transport`, then the agents
 /// whose configs name it (`text-xs`, the files in a tooltip), with the action on the right.
-final class McpAgentServerRowView: DSView, SettingsGroupRow {
+final class McpAgentServerRowView: McpTableRow, SettingsGroupRow {
     let server: AgentMcpServer
     let icon: McpServerIconView
     let name: LabelView
@@ -862,8 +883,8 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
 
     private var lines: Int { 1 + (address == nil ? 0 : 1) + (sources == nil ? 0 : 1) }
     func height(forWidth width: CGFloat) -> CGFloat {
-        if width >= McpAgentTableView.wideWidth { return max(42, 12 + max(20, control?.intrinsicContentSize.height ?? 0)) }
-        return max(42, 16 + CGFloat(lines) * 20 + CGFloat(lines - 1) * 2)
+        if width >= McpTableView.wideWidth { return 12 + max(20, control?.intrinsicContentSize.height ?? 0) }
+        return 16 + CGFloat(lines) * 20 + CGFloat(lines - 1) * 2
     }
 
     /// The action column's width, the widest action in the table (`max-content` on a subgrid).
@@ -915,9 +936,7 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
 /// share four columns, Server `13rem`, Address or command `minmax(0,1fr)`, From `minmax(9rem,11.5rem)` and the action,
 /// `gap-x-4` inside `px-4`, under a header row (`px-4 py-2 text-xs text-muted-foreground/75 border-b`). Narrower, each
 /// row stacks its lines and the header hides.
-final class McpAgentTableView: DSView, SettingsGroupRow {
-    static let wideWidth: CGFloat = 672
-
+final class McpAgentTableView: McpTableView {
     struct Columns: Equatable {
         var server: CGFloat, address: CGFloat, from: CGFloat, fromWidth: CGFloat, action: CGFloat, actionWidth: CGFloat
     }
@@ -934,18 +953,102 @@ final class McpAgentTableView: DSView, SettingsGroupRow {
         return Columns(server: 16, address: address, from: from, fromWidth: fromWidth, action: from + fromWidth + 16, actionWidth: action)
     }
 
-    let rows: [McpAgentServerRowView]
-    private let headings = ["Server", "Address or command", "From"].map {
-        LabelView($0, font: DSFont.ui(12), color: Themed.color(\.mutedForeground, 0.75))
-    }
-    private var dividers: [CALayer] = []
+    private let action: CGFloat
 
     init(rows: [McpAgentServerRowView]) {
+        action = rows.map { $0.control?.intrinsicContentSize.width ?? 0 }.max() ?? 0
+        for row in rows { row.actionWidth = action }
+        super.init(rows: rows, headings: ["Server", "Address or command", "From"])
+    }
+
+    override func headingSpans(width: CGFloat) -> [ClosedRange<CGFloat>]? {
+        guard let c = Self.columns(width: width, action: action) else { return nil }
+        return [c.server...(c.address - 16), c.address...(c.from - 16), c.from...(c.from + c.fromWidth)]
+    }
+}
+
+/// `MCP servers` at 42rem and wider (`TOOLS_GRID_ACTIONS` and `TOOLS_GRID_READONLY`, ToolsSettingsPanel.tsx:74-77 and
+/// 521-577 at 6316): Server `13rem`, Address or command `minmax(0,1fr)`, the note and, for someone who can manage the
+/// servers, the actions, both as wide as their widest cell. A group's heading runs across every column.
+final class McpServerTableView: McpTableView {
+    struct Columns: Equatable {
+        var address: CGFloat, note: CGFloat, noteWidth: CGFloat, actionWidth: CGFloat?
+    }
+
+    static func columns(width: CGFloat, note: CGFloat, action: CGFloat?) -> Columns? {
+        guard width >= wideWidth else { return nil }
+        let end = width - 16 - (action.map { $0 + 16 } ?? 0)
+        return Columns(address: 16 + 208 + 16, note: end - note, noteWidth: note, actionWidth: action)
+    }
+
+    init(rows: [any SettingsGroupRow]) {
+        let servers = rows.compactMap { $0 as? McpServerRowView }
+        let note = servers.map(\.noteWidth).max() ?? 0
+        let action = servers.compactMap { $0.control?.intrinsicContentSize.width }.max()
+        for row in servers { row.columnWidths = (note, action) }
+        super.init(rows: rows, headings: ["Server", "Address or command"])
+    }
+
+    override func headingSpans(width: CGFloat) -> [ClosedRange<CGFloat>]? {
+        guard width >= Self.wideWidth else { return nil }
+        return [16...224, 240...max(240, width - 16)]
+    }
+}
+
+/// A row of either table: `hover:bg-muted/25 transition-colors`, the last one rounded like its card (`last:rounded-b-xl`).
+class McpTableRow: DSView {
+    private let hover = CALayer()
+    var isLast = false { didSet { if isLast != oldValue { needsDisplay = true } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        hover.opacity = 0
+        hover.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull()]
+        layer?.insertSublayer(hover, at: 0)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+
+    private func setHovered(_ on: Bool) {
+        let to: Float = on ? 1 : 0
+        guard hover.opacity != to else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = hover.presentation()?.opacity ?? hover.opacity
+        fade.duration = Motion.Durations.default
+        fade.timingFunction = Motion.easeInOut
+        hover.opacity = to
+        hover.add(fade, forKey: "hover")
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        hover.backgroundColor = Themed.color(\.muted, 0.25).cgColor(in: self)
+        hover.cornerRadius = isLast ? DesignGeometry.radius(14, in: self) - 1 : 0
+        hover.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    }
+
+    override func layout() { super.layout(); hover.frame = bounds }
+}
+
+/// What both tables share: a header row from 42rem (`px-4 py-2 text-xs text-muted-foreground/75 border-b`), then rows at
+/// least `min-h-10.5` tall, their `border-t` included.
+class McpTableView: DSView, SettingsGroupRow {
+    static let wideWidth: CGFloat = 672
+    let rows: [any SettingsGroupRow]
+    private let headings: [LabelView]
+    private var dividers: [CALayer] = []
+
+    init(rows: [any SettingsGroupRow], headings: [String]) {
         self.rows = rows
+        self.headings = headings.map { LabelView($0, font: DSFont.ui(12), color: Themed.color(\.mutedForeground, 0.75)) }
         super.init(frame: .zero)
-        let action = rows.map { $0.control?.intrinsicContentSize.width ?? 0 }.max() ?? 0
-        for row in rows { row.actionWidth = action; addSubview(row) }
-        for h in headings { h.lineHeight = 16; h.setAccessibilityElement(false); addSubview(h) }
+        for row in rows { addSubview(row) }
+        (rows.last as? McpTableRow)?.isLast = true
+        for h in self.headings { h.lineHeight = 16; h.setAccessibilityElement(false); addSubview(h) }
         dividers = rows.map { _ in
             let l = CALayer()
             l.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
@@ -956,11 +1059,24 @@ final class McpAgentTableView: DSView, SettingsGroupRow {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Where each heading starts and ends, or nil under 42rem, where the header hides.
+    func headingSpans(width: CGFloat) -> [ClosedRange<CGFloat>]? { nil }
+
     private static let headerHeight: CGFloat = 32
 
+    /// A `border-t` above row `i`: none on the first, nor on a server right under its group's heading.
+    private func divided(_ i: Int) -> Bool { i > 0 && !(rows[i - 1] is McpServerGroupHeading) }
+
+    /// A row's height without its border.
+    private func rowHeight(_ i: Int, width: CGFloat) -> CGFloat {
+        let h = rows[i].height(forWidth: width)
+        return rows[i] is McpServerGroupHeading ? h : max(h, divided(i) ? 41 : 42)
+    }
+
     func height(forWidth width: CGFloat) -> CGFloat {
-        let header = width >= Self.wideWidth ? Self.headerHeight + 1 : 0
-        return header + rows.reduce(0) { $0 + $1.height(forWidth: width) } + CGFloat(max(0, rows.count - 1))
+        rows.indices.reduce(width >= Self.wideWidth ? Self.headerHeight + 1 : 0) {
+            $0 + rowHeight($1, width: width) + (divided($1) ? 1 : 0)
+        }
     }
 
     override func updateLayer() {
@@ -971,24 +1087,22 @@ final class McpAgentTableView: DSView, SettingsGroupRow {
 
     override func layout() {
         super.layout()
-        let columns = Self.columns(width: bounds.width, action: rows.first?.actionWidth ?? 0)
+        let spans = headingSpans(width: bounds.width)
         var y: CGFloat = 0
-        for h in headings { h.isHidden = columns == nil }
-        if let c = columns {
-            let xs = [c.server, c.address, c.from]
-            let ends = [c.address - 16, c.from - 16, c.from + c.fromWidth]
-            for (i, h) in headings.enumerated() { h.frame = NSRect(x: xs[i], y: 8, width: max(0, ends[i] - xs[i]), height: 16) }
+        for h in headings { h.isHidden = spans == nil }
+        if let spans {
+            for (h, s) in zip(headings, spans) { h.frame = NSRect(x: s.lowerBound, y: 8, width: s.upperBound - s.lowerBound, height: 16) }
             y = Self.headerHeight
         }
         for (i, row) in rows.enumerated() {
             // The header's `border-b`, then each later row's `border-t`.
-            let divided = i > 0 || columns != nil
-            dividers[i].isHidden = !divided
-            if divided {
+            let line = divided(i) || (i == 0 && spans != nil)
+            dividers[i].isHidden = !line
+            if line {
                 dividers[i].frame = CGRect(x: 0, y: y, width: bounds.width, height: 1)
                 y += 1
             }
-            let h = row.height(forWidth: bounds.width)
+            let h = rowHeight(i, width: bounds.width)
             row.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
             y += h
         }
