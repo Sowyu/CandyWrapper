@@ -19,6 +19,11 @@ extension Speech {
 
     /// `{openai, xai, openrouter?, elevenlabs?}` booleans; older servers leave the last two out.
     public static let cloudKeysPath = "api/voice/cloud/keys"
+    /// Dictation's key check. `?warm=openrouter` makes the server fetch OpenRouter's catalog while the person records, so
+    /// stopping doesn't wait on it (environmentHttp.ts cloudKeys query at 6360); older servers ignore the query.
+    public static func cloudKeysPath(warm provider: String) -> String {
+        provider == "openrouter" ? cloudKeysPath + "?warm=openrouter" : cloudKeysPath
+    }
     /// `{key: string | null}`: null removes it.
     public static func cloudKeyPath(_ provider: String) -> String { "api/voice/cloud/\(provider)/key" }
     public static let openRouterModelsPath = "api/voice/cloud/openrouter/models"
