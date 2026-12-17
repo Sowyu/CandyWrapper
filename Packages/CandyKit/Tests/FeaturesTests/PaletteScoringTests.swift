@@ -560,6 +560,20 @@ struct PaletteScoringTests {
             #expect(PS.findQuery(snippet: "cafe opening; Café open", query: "\"cafe open\"") == "Café open")
         }
 
+        /// threadFindStore.test.ts:134-138 and paletteSearch.test.ts at 6347 (#52366): find searches each paragraph
+        /// apart, and a heading renders as its own block.
+        @Test("a phrase stays inside a paragraph and never leaves a heading")
+        func phraseParagraphs() {
+            #expect(PS.findQuery(snippet: "First deploy the test build. Then deploy Café after approval.", query: "deploy cafe") == "deploy Café")
+            #expect(PS.findQuery(snippet: "The alpha bravo update", query: "alpha bravo", quality: 1.1) == "alpha")
+            #expect(PS.findQuery(snippet: "The alpha bravo update", query: "alpha bravo", quality: 1.25) == "alpha bravo")
+            #expect(PS.messageMatcher("alpha bravo")("The alpha\n\nbravo update")?.quality == 1.1)
+            #expect(PS.messageMatcher("alpha bravo")("The alpha\nbravo update")?.quality == 1.25)
+            #expect(PS.messageMatcher("\"alpha bravo\"")("The alpha\n\nbravo update") == nil)
+            #expect(PS.messageMatcher("quartz diagnostics")("# Quartz\nDiagnostics on")?.quality == 1.1)
+            #expect(PS.messageMatcher("install npm")("~~~\n# install\nnpm i\n~~~")?.quality == 1.25)
+        }
+
         /// threadFindStore.test.ts:141-156 at 6347 (#52263, #51611, #53011).
         @Test("a message result opens find on a whole word, else a word start, from the longest word shown", arguments: [
             ("autoresume, then Résumé", "resume", "Résumé"),
