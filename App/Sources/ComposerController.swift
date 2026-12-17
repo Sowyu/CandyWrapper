@@ -636,6 +636,7 @@ final class ComposerController {
             question.onSubmit = { [weak self] payload in self?.submitAnswers(payload) }
             question.onDismiss = { [weak self] payload in self?.respond(payload, failure: ComposerFeedback.Failure.dismissQuestion) }
             question.onDisplacedAnswer = { [weak self] text in self?.carryDisplaced(text) }
+            question.setAttachmentsAside = { [weak self] questionId in self?.setQuestionFilesAside(questionId) ?? true }
             question.onChange = { [weak self] in self?.syncQuestion() }
         }
         composer.onAttach = { [weak self] in self?.attachPressed() }
@@ -4200,6 +4201,27 @@ extension ComposerController {
         for a in kept where a.status != .ready { startUpload(a.id, key: draft) }
         persistDraftAttachments()
         refresh()
+    }
+
+    /// `setQuestionAttachmentsAside` (questionAttachments.ts:337-365 at 6360): an option replaced the custom answer, so
+    /// the question's files go to the thread's own draft, which a queued edit on screen doesn't share. Only that
+    /// draft's count limits the move (4f6d4e2f3a): a queued edit's attachments live elsewhere. False when it lacks
+    /// room for all of them, since a partial move would drop the rest.
+    /// ponytail: a SnapShot still preparing for the question lands on it afterwards; move preparing captures too if
+    /// that shows up in use.
+    private func setQuestionFilesAside(_ questionId: String) -> Bool {
+        guard let threadId = openThreadId, let requestId = questionRequestId else { return true }
+        let key = Self.questionKey(threadId, requestId, questionId)
+        let moving = questionFiles[key]?.count ?? 0
+        guard moving > 0 else { return true }
+        let draft = threadId.rawValue
+        guard ComposerAttachmentRules.hasRoom(draftCount: (draftAttachments[draft]?.count ?? 0) + (preparingImages[draft] ?? 0), adding: moving) else {
+            toast(.error, "The attachment limit has been reached.")
+            return false
+        }
+        returnQuestionFiles(key, to: draft)
+        syncQuestion()
+        return true
     }
 
     /// Cancels an upload and deletes its pending server copy (`releaseAttachmentUpload`; a claimed

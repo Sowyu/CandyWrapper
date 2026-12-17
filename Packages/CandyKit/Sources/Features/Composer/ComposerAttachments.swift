@@ -30,6 +30,9 @@ public enum ComposerAttachmentRules {
     /// `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`.
     public static let maxAttachments = 100
 
+    /// A draft holding `draftCount` takes `adding` more without passing `maxAttachments`.
+    public static func hasRoom(draftCount: Int, adding: Int) -> Bool { draftCount + adding <= maxAttachments }
+
     /// `returnUnsentAnswersToThreadDraft` (questionAttachments.ts:186-215 at 5258, #39569): the files and screenshots of a
     /// question that closed unanswered join the thread's draft, which holds `draftCount` attachments, up to
     /// `maxAttachments` (`addImages`/`addFiles`); the rest are released. Each file lands in exactly one of the two lists.

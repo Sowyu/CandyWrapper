@@ -24,6 +24,13 @@ struct QuestionFilesReturnTests {
         #expect(kept[2].status == .uploading(0))
     }
 
+    /// 4f6d4e2f3a: an option pick moves the files only when the thread's draft takes all of them.
+    @Test func settingAsideNeedsRoomForEveryFile() {
+        #expect(ComposerAttachmentRules.hasRoom(draftCount: 98, adding: 2))
+        #expect(!ComposerAttachmentRules.hasRoom(draftCount: 99, adding: 2))
+        #expect(ComposerAttachmentRules.hasRoom(draftCount: 0, adding: ComposerAttachmentRules.maxAttachments))
+    }
+
     @Test func aFullDraftReleasesTheRest() {
         let files = [file("one", .ready, minted: "a1"), file("two", .ready, minted: "a2")]
         let (kept, released) = ComposerAttachmentRules.returningQuestionFiles(files, draftCount: ComposerAttachmentRules.maxAttachments - 1)
