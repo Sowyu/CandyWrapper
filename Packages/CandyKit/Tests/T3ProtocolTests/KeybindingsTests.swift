@@ -76,6 +76,15 @@ import Testing
         #expect(map.label(for: "chat.new") == "⌘K")
     }
 
+    /// 6347 #57933: a palette row names a binding that only applies with terminal focus; a disabled one stays hidden.
+    @Test func shortcutContextNamesFocusBoundRules() throws {
+        let map = Keymap(rules: [try #require(ResolvedKeybindingRule(key: "mod+j", command: "terminal.toggle", when: "terminalFocus && !isWeb"))])
+        #expect(map.label(for: "terminal.toggle") == nil)
+        #expect(map.label(for: "terminal.toggle", context: map.shortcutContext(for: "terminal.toggle")) == "⌘J")
+        let web = Keymap(rules: [try #require(ResolvedKeybindingRule(key: "mod+j", command: "terminal.toggle", when: "isWeb"))])
+        #expect(web.label(for: "terminal.toggle", context: web.shortcutContext(for: "terminal.toggle")) == nil)
+    }
+
     @Test func serverRulesReplaceDefaultsPerCommand() {
         let custom = [ResolvedKeybindingRule(key: "mod+g", command: "terminal.toggle")!]
         let map = Keymap.merged(withServer: custom)

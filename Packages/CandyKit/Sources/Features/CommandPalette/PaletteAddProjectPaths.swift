@@ -96,23 +96,63 @@ public enum PaletteAddProjectPaths {
         return directoryPath(path) + segment + separator
     }
 
-    /// `resolveProjectPathForDispatch`: a `./` or `../` path resolves against `cwd`; anything else is
-    /// only normalized (the server expands `~`).
-    public static func resolveForDispatch(_ value: String, cwd: String?) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isExplicitRelative(trimmed), let cwd, cwd.hasPrefix("/") else { return normalizeForDispatch(trimmed) }
-        var segments = normalizeForDispatch(cwd).split(separator: "/").map(String.init)
-        for part in trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }) {
-            if part.isEmpty || part == "." { continue }
-            if part == ".." { _ = segments.popLast(); continue }
-            segments.append(String(part))
-        }
-        return normalizeForDispatch("/" + segments.joined(separator: "/"))
+    private static func splitSegments(_ value: Substring, _ separator: Character) -> [String] {
+        value.split(whereSeparator: { $0 == "/" || (separator == "\\" && $0 == "\\") }).map(String.init)
     }
 
-    /// `inferProjectTitleFromPath`: the last path segment.
+    /// `splitAbsolutePath` (6347 client-runtime state/projects.ts): a drive, UNC, `//server/share` or `/` root and
+    /// the segments after it.
+    private static func splitAbsolute(_ value: String) -> (root: String, separator: Character, segments: [String])? {
+        let c = Array(value)
+        if c.count >= 2, c[0].isASCII, c[0].isLetter, c[1] == ":", c.count == 2 || c[2] == "\\" || c[2] == "/" {
+            return ("\(c[0]):\\", "\\", splitSegments(Substring(value).dropFirst(min(3, c.count)), "\\"))
+        }
+        let unc = value.hasPrefix("\\\\")
+        if unc || (value.hasPrefix("//") && !value.hasPrefix("///")) {
+            let separator: Character = unc ? "\\" : "/"
+            let parts = splitSegments(Substring(value), separator)
+            guard parts.count >= 2 else { return nil }
+            let s = String(separator)
+            return (s + s + parts[0] + s + parts[1] + s, separator, Array(parts.dropFirst(2)))
+        }
+        if value.hasPrefix("/") { return ("/", "/", splitSegments(Substring(value).dropFirst(), "/")) }
+        return nil
+    }
+
+    /// `resolveProjectPathForDispatch` (6347, #46618, #46889, #44576): a `./` or `../` path resolves against `cwd`,
+    /// and `.` and `..` collapse in absolute and `~/` paths, so a project isn't named `..`. The server expands `~`,
+    /// so `~/..` stays for it to resolve. Runs as on a POSIX server, where a leading `//` collapses to `/`.
+    public static func resolveForDispatch(_ value: String, cwd: String?) -> String {
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("//") { trimmed = "/" + trimmed.drop { $0 == "/" } }
+        let relativeTo = isExplicitRelative(trimmed) ? cwd.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let base = relativeTo == nil && trimmed.hasPrefix("~/")
+            ? (root: "~/", separator: Character("/"), segments: splitSegments(trimmed.dropFirst(2), "/"))
+            : splitAbsolute(normalizeForDispatch(relativeTo ?? trimmed))
+        guard let base else { return normalizeForDispatch(trimmed) }
+        let segments = relativeTo != nil ? base.segments + splitSegments(Substring(trimmed), base.separator) : base.segments
+        if relativeTo == nil, !segments.contains(where: { $0 == "." || $0 == ".." }) { return normalizeForDispatch(trimmed) }
+        var next: [String] = []
+        for segment in segments {
+            if segment == "." { continue }
+            if segment == ".." {
+                if base.root == "~/", next.last == nil || next.last == ".." { next.append(segment) } else { _ = next.popLast() }
+                continue
+            }
+            next.append(segment)
+        }
+        return normalizeForDispatch(base.root + next.joined(separator: String(base.separator)))
+    }
+
+    /// `inferProjectTitleFromPath`: the last path segment; a `//server/share` or `\\server\share` root is named
+    /// after its share.
     public static func inferTitle(_ path: String) -> String {
         let normalized = normalizeForDispatch(path)
+        if let absolute = splitAbsolute(normalized) {
+            let rootName = absolute.separator == "/" || normalized.hasPrefix("\\\\")
+                ? splitSegments(Substring(absolute.root), absolute.separator).last : nil
+            return absolute.segments.last ?? rootName ?? normalized
+        }
         return normalized.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? normalized
     }
 
@@ -232,7 +272,8 @@ public enum PaletteAddProjectPaths {
         let scheme = withoutQuery.range(of: "://")
         // `/^[^/\\:]+@[^/\\:]+:/`: an scp-style remote such as `git@host:owner/repo.git`.
         let scp = withoutQuery.range(of: #"^[^/\\:]+@[^/\\:]+:"#, options: .regularExpression) != nil
-        let hasHost = scheme != nil || scp
+        // A `file:///` URL names no host, so `file:///repo.git` still clones into `repo` (#46552).
+        let hasHost = (scheme != nil && !withoutQuery.lowercased().hasPrefix("file:///")) || scp
         let pathPart = scheme.map { String(withoutQuery[$0.upperBound...]) } ?? withoutQuery
         let segments = pathPart.split(whereSeparator: { $0 == "/" || $0 == "\\" || $0 == ":" })
             .map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
