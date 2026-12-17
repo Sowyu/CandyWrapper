@@ -26,6 +26,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case table(delimiter: Character)
     /// A Jupyter notebook, always rendered (`binaryPreviewKind` "ipynb", packages/shared/src/filePreview.ts at 6347).
     case notebook
+    /// ZIP, TAR and gzip listings (`binaryPreviewKind` "archive").
+    case archive
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -47,11 +49,12 @@ public enum FilePreviewKind: Equatable, Sendable {
         if lower.hasSuffix(".csv") { return .table(delimiter: ",") }
         if lower.hasSuffix(".tsv") { return .table(delimiter: "\t") }
         if lower.hasSuffix(".ipynb") { return .notebook }
+        if Archive.handles(lower) { return .archive }
         return .text
     }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {

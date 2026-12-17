@@ -478,6 +478,8 @@ public final class FileSurfaceView: DSView {
             let html = HTMLFileView(url: url, renewAt: assetExpiresAt.map { HTMLFileView.renewAt(expiresAt: $0, now: Date()) })
             html.onRenew = { [weak self] in self?.onNeedsReload?() }
             return html
+        case .archive:
+            return ArchiveFileView(url: url, name: path)
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
