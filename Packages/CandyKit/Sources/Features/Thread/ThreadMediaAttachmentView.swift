@@ -15,6 +15,8 @@ final class ThreadMediaAttachmentView: DSView {
     private var url: URL?
     private var temporary: URL?
     private var itemStatus: NSKeyValueObservation?
+    /// Pauses Read Aloud when this starts playing.
+    private var pausesReading: NSKeyValueObservation?
     private let open = ButtonView("Play", icon: .play, variant: .outline, size: .sm)
     private let save = ButtonView("Save", variant: .ghost, size: .xs)
     private var active = false
@@ -95,6 +97,7 @@ final class ThreadMediaAttachmentView: DSView {
         guard player == nil else { return }
         let view = AVPlayerView(); view.controlsStyle = .inline
         view.player = native
+        pausesReading = ReadAloudController.pausesReading(native)
         itemStatus = native.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             let identity = ObjectIdentifier(item)
@@ -112,6 +115,7 @@ final class ThreadMediaAttachmentView: DSView {
     func releasePlayer() {
         load?.cancel(); load = nil
         itemStatus = nil
+        pausesReading = nil
         if let native = player?.player, let playback {
             playback.detach(id, viewer: viewer, continuing: native.currentItem?.status != .failed && native.timeControlStatus != .paused)
         } else { player?.player?.pause() }
