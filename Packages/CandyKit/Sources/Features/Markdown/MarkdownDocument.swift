@@ -22,6 +22,8 @@ public struct MarkdownDocument: Sendable, Equatable {
         let hidden = math ? MarkdownMathScanner.hiding(source) : nil
         var markdown = endingBareURLsAtCJKPunctuation(keepingWindowsPathEscapes(hidden?.text ?? source))
         if preservesLineBreaks { markdown = keepingSingleTildes(markdown) }
+        let footnotes = MarkdownFootnotes.mayHaveFootnotes(markdown)
+        if footnotes { markdown = MarkdownFootnotes.escapingDefinitions(markdown) }
         // Source positions cost about 15% of the parse (a 1,000-line reply on the huge thread's cached open),
         // and only loose lists need them.
         // Sent messages keep the numbers written on list items (#33820), which only source positions show.
@@ -44,14 +46,20 @@ public struct MarkdownDocument: Sendable, Equatable {
             where line.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\r" }) { blank.insert(index + 1) }
             builder.root.markLooseLists(blank: blank)
         }
+        var blocks: [MarkdownBlock]
         if keepsNumbers {
             let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
             builder.root.keepWrittenNumbers(lines: lines)
-            return containedBlocks(builder.root).map(decimalLists)
+            blocks = containedBlocks(builder.root).map(decimalLists)
+        } else if builder.sawHTML, !preservesLineBreaks {
+            // Sent messages show their HTML as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503 at 6316).
+            blocks = htmlBlocks(builder.root)
+        } else {
+            blocks = containedBlocks(builder.root)
         }
-        // Sent messages show their HTML as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503 at 6316).
-        if builder.sawHTML, !preservesLineBreaks { return htmlBlocks(builder.root) }
-        return containedBlocks(builder.root)
+        // Words parses GFM footnotes in replies and sent messages alike.
+        if footnotes { blocks = MarkdownFootnotes.apply(blocks) }
+        return blocks
     }
 
     // MARK: Raw HTML

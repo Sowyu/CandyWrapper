@@ -302,7 +302,7 @@ enum MarkdownStyle {
                 if let anchor = extras.anchor {
                     attributes[.markdownAnchor] = anchor
                     // An anchor with no text still needs a character to carry it.
-                    if run.text.isEmpty { run.text = "\u{200B}"; attributes[.markdownFindText] = "" }
+                    if run.text.isEmpty { run.text = "\u{200B}"; attributes[.markdownFindText] = ""; attributes[.markdownCopyText] = "" }
                 }
             }
             if let findText { attributes[.markdownFindText] = findText }
@@ -689,6 +689,8 @@ private struct Context {
     var olDepth = 0
     /// A raw `align` around the block.
     var alignment: NSTextAlignment = .natural
+    /// `li + li`: 0.25rem, and 0.35rem in footnotes (index.css:2356-2358).
+    var itemGap = MarkdownStyle.itemGap
 }
 
 /// The code a block's Copy puts on the pasteboard: without the fence's trailing newline (MarkdownCodeBlock.tsx at
@@ -1081,6 +1083,7 @@ private struct Builder {
     mutating func footnotes(_ blocks: [MarkdownBlock], width: CGFloat, context: Context) -> Box {
         var inner = context
         inner.color = MarkdownStyle.muted
+        inner.itemGap = 5.6
         let saved = body
         body = MarkdownBody(size: 12, lineHeight: 12 * 1.625 * FontRuntime.interfaceScale)
         let content = flow(blocks, width: width, context: inner)
@@ -1239,7 +1242,7 @@ private struct Builder {
                 content = flow(item.blocks, width: width - gutter, context: inner, tight: !list.loose)
             }
             // `li + li { margin-top: 0.25rem }`, collapsing with whatever the item's first child brings.
-            content.top = max(index == 0 ? 0 : MarkdownStyle.itemGap, content.top)
+            content.top = max(index == 0 ? 0 : context.itemGap, content.top)
             if let previousBottom { y += max(previousBottom, content.top) } else { out.top = max(out.top, content.top); out.innerTop = content.top }
             if item.task == nil, !list.ordered, let baseline = content.baseline {
                 // Blink's ListMarker: a bullet (ascent * 2/3 + 1) / 2 device px wide, its top 3(ascent - ascent * 2/3) / 2
