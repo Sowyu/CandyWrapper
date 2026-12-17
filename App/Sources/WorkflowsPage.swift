@@ -379,6 +379,7 @@ final class WorkflowsPageController {
 
     /// `turnedOff` (:74-78): the asked server, or every connected one, has workflows off in Labs.
     private var turnedOff: Bool {
+        guard !workflowsStarting else { return false }
         let ids = workflowEnvironmentIds
         guard let asked else { return ids.isEmpty && !connectedIds.isEmpty }
         return connectedIds.contains(asked) && !ids.contains(asked)
@@ -386,8 +387,26 @@ final class WorkflowsPageController {
 
     /// `away` (:100-103): the asked environment's name while it is not connected.
     private var away: String? {
-        guard let asked, environmentId == nil, !turnedOff else { return nil }
+        guard let asked, environmentId == nil, !turnedOff, !workflowsStarting else { return nil }
         return environments.label(asked) ?? asked
+    }
+
+    /// `environmentStarting` (workflowsStartup.logic.ts at 6347, #47997): coming up for the first time since the app
+    /// started, so nothing can be said yet about its workflows. A reconnect is no start.
+    private func starting(_ id: String) -> Bool {
+        guard let state = environments.state(id) else { return false }
+        switch state.phase {
+        case .connected: return config(id) == nil
+        case .connecting: return state.generation == 0
+        default: return false
+        }
+    }
+
+    /// `useWorkflowsStarting`: the asked environment is starting, or with none asked, no environment has workflows
+    /// on yet and one that could is starting. The page says "Loading workflow runs…" until then.
+    private var workflowsStarting: Bool {
+        if let asked { return starting(asked) }
+        return workflowEnvironmentIds.isEmpty && environments.environmentIds.contains(where: starting)
     }
 
     /// The select's state (:265-297).
@@ -435,7 +454,9 @@ final class WorkflowsPageController {
             let connected = connectedIds
             // A server that stores no `workflowsEnabled` has no Labs switch to turn: it predates workflows.
             let primary = asked.flatMap { connected.contains($0) ? $0 : nil } ?? environments.primaryId.flatMap { connected.contains($0) ? $0 : nil } ?? connected.first
-            if let away {
+            if workflowsStarting {
+                page.content = .loading
+            } else if let away {
                 page.content = .away(away)
             } else if let primary, let settings = config(primary)?.settings, settings.raw.objectValue?.isEmpty == false, settings.raw["workflowsEnabled"] == nil {
                 page.content = .unsupported(updateRoute(primary))
