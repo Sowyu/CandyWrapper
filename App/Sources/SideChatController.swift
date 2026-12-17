@@ -380,6 +380,8 @@ final class SideChatController {
             Task { [weak self] in
                 do {
                     _ = try await self?.environments.dispatch(id, ThreadCommands.delete(id.localId))
+                    // Reopen Closed Tab skips it like a tab-close delete (SideThreadPane.tsx at 6347, #48356).
+                    self?.discarded.insert(id.localId)
                     self?.panel.mutatePanel { $0.close("side-chat:" + id.localId.rawValue) }
                 } catch {
                     self?.toast("Could not delete the side chat", error)
