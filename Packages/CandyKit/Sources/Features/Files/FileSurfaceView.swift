@@ -524,6 +524,7 @@ public final class FileSurfaceView: DSView {
         case .html:
             let html = HTMLFileView(url: url, renewAt: assetExpiresAt.map { HTMLFileView.renewAt(expiresAt: $0, now: Date()) })
             html.onRenew = { [weak self] in self?.onNeedsReload?() }
+            html.positionKey = positionKey
             return html
         case .archive:
             return ArchiveFileView(url: url, name: path)
@@ -894,6 +895,9 @@ final class HTMLFileView: NSView {
     /// One timer runs only while the page shows; a page that comes back after it loads the fresh URL straight away.
     let renewAt: Date?
     var onRenew: (() -> Void)?
+    /// The surface's `positionKey`: the page's scroll reports are saved under it, so the file reopens where the
+    /// reader left it after a switch of chats, a renewal or a reload (#56230, #55539).
+    var positionKey: String?
     private var renewTimer: Timer?
     private var renewed = false
 
@@ -934,6 +938,13 @@ final class HTMLFileView: NSView {
             }
         }
         if visible, !frameView.isLive {
+            frameView.restoreScroll = positionKey.flatMap { key in
+                if case .origin(let origin)? = PreviewPositions.get("html", key) { origin } else { nil }
+            }
+            frameView.onMessage = { [weak self] json in
+                guard let key = self?.positionKey, let origin = ThreadWebFrameView.filePreviewScroll(json) else { return }
+                PreviewPositions.set("html", key, .origin(origin))
+            }
             frameView.activate(.init(src: url, title: url.lastPathComponent, dark: effectiveAppearance.isDark, kind: .workspaceFile))
         } else if !visible {
             frameView.release()

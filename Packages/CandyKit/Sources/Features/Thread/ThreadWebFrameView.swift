@@ -144,8 +144,12 @@ final class ThreadWebFrameView: NSView, WKNavigationDelegate {
             controller.addUserScript(WKUserScript(source: Self.bridgeScript(documentBound: page.documentBound), injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: world))
         } else {
-            // A file tab gets no bridge at all, and nothing the page stores outlives the tab.
+            // A file tab gets no bridge, only its scroll reports, and nothing the page stores outlives the tab.
             config.websiteDataStore = .nonPersistent()
+            let world = WKContentWorld.world(name: "t3-host")
+            controller.add(ThreadWebFrameMessageProxy(self, token: loadToken), contentWorld: world, name: "t3host")
+            controller.addUserScript(WKUserScript(source: Self.scrollScript(restore: restoreScroll), injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: true, in: world))
         }
         config.userContentController = controller
         let web = ThreadWebView(frame: bounds, configuration: config)
@@ -403,6 +407,49 @@ final class ThreadWebFrameView: NSView, WKNavigationDelegate {
         iframe{display:block;border:0;width:100%;height:100%;\(look)}</style></head>\
         <body><iframe id="f" aria-label="\(escape(page.title))" sandbox="\(page.kind.sandbox)"\(allow) src="\(escape(page.src.absoluteString))"></iframe></body></html>
         """
+    }
+
+    /// Where a workspace file's page scrolls when its frame loads, set before `activate`.
+    var restoreScroll: CGPoint?
+
+    /// `FILE_PREVIEW_*_METHOD` (packages/shared/src/htmlRender/protocol.ts:13-15 at 6360).
+    static let filePreviewScrollMethod = "t3/notifications/file-preview-scroll"
+    static let filePreviewRestoreScrollMethod = "t3/file-preview/restore-scroll"
+
+    /// A workspace file's only bridge, in the isolated `t3-host` world. The server appends `FILE_PREVIEW_SCROLL_SCRIPT`
+    /// to every served page (http.ts:328 at 6360): it reports its scroll position to the parent and scrolls where the
+    /// parent says. This forwards those reports from the frame's own window and, each time the frame loads, sends the
+    /// last position back (BrowserDocumentFrame.tsx:275-340), so a reload or a reopened preview keeps its place.
+    static func scrollScript(restore: CGPoint?) -> String {
+        let start = restore.map { "{x:\(Double($0.x)),y:\(Double($0.y))}" } ?? "null"
+        return """
+        (function(){
+          var last = \(start);
+          window.addEventListener("message", function(e){
+            var f = document.getElementById("f"), d = e.data;
+            if (!f || e.source === null || e.source !== f.contentWindow) return;
+            if (!d || d.jsonrpc !== "2.0" || d.method !== "\(filePreviewScrollMethod)" || !d.params) return;
+            var x = d.params.x, y = d.params.y;
+            if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) return;
+            last = {x: x, y: y};
+            try { window.webkit.messageHandlers.t3host.postMessage(JSON.stringify({jsonrpc: "2.0", method: d.method, params: last})); } catch (x) {}
+          });
+          document.addEventListener("load", function(e){
+            var f = document.getElementById("f");
+            if (!f || e.target !== f || !last || !f.contentWindow) return;
+            f.contentWindow.postMessage({jsonrpc: "2.0", method: "\(filePreviewRestoreScrollMethod)", params: last}, "*");
+          }, true);
+        })();
+        """
+    }
+
+    /// A page's scroll report (`readFilePreviewScroll`, htmlRender.ts:588 at 6360), held to a sane range.
+    static func filePreviewScroll(_ json: JSONValue) -> CGPoint? {
+        guard case .object(let o) = json, o["jsonrpc"] == .string("2.0"), o["method"] == .string(filePreviewScrollMethod),
+              case .object(let p)? = o["params"], case .number(let x)? = p["x"], case .number(let y)? = p["y"],
+              x.isFinite, y.isFinite else { return nil }
+        let limit = 10_000_000.0
+        return CGPoint(x: min(max(x, 0), limit), y: min(max(y, 0), limit))
     }
 
     /// The bootstrap's first message (`MCP_APP_DOCUMENT_MESSAGE`, packages/shared/src/mcpApp.ts:254).
