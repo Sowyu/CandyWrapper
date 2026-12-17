@@ -182,6 +182,10 @@ public final class MarkdownView: DSView {
     public var windowsDrivePaths: Bool? {
         didSet { if windowsDrivePaths != oldValue { invalidate() } }
     }
+    /// The host's home folder (ServerConfig `homeDirectory`), which `~/` file links name (6360, #56165).
+    public var homeDirectory: String? {
+        didSet { if homeDirectory != oldValue { invalidate() } }
+    }
     /// Where relative images resolve when it differs from `cwd`: a Markdown file preview's own
     /// folder (`imageBaseDir`, 5258 FileMarkdownPreview.tsx:18-31).
     public var imageBaseDir: String? {
@@ -536,11 +540,11 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let contexts = contextChips
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
-            let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd, drivePaths = windowsDrivePaths,
+            let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd, drivePaths = windowsDrivePaths, home = homeDirectory,
                 runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
-                               wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: drivePaths,
+                               wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: drivePaths, home: home,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
                                reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark)
             }
@@ -548,7 +552,7 @@ public final class MarkdownView: DSView {
         }
         let diagrams = fenceChoices()
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
-                                  wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: windowsDrivePaths, diagrams: diagrams, contexts: contextChips,
+                                  wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: windowsDrivePaths, home: homeDirectory, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
                                   streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails,
                                   isDark: effectiveAppearance.isDark)

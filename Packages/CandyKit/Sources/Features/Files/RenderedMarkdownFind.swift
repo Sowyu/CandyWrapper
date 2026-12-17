@@ -76,7 +76,9 @@ struct MarkdownPiecesIndex: Sendable {
     /// Every id per piece, raw HTML's and headings', in document order.
     var anchors: [[String]] = []
 
-    static func build(_ pieces: [String], math: Bool) -> MarkdownPiecesIndex {
+    /// `links` is what each piece's view resolves file chips with, so a piece below the viewport counts a chip by its
+    /// label as the mounted piece does (`renderedMarkdownText` chips, 6360 ChunkedMarkdown.tsx:80-200, #50954, #51470).
+    static func build(_ pieces: [String], math: Bool, links: FileLinkBase = FileLinkBase()) -> MarkdownPiecesIndex {
         var index = MarkdownPiecesIndex()
         let docs = pieces.map { MarkdownDocument(parsing: $0, math: math, headingIDs: false).blocks }
         var namer = MarkdownFragments.HeadingNamer(taken: docs.flatMap(MarkdownFragments.explicitIDs))
@@ -85,9 +87,18 @@ struct MarkdownPiecesIndex: Sendable {
             let named = MarkdownFragments.assignHeadingIDs(blocks) { let id = namer.id(for: $0); ids.append(id); return id }
             index.headingIDs.append(ids)
             index.anchors.append(MarkdownFragments.explicitIDs(named))
-            index.text.append(named.map(findText).filter { !$0.isEmpty }.joined(separator: "\0"))
+            let files = FileChipResolver(document: MarkdownDocument(blocks: named), cwd: links.cwd,
+                                         windowsDrivePaths: links.windowsDrivePaths, home: links.home)
+            index.text.append(named.map { findText($0, files: files.isEmpty ? nil : files) }.filter { !$0.isEmpty }.joined(separator: "\0"))
         }
         return index
+    }
+
+    /// Where a preview's file links resolve: the workspace, the host's home folder and whether it opens `C:\x`.
+    struct FileLinkBase: Sendable {
+        var cwd: String?
+        var home: String?
+        var windowsDrivePaths: Bool?
     }
 
     /// The piece and the id in it that `href` reaches: the first in the document, as `findDocumentFragment` takes it.
@@ -98,17 +109,37 @@ struct MarkdownPiecesIndex: Sendable {
 
     /// The shown text find reads: no list markers, a closed `details` shows its summary only, and the footnotes'
     /// heading is for screen readers only (#52536).
-    static func findText(_ block: MarkdownBlock) -> String {
-        func runs(_ r: [InlineRun]) -> String { r.map { $0.threadLinkText() }.joined() }
+    static func findText(_ block: MarkdownBlock, files: FileChipResolver? = nil) -> String {
+        func runs(_ r: [InlineRun]) -> String {
+            guard let files else { return r.map { $0.threadLinkText() }.joined() }
+            // A file chip reads as its label, after a descriptive link label as MarkdownLayout draws it.
+            var out = "", i = 0
+            while i < r.count {
+                if r[i].code, r[i].link == nil, let meta = files.inlineCode(r[i].text) {
+                    out += files.label(meta); i += 1
+                } else if let link = r[i].link, let meta = files.link(link) {
+                    var end = i
+                    while end < r.count, r[end].link == link { end += 1 }
+                    let label = r[i..<end].map(\.text).joined()
+                    if !FileLinks.isFileLinkLabel(label, href: link.absoluteString) { out += label + " " }
+                    out += files.label(meta); i = end
+                } else {
+                    out += r[i].threadLinkText(); i += 1
+                }
+            }
+            return out
+        }
+        func text(_ block: MarkdownBlock) -> String { findText(block, files: files) }
         switch block {
         case .paragraph(let r), .heading(_, let r): return runs(r)
-        case .list(let list): return list.items.map { $0.blocks.map(findText).joined(separator: "\0") }.joined(separator: "\0")
-        case .blockquote(let blocks), .alert(_, let blocks): return blocks.map(findText).joined(separator: "\0")
+        case .list(let list): return list.items.map { $0.blocks.map(text).joined(separator: "\0") }.joined(separator: "\0")
+        case .blockquote(let blocks), .alert(_, let blocks): return blocks.map(text).joined(separator: "\0")
         case .code(_, _, let code): return code
         case .table(let t): return ([t.header] + t.rows).flatMap { $0.map(runs) }.joined(separator: "\0")
-        case .rule, .image, .math: return ""
+        case .image(_, let url): return files?.link(url).map { files!.label($0) } ?? ""
+        case .rule, .math: return ""
         case .container(let c):
-            let inner = c.blocks.map(findText).joined(separator: "\0")
+            let inner = c.blocks.map(text).joined(separator: "\0")
             if case .details(let summary, let open) = c.kind { return open ? runs(summary) + "\0" + inner : runs(summary) }
             return inner
         }

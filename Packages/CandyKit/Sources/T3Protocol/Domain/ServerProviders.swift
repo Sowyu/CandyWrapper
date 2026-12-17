@@ -461,6 +461,11 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     public var platformOS: String?
     /// `ServerConfig.cwd`: where the server runs; the Welcome page's install terminal starts there.
     public var cwd: String?
+    /// `ServerConfig.homeDirectory` (6360 contracts server.ts:1112, #56165): the server user's home, which `~/` file
+    /// links name. Older servers omit it.
+    public var homeDirectory: String?
+    /// `environment.capabilities.windowsDrivePaths`: false when the host can't open `C:\x`, nil when it doesn't say.
+    public var windowsDrivePaths: Bool?
     /// `environment.label`: the descriptor's name for the host.
     public var environmentLabel: String?
     /// `availableEditors`: the editor ids the server found on its machine (`EditorId`, e.g. `file-manager`).
@@ -519,7 +524,7 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         case providers, settings, keybindings, environment, keybindingsConfigPath, availableEditors, remoteOpenTargets, shellRevealInFileManager,
              shellRevealInFileManagerKind,
              scratchWorkspaceRoot, newProjectsRoot, lastEventLoopStall, threadFind, threadFindProgressive, threadLinkMetadata, observability, issues,
-             directEndpoints, serverTime, cwd, managedPolicy
+             directEndpoints, serverTime, cwd, managedPolicy, homeDirectory
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,6 +535,8 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         let environment = try? c.decodeIfPresent(JSONValue.self, forKey: .environment)
         platformOS = environment?["platform"]?["os"]?.stringValue
         cwd = try? c.decodeIfPresent(String.self, forKey: .cwd)
+        homeDirectory = (try? c.decodeIfPresent(String.self, forKey: .homeDirectory)).flatMap { $0.isEmpty ? nil : $0 }
+        windowsDrivePaths = environment?["capabilities"]?["windowsDrivePaths"]?.boolValue
         environmentLabel = environment?["label"]?.stringValue
         serverTime = try? c.decodeIfPresent(T3Timestamp.self, forKey: .serverTime)
         managedPolicy = try? c.decodeIfPresent(JSONValue.self, forKey: .managedPolicy)

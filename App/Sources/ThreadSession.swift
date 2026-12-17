@@ -1367,6 +1367,7 @@ final class ThreadController {
         }
         terminal.openBrowserLink = { [weak self] url in self?.browser.openLink(url) ?? false }
         terminal.availableEditors = { [weak self] env in self?.composer.config(env)?.availableEditors }
+        terminal.homeDirectory = { [weak self] env in self?.composer.config(env)?.homeDirectory }
         pullRequests.openIntegratedBrowser = { [weak self] url in self?.browser.openURL(url.absoluteString) }
         pullRequests.openBrowserLink = { [weak self] url in self?.browser.openLink(url) ?? false }
         WorkDetailLinks.open = { [weak self] url in self?.browser.openLink(url) ?? false }
@@ -1800,6 +1801,7 @@ final class ThreadController {
         } else {
             panel.model.windowsDrivePaths = nil
         }
+        panel.model.homeDirectory = id.environmentId.flatMap { composer.config($0) }?.homeDirectory
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }

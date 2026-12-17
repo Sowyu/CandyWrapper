@@ -60,6 +60,9 @@ public final class FileSurfaceView: DSView {
     public private(set) var path = ""
     public var projectName = "" { didSet { rebuildCrumbs() } }
     public var cwd: String?
+    /// The host's home folder and `windowsDrivePaths` capability, which a Markdown preview's file links use.
+    public var homeDirectory: String?
+    public var windowsDrivePaths: Bool?
     public private(set) var kind = FilePreviewKind.text
     public private(set) var content = Content.loading
     /// The explorer shown beside the file, owned by the right panel.
@@ -414,7 +417,8 @@ public final class FileSurfaceView: DSView {
             } else if kind == .markdown, rendered {
                 // Past the 1 MB read, T3 renders Markdown in pieces (LargeFilePreview.tsx:71-87 at 5258).
                 view = ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd),
-                                               whole: !truncated && bytes <= Self.largeFileBytes)
+                                               whole: !truncated && bytes <= Self.largeFileBytes, home: homeDirectory,
+                                               windowsDrivePaths: windowsDrivePaths)
             } else if case .table(let d) = kind, rendered {
                 let table = DelimitedTableView(text: text, delimiter: d)
                 if table.truncated, notice.isHidden {

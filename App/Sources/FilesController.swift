@@ -703,6 +703,9 @@ final class FilesController {
         let surface = panel.fileSurface
         surface.projectName = ws.projectName
         surface.cwd = ws.cwd
+        let config = serverConfig?(ws.environmentId)
+        surface.homeDirectory = config?.homeDirectory
+        surface.windowsDrivePaths = config?.windowsDrivePaths
         let k = key(path, in: ws)
         // The same relative path in another workspace or environment is another file.
         let sameFile = surface.path == path && shownFile == k

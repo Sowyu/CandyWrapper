@@ -91,6 +91,8 @@ public final class ThreadViewModel {
     public var workspaceRoot: String?
     /// The host's `windowsDrivePaths` capability: false means `C:\x` names a file on another machine (6360, #55930).
     public var windowsDrivePaths: Bool?
+    /// The host's home folder, which `~/` file links name (6360, #56165).
+    public var homeDirectory: String?
     /// File chip clicks in messages (`MarkdownView.onOpenFile`); nil shows the chip's copy menu.
     public var openFile: ((FileLinkMeta, _ inEditor: Bool) -> Void)?
     /// "Run in terminal" on shell code blocks in finished assistant answers (ChatView.tsx:5105-5116, 11385).

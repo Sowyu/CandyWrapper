@@ -65,6 +65,7 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
             pullRequests.openBrowserLink = { [weak browser] url in browser?.openLink(url) ?? false }
             terminal.openBrowserLink = { [weak browser] url in browser?.openLink(url) ?? false }
             terminal.availableEditors = { [weak main] env in main?.composer.config(env)?.availableEditors }
+            terminal.homeDirectory = { [weak main] env in main?.composer.config(env)?.homeDirectory }
             terminal.onAddToChat = { [weak composer] selection in composer?.addTerminalContext(selection) }
             terminal.onScriptStarted = { [weak panel, weak browser] script in
                 guard let panel, script.autoOpenPreview == true, let raw = script.previewUrl, panel.browserAvailable else { return }

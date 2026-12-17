@@ -113,6 +113,17 @@ struct FileLinksTests {
         #expect(FileLinks.resolveAgainst("~\\notes.txt", cwd: "/Users/alice/repo") == "/Users/alice/repo/~\\notes.txt")
     }
 
+    /// fileLinks.test.ts at 6360 (#56152): a home two levels under /home is not the folder below /home, so the
+    /// host's `homeDirectory` wins; an empty one falls back to the inferred home.
+    @Test func homePathsUseTheHostHomeFolder() {
+        #expect(FileLinks.resolveAgainst("~/.claude/CLAUDE.md:4", cwd: "/home/acme/alice/code/agent", home: "/home/acme/alice")
+            == "/home/acme/alice/.claude/CLAUDE.md:4")
+        #expect(FileLinks.resolveAgainst("~/notes.md", cwd: "/home/acme/alice/code", home: "") == "/home/acme/notes.md")
+        #expect(FileLinks.resolveLink("~/.claude/CLAUDE.md", cwd: "/home/acme/alice/code", home: "/home/acme/alice")?.filePath
+            == "/home/acme/alice/.claude/CLAUDE.md")
+        #expect(FileLinks.resolveInlineCode("~/notes.md", cwd: "/srv/repo", home: "C:\\Users\\alice")?.filePath == "C:\\Users\\alice\\notes.md")
+    }
+
     /// markdownLinks.test.ts at 6347 (#43525): a sandbox link is an absolute host path, even outside the workspace.
     @Test func sandboxLinksNameHostFiles() {
         let href = "Sandbox:/Users/me/agent-output/example/brief%20%23final.txt#L3C2"
