@@ -327,6 +327,7 @@ final class T3ConnectController {
         guard let account, signedIn != nil, !discovering else { return }
         discovering = true
         changed()
+        updateRefreshButton()
         Task {
             let generation = await account.generation
             // `refreshManagedTunnelUsage` (managedRelayState.ts:174-180): the environments and the T3 Chat plan together.
@@ -348,6 +349,7 @@ final class T3ConnectController {
             discovering = false
             changed()
             refreshAccountPage()
+            updateRefreshButton()
         }
     }
 
@@ -447,36 +449,142 @@ final class T3ConnectController {
         return true
     }
 
-    /// The meter's and alert's actions: link or upgrade T3 Chat in the browser, else the account page to deregister.
-    // ponytail: T3 opens its in-app T3 Chat profile page; CandyWrapper has none, so the link and the upgrade open in the browser
+    /// The meter's and alert's actions: the account's T3 Chat page to link or upgrade, else its T3 Connect page to deregister.
     func manageTunnels(chat: Bool, window: NSWindow) {
-        guard chat, let upgrade = tunnelUsage.upgrade else { presentAccountPage(in: window); return }
-        if upgrade != .link { NSWorkspace.shared.open(TunnelUsageLogic.subscriptionURL); return }
-        guard let account else { return }
-        Task { [weak self] in
-            do { NSWorkspace.shared.open(try await account.t3ChatLinkRequest()) } catch {
-                guard let self else { return }
-                self.toast?("Could not link T3 Chat", T3Connect.failure(for: error).detail, .error)
+        presentAccountPage(in: window, page: chat && tunnelUsage.upgrade != nil ? .t3Chat : .t3Connect)
+    }
+
+    // MARK: The account dialog: Mobile clients, T3 Connect, T3 Chat
+
+    func presentAccountPage(in window: NSWindow, page start: AccountPage = .t3Connect) {
+        guard modal == nil else { return }
+        let pages = AccountPagesDialog(page: start)
+        accountIdentity = pages.identity
+        updateIdentity()
+        pages.t3Connect.onConfirm = { [weak self] id in self?.updateAccountPage { $0.confirming = id } }
+        pages.t3Connect.onDeregister = { [weak self] id in self?.deregister(id) }
+        pages.mobileClients.onRetry = { [weak self] in self?.refreshMobileClients() }
+        pages.t3Chat.onLink = { [weak self] in self?.linkT3Chat() }
+        pages.t3Chat.onUnlink = { [weak self] in self?.unlinkT3Chat() }
+        pages.t3Chat.onOpenDetail = { [weak self] in
+            NSWorkspace.shared.open(self?.chatModel.linkURL ?? TunnelUsageLogic.subscriptionURL)
+        }
+        pages.onRefresh = { [weak self] page in
+            switch page {
+            case .mobileClients: self?.refreshMobileClients()
+            case .t3Connect: self?.refreshMachines()
+            case .t3Chat: self?.refreshT3Chat()
             }
+        }
+        accountPages = pages
+        accountPage = (pages.t3Connect, T3ConnectAccountModel())
+        mobileModel = MobileClientsAccountModel()
+        chatModel = T3ChatAccountModel()
+        let host = ModalHost.present(pages.dialog, in: window)
+        host.onDismiss = { [weak self] in self?.modal = nil; self?.accountPage = nil; self?.accountPages = nil }
+        modal = host
+        refreshAccountPage()
+        // Each page loads when it first shows, as Clerk mounts it.
+        var loaded: Set<AccountPage> = []
+        pages.onPage = { [weak self] page in
+            guard let self, loaded.insert(page).inserted else { self?.updateRefreshButton(); return }
+            switch page {
+            case .mobileClients: refreshMobileClients()
+            case .t3Connect: refreshMachines()
+            case .t3Chat: refreshT3Chat()
+            }
+            updateRefreshButton()
+        }
+        pages.onPage?(start)
+    }
+
+    private var accountPages: AccountPagesDialog?
+    private var mobileModel = MobileClientsAccountModel() { didSet { accountPages?.mobileClients.set(mobileModel); updateRefreshButton() } }
+    private var chatModel = T3ChatAccountModel() { didSet { accountPages?.t3Chat.set(chatModel); updateRefreshButton() } }
+    private var loadingMobile = false { didSet { updateRefreshButton() } }
+    private var loadingChat = false { didSet { updateRefreshButton() } }
+
+    private func updateRefreshButton() {
+        guard let pages = accountPages else { return }
+        let busy = switch pages.page {
+        case .mobileClients: loadingMobile
+        case .t3Connect: discovering || accountPage?.model.deregistering != nil
+        case .t3Chat: loadingChat || chatModel.pending != nil
+        }
+        pages.setRefreshing(busy)
+    }
+
+    /// `useManagedRelayDevices`: a failed refresh keeps the devices it had and shows the error above them.
+    private func refreshMobileClients() {
+        guard let account, !loadingMobile else { return }
+        loadingMobile = true
+        Task {
+            do {
+                let format = ClientSettingsStore.shared.current.string("timestampFormat")
+                mobileModel = MobileClientsAccountModel(devices: try await account.devices().map { d in
+                    .init(id: d.deviceId, label: d.label,
+                          platform: MobileClientsAccountModel.platformLabel(platform: d.platform, iosMajorVersion: d.iosMajorVersion,
+                                                                             appVersion: d.appVersion),
+                          updated: MobileClientsAccountModel.updatedLabel(d.updatedAt, format: format),
+                          notifications: d.notifications.enabled, liveActivities: d.liveActivities.enabled,
+                          detail: MobileClientsAccountModel.notificationDetail(
+                            enabled: d.notifications.enabled, approval: d.notifications.notifyOnApproval,
+                            input: d.notifications.notifyOnInput, completion: d.notifications.notifyOnCompletion,
+                            failure: d.notifications.notifyOnFailure))
+                })
+            } catch {
+                mobileModel.error = T3Connect.failure(for: error).detail
+            }
+            loadingMobile = false
         }
     }
 
-    // MARK: The account's "T3 Connect" page
+    private func refreshT3Chat() {
+        guard let account, !loadingChat else { return }
+        loadingChat = true
+        Task {
+            do {
+                let link = try await account.t3ChatLink()
+                t3ChatLink = link
+                chatModel.content = link.available ? .link(link.link.map { .init(email: $0.email, plan: $0.plan) }) : .unavailable
+                changed()
+            } catch {
+                chatModel.content = .failed(T3Connect.failure(for: error).detail)
+            }
+            loadingChat = false
+        }
+    }
 
-    func presentAccountPage(in window: NSWindow) {
-        guard modal == nil else { return }
-        let (dialog, page, identity) = T3ConnectAccountDialog.make()
-        accountIdentity = identity
-        updateIdentity()
-        page.onHeightChange = { [weak dialog] in dialog?.superview?.needsLayout = true }
-        page.onConfirm = { [weak self] id in self?.updateAccountPage { $0.confirming = id } }
-        page.onDeregister = { [weak self] id in self?.deregister(id) }
-        accountPage = (page, T3ConnectAccountModel())
-        let host = ModalHost.present(dialog, in: window)
-        host.onDismiss = { [weak self] in self?.modal = nil; self?.accountPage = nil }
-        modal = host
-        refreshAccountPage()
-        refreshMachines()
+    /// `useT3ChatLink().link`: opens the T3 Chat page that finishes linking and keeps its address.
+    private func linkT3Chat() {
+        guard let account, chatModel.pending == nil else { return }
+        chatModel.pending = .link
+        Task {
+            do {
+                let url = try await account.t3ChatLinkRequest()
+                chatModel.linkURL = url
+                NSWorkspace.shared.open(url)
+            } catch {
+                toast?("Could not start linking", T3Connect.failure(for: error).detail, .error)
+            }
+            chatModel.pending = nil
+        }
+    }
+
+    private func unlinkT3Chat() {
+        guard let account, chatModel.pending == nil else { return }
+        chatModel.pending = .unlink
+        Task {
+            do {
+                try await account.unlinkT3Chat()
+                chatModel.linkURL = nil
+                chatModel.pending = nil
+                refreshT3Chat()
+            } catch {
+                chatModel.pending = nil
+                toast?("Could not unlink T3 Chat", T3Connect.failure(for: error).detail, .error)
+            }
+        }
     }
 
     private func refreshAccountPage() {

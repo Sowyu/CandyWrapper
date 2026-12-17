@@ -40,6 +40,8 @@ public struct RelayError: Error, Sendable, Equatable, CustomStringConvertible {
         case connect = "connect relay environment"
         case t3ChatLink = "get the linked T3 Chat account"
         case t3ChatLinkRequest = "start linking T3 Chat"
+        case listDevices = "list relay client devices"
+        case unlinkT3Chat = "unlink T3 Chat account"
 
         /// `ManagedRelayRequestActivity`, used for timeouts (managedRelay.ts:102-115).
         var activity: String {
@@ -51,6 +53,8 @@ public struct RelayError: Error, Sendable, Equatable, CustomStringConvertible {
             case .connect: "Relay environment connection"
             case .t3ChatLink: "Relay T3 Chat link request"
             case .t3ChatLinkRequest: "Relay T3 Chat link start"
+            case .listDevices: "Relay client device listing"
+            case .unlinkT3Chat: "Relay T3 Chat unlinking"
             }
         }
     }
