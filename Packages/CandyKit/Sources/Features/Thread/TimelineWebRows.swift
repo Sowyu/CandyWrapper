@@ -14,6 +14,8 @@ final class HtmlRenderRowView: TimelineRowView {
     private let failed = LabelView("", font: TL.font(12))
     private let open = ButtonView(nil, icon: .maximize2, variant: .glass, size: .iconXs)
     private var reference: HtmlRenderReference?
+    /// One per loaded page, as T3 keeps one per frame.
+    private var heightFollower = HtmlRenderReference.HeightFollower()
     private(set) var loading: Task<Void, Never>?
     /// The timeline's viewport overlaps the row. Off it, even inside overscan, the web view is hidden and nothing loads.
     private var contentVisible = false
@@ -76,6 +78,7 @@ final class HtmlRenderRowView: TimelineRowView {
         let dark = effectiveAppearance.isDark
         let themed = URL(string: url.absoluteString.split(separator: "#", maxSplits: 1)[0] + HtmlRenderTheme(dark: dark).fragment
                          + HtmlRenderTheme.containScrollFragment) ?? url
+        heightFollower = .init()
         frameView.activate(.init(src: themed, title: ref.title, allow: "fullscreen", dark: dark))
     }
 
@@ -129,7 +132,8 @@ final class HtmlRenderRowView: TimelineRowView {
 
     private func received(_ data: JSONValue) {
         guard let item, let ref = reference else { return }
-        if let h = HtmlRenderTheme.contentHeight(data) {
+        if let reported = HtmlRenderTheme.contentHeight(data) {
+            let h = heightFollower.follow(reported, now: ProcessInfo.processInfo.systemUptime * 1000)
             context.model?.setHtmlRenderHeight(item.id, attachmentId: ref.attachmentId, width: Double(frameView.frame.width), h)
         }
         Self.handle(data, frame: frameView, model: context.model)
@@ -353,8 +357,14 @@ final class McpAppRowView: TimelineRowView {
                 var input = target; input["uri"] = .string(uri)
                 return try await Self.unwrap { try await actions.request("mcpApps.readResource", .object(input)) }
             },
-            openLink: { [weak frame] url in
+            openLink: { [weak frame, weak self] url in
                 guard frame?.userIsActive == true else { throw McpAppHostBridge.Refusal("Links open only from a click in the app.") }
+                // A link to a thread of this machine opens it here (McpAppFrame.tsx at 6347, #51093).
+                if let link = ThreadLink(href: url), let model = self?.context.model,
+                   (link.environmentId ?? model.environmentId) == model.environmentId, let open = model.onOpenThread {
+                    open(ThreadId(link.threadId))
+                    return
+                }
                 guard let u = SafeExternalURL.parse(url) else { throw McpAppHostBridge.Refusal("Only http and https links open.") }
                 NSWorkspace.shared.open(u)
             },
@@ -562,12 +572,15 @@ final class McpAppRowView: TimelineRowView {
         closed ? 1 + 8 + 24 + 8 + 1 : CGFloat(item?.ui.webContentHeight ?? McpAppReference.defaultHeight)
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { boxHeight + 8 }
+    /// An app that asks for a border gets it outside its reported height (`box-content`, #49006).
+    private var borderWidth: CGFloat { !closed && entry?.app.prefersBorder == true ? 1 : 0 }
+
+    override func height(forWidth width: CGFloat) -> CGFloat { boxHeight + 2 * borderWidth + 8 }
 
     override func layout() {
         super.layout()
-        let box = NSRect(x: 4, y: 0, width: max(0, bounds.width - 8), height: boxHeight)
-        if fullscreen == nil { frameView.frame = box }
+        let box = NSRect(x: 4, y: 0, width: max(0, bounds.width - 8), height: boxHeight + 2 * borderWidth)
+        if fullscreen == nil { frameView.frame = box.insetBy(dx: borderWidth, dy: borderWidth) }
         frameView.roundsInRedesign = fullscreen == nil
         border.frame = box
         expand.frame = NSRect(x: max(4, box.maxX - 32), y: 8, width: 24, height: 24)

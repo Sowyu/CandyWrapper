@@ -183,7 +183,8 @@ private struct Profile {
         (["swift"], .swift),
         (["rust", "rs"], .rust),
         (["go", "golang"], .go),
-        (["java", "kotlin", "kt", "c", "cpp", "c++", "h", "hpp", "cs", "csharp", "dart", "scala", "groovy"], .genericC),
+        // CUDA `.cu` `.cuh` (highlightingExtensions.ts at 6347, #51146).
+        (["java", "kotlin", "kt", "c", "cpp", "c++", "h", "hpp", "cs", "csharp", "dart", "scala", "groovy", "cuda", "cu", "cuh"], .genericC),
         (["python", "py", "python3"], .python),
         (["bash", "sh", "zsh", "shell", "shellscript", "console", "fish"], Profile(family: .shell, lineComments: ["#"], blockComment: nil)),
         (["json", "jsonc", "json5", "jsonl"], Profile(family: .json, constants: ["true", "false"])),

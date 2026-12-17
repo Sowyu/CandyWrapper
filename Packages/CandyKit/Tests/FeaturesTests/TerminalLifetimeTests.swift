@@ -63,6 +63,23 @@ struct TerminalLifetimeTests {
         #expect(surface.terminal.getSelection() == nil)
     }
 
+    /// 6347 #57963: stepping reuses the scrollback's matches until output or a resize changes it.
+    @Test func findReusesMatchesUntilOutputChanges() {
+        let surface = TerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        surface.apply(.write(String(repeating: "line foo here\r\nplain line\r\n", count: 400)))
+        surface.layoutSubtreeIfNeeded()
+        surface.showFind()
+        surface.changeFindQuery("foo")
+        let total = surface.terminal.searchMatchSummary("foo").total
+        let start = Date()
+        for _ in 0..<40 { surface.stepFind(forward: false) }
+        print("terminal find: 40 steps over \(total) matches took \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        #expect(surface.terminal.searchMatchSummary("foo") == (total - 40, total))
+        surface.apply(.write("one more foo\r\n"))
+        #expect(surface.terminal.searchMatchSummary("foo").total == total + 1)
+        #expect(surface.terminal.searchMatchSummary("bar").total == 0)
+    }
+
     /// 6347 #46703: Add to chat numbers only the selected rows that hold text.
     @Test func selectionLinesSkipBlankRows() {
         let surface = TerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))

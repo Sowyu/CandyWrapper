@@ -34,12 +34,14 @@ final class SearchService {
     */
     func invalidate () {
         lineCache.invalidate()
+        allMatches = nil
         lastResult = nil
         lastSelection = nil
     }
 
     func reset () {
         lineCache.invalidate()
+        allMatches = nil
         state.reset()
         lastResult = nil
         lastSelection = nil
@@ -85,11 +87,23 @@ final class SearchService {
         return result
     }
 
+    /// The last `findAll` answer. Output and resizes call `invalidate`, so stepping through matches
+    /// reuses it instead of rescanning the scrollback (CandyWrapper, as T3 6347 #57963).
+    private var allMatches: (term: String, options: SearchOptions, limit: Int, results: [SearchResult])?
+
     func findAll (term: String, options: SearchOptions = SearchOptions(), limit: Int = Constants.defaultHighlightLimit) -> [SearchResult] {
         guard state.isValidSearchTerm(term) else {
             return []
         }
+        if let cached = allMatches, cached.term == term, cached.options == options, cached.limit == limit {
+            return cached.results
+        }
+        let results = scanAll(term: term, options: options, limit: limit)
+        allMatches = (term, options, limit, results)
+        return results
+    }
 
+    private func scanAll (term: String, options: SearchOptions, limit: Int) -> [SearchResult] {
         lineCache.initLinesCache()
 
         var results: [SearchResult] = []

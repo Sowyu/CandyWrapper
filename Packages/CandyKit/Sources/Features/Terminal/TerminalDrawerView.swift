@@ -217,8 +217,9 @@ public final class TerminalDrawerView: DSView {
         let ground = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) && !panes.isEmpty
             ? RedesignTokens.Surface.groundFill(dark: effectiveAppearance.isDark) : Themed.color(\.background)
         layer?.backgroundColor = ground.cgColor(in: self)
-        // `border-foreground/17` (6347 ThreadTerminalDrawer.tsx:2095-2098, #57530).
-        border.backgroundColor = Themed.color(\.foreground, 0.17).cgColor(in: self)
+        // `border-foreground/17` (6347 ThreadTerminalDrawer.tsx:2095-2098, #57530). Redesign keeps its own rule.
+        let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        border.backgroundColor = (redesign ? Themed.color(\.border, 0.8) : Themed.color(\.foreground, 0.17)).cgColor(in: self)
         if let layer {
             layer.cornerRadius = isCard ? RedesignTokens.Radius.panel : 0
             layer.cornerCurve = .continuous

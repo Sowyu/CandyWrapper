@@ -184,4 +184,11 @@ struct MarkdownTableTests {
         #expect(MarkdownLayout.tableCSV(table) == "Name,Value\n\"a,b\",\"say \"\"hello\"\"\"")
         #expect(MarkdownLayout.tableMarkdown(table).contains("a,b"))
     }
+
+    /// markdown-clipboard.test.ts at 6347 (#56738): inline code keeps repeated and edge spaces, prose collapses.
+    @Test func csvKeepsInlineCodeSpaces() throws {
+        let markdown = "| Case | Value |\n|---|---|\n| A | `\"a b\"` |\n| B | `\"a  b\"` |\n| C | `\"a,b\"` |\n| D | a  b |\n| E | `  a  ` |"
+        guard case .table(let table) = MarkdownDocument(parsing: markdown).blocks.first else { Issue.record("Expected table"); return }
+        #expect(MarkdownLayout.tableCSV(table) == "Case,Value\nA,\"\"\"a b\"\"\"\nB,\"\"\"a  b\"\"\"\nC,\"\"\"a,b\"\"\"\nD,a b\nE,\" a \"")
+    }
 }

@@ -47,6 +47,8 @@ public final class ThreadWorkspaceDialog: DialogView {
         if mode == .project {
             search.input.setAccessibilityLabel("Search projects")
             search.input.onChange = { [weak self] text in self?.query = text; self?.sync() }
+            // Escape clears a typed search before it closes the dialog (#52815).
+            search.input.escapeClears = true
             headerContent = search
             body.source = thread.worktreePath ?? current?.workspaceRoot
         }

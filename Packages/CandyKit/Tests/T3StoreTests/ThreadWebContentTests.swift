@@ -10,6 +10,21 @@ import Testing
 
     private func json(_ text: String) -> JSONValue { try! JSONValue(parsing: Data(text.utf8)) }
 
+    /// #57793: a page that keeps flipping its height within a second is held at the taller of its last two.
+    @Test func heightFollowerHoldsAPageThatChasesItsFrame() {
+        var follow = HtmlRenderReference.HeightFollower()
+        // Steady growth and slow flips follow the page.
+        #expect([300, 400, 500].map { follow.follow($0, now: 0) } == [300, 400, 500])
+        #expect(follow.follow(450, now: 2000) == 450)
+        #expect(follow.follow(40, now: 2100) == 80)
+        #expect(follow.follow(30_000, now: 2200) == 20_000)
+        var loop = HtmlRenderReference.HeightFollower()
+        let heights: [Double] = [300, 320.4, 300, 321, 300, 340, 200]
+        let shown = heights.enumerated().map { loop.follow($1, now: Double($0) * 100) }
+        // The fourth flip in a second (the sixth report) holds the taller of the last two for good.
+        #expect(shown == [300, 321, 300, 321, 300, 340, 340])
+    }
+
     private func tool(_ name: String, _ output: JSONValue, status: String = "completed") -> TurnItem {
         var o: [String: JSONValue] = ["id": .string("item-1"), "threadId": .string("t"), "type": .string("dynamic_tool"),
                                       "ordinal": .number(1), "status": .string(status), "updatedAt": .string("2026-01-01T00:00:00.000Z"),
