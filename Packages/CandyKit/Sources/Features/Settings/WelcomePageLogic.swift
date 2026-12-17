@@ -121,7 +121,15 @@ public enum WelcomePageLogic {
     public static func codexNeedsSetup(_ provider: ServerProvider, settings: JSONValue?) -> Bool {
         if provider.driver != "codex" || provider.auth?["status"]?.stringValue == "authenticated" || brokenVersion(provider) { return false }
         let state = state(provider, settings: settings)
-        return state == .install || state == .signIn || (state == .attention && available(provider))
+        return state == .install || state == .signIn || attentionNeedsSignIn(provider, state: state)
+    }
+
+    /// Claude Code and Codex report a missing sign-in, so a failed check there may be an API key or endpoint that
+    /// works and shows its message instead. Other agents check credentials only on first use (6347
+    /// welcomeSetup.logic.ts `REPORTS_SIGNED_OUT`, #53015).
+    static func attentionNeedsSignIn(_ provider: ServerProvider, state: AgentState) -> Bool {
+        state == .attention && available(provider) && provider.auth?["status"]?.stringValue != "authenticated"
+            && !["claudeAgent", "codex"].contains(provider.driver)
     }
 
     public enum CliStep: Equatable { case wait, open, done }
@@ -132,7 +140,7 @@ public enum WelcomePageLogic {
         if state == .checking { return .wait }
         if brokenVersion(provider) { return .done }
         if provider.installed && provider.auth?["status"]?.stringValue == "authenticated" { return .done }
-        let fixable = state == .install || state == .signIn || (state == .attention && available(provider))
+        let fixable = state == .install || state == .signIn || attentionNeedsSignIn(provider, state: state)
         return fixable ? .open : .done
     }
 

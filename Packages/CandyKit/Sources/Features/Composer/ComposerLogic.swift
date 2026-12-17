@@ -149,19 +149,7 @@ public enum ComposerLogic {
 
     /// `trimMessageText` (6316 packages/shared/src/model.ts:628-638, #49803): blank leading lines and trailing space go,
     /// but a message of several lines keeps its first line's indentation unless it starts with a slash command.
-    public static func trimMessageText(_ text: String) -> String {
-        var trimmed = Substring(text)
-        // `^\s*\n`: the leading whitespace up to its last line break.
-        if let cut = trimmed.prefix(while: \.isWhitespace).lastIndex(where: \.isNewline) {
-            trimmed = trimmed[trimmed.index(after: cut)...]
-        }
-        while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
-        let body = trimmed.drop(while: \.isWhitespace)
-        // `^\/[^\s/]+(?:\s|$)`
-        let command = body.dropFirst().prefix(while: { !$0.isWhitespace })
-        let slash = body.first == "/" && !command.isEmpty && !command.contains("/")
-        return trimmed.contains(where: \.isNewline) && !slash ? String(trimmed) : String(body)
-    }
+    public static func trimMessageText(_ text: String) -> String { PromptLinks.trimMessageText(text) }
 
     /// `deriveThreadTitleSeed` (client-runtime operations/threadTitle.ts:16-56): the prompt with context
     /// links as their labels and citations as plain text; image links only count. An image-only message

@@ -13,7 +13,8 @@ public final class AsyncImageView: DSView {
     private(set) var loader: Loader?
     private var failureText = ""
     private var pendingText = ""
-    private var failed = false
+    /// The image could not load and the fallback text shows.
+    private(set) var failed = false
     private var task: Task<Void, Never>?
     public var cover = true {
         didSet {

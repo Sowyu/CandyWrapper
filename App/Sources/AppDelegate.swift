@@ -878,6 +878,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         shortcuts.registerChat { threads.registerShortcuts(shortcuts) }
+        // Cites from whichever visible timeline shows the selection's toolbar, a side chat's too, and from the
+        // composer or the toolbar itself (AssistantSelectionToolbar.tsx:69-86 at 6347, #53864, #53962).
+        shortcuts.on("chat.citeSelection") { [weak window] _ in MarkdownView.citeShownSelection(in: window) }
         commands.registerShortcuts(shortcuts) { [weak threads] in threads?.composer.pickers.isModelPickerOpen ?? false }
         palette.registerShortcuts(shortcuts)
         settings.registerShortcuts(shortcuts)

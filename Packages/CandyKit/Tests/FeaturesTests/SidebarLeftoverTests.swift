@@ -169,6 +169,13 @@ struct SidebarLeftoverTests {
         #expect(P.newProjectPathPreview(root: "/t3/projects", name: "My App") == "/t3/projects/my-app")
         #expect(P.cloneDirectoryName("https://github.com/acme/widgets.git") == "widgets")
         #expect(P.cloneDirectoryName("git@github.com:acme/widgets.git") == "widgets")
+        // #45308: a `?` in an SCP parent folder is part of the path; only a real query goes.
+        for url in ["git@forge.example:team?lab/repo.git", "forge.example:team?lab/repo.git", "DOMAIN\\user@forge.example:team?lab/repo.git"] {
+            #expect(P.cloneDirectoryName(url) == "repo")
+        }
+        #expect(P.cloneDirectoryName("git@forge.example:team/what?.git") == "what")
+        #expect(P.cloneDirectoryName("git@forge.example:team/what?.git/") == "what")
+        #expect(P.cloneDirectoryName("forge.example:team/repo.git?ref=feature/main") == "repo")
         #expect(P.cloneDirectoryName("https://host:8080") == "" && P.cloneDirectoryName("https://host/acme/123") == "123")
         #expect(P.normalizePastedCloneUrl("acme/widgets") == "https://github.com/acme/widgets.git")
         #expect(P.normalizePastedCloneUrl("https://gitlab.com/a/b") == "https://gitlab.com/a/b")

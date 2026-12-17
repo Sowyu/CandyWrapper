@@ -267,8 +267,12 @@ public enum PaletteAddProjectPaths {
     /// `getCloneDirectoryName`: the repository's last path segment without `.git`; empty when a URL
     /// stops at its host or port.
     public static func cloneDirectoryName(_ value: String?) -> String {
-        let raw = value ?? ""
-        let withoutQuery = String(raw[..<(raw.firstIndex { $0 == "?" || $0 == "#" } ?? raw.endIndex)]).trimmingCharacters(in: .whitespaces)
+        let raw = (value ?? "").trimmingCharacters(in: .whitespaces)
+        // `isScpLikeCloneUrl`: `SCP_LIKE_URL`, never a Windows drive path.
+        let scpLike = raw.range(of: #"^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s\[\]]+):(?!//)(.+)$"#, options: .regularExpression) != nil
+            && raw.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) == nil
+        let withoutQuery = scpLike ? withoutScpQuery(raw)
+            : String(raw[..<(raw.firstIndex { $0 == "?" || $0 == "#" } ?? raw.endIndex)]).trimmingCharacters(in: .whitespaces)
         let scheme = withoutQuery.range(of: "://")
         // `/^[^/\\:]+@[^/\\:]+:/`: an scp-style remote such as `git@host:owner/repo.git`.
         let scp = withoutQuery.range(of: #"^[^/\\:]+@[^/\\:]+:"#, options: .regularExpression) != nil
@@ -281,6 +285,20 @@ public enum PaletteAddProjectPaths {
         let last = segments.last?.trimmingCharacters(in: .whitespaces) ?? ""
         if hasHost, segments.count == 2, !last.isEmpty, last.allSatisfy(\.isASCII), last.allSatisfy(\.isNumber) { return "" }
         return last.hasSuffix(".git") ? String(last.dropLast(4)) : last
+    }
+
+    /// `withoutScpQuery` (6347 shared/src/cloneUrl.ts, #45308): git sends SCP paths verbatim, so a `?` starts a pasted
+    /// query only in the last segment or before a `key=`, as in `repo.git?ref=feature/main`.
+    static func withoutScpQuery(_ path: String) -> String {
+        let separated = path.replacingOccurrences(of: #"(?<=/)\?[^/?=]+=.*$"#, with: "", options: .regularExpression)
+        if separated != path { return separated }
+        for pattern in [#"(?i)^(.*?\.git/*)\?[^/?=]+="#, #"^(.*?[^/?])\?(?:ref|branch|view)="#] {
+            let re = try! NSRegularExpression(pattern: pattern)
+            if let m = re.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)), let r = Range(m.range(at: 1), in: path) {
+                return String(path[r])
+            }
+        }
+        return path.replacingOccurrences(of: #"\?[^/]*/*$"#, with: "", options: .regularExpression)
     }
 
     /// `normalizePastedCloneUrl`: the `owner/repo` shorthand becomes a public GitHub HTTPS URL, a repository page

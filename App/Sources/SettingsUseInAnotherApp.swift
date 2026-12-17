@@ -194,8 +194,9 @@ extension SettingsController {
         if case .links(let links) = peerLinks[id] {
             state.dialog.linked = links.map { (environments.label($0.environmentId) ?? $0.label, $0.access, $0.status == .expired) }
         }
-        // Poll only while the tunnel is offline and the wizard shows.
-        let waiting = if case .offline = gate { true } else { false }
+        // Poll only while the wizard shows and the tunnel is offline, or open so its URL goes away when the host turns
+        // the tunnel off (6347 UseInAnotherAppDialog.tsx, #51813).
+        let waiting = switch gate { case .offline, .open: true; default: false }
         if waiting, state.poll == nil {
             state.poll = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.mcpReadLinkState() }

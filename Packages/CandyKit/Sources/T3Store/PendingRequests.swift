@@ -408,7 +408,11 @@ public enum UserInputAnswers {
     public static func build(_ questions: [UserInputQuestion], _ drafts: [String: UserInputDraft]) -> [String: UserInputAnswer]? {
         var answers: [String: UserInputAnswer] = [:]
         for question in questions {
-            guard let answer = resolve(question, drafts[question.id]) else { return nil }
+            guard let answer = resolve(question, drafts[question.id]) else {
+                // An unanswered optional question is skipped, with no entry (pendingUserInput.ts at 6347, #43380).
+                if question.required == false, drafts[question.id]?.attachmentsBlocked != true { continue }
+                return nil
+            }
             answers[question.id] = answer
         }
         return answers
@@ -446,7 +450,7 @@ public enum UserInputAnswers {
             customAnswer: custom, resolvedAnswer: resolved, usingCustomAnswer: !effective.isEmpty,
             answeredQuestionCount: questions.filter { resolve($0, drafts[$0.id]) != nil }.count,
             isLastQuestion: questions.isEmpty || i >= questions.count - 1,
-            isComplete: build(questions, drafts) != nil, canAdvance: resolved != nil)
+            isComplete: build(questions, drafts) != nil, canAdvance: active.map { build([$0], drafts) != nil } ?? false)
     }
 }
 

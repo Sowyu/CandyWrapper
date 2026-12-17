@@ -691,6 +691,8 @@ final class SidebarCommands {
         // Settling drops the pin and the snooze on the server, so Undo puts them back too.
         let pinKey = thread.pinnedAt != nil ? thread.pinOrderKey : nil
         let wasPinned = thread.pinnedAt != nil
+        // A key the thread holds means its server serves `thread.active.reorder`.
+        let activeKey = thread.activeOrderKey
         let snoozedUntil = thread.snoozedUntil
         ledger.invalidate("pin", id.rawValue)
         ledger.invalidate("snooze", id.rawValue)
@@ -711,6 +713,12 @@ final class SidebarCommands {
                 // A settle still waiting to sync is undone on this device alone, pin and snooze included.
                 if self.environments.cancelWaitingTriage(id, type: "settle") { return }
                 guard await self.attempt(title, { try await self.environments.dispatch(id, ThreadCommands.unsettle(id.localId), optimistic: .unsettle) }) else { return }
+                // Settling clears the manual Active position too, pinned or not. The server rejects an Active
+                // reorder while pinned, so it goes before the pin (threadUndo.ts at 6347, #50606).
+                if let activeKey {
+                    guard await self.attempt(title, { try await self.environments.dispatch(id, ThreadCommands.reorder(id.localId, pinned: false, orderKey: activeKey),
+                                                                                           optimistic: .reorder(pinned: false, orderKey: activeKey)) }) else { return }
+                }
                 if wasPinned {
                     guard await self.attempt(title, { try await self.environments.dispatch(id, ThreadCommands.pin(id.localId, orderKey: pinKey), optimistic: .pin(orderKey: pinKey)) }) else { return }
                 }
@@ -1551,15 +1559,23 @@ final class SidebarCommands {
     private func deleteThread(_ id: ThreadId, deleting: Set<ThreadId> = []) async -> DeleteOutcome {
         guard let thread = shell(id), let env = id.environmentId else { return .skipped }
         let all = (snapshot?.threads ?? []).filter { $0.id.environmentId == env }
-        let surviving = all.filter { $0.id == id || !deleting.contains($0.id) }
+        // Side chats and subagents go with the thread, so a worktree only they share still counts as orphaned. A
+        // partial shell may leave them out: the family read fills them in (useThreadActions.ts at 6347, #50209).
+        let familyRead = thread.worktreePath != nil ? await environments.threadFamily(env, threadId: id) : nil
+        let removed = SidebarModel.deletionCascade(all + (familyRead ?? []), roots: deleting.union([id]))
+        let surviving = all.filter { $0.id == id || !removed.contains($0.id.localId) }
         let project = snapshot?.projects.first { $0.id == thread.projectId }
         let config = threads.composer.config(env)
-        var orphan = SidebarModel.orphanedWorktreePath(surviving, threadId: id)
-        if let path = orphan, environments.hasPartialShell(env) {
-            // T3 67c3afbd58, orchestrationV2.ts:3494-3498: omitted children still own worktrees.
+        func orphaned(_ candidates: [ThreadShell]) async -> String? {
+            guard let path = SidebarModel.orphanedWorktreePath(candidates, threadId: id,
+                                                               projects: (snapshot?.projects ?? []).filter { $0.id.environmentId == env })
+            else { return nil }
+            guard environments.hasPartialShell(env) else { return path }
+            // T3 67c3afbd58, orchestrationV2.ts:3494-3498: omitted children still own worktrees. A failed read keeps it.
             let owners = try? await environments.worktreeThreadIds(env, path: path)
-            if owners?.subtracting(deleting.union([id])).isEmpty != true { orphan = nil }
+            return owners?.contains(where: { !removed.contains($0.localId) }) == false ? path : nil
         }
+        let orphan = await orphaned(surviving)
         let scratchRoot = config?.scratchWorkspaceRoot.map(SidebarModel.normalizeProjectPath)
         let isScratch = project.map { scratchRoot == SidebarModel.normalizeProjectPath($0.workspaceRoot) } ?? false
         var removeWorktree = false
@@ -1580,7 +1596,7 @@ final class SidebarCommands {
         let fallback = SidebarModel.fallbackThreadAfterDelete(all, deleted: id, deleting: deleting, order: order)
         let wasOpen = routeThreadId == id
         // A partial shell may leave side chats out (useThreadActions.ts:470-486): read the family first.
-        let family = await environments.threadFamily(env, threadId: id) ?? all
+        let family = thread.worktreePath != nil ? familyRead ?? all : await environments.threadFamily(env, threadId: id) ?? all
         do { try await environments.dispatch(id, ThreadCommands.delete(id.localId)) } catch { return .failure(error) }
         // The server deletes the side chats with the thread; their drafts and uploads go too (#29832, useThreadActions.ts:640-649).
         let sideChats = family.filter { $0.lineage.sideChat == true && $0.lineage.parentThreadId?.localId == id.localId }
@@ -1591,10 +1607,11 @@ final class SidebarCommands {
             if let fallback { threads.open(fallback) } else { threads.newThread(in: project) }
         }
         guard removeWorktree, let orphan, let project else { return .deleted }
-        if environments.hasPartialShell(env) {
-            guard let owners = try? await environments.worktreeThreadIds(env, path: orphan),
-                  owners.isEmpty else { return .deleted }
-        }
+        // Another thread may have joined the worktree while the confirmation was open (#49599).
+        var deleted = thread
+        deleted.worktreePath = orphan
+        let live = (snapshot?.threads ?? []).filter { $0.id.environmentId == env && $0.id != id && !removed.contains($0.id.localId) }
+        guard await orphaned([deleted] + live) != nil else { return .deleted }
         do {
             _ = try await environments.request(env, "vcs.removeWorktree",
                                                .object(["cwd": .string(project.workspaceRoot), "path": .string(orphan), "force": .bool(true)]))

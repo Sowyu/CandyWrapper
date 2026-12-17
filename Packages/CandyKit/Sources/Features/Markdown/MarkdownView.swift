@@ -1335,9 +1335,20 @@ public final class MarkdownView: DSView {
         return nil
     }
 
+    /// The reply whose selection toolbar shows, for the `chat.citeSelection` key.
+    private static weak var toolbarOwner: MarkdownView?
+    /// Presses the shown toolbar's Cite in `window`; false when no toolbar shows or Cite is off (selection too long).
+    public static func citeShownSelection(in window: NSWindow?) -> Bool {
+        guard let owner = toolbarOwner, owner.window === window, !owner.isHiddenOrHasHiddenAncestor,
+              let cite = owner.citeButton?.cite, cite.isEnabled else { return false }
+        cite.action?()
+        return true
+    }
+
     public func clearAssistantSelection() {
         let hadSelection = assistantRange != nil
         selectionAnchor = nil; assistantRange = nil
+        if Self.toolbarOwner === self { Self.toolbarOwner = nil }
         citeButton?.removeFromSuperview(); citeButton = nil
         if hadSelection { needsDisplay = true }
     }
@@ -1402,6 +1413,7 @@ public final class MarkdownView: DSView {
         let tail = (selectionText as NSString).substring(from: range.location)
         button.readFromHere?.action = { [weak self] in self?.clearAssistantSelection(); self?.onReadFromHere?(captured, tail) }
         citeButton?.removeFromSuperview(); citeButton = button; addSubview(button)
+        Self.toolbarOwner = self
     }
     /// The selection as copied: `selectionText` with each formula's TeX in place of its placeholder.
     /// A quote card spans its title, passage and comment boxes, and copies once for all of them.

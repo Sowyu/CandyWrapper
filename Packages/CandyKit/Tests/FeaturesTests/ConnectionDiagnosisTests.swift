@@ -62,6 +62,9 @@ struct ConnectionDiagnosisTests {
         #expect(d?.facts.contains { $0.label == "HTTP status" } == false)
         #expect(d?.headline == "T3 Code on Mac mini did not answer" && d?.moreInfoURL == nil)
         #expect(Self.diagnose(nil) == nil)
+        // 6347 #49759: a permission failure no longer reads as a refused device.
+        let denied = ConnectionFailureInfo(reason: "permission", blocked: false, detail: "Forbidden", hop: .server, via: .direct)
+        #expect(Self.diagnose(denied, via: .direct)?.headline == "This device does not have permission to access Mac mini")
     }
 
     /// Copy diagnostics carries no credentials, whatever an error quotes.

@@ -321,6 +321,17 @@ struct ModelPickerTests {
         #expect(!ComposerSelectionStore.pickMatchesThread(high, ModelSelection(instanceId: "claudeAgent", model: "m")))
         #expect(!ComposerSelectionStore.pickMatchesThread(ModelSelection(instanceId: "claudeAgent", model: "m", selections: [.init(id: "fastMode", value: .bool(true))]),
                                                           ModelSelection(instanceId: "claudeAgent", model: "m")))
+        // model.test.ts at 6347 (#47083): same-id order counts, distinct ids don't, and only the first fastMode counts.
+        func sel(_ options: [(String, ProviderOptionValue)]) -> ModelSelection {
+            ModelSelection(instanceId: "codex", model: "gpt-5.6", selections: options.map { .init(id: $0.0, value: $0.1) })
+        }
+        #expect(!ComposerSelectionStore.pickMatchesThread(sel([("reasoningEffort", .string("low")), ("reasoningEffort", .string("high"))]),
+                                                          sel([("reasoningEffort", .string("high")), ("reasoningEffort", .string("low"))])))
+        #expect(ComposerSelectionStore.pickMatchesThread(sel([("caf\u{e9}", .string("a")), ("cafe\u{301}", .string("b"))]),
+                                                         sel([("cafe\u{301}", .string("b")), ("caf\u{e9}", .string("a"))])))
+        let firstOff = sel([("fastMode", .bool(false)), ("fastMode", .bool(true))])
+        #expect(!ComposerSelectionStore.pickMatchesThread(sel([("fastMode", .bool(true))]), firstOff))
+        #expect(ComposerSelectionStore.pickMatchesThread(sel([]), firstOff))
     }
 
     @Test func resolutionAndPicks() throws {
@@ -421,10 +432,13 @@ struct ModelPickerTests {
         store.seedNewDraft("new", carry: carry, carriedFromSameDraft: true, projectDefault: nil, alreadyOpen: true)
         #expect(store.resolve("new", ctx).modelSlug == "claude-fable-5-1")
 
+        // An explicit pick stands while the draft is open, and goes when it is reopened from elsewhere (#47951).
         store.pickModel("new", instance: "claudeAgent", model: "claude-haiku-5-5", ctx)
+        store.seedNewDraft("new", carry: carry, carriedFromSameDraft: true, projectDefault: projectDefault, alreadyOpen: true)
+        #expect(store.resolve("new", ctx).modelSlug == "claude-haiku-5-5" && store.drafts["new"]?.explicit == true)
         store.seedNewDraft("new", carry: carry, carriedFromSameDraft: false, projectDefault: nil, alreadyOpen: false)
         r = store.resolve("new", ctx)
-        #expect(r.modelSlug == "claude-haiku-5-5")
+        #expect(r.modelSlug == "claude-opus-5-5" && store.drafts["new"]?.explicit == false)
     }
 }
 

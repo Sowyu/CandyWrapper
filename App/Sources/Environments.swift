@@ -447,7 +447,13 @@ final class Environments {
         var registration = EnvironmentRegistration(environmentId: d.environmentId, label: d.label, httpBaseURL: result.baseURL, machine: d.platform?.machine)
         registration.sshTarget = bootstrap.target; registration.sshAlias = bootstrap.target.alias
         let catalog = self.catalog, token = result.token, toSave = registration
-        let stored = try await Task.detached { try catalog.add(toSave, token: token) }.value
+        var stored = try await Task.detached { try catalog.add(toSave, token: token) }.value
+        // Connecting a switched-off SSH environment turns it back on (6347 onboarding.ts, #46020).
+        if !stored.enabled {
+            let id = stored.environmentId
+            try await Task.detached { try catalog.setEnabled(true, environmentId: id) }.value
+            stored.enabled = true
+        }
         upsertSaved(stored)
         addRemote(environmentId: d.environmentId, label: d.label, machine: d.platform?.machine, cached: cache.load(environmentId: d.environmentId)?.snapshot) {
             ShellSession(environmentId: d.environmentId, baseURL: result.baseURL, token: token, cached: $0, connectionMethod: "ssh")

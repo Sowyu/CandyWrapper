@@ -22,6 +22,11 @@ struct ComposerPromptSuggestionTests {
         // #33706: a steered message leaves its queued run cancelled before it started; the suggestion stays.
         let steered = try Self.run("r2", 2, "cancelled", started: false, completed: "2026-01-01T00:00:06.000Z")
         #expect(ComposerPromptSuggestion.offered(suggestion, latestRunId: RunId("r2"), runs: [done, steered]) == suggestion)
+        // threadActivityAnnouncement.test.ts at 6347 (#57123): Edit from here rolled back the stopped run after it.
+        let rolled = try Self.run("r2", 2, "rolled_back", completed: "2026-01-01T00:00:06.000Z")
+        #expect(ComposerPromptSuggestion.offered(suggestion, latestRunId: RunId("r2"), runs: [done, rolled]) == suggestion)
+        let ownRolled = try Self.run("r1", 1, "rolled_back", completed: "2026-01-01T00:00:05.000Z")
+        #expect(ComposerPromptSuggestion.offered(suggestion, latestRunId: RunId("r2"), runs: [ownRolled, rolled]) == nil)
         // The shell named a run the projection doesn't have yet.
         #expect(ComposerPromptSuggestion.offered(suggestion, latestRunId: RunId("r3"), runs: [done]) == nil)
         #expect(ComposerPromptSuggestion.decode(.null) == nil)

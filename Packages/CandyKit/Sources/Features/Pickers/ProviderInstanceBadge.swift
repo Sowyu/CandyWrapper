@@ -31,7 +31,45 @@ public struct ProviderBadge: Equatable {
     /// another instance of the same driver in the catalog.
     // ponytail: ACP registry instances count as one driver here; T3 tells them apart by agent id, add it with ACP glyphs
     public static func shows(_ entry: ProviderInstanceEntry, in catalog: ProviderCatalog) -> Bool {
-        accent(entry) != nil || catalog.entries.filter { $0.driver == entry.driver }.count > 1
+        accent(entry) != nil || catalog.entries.filter { isSibling(entry, $0) }.count > 1
+    }
+
+    /// `isBadgeSibling` (providerInstanceDisplay.ts at 6347): instances whose logos look alike. An enabled one doesn't
+    /// count a disabled one; all disabled still tell each other apart for old threads.
+    static func isSibling(_ entry: ProviderInstanceEntry, _ candidate: ProviderInstanceEntry) -> Bool {
+        candidate.driver == entry.driver && !(entry.provider.enabled && !candidate.provider.enabled)
+    }
+
+    /// `resolveProviderInstanceInitials` (providerInstanceDisplay.ts at 6347, #57154): siblings with the same initials
+    /// drop the words they all start with ("Job Harness · Owen" and "Job Harness · Angel" read OW and AN). Siblings
+    /// are assigned in order, each reserving its pick, so no two share a pair.
+    public static func initials(_ entry: ProviderInstanceEntry, in entries: [ProviderInstanceEntry]) -> String {
+        let siblings = entries.filter { isSibling(entry, $0) }
+        let own = siblings.map { ProviderIcon.initials($0.displayName) }
+        var taken = Set(own)
+        for (index, sibling) in siblings.enumerated() {
+            let group = siblings.indices.filter { own[$0] == own[index] }.map { siblings[$0].displayName }
+            let resolved = group.count > 1
+                ? distinguishingInitials(sibling.displayName, group: group).first { !$0.isEmpty && !taken.contains($0) } ?? own[index]
+                : own[index]
+            taken.insert(resolved)
+            if sibling.id == entry.id { return resolved }
+        }
+        return ProviderIcon.initials(entry.displayName)
+    }
+
+    /// `distinguishingInitials`: pairs that tell one of several same-initials siblings apart, best first.
+    static func distinguishingInitials(_ name: String, group: [String]) -> [String] {
+        let lowered = group.map { ProviderIcon.initialsWords($0).map { $0.lowercased() } }
+        let first = lowered.first ?? []
+        var shared = 0
+        while shared < first.count, lowered.dropFirst().allSatisfy({ shared < $0.count && $0[shared] == first[shared] }) { shared += 1 }
+        let words = ProviderIcon.initialsWords(name)
+        let ownWords = Array(words.dropFirst(shared))
+        guard shared > 0, let firstOwn = ownWords.first else { return [] }
+        func glyph(_ word: String) -> String { ProviderIcon.glyphs(word).first?.uppercased() ?? "" }
+        return [ProviderIcon.initials(ownWords.joined(separator: " ")), glyph(words[0]) + glyph(firstOwn),
+                glyph(words[shared - 1]) + glyph(firstOwn)]
     }
 
     public static func accent(_ entry: ProviderInstanceEntry) -> String? {
@@ -44,25 +82,62 @@ public struct ProviderBadge: Equatable {
     /// sites apply it only with an accent (ModelPickerSidebar.tsx:215).
     static func make(_ entry: ProviderInstanceEntry, in catalog: ProviderCatalog, size: Size, overhang: CGFloat, ring: NSColor) -> ProviderBadge? {
         guard shows(entry, in: catalog) else { return nil }
-        return ProviderBadge(initials: ProviderIcon.initials(entry.displayName), accent: accent(entry), size: size, overhang: overhang, ring: ring)
+        return ProviderBadge(initials: initials(entry, in: catalog.entries), accent: accent(entry), size: size, overhang: overhang, ring: ring)
     }
 }
 
 extension ProviderIcon {
     /// `providerInstanceInitials`: the first two characters of one word, or the first character of
-    /// each of the first two words, upper-cased (providerInstanceDisplay.ts:30-46 at 3814). Punctuation separates words,
-    /// so "Codex (hub)" reads CH; an apostrophe inside a word stays ("Theo's Codex" is TC), a quoting one doesn't.
+    /// each of the first two words, upper-cased (providerInstanceDisplay.ts at 6347).
     nonisolated static func initials(_ label: String) -> String {
-        let apostrophes: Set<Character> = ["'", "\u{2019}"]
-        let spaced = String(label.map { c -> Character in
-            !apostrophes.contains(c) && c.isPunctuation ? " " : c
-        })
-        let words = spaced.split(whereSeparator: \.isWhitespace)
-            .map { $0.drop(while: { apostrophes.contains($0) }).reversed().drop(while: { apostrophes.contains($0) }).reversed() }
-            .map { String($0) }.filter { !$0.isEmpty }
+        let words = initialsWords(label)
         guard let first = words.first else { return "" }
-        if words.count == 1 { return String(first.prefix(2)).uppercased() }
-        return words.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+        if words.count == 1 { return glyphs(first).prefix(2).joined().uppercased() }
+        return words.prefix(2).map { glyphs($0).first?.uppercased() ?? "" }.joined()
+    }
+
+    /// `providerInstanceWords`: punctuation separates words, so "Codex (hub)" reads CH; an apostrophe inside a word
+    /// stays ("Theo's Codex" is TC), a quoting one doesn't. A single camel-case word splits at its humps, so
+    /// "ClaudeProx" is CP, but "ClaudeProx Work" keeps its own words and is CW.
+    nonisolated static func initialsWords(_ label: String) -> [String] {
+        let apostrophes: Set<Character> = ["'", "\u{2019}"]
+        func words(_ text: String) -> [String] {
+            // Per scalar like JS `split(/\s+/u)`: a space and the marks after it are two pieces, not one Character.
+            text.unicodeScalars.split(whereSeparator: \.properties.isWhitespace).map { word -> String in
+                var w = Substring(String(String.UnicodeScalarView(word)))
+                while let c = w.first, apostrophes.contains(c) { w.removeFirst() }
+                while let c = w.last, apostrophes.contains(c) { w.removeLast() }
+                return String(w)
+            }.filter { !$0.isEmpty }
+        }
+        // Per scalar, as `[^\P{P}'’]+` is, so a keycap's `#` goes and leaves its marks.
+        var spaced = String.UnicodeScalarView()
+        for s in label.precomposedStringWithCanonicalMapping.unicodeScalars {
+            let punctuation = s != "'" && s != "\u{2019}" && [.connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+                .initialPunctuation, .finalPunctuation, .otherPunctuation].contains(s.properties.generalCategory)
+            spaced.append(punctuation ? " " : s)
+        }
+        var out = words(String(spaced))
+        if out.count == 1 {
+            var split = "", previousLower = false
+            for c in out[0] {
+                if previousLower, c.isUppercase { split.append(" ") }
+                split.append(c)
+                previousLower = c.isLowercase
+            }
+            out = words(split)
+        }
+        return out
+    }
+
+    /// `providerInstanceGlyphs`: whole user-perceived characters, without marks left behind by stripped punctuation
+    /// (the keycap of "#️⃣ Work").
+    nonisolated static func glyphs(_ word: String) -> [String] {
+        word.map(String.init).filter { glyph in
+            !glyph.unicodeScalars.allSatisfy { s in
+                s.value == 0x200D || [.nonspacingMark, .spacingMark, .enclosingMark].contains(s.properties.generalCategory)
+            }
+        }
     }
 
     /// The glyph with its badge on top; nil `badge` returns the glyph alone.

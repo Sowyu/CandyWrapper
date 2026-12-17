@@ -30,6 +30,8 @@ final class ComposerController {
     /// The dictation error pill's Settings: Settings, Voice.
     var openVoiceSettings: (() -> Void)?
     private var settingsWorkspaceTask: Task<Void, Never>?
+    /// The last t3.json each environment and root answered with, `.some(nil)` when it had none.
+    private var projectFileReads: [String: String?] = [:]
     private var settingsWorkspaceSendPending = false
     /// Pull request checkouts running for drafts, by draft id: a send from one waits for its gate
     /// (`trackPendingDraftCheckout`, 6316 lib/draftWorkspaceDefaults.ts:41-66).
@@ -231,13 +233,23 @@ final class ComposerController {
         let driver = provider == "claude" ? "claudeagent" : provider
         let usable = pickers.context.catalog.entries.map(\.provider)
             .filter { $0.driver.lowercased() == driver && $0.enabled && $0.availability != "unavailable" }
-        let instance = usable.first { $0.status == .ready } ?? usable.first { $0.status == .warning }
-        let requested = instance.flatMap { i in model.flatMap { ThreadRelationships.resolveModel(i.models, $0)?.slug } }
-        guard let instance, let slug = requested ?? (instance.models.first { $0.isDefault == true } ?? instance.models.first)?.slug else {
+        // Ready instances, then warning ones, are searched for the requested model; else the first one's
+        // default stands in (promptLinks.ts at 6347, #44672).
+        let candidates = usable.filter { $0.status == .ready } + usable.filter { $0.status == .warning }
+        if let model {
+            for candidate in candidates {
+                if let slug = ThreadRelationships.resolveModel(candidate.models, model)?.slug {
+                    pickers.select(candidate.instanceId, model: slug)
+                    return nil
+                }
+            }
+        }
+        guard let instance = candidates.first,
+              let slug = (instance.models.first { $0.isDefault == true } ?? instance.models.first)?.slug else {
             return "The link asked for \(provider), which is not set up here, so your default model is used."
         }
         pickers.select(instance.instanceId, model: slug)
-        guard let model, requested == nil else { return nil }
+        guard let model else { return nil }
         return "The link asked for \(model), which \(provider) does not offer here, so its default model is used."
     }
 
@@ -374,6 +386,9 @@ final class ComposerController {
     private var sendAfterRetry: [String: (text: String, mode: ComposerLogic.SendMode, background: Bool)] = [:]
     /// Images still being prepared per draft key: they hold their attachment slots.
     private var preparingImages: [String: Int] = [:]
+    /// A sent draft's key to its thread's, so a SnapShot captured while the first message went out lands in the
+    /// thread (`getPromotedDraftRedirect`, SnapShotCoordinator.tsx at 6347, #51821). A failed launch takes it back.
+    private var promotedDrafts: [String: String] = [:]
     /// Drafts with a `:skill` file read in flight; a send waits until it lands.
     private var skillReads: Set<String> = []
     /// Bumped when a draft is discarded, so images it was still preparing are dropped (#36732).
@@ -1332,15 +1347,29 @@ final class ComposerController {
         guard session.envMode == nil, let environment = project.id.environmentId else { return }
         let environments = environments
         settingsWorkspaceTask = Task { [weak self] in
-            let reply = try? await environments.request(environment, "projects.readFile", .object(["cwd": .string(project.workspaceRoot), "relativePath": .string("t3.json")]))
+            // A refresh that fails, or stalls on a reconnecting host for 5 s, keeps the last file read
+            // (t3ProjectFileDefaults.ts at 6347, #47044).
+            let key = environment + "\u{0}" + project.workspaceRoot
+            let lastRead = self?.projectFileReads[key]
+            let input: JSONValue = .object(["cwd": .string(project.workspaceRoot), "relativePath": .string("t3.json")])
+            let reply = lastRead == nil
+                ? try? await environments.request(environment, "projects.readFile", input)
+                : try? await environments.request(environment, "projects.readFile", input, timeout: .seconds(5))
             guard !Task.isCancelled, let self else { return }
             self.settingsWorkspaceTask = nil
+            let contents: String?
+            if let reply {
+                contents = reply["truncated"]?.boolValue == true ? nil : reply["contents"]?.stringValue
+                self.projectFileReads[key] = .some(contents)
+            } else {
+                contents = lastRead ?? nil
+            }
             guard case .draft(let current) = self.target, current.draftId == session.draftId,
                   current.projectId == session.projectId, current.envMode == nil else { return }
             let settings = ServerSettingsValues(self.serverConfigs[environment]?.settings.raw)
             let configured = SettingsProjectWorkspaceDefaults.resolveWithSource(settings: settings, projectId: project.id.localId.rawValue,
                 legacy: .init(defaultThreadEnvMode: project.defaultThreadEnvMode),
-                contents: reply?["truncated"]?.boolValue == true ? nil : reply?["contents"]?.stringValue)
+                contents: contents)
             let mode = SettingsProjectWorkspaceDefaults.newThreadEnvMode(
                 configured: configured.mode, source: configured.source, workspaceRoot: project.workspaceRoot,
                 newProjectsRoot: self.serverConfigs[environment]?.newProjectsRoot,
@@ -1429,6 +1458,16 @@ final class ComposerController {
     /// The draft's "Run on" control: shown with a choice of machines or on a machine other than this one
     /// (`shouldShowEnvironmentIndicator`, BranchToolbar.logic.ts:59-65), a static label without a choice.
     private func updateRunOn() {
+        // An Auto balance draft leaves a machine that went offline, unless its attachments or a send in flight pin it
+        // there (`needsLoadBalancing`, 6347 useDraftEnvironmentRouting.ts, #55121).
+        if case .draft(var s) = target, let balanced = s.loadBalancedEnvironmentId, s.environmentSelection != "manual",
+           currentAttachments.isEmpty, promotedDrafts[s.draftId] == nil, pendingMessageId == nil,
+           environments.state(balanced)?.status != .connected {
+            s.loadBalancedEnvironmentId = nil
+            loadBalanceFailed.remove(s.draftId)
+            if let key = sessions.first(where: { $0.value.draftId == s.draftId })?.key { sessions[key] = s }
+            target = .draft(s)
+        }
         guard case .draft(let session) = target, let group = group(of: ProjectId(session.projectId)) else {
             if case .thread = target { return } // GitController supplies the active thread's context.
             panel.showsContextStrip = false
@@ -1491,8 +1530,34 @@ final class ComposerController {
         return true
     }
 
+    /// The branch a new worktree starts from, which follows the draft to another machine when it exists there
+    /// (`worktreeBase`, useDraftEnvironmentRouting.ts at 6347, #52182).
+    static func worktreeBase(_ session: DraftSession) -> String? {
+        session.envMode == .worktree && session.worktreePath == nil ? session.branch : nil
+    }
+
+    /// Drops a carried base the destination lacks, so the branch toolbar seeds that machine's default instead
+    /// (`readWorktreeBase`, useDraftEnvironmentRouting.ts at 6347, #52182, #47714). A failed read keeps the base.
+    private func confirmWorktreeBase(_ base: String, draftId: String, project: ProjectShell) {
+        guard let environment = project.id.environmentId, !project.workspaceRoot.isEmpty else { return }
+        let environments = environments, cwd = project.workspaceRoot
+        Task { [weak self] in
+            var cursor: Int?
+            repeat {
+                guard let reply = try? await environments.request(environment, VcsRPC.listRefs,
+                                                                   VcsRPC.findRefInput(cwd: cwd, name: base, cursor: cursor), timeout: .seconds(5)),
+                      let page = try? reply.decode(as: VcsListRefsResult.self) else { return }
+                if page.refs.contains(where: { $0.name == base }) { return }
+                cursor = page.nextCursor
+            } while cursor != nil
+            self?.updateDraft(id: draftId) { draft in
+                if draft.projectId == project.id.rawValue, draft.worktreePath == nil, draft.branch == base { draft.branch = nil }
+            }
+        }
+    }
+
     /// "Auto balance" picked (`onAutoEnvironment`, ChatView.tsx:4398-4428): the draft drops its machine, branch and
-    /// worktree and samples again.
+    /// worktree, keeping a new worktree's base (#52182), and samples again.
     private func chooseAutomaticEnvironment() {
         guard case .draft(var session) = target, pendingMessageId == nil, let group = group(of: ProjectId(session.projectId)) else { return }
         guard currentAttachments.isEmpty else {
@@ -1501,7 +1566,8 @@ final class ComposerController {
         }
         loadBalanceTask?.cancel(); loadBalanceTask = nil
         loadBalanceFailed.remove(session.draftId)
-        session.environmentSelection = "auto"; session.loadBalancedEnvironmentId = nil; session.branch = nil; session.worktreePath = nil
+        session.environmentSelection = "auto"; session.loadBalancedEnvironmentId = nil
+        session.branch = Self.worktreeBase(session); session.worktreePath = nil
         let key = sessions.first { $0.value.draftId == session.draftId }?.key ?? group.key
         sessions[key] = session; target = .draft(session)
         sampleLoadBalance()
@@ -1517,7 +1583,7 @@ final class ComposerController {
             .filter { $0["kind"]?.stringValue == "thread" }.compactMap { $0["environmentId"]?.stringValue }
         return runOnTargets(group).filter { candidate in
             let env = candidate.option.environmentId
-            guard environments.session(env) != nil, (weights[env] ?? 50) > 0, threads.allSatisfy({ $0 == env }) else { return false }
+            guard environments.state(env)?.status == .connected, (weights[env] ?? 50) > 0, threads.allSatisfy({ $0 == env }) else { return false }
             return providers(env).contains { p in
                 p.instanceId == selection.instanceId && p.enabled && p.installed && p.status != .error
                     && p.auth?["status"]?.stringValue != "unauthenticated" && p.availability != "unavailable"
@@ -1555,9 +1621,11 @@ final class ComposerController {
             guard case .draft(var current) = self.target, current.draftId == draftID, current.environmentSelection != "manual" else { return }
             if let chosen = ProviderLoadBalanceLogic.choose(snapshots, now: Date().timeIntervalSince1970 * 1000),
                let project = candidates.first(where: { $0.option.environmentId == chosen })?.project {
+                let moved = project.id.rawValue != current.projectId
                 self.flushPrompt(); Self.retarget(&current, to: project)
                 current.environmentSelection = "auto"; current.loadBalancedEnvironmentId = chosen
                 self.sessions[key] = current; self.target = .draft(current); self.syncSidebarDrafts(); self.onTargetChange?()
+                if moved, let base = Self.worktreeBase(current) { self.confirmWorktreeBase(base, draftId: draftID, project: project) }
             } else {
                 self.loadBalanceFailed.insert(draftID)
             }
@@ -1615,10 +1683,16 @@ final class ComposerController {
         let key = sessions.first { $0.value.draftId == session.draftId }?.key ?? groupKey
         loadBalanceTask?.cancel(); loadBalanceTask = nil
         session.environmentSelection = "manual"; session.loadBalancedEnvironmentId = nil
+        // Another project drops the old machine's branch and worktree; only a new worktree's base goes along (#52182).
+        let moved = project.id.rawValue != session.projectId
+        let base = moved ? Self.worktreeBase(session) : nil
+        if moved { session.branch = base; session.worktreePath = nil }
         Self.retarget(&session, to: project)
         sessions[key] = session
-        pickers.store.seedNewDraft(session.draftId, carry: (nil, nil), carriedFromSameDraft: true, projectDefault: nil, alreadyOpen: true)
+        // The machine the draft is already on keeps its model (useDraftEnvironmentRouting.ts at 6347, #44945).
+        if moved { pickers.store.seedNewDraft(session.draftId, carry: (nil, nil), carriedFromSameDraft: true, projectDefault: nil, alreadyOpen: true) }
         target = .draft(session)
+        if let base { confirmWorktreeBase(base, draftId: session.draftId, project: project) }
         scheduleSave()
         refresh()
         syncSidebarDrafts()
@@ -2571,7 +2645,7 @@ final class ComposerController {
         if case .draft(let session) = target {
             guard !fanoutInFlight.contains(session.draftId) else { return }
             // A failed fan-out can leave one model selected and enter the single-send path.
-            let retryKey = fanoutRetryKey(session.draftId, selection)
+            let retryKey = fanoutRetryKey(session.draftId, selection, text: messageText)
             if let thread = uncertainFanout[retryKey] {
                 showFanoutRetry(retryKey, thread: thread, model: selection.model)
                 return
@@ -2757,6 +2831,7 @@ final class ComposerController {
             // First send of a draft: one launchThread; the thread exists after the reply (05-composer.jsonl).
             // The launch takes a thread id of its own and the draft leaves the store (`NewThreadDraftLaunch`).
             let (session, sessionKey) = NewThreadDraftLaunch.begin(stored, in: &sessions)
+            promotedDrafts[session.draftId] = session.threadId
             // The sidebar shows the new thread as Setting up until the server owns the send (#33783).
             sidebar?.state.launchingThreadIds.insert(ThreadId(session.threadId))
             self.target = .draft(session)
@@ -2811,6 +2886,7 @@ final class ComposerController {
                     // draft holds the project's key, the failed one keeps its own id so its prompt has a home.
                     let restored = NewThreadDraftLaunch.restore(session, key: sessionKey, in: &sessions)
                         ?? NewThreadDraftLaunch.restore(session, key: session.draftId, in: &sessions)
+                    self.promotedDrafts[session.draftId] = nil
                     if let restored, self.target == .draft(session) { self.target = .draft(restored) }
                     scheduleSave()
                     restoreAttachments(attachments, key: picksKey)
@@ -3008,7 +3084,7 @@ final class ComposerController {
         let key = session.draftId
         guard !fanoutInFlight.contains(key) else { return }
         for selection in selections {
-            let retryKey = fanoutRetryKey(key, selection)
+            let retryKey = fanoutRetryKey(key, selection, text: messageText)
             if let thread = uncertainFanout[retryKey] {
                 showFanoutRetry(retryKey, thread: thread, model: selection.model)
                 return
@@ -3052,7 +3128,7 @@ final class ComposerController {
                     guard let error else { continue }
                     failed.append(s)
                     guard let self else { continue }
-                    let retryKey = self.fanoutRetryKey(key, s)
+                    let retryKey = self.fanoutRetryKey(key, s, text: messageText)
                     let thread = ThreadId(threadId).scoped(to: ProjectId(session.projectId).environmentId ?? "")
                     self.uncertainFanout[retryKey] = thread
                     self.showFanoutRetry(retryKey, thread: thread, model: s.model, message: Self.message(error))
@@ -3108,9 +3184,11 @@ final class ComposerController {
             }), timeout: 0)
     }
 
-    private func fanoutRetryKey(_ draft: String, _ selection: ModelSelection) -> String {
+    /// A new prompt is a new start, so a failed launch blocks only the same text, whose context tokens carry their
+    /// ids (useMultipleModelSend.ts at 6347, #44454).
+    private func fanoutRetryKey(_ draft: String, _ selection: ModelSelection, text: String) -> String {
         // Length-delimited fields avoid collisions in user-defined model ids.
-        [draft, selection.instanceId.rawValue, selection.model].map { "\($0.utf8.count):\($0)" }.joined()
+        [draft, selection.instanceId.rawValue, selection.model, text].map { "\($0.utf8.count):\($0)" }.joined()
     }
 
     /// ChatView.tsx:9503-9616. Any sent request can have succeeded despite a missing response.
@@ -3188,6 +3266,7 @@ final class ComposerController {
         let restored = NewThreadDraftLaunch.restore(session, key: key, in: &sessions)
             ?? NewThreadDraftLaunch.restore(session, key: session.draftId, in: &sessions)
         let draftId = session.draftId
+        promotedDrafts[draftId] = nil
         if (prompts[draftId] ?? "").isEmpty { prompts[draftId] = text }
         restoreAttachments(attachments, key: draftId)
         scheduleSave()
@@ -3244,9 +3323,10 @@ final class ComposerController {
         return !(projection?.messages.isEmpty ?? true)
     }
 
-    /// While a question or approval owns the composer, its text answers that, not the agent (ChatView.tsx:2581-2582).
+    /// While a question, approval or queued edit owns the composer, its text belongs to that, not the next send
+    /// (ChatView.tsx at 6347, #45021).
     private var freshSessionCommandAvailable: Bool {
-        freshSessionAvailable && requests.approvals.isEmpty && requests.userInputs.isEmpty
+        freshSessionAvailable && requests.approvals.isEmpty && requests.userInputs.isEmpty && queuedEdit == nil
     }
 
     private func armFreshSession(_ key: String) {
@@ -4892,7 +4972,8 @@ extension ComposerController {
             // `holdsOnlyText`: no attachments, contexts or reply.
             guard currentAttachments.isEmpty, ComposerContext.referencedIds(trimmed).isEmpty,
                   draftKey.flatMap({ replyTargets[$0] }) == nil else { return false }
-            return (usageLimitsOffered && UsageLimitsLogic.isUsageLimitsCommand(trimmed))
+            // A queued edit saves `/usage-limits` as its text (ChatView.tsx at 6347, #45013).
+            return (usageLimitsOffered && queuedEdit == nil && UsageLimitsLogic.isUsageLimitsCommand(trimmed))
                 || (pickers.current.entry?.driver == "codex" && pickers.currentMultiple == nil && ComposerLogic.isCodexFeedbackCommand(trimmed))
                 || (freshSessionCommandAvailable && ComposerMenus.isClearCommand(trimmed))
         }
@@ -5248,9 +5329,11 @@ extension ComposerController {
         var attachment = ComposerAttachment(kind: .image, name: prepared.name, mimeType: prepared.mimeType,
                                             sizeBytes: prepared.sizeBytes, fileURL: prepared.url, environmentId: env)
         attachment.snapShotSource = snapShotSource
-        draftAttachments[key, default: []].append(attachment)
+        // The draft may have been sent while the capture was read.
+        let landing = promotedDrafts[key] ?? key
+        draftAttachments[landing, default: []].append(attachment)
         persistDraftAttachments()
-        startUpload(attachment.id, key: key)
+        startUpload(attachment.id, key: landing)
         refresh()
         return attachment.id
     }
@@ -5552,8 +5635,7 @@ extension ComposerController {
                 continue
             case .image:
                 var image = file
-                if let inferred = ComposerAttachmentRules.inferImageMimeType(name: file.name),
-                   file.mimeType.isEmpty || file.mimeType == "application/octet-stream" { image.mimeType = inferred }
+                if let inferred = ComposerAttachmentRules.imageMimeTypeOverride(name: file.name, mimeType: file.mimeType) { image.mimeType = inferred }
                 images.append(image)
             case .file:
                 let size = (try? file.url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])).flatMap { $0.isDirectory == true ? 0 : $0.fileSize } ?? 0
@@ -7416,7 +7498,11 @@ extension ComposerController {
             : shell == nil ? "This environment is unavailable"
             : !requests.isEmpty ? "Answer the open request first"
             : showPlan ? "Choose what to do with the plan first" : nil
-        compactUnavailable = gate.disabled
+        // A typed /compact queues behind a running turn, so the slash menu keeps it then; only the
+        // immediate compaction waits for idle (`compactThreadUnavailable`, ChatView.tsx at 6347, #43595).
+        var slashGate = gate
+        if composer.runState.canInterrupt || composer.isBusy { slashGate.busyReason = nil }
+        compactUnavailable = slashGate.disabled
         // ChatComposer.tsx:2154-2155, 7669-7673: no provider at all, a send or a connect also disable the button.
         let noProvider = provider == nil
         let selection = thread?.modelSelection ?? pickers.current.modelSelection

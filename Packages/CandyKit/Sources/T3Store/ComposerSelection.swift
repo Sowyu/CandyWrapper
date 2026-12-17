@@ -344,14 +344,16 @@ public final class ComposerSelectionStore {
     }
 
     /// A new-thread surface opens draft `key` (useHandleNewThread.ts:236-275, 390-405). An explicit model pick
-    /// stands; otherwise the project default, else the carried model, replaces the seed, and with neither the
+    /// stands while the draft is already open; otherwise the project default, else the carried model, replaces the seed, and with neither the
     /// sticky state applies (`resolveNewThreadModelSelectionOverride`, chatThreadActions.ts:47-57). The carried
     /// interaction mode applies, and a draft that wasn't already open goes back to the default access mode.
     public func seedNewDraft(_ key: String, carry: (model: ModelSelection?, interaction: InteractionMode?), carriedFromSameDraft: Bool,
                              projectDefault: ModelSelection?, alreadyOpen: Bool) {
         let before = drafts[key]
         var draft = before ?? ComposerModelDraft()
-        if !draft.explicit {
+        // A draft reopened from elsewhere drops even an explicit pick (useHandleNewThread.ts:330-343 at 6347, #47951).
+        if !draft.explicit || !alreadyOpen {
+            draft.explicit = false
             draft.activeInstance = nil
             draft.selectionByInstance = [:]
             if let s = projectDefault ?? (carriedFromSameDraft ? nil : carry.model) {
@@ -405,12 +407,21 @@ public final class ComposerSelectionStore {
 
     /// `draftModelPickMatchesThread` (packages/shared/src/model.ts:119-131): the same instance, model and options in
     /// any order, with `fastMode: false` counted as unset because mobile omits it.
+    /// Readers use the first entry for an id, so options sort by id alone and same-id order survives; only the first
+    /// `fastMode` counts (model.ts at 6347, #47083).
     public static func pickMatchesThread(_ pick: ModelSelection, _ thread: ModelSelection) -> Bool {
-        func options(_ s: ModelSelection) -> [String] {
-            s.optionSelections.filter { $0.id != "fastMode" || $0.value != .bool(false) }.map { o in
+        // UTF-16 units, as JavaScript compares: "café" composed and decomposed are different ids.
+        func options(_ s: ModelSelection) -> [[UInt16]] {
+            let all = s.optionSelections
+            let fast = all.first { $0.id == "fastMode" }.flatMap { $0.value == .bool(false) ? nil : $0 }
+            let kept = all.filter { $0.id != "fastMode" } + (fast.map { [$0] } ?? [])
+            return kept.enumerated().sorted { a, b in
+                a.element.id.utf16.elementsEqual(b.element.id.utf16) ? a.offset < b.offset
+                    : a.element.id.utf16.lexicographicallyPrecedes(b.element.id.utf16)
+            }.map { _, o in
                 let value = switch o.value { case .string(let v): "s" + v; case .bool(let b): b ? "b1" : "b0" }
-                return o.id + "\u{0}" + value
-            }.sorted()
+                return Array((o.id + "\u{0}" + value).utf16)
+            }
         }
         return pick.instanceId == thread.instanceId && pick.model == thread.model && options(pick) == options(thread)
     }

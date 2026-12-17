@@ -24,8 +24,13 @@ public struct ComposerFileRow: Equatable, Sendable {
         return kilobytes >= 1024 ? String(format: "%.1f MB", Double(bytes) / (1024 * 1024)) : "\(kilobytes) KB"
     }
 
-    /// `formatAttachmentUploadProgress`: whole percent, clamped.
-    public static func formatProgress(_ p: Double) -> String { "\(Int((max(0, min(1, p.isFinite ? p : 0)) * 100).rounded(.down)))%" }
+    /// `formatAttachmentUploadProgress`: whole percent, clamped. `wholeUploadPercent` (client-runtime uploadProgress.ts at 6347, #47441): `p * 100` undercounts exact ratios
+    /// (0.57 * 100 = 56.99…), so the floor is taken in ratio space.
+    public static func formatProgress(_ p: Double) -> String {
+        let bounded = max(0, min(1, p.isFinite ? p : 0))
+        let nearest = (bounded * 100).rounded()
+        return "\(Int(bounded < nearest / 100 ? nearest - 1 : nearest))%"
+    }
 
     /// The trailing label: progress while uploading, else the size.
     public var detail: String {

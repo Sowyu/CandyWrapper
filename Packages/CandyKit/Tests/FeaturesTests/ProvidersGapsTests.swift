@@ -89,6 +89,19 @@ struct ProvidersGapsTests {
         #expect(ProviderIcon.initials("(hub)") == "HU")
         #expect(ProviderIcon.initials("😀 Work") == "😀W")
         #expect(ProviderIcon.initials("😀") == "😀")
+        // providerInstanceDisplay.ts at 6347: camel humps split a single word, keycap marks drop.
+        #expect(ProviderIcon.initials("ClaudeProx") == "CP")
+        #expect(ProviderIcon.initials("ClaudeProx Work") == "CW")
+        #expect(ProviderIcon.initials("#\u{FE0F}\u{20E3} Work") == "W")
+        // providerInstances.test.ts at 6347 (#57154): same-logo siblings drop the words they share.
+        func acp(_ id: String, _ name: String) -> ServerProvider {
+            var p = ServerProvider(instanceId: .init(id), driver: "acpRegistry"); p.displayName = name; p.enabled = true; return p
+        }
+        let pair = ProviderCatalog([acp("acp_owen", "Job Harness · Owen"), acp("acp_angel", "Job Harness · Angel")]).entries
+        #expect(pair.map { ProviderBadge.initials($0, in: pair) } == ["OW", "AN"])
+        let four = ProviderCatalog([acp("acp_job_owen", "Job Harness · Owen"), acp("acp_job_angel", "Job Harness · Angel"),
+                                    acp("acp_build_owen", "Build Harness · Owen"), acp("acp_build_angel", "Build Harness · Angel")]).entries
+        #expect(four.map { ProviderBadge.initials($0, in: four) } == ["OW", "AN", "BO", "BA"])
         var accented = ServerProvider(instanceId: .init("claudeAgent"), driver: "claudeAgent")
         accented.accentColor = "#2563eb"
         let plain = ServerProvider(instanceId: .init("codex"), driver: "codex")

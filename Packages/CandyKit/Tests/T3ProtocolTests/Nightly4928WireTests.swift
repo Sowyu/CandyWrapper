@@ -184,6 +184,13 @@ struct Nightly4928WireTests {
         #expect(ThreadLink(href: "https://app.t3.codes/threads/env-1") == nil)
         #expect(ThreadLink(href: "https://app.t3.codes/threads/env-1/t/extra") == nil)
         #expect(ThreadLink(href: "https://app.t3.codes/threads/env 1/t") == nil)
+        // threadLinks.test.ts at 6347 (#44858): dotted ids parse whole; a trailing dot is not part of a link.
+        let dotted = try #require(ThreadLink(href: "https://app.t3.codes/threads/env.1/task.foo"))
+        #expect(dotted.environmentId == "env.1" && dotted.threadId == "task.foo")
+        #expect(ThreadLink(href: "https://app.t3.codes/threads/local/task.") == nil)
+        // #44661: a hosted id decodes once in the link, never again; a custom-scheme id still offers its decoded form.
+        #expect(ThreadLink(href: "https://app.t3.codes/threads/local/a%2525b")?.percentDecoded == nil)
+        #expect(ThreadLink(href: "t3-thread://v2/local/a%25b")?.percentDecoded?.threadId == "a%b")
         #expect(ThreadLink(href: "t3-thread://v1/abc")?.threadId == "abc")
 
         #expect(ThreadLinkMetadata.input(threadIds: ["a", "b"]) == Self.json(#"{"threadIds":["a","b"]}"#))

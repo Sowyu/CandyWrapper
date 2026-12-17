@@ -138,7 +138,18 @@ final class PickerMenuView: DSView, PickerPopupBody, PressDragMenu {
         guard entries.indices.contains(i), entries[i].kind == .option, !entries[i].disabled else { return }
         let keepsOpen = entries[i].keepsOpen
         entries[i].onPick?()
-        guard keepsOpen, let refreshEntries else { onClose?(); return }
+        guard keepsOpen, refreshEntries != nil else { onClose?(); return }
+        rebuild()
+    }
+
+    /// Rebuilds the rows from `refreshEntries`, for a value that changed while the menu stays open.
+    func reload() {
+        guard window != nil else { return }
+        rebuild()
+    }
+
+    private func rebuild() {
+        guard let refreshEntries else { return }
         entries = refreshEntries()
         rows.forEach { $0.removeFromSuperview() }
         rows = entries.indices.map { PickerMenuRowView(menu: self, index: $0) }

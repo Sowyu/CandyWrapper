@@ -22,4 +22,17 @@ struct ComposerEffortTests {
         #expect(ComposerEffort.resolve(codex, current: "xhigh") == .init(count: 4, filled: 4, label: "Xhigh", special: false))
         #expect(ComposerEffort.resolve(codex, current: "ultra") == .init(count: 4, filled: 4, label: "Ultra", special: true))
     }
+
+    /// EffortGlyph.test.ts at 6347: levels listed high to low still rise (#43511); OpenCode's Default is named (#57559).
+    @Test func descendingLevelsAndDefaultVariant() {
+        let descending = ProviderOptionDescriptor(id: "effort", label: "Effort", type: .select,
+                                                  options: ["xhigh", "high", "low", "none"].map { ProviderOptionChoice(id: $0, label: $0) })
+        for (current, filled) in [("xhigh", 3), ("high", 2), ("low", 1), ("none", 0)] {
+            #expect(ComposerEffort.resolve(descending, current: current).map { [$0.count, $0.filled] } == [3, filled], "\(current)")
+        }
+        let variant = ProviderOptionDescriptor(id: "variant", label: "Variant", type: .select,
+                                               options: ["t3:default", "low", "high"].map { ProviderOptionChoice(id: $0, label: $0) })
+        #expect(ComposerEffort.resolve(variant, current: "t3:default")?.special == true)
+        #expect(ComposerEffort.resolve(variant, current: "low") == .init(count: 2, filled: 1, label: "low", special: false))
+    }
 }

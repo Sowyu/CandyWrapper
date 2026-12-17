@@ -956,6 +956,8 @@ final class SettingsModelPickerControl: DSView {
         }
         traits.isHidden = descriptors.isEmpty || context.scope.isMixed([key]) || mixedLabel != nil || context.scope.connected.isEmpty || isUnset
         traits.title = ModelTraits.triggerLabel(descriptors, ultrathink: false, provider: selection?.0.driver)
+        // A server save lands after the pick: the open menu moves its checks then.
+        traitsMenu?.reload()
         invalidateIntrinsicContentSize()
         superview?.needsLayout = true
     }
@@ -978,7 +980,19 @@ final class SettingsModelPickerControl: DSView {
     }
 
     private func openTraits() {
-        guard let host = traits.popupHost, let (entry, slug) = selection else { return }
+        guard let host = traits.popupHost, selection != nil else { return }
+        let menu = PickerMenuView(entries: traitsEntries(), style: .menu, minimumWidth: 158)
+        menu.refreshEntries = { [weak self] in self?.traitsEntries() ?? [] }
+        traitsMenu = menu
+        popup = host.open(PickerPopupView(menu), trigger: traits, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4), motion: .popover)
+    }
+
+    /// The menu stays open while reasoning and fast mode change (`closeOnClick={false}`, ProjectDefaultsSettings.tsx
+    /// at 6347, #57315); each pick rebuilds the rows from the saved selection.
+    private weak var traitsMenu: PickerMenuView?
+
+    private func traitsEntries() -> [PickerMenuEntry] {
+        guard let (entry, slug) = selection else { return [] }
         let ds = descriptors
         var rows: [PickerMenuEntry] = []
         for d in ds {
@@ -988,22 +1002,21 @@ final class SettingsModelPickerControl: DSView {
                 ? [("On", .bool(true)), ("Off", .bool(false))]
                 : d.options.map { ($0.label, .string($0.id)) }
             for (label, value) in choices {
-                rows.append(.option(label, checked: ModelTraits.currentValue(d) == value) { [weak self] in
+                var row = PickerMenuEntry.option(label, checked: ModelTraits.currentValue(d) == value) { [weak self] in
                     guard let self else { return }
                     if self.clientDefault {
                         self.context.writeClient?([DeeperRename.optionsKey: (try? JSONValue(encoding: ModelTraits.pick(ds, id: d.id, value: value) ?? [])) ?? .array([])])
-                        if let popup = self.popup { self.traits.popupHost?.close(popup) }
                         return
                     }
                     let selection = ModelSelection(instanceId: entry.id, model: slug, options: ModelTraits.pick(ds, id: d.id, value: value).flatMap { try? JSONValue(encoding: $0) })
                     guard let json = try? JSONValue(encoding: selection) else { return }
                     self.context.patchServer([self.key: json])
-                    if let popup = self.popup { self.traits.popupHost?.close(popup) }
-                })
+                }
+                row.keepsOpen = true
+                rows.append(row)
             }
         }
-        let menu = PickerMenuView(entries: rows, style: .menu, minimumWidth: 158)
-        popup = host.open(PickerPopupView(menu), trigger: traits, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4), motion: .popover)
+        return rows
     }
 
     override var intrinsicContentSize: NSSize {

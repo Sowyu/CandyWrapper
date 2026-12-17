@@ -27,8 +27,9 @@ struct SidebarUpdateCapsuleTests {
         #expect(pill.capsuleWidth(available: 79, side: 32) == 32)
         #expect(pill.capsuleWidth(available: 80, side: 32) == 80)
         pill.capsule = capsule("countdown", label: "Restart in 9s")
-        #expect(pill.capsuleWidth(available: 191, side: 32) == 32)
-        #expect(pill.capsuleWidth(available: 192, side: 32) == 192)
+        // 6347 dropped the 12rem countdown threshold (#57707).
+        #expect(pill.capsuleWidth(available: 79, side: 32) == 32)
+        #expect(pill.capsuleWidth(available: 80, side: 32) == 80)
     }
 
     @Test func expandedShowsLabelAndActionAndHidesTheIcon() {

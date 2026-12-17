@@ -228,4 +228,25 @@ private func question(_ id: String, multi: Bool = false, custom: Bool? = nil, in
             "type": .string("runtime-request.respond"), "commandId": .string("c"), "threadId": .string("t"), "requestId": .string("r1"),
             "decision": .string("decline"), "feedback": .string("use trash")]))
     }
+
+    /// pendingUserInput.test.ts at 6347 (#43380): an unselected optional single choice is skipped; explicit false
+    /// and empty choices stay; a blocked attachment or an unmarked question still holds the answer back.
+    @Test func optionalQuestionsCanBeSkipped() {
+        let bools = [UserInputQuestion.Option(label: "true", description: "", value: "true"),
+                     UserInputQuestion.Option(label: "false", description: "", value: "false")]
+        let modes = [UserInputQuestion.Option(label: "\"\"", description: "", value: ""),
+                     UserInputQuestion.Option(label: "fast", description: "", value: "fast")]
+        let extras = UserInputQuestion(id: "extras", header: "", question: "", options: bools, allowCustomAnswer: false, required: false)
+        let mode = UserInputQuestion(id: "mode", header: "", question: "", options: modes, allowCustomAnswer: false, required: false)
+        #expect(UserInputAnswers.build([extras, mode], [:]) == [:])
+        #expect(UserInputAnswers.build([extras, mode], ["extras": UserInputDraft(selectedOptionValues: ["false"]),
+                                                       "mode": UserInputDraft(selectedOptionValues: [""])]) == ["extras": .text("false"), "mode": .text("")])
+        var blocked = UserInputDraft()
+        blocked.attachmentsBlocked = true
+        #expect(UserInputAnswers.build([extras, mode], ["extras": blocked]) == nil)
+        var unmarked = extras
+        unmarked.required = nil
+        #expect(UserInputAnswers.build([unmarked, mode], [:]) == nil)
+        #expect(UserInputAnswers.progress([extras], [:], index: 0).canAdvance)
+    }
 }

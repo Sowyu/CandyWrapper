@@ -524,12 +524,23 @@ final class UpdateEverything {
                     }
                 }
             }
+            // Each machine's row settles as soon as its own providers finish (`finishMachineProviders`, 6347 #57722).
+            var pending = Dictionary(plan.providerMachines.map { ($0.environmentId, $0.candidates.count) }, uniquingKeysWith: +)
             for await (env, ok, line) in group {
                 providerOutcomes.append((ok, line))
                 if !ok, providerFailures[env] == nil { providerFailures[env] = line ?? "Provider update interrupted" }
+                pending[env, default: 1] -= 1
+                guard pending[env] == 0, var r = run, let i = r.machines.firstIndex(where: { $0.environmentId == env }) else { continue }
+                if r.machines[i].updatesServer {
+                    r.machines[i].updatesProviders = false
+                    r.machines[i].providerFailure = providerFailures[env]
+                    run = r
+                } else {
+                    settle(env, failure: providerFailures[env])
+                }
             }
         }
-        for m in run?.machines ?? [] where !m.updatesServer { settle(m.environmentId, failure: providerFailures[m.environmentId]) }
+        for m in run?.machines ?? [] where !m.updatesServer && m.failed == nil { settle(m.environmentId, failure: providerFailures[m.environmentId]) }
         // A server's time runs from the end of the providers (useUpdateEverything.ts:186-196).
         let serversStartedAt = Date().timeIntervalSince1970
         if var r = run {

@@ -17,6 +17,18 @@ import T3Protocol
         }
     }
 
+    /// #50617 (modelSearch.test.ts at 6347): a provider match weighs the same with or without a sub-provider, so the
+    /// newest-first order stands.
+    @Test func providerMatchIgnoresMissingSubProvider() throws {
+        let provider = try Self.provider("opencode", driver: "opencode", models: [(slug: "kimi", aliases: []), (slug: "pickle", aliases: [])])
+        var models = try #require(provider.models)
+        models[0].name = "Kimi K3"; models[0].subProvider = "Moonshot"
+        models[1].name = "Big Pickle"; models[1].subProvider = nil
+        let entry = try #require(ProviderCatalog([provider]).entries.first)
+        let scores = models.map { ModelPickerSearch.score($0, entry: entry, query: "opencode", isFavorite: false) }
+        #expect(scores[0] != nil && scores[0] == scores[1])
+    }
+
     /// #41814: a queued edit's key holds the run's model as an explicit pick, and reading it back gives the same selection.
     @Test func explicitSelectionRoundTrips() {
         let store = ComposerSelectionStore(defaults: nil)

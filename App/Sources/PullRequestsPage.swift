@@ -187,7 +187,9 @@ final class PullRequestsPageController {
         // Mod+F belongs to the page's search (`PullRequestsColumn`); `rightPanel.toggle` toggles the page's
         // panel, once per press (6347 PullRequestsPage.tsx:1655-1660).
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.visible, self.page.window?.isKeyWindow == true else { return event }
+            guard let self, self.visible, self.page.window?.isKeyWindow == true,
+                  // Not over an open menu or dialog (PullRequestsColumn.tsx and PullRequestsPage.tsx at 6347, #46691, #47079).
+                  !PopupHost.hasOpenLayer(in: self.page.window), !ModalHost.isPresented(in: self.page.window) else { return event }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f" {
                 self.page.focusSearch()
                 return nil

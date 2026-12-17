@@ -830,7 +830,13 @@ public final class SidebarContentView: DSView {
 
     func toggleSelection(_ id: ThreadId) {
         var next = state.selectedThreadIds
-        if next.remove(id) == nil { next.insert(id); selectionAnchor = id }
+        if next.remove(id) == nil {
+            next.insert(id)
+            selectionAnchor = id
+        } else if selectionAnchor == id {
+            // A row deselected with Cmd-click stops being Shift-click's anchor (threadSelectionStore.ts at 6347, #51936).
+            selectionAnchor = nil
+        }
         state.selectedThreadIds = next
     }
 

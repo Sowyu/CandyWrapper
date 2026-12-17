@@ -1,5 +1,5 @@
 """Writes design/component-reference/sidebar-update-capsule.json for scripts/component-reference: the sidebar
-update capsule at Nightly 5258 (sidebar/SidebarUpdateCapsule.tsx:126-182, in SidebarUpdatePill.tsx:445).
+update capsule at Nightly 6347 (sidebar/SidebarUpdateCapsule.tsx, in SidebarUpdatePill.tsx).
 
 Each case is the capsule's `@container/sidebar-update` list item alone at the width the footer row gives it.
 The trigger button, the popover and the hover fill are not drawn at rest. Cases: a slow machine with its time
@@ -19,17 +19,22 @@ def lucide(name, cls):
             f'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-{name} {cls}" aria-hidden="true">{inner}</svg>')
 
 def capsule(label, tone=None, slow=None, action=None, seconds=None):
-    wide = "@min-[5rem]/sidebar-update" if seconds is None else "@min-[12rem]/sidebar-update"
+    # 6347 (#57707) dropped the 12rem countdown threshold: the seconds take the label's place when it wraps.
+    wide = "@min-[5rem]/sidebar-update"
     ring = {"slow": " ring-1 ring-warning/40 ring-inset", "failed": " ring-1 ring-destructive/40 ring-inset"}.get(tone, "")
     out = (f'<div class="relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground '
            f'transition-[width] duration-200 ease-out motion-reduce:transition-none {wide}:w-full{ring}">'
            '<button type="button" class="absolute inset-0 cursor-pointer rounded-full outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"></button>'
            f'<span class="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs {wide}:block">'
-           f'<span class="{"text-destructive" if tone == "failed" else ""}">{label}</span>'
+           + (f'<span class="flex h-lh flex-wrap overflow-hidden tabular-nums"><span aria-hidden="true" class="min-w-0 flex-1 overflow-hidden">{seconds}s</span>'
+              f'<span class="min-w-max basis-full">{label}</span></span>' if seconds is not None
+              else f'<span class="{"text-destructive" if tone == "failed" else ""}">{label}</span>')
            + (f'<span class="text-warning tabular-nums"> {slow}</span>' if slow else "") + '</span>')
     if action:
+        limit = (" max-w-[calc(100%-2.25rem)] truncate @max-[6rem]/sidebar-update:pr-2 @max-[6rem]/sidebar-update:pl-1"
+                 if seconds is not None else "")
         out += (f'<button type="button" class="relative hidden shrink-0 cursor-pointer pr-3 pl-1.5 text-xs underline decoration-muted-foreground/60 '
-                f'underline-offset-3 hover:decoration-current {wide}:block">{action}</button>')
+                f'underline-offset-3 hover:decoration-current {wide}:block{limit}">{action}</button>')
     icon_cls = "pointer-events-none relative grid size-8 shrink-0 place-items-center"
     if action:
         icon_cls += f" {wide}:hidden"
@@ -53,7 +58,7 @@ for name, width, kw, native in [
                   f'<ul class="flex w-full min-w-0 flex-row items-center gap-1" style="width:{width}px">{item}</ul></div>',
                   "wrapperStyle": "display:block", "native": native})
 
-spec = {"component": "sidebar-update-capsule", "sourceVersion": "v0.1.13-nightly.20261125.5258",
+spec = {"component": "sidebar-update-capsule", "sourceVersion": "v0.1.17-nightly.20261217.6347",
         "source": "apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx", "states": ["rest"],
         "themes": ["light", "dark"], "cases": CASES}
 with open(os.path.join(ROOT, "design/component-reference/sidebar-update-capsule.json"), "w") as f:

@@ -989,7 +989,9 @@ final class FilesController {
         shortcuts.onKey { [weak self] event in
             guard let self, self.panel.rightPanelOpen, self.panel.panelState.activeSurfaceId == nil,
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                  !Shortcuts.editableFocused(in: event.window), let chars = event.charactersIgnoringModifiers else { return false }
+                  !Shortcuts.editableFocused(in: event.window), let chars = event.charactersIgnoringModifiers,
+                  // Not behind an open menu or dialog (RightPanelTabs.tsx at 6347, #46481).
+                  !PopupHost.hasOpenLayer(in: event.window), !ModalHost.isPresented(in: event.window) else { return false }
             return self.panel.launcherKey(chars)
         }
     }

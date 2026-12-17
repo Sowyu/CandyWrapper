@@ -99,7 +99,25 @@ public enum PromptLinks {
             }
             kept.append(s)
         }
-        return Prompt(text: String(kept).trimmingCharacters(in: .whitespacesAndNewlines), hiddenCharacters: hidden)
+        // A prompt of several lines keeps its first line's indentation, as a sent message does (promptLinks.ts at 6347, #50019).
+        return Prompt(text: trimMessageText(String(kept)), hiddenCharacters: hidden)
+    }
+
+    /// `trimMessageText` (6316 packages/shared/src/model.ts:628-638, #49803): blank leading lines and trailing space go,
+    /// but a message of several lines keeps its first line's indentation unless it starts with a slash command.
+    /// `ComposerLogic.trimMessageText` forwards here.
+    public static func trimMessageText(_ text: String) -> String {
+        var trimmed = Substring(text)
+        // `^\s*\n`: the leading whitespace up to its last line break.
+        if let cut = trimmed.prefix(while: \.isWhitespace).lastIndex(where: \.isNewline) {
+            trimmed = trimmed[trimmed.index(after: cut)...]
+        }
+        while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
+        let body = trimmed.drop(while: \.isWhitespace)
+        // `^\/[^\s/]+(?:\s|$)`
+        let command = body.dropFirst().prefix(while: { !$0.isWhitespace })
+        let slash = body.first == "/" && !command.isEmpty && !command.contains("/")
+        return trimmed.contains(where: \.isNewline) && !slash ? String(trimmed) : String(body)
     }
 
     /// `parsePromptLinkRepository`: `owner/name` or a GitHub repository URL.
