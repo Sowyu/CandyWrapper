@@ -6,7 +6,9 @@ public enum AnchoredCopyToast {
     public static func show(from view: NSView, success: Bool = true) {
         guard let host = view.popupHost else { return }
         let tip = AnchoredCopyToastView(success ? "Copied!" : "Failed to copy")
-        let popup = host.open(tip, trigger: view, placement: PopupPlacement(side: .top, align: .center, sideOffset: 4), motion: .tooltip,
+        var motion = PopupMotion.tooltip
+        motion.glides = false // its own popup, not the shared tooltip
+        let popup = host.open(tip, trigger: view, placement: PopupPlacement(side: .top, align: .center, sideOffset: 4), motion: motion,
                               pressesTrigger: false, returnsFocus: false, passive: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak host, weak popup] in
             guard let popup else { return }

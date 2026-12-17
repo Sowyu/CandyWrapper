@@ -289,7 +289,8 @@ public struct PopupMotion: Sendable, Equatable {
     public var enterScale: CGFloat?
     public var exitScale: CGFloat?
     public var duration: CFTimeInterval = Motion.Durations.default
-    /// Glides after a trigger that scrolls (`followTrigger`) instead of moving at once.
+    /// Glides after a trigger that scrolls (`followTrigger`) instead of moving at once, and on from the tooltip it
+    /// follows (`Departed`).
     public var glides = false
     /// Opens and closes with Redesign's popover motion under Redesign, at once in the other themes.
     public var movesInRedesign = false
@@ -376,6 +377,14 @@ public final class PopupHost: DSView {
     private var mouseMonitor: Any?
     /// Closed tooltips still fading out.
     private var exitingPassive: [PopupContainer] = []
+    /// Where the last tooltip or hover card stood as it closed. T3 draws them all with one popup that stays up while
+    /// the pointer moves from trigger to trigger, so the next one takes over from there (shared-tooltip.tsx at 6347).
+    private struct Departed {
+        let look: ObjectIdentifier, placement: PopupPlacement
+        let position: CGPoint, time: CFTimeInterval
+        var opacity: Float
+    }
+    private var departed: Departed?
 
     /// The host for `window`, created on first use as the topmost subview of the content view.
     public static func host(for window: NSWindow) -> PopupHost {
@@ -409,9 +418,9 @@ public final class PopupHost: DSView {
                      motion: PopupMotion = .menu, swallowsOutsideClick: Bool = false, pressesTrigger: Bool = true,
                      returnsFocus: Bool = true, parent: OpenPopup? = nil, passive: Bool = false) -> OpenPopup {
         if let parent { closeChildren(of: parent) } else if passive { popups.filter(\.isPassive).forEach { close($0, returnFocus: false) } } else { closeAll() }
+        let previous = passive && motion.glides ? takeDeparted() : nil
         if passive {
-            // One tooltip or hover card at a time: one that is still fading out goes now, as base-ui's
-            // provider closes the previous tooltip instantly when the next one opens (`data-instant`).
+            // One tooltip or hover card at a time: one that is still fading out goes now and the next takes its place.
             for container in exitingPassive { container.layer?.removeAllAnimations(); container.removeFromSuperview() }
             exitingPassive.removeAll()
         }
@@ -430,7 +439,7 @@ public final class PopupHost: DSView {
             // Backstop for a trigger built without `menuTrigger()`: it opens on press from its second use.
             control.opensPopupOnPress = true
         }
-        animate(popup, entering: true)
+        if let previous { takeOver(popup, from: previous) } else { animate(popup, entering: true) }
         installMonitors()
         return popup
     }
@@ -493,18 +502,48 @@ public final class PopupHost: DSView {
                     }
                     let old = popup.container.layer.map { ($0.presentation() ?? $0).position }
                     self.reposition(popup)
-                    guard popup.motion.glides, !Motion.reduced, let old, let layer = popup.container.layer, layer.position != old else { return }
-                    let a = CABasicAnimation(keyPath: "position")
-                    a.fromValue = NSValue(point: old)
-                    a.toValue = NSValue(point: layer.position)
-                    let dither = ThemeRuntime.isDither(dark: self.effectiveAppearance.isDark)
-                    a.duration = dither ? RedesignTokens.Motion.standard : Motion.Durations.default
-                    a.timingFunction = dither ? RedesignTokens.Motion.curve : Motion.easeInOut
-                    layer.add(a, forKey: "position")
+                    if popup.motion.glides, let old { self.glide(popup, from: old) }
                 }
             })
             clip = scroll.superview?.enclosingScrollView
         }
+    }
+
+    /// `transition-[top,left,right,bottom,transform]` on the tooltip positioner (tooltip.tsx:123 at 6347).
+    private func glide(_ popup: OpenPopup, from old: CGPoint) {
+        guard !Motion.reduced, let layer = popup.container.layer, layer.position != old else { return }
+        let a = CABasicAnimation(keyPath: "position")
+        a.fromValue = NSValue(point: old)
+        a.toValue = NSValue(point: layer.position)
+        let dither = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        a.duration = dither ? RedesignTokens.Motion.standard : Motion.Durations.default
+        a.timingFunction = dither ? RedesignTokens.Motion.curve : Motion.easeInOut
+        layer.add(a, forKey: "position")
+    }
+
+    /// The tooltip that closed a moment ago, while it still shows. Redesign's goes at once, so only one that closed
+    /// as the pointer crossed to the next trigger counts there.
+    private func takeDeparted() -> Departed? {
+        defer { departed = nil }
+        guard var last = departed, !Motion.reduced else { return nil }
+        let dither = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        guard CACurrentMediaTime() - last.time < (dither ? 0.05 : Motion.Durations.default) else { return nil }
+        if let fading = exitingPassive.last?.layer?.presentation() { last.opacity = fading.opacity }
+        return last
+    }
+
+    /// A tooltip that looks and sits like the last one slides over from it. An unlike one, such as a button's label
+    /// after its row's card, moves at once, because sliding would sweep it across the row under the pointer
+    /// (`isLikePlacement`, shared-tooltip.tsx). Either stays as visible as the last one was.
+    private func takeOver(_ popup: OpenPopup, from last: Departed) {
+        if last.look == ObjectIdentifier(type(of: popup.content)), last.placement == popup.placement { glide(popup, from: last.position) }
+        guard last.opacity < 1, let layer = popup.container.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = last.opacity
+        fade.toValue = 1
+        fade.duration = Motion.Durations.default
+        fade.timingFunction = Motion.easeInOut
+        layer.add(fade, forKey: "popup.opacity")
     }
 
     public func close(_ popup: OpenPopup, returnFocus: Bool = true) {
@@ -516,6 +555,11 @@ public final class PopupHost: DSView {
         if popup.pressesTrigger { (popup.trigger as? ControlView)?.isPopupOpen = false }
         if returnFocus, popup.returnsFocus, let trigger = popup.trigger, trigger.acceptsFirstResponder {
             window?.makeFirstResponder(trigger)
+        }
+        if popup.isPassive, popup.motion.glides, let layer = popup.container.layer {
+            let shown = layer.presentation() ?? layer
+            departed = Departed(look: ObjectIdentifier(type(of: popup.content)), placement: popup.placement, position: shown.position,
+                                time: CACurrentMediaTime(), opacity: shown.opacity)
         }
         animate(popup, entering: false)
         popup.onClose?()

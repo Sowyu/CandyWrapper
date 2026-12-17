@@ -66,7 +66,7 @@ struct SidebarLeftoverTests {
 
     // MARK: Hover card (SidebarThreadTooltip)
 
-    /// Screen pass 2026-11-20, item 6: a right-click opened the row's menu, and the card due 150ms after the hover
+    /// Screen pass 2026-11-20, item 6: a right-click opened the row's menu, and the card due after the hover
     /// opened beside it. Base UI's tooltip closes on the press that opens the menu (reference 20).
     @Test func hoverCardStaysShutWhileAMenuIsOpen() async throws {
         let c = content()
@@ -86,16 +86,47 @@ struct SidebarLeftoverTests {
         }
         // Without a menu the hover opens the card.
         try hover(.mouseEntered)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(800))
         #expect(host.popups.contains { $0.isPassive }, "the hover opens the card")
         try hover(.mouseExited)
         try await Task.sleep(for: .milliseconds(450))
-        // A quick right-click: the menu opens before the card's 150ms delay ends.
+        // A quick right-click: the menu opens before the card's delay ends.
         try hover(.mouseEntered)
         ThemedItemContextMenu.show([ThreadMenuItem("pin", "Pin thread")], in: row, at: NSPoint(x: 20, y: 10)) { _ in }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(800))
         #expect(!host.popups.contains { $0.isPassive }, "no card beside the menu")
         #expect(host.popups.contains { !$0.isPassive }, "the menu stays")
+    }
+
+    /// Moving down the list slides the open card to the next row at once (shared-tooltip.tsx at 6347).
+    @Test func hoverCardSlidesToTheNextRow() async throws {
+        let c = content()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = DSView(frame: NSRect(x: 0, y: 0, width: 700, height: 900))
+        window.contentView = root
+        root.addSubview(c)
+        c.frame = NSRect(x: 0, y: 0, width: 255, height: 900)
+        c.layoutSubtreeIfNeeded()
+        c.list.layoutSubtreeIfNeeded()
+        Motion.reducedOverride = false
+        let host = PopupHost.host(for: window)
+        defer { Motion.reducedOverride = nil; host.closeAll(); window.contentView = nil; window.close() }
+        func hover(_ key: String, _ type: NSEvent.EventType) throws {
+            let row = try #require(c.list.rowView(key))
+            let event = try #require(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+            if type == .mouseEntered { row.mouseEntered(with: event) } else { row.mouseExited(with: event) }
+        }
+        try hover("thread:r1", .mouseEntered)
+        try await Task.sleep(for: .milliseconds(1000))
+        let first = try #require(host.popups.first?.content.superview?.layer).position
+        try hover("thread:r1", .mouseExited)
+        try hover("thread:r2", .mouseEntered)
+        #expect(host.popups.count == 1, "the next row's card is up at once")
+        let layer = try #require(host.popups.first?.content.superview?.layer)
+        let slide = try #require(layer.animation(forKey: "position") as? CABasicAnimation)
+        #expect((slide.fromValue as? NSValue)?.pointValue == first && layer.position != first)
     }
 
     @Test func hoverCardShowsProjectBranchTerminalsAndProvider() throws {

@@ -474,18 +474,25 @@ public final class SidebarListView: DSView {
 
     // MARK: Hover card (`<Tooltip>` around each thread row, Sidebar.tsx:1966-2216)
 
-    /// `TooltipProvider delay={150} closeDelay={0} timeout={400}`, `side="right" align="start" sideOffset={4}`.
+    /// The shared tooltip's timing (shared-tooltip.tsx:32-36 at 6347): it opens after a 600ms rest, or at once while
+    /// another row's card is up or closed within 400ms. The card then slides from row to row with the pointer.
+    static let hoverCardDelay: TimeInterval = 0.6
+    static let hoverCardReopenWindow: TimeInterval = 0.4
+
     private func rowHoverChanged(_ row: SidebarRowBase, _ hovered: Bool) {
         hoverWork?.cancel()
         guard hovered, let id = Self.hoverThreadId(row.item) else { closeHoverCard(); return }
         if let open = hoverPopup, open.id == id { return }
-        let instant = hoverClosedAt.map { Date().timeIntervalSince($0) < 0.4 } ?? false
+        if hoverPopup != nil || hoverClosedAt.map({ Date().timeIntervalSince($0) < Self.hoverCardReopenWindow }) ?? false {
+            showHoverCard(id, over: row)
+            return
+        }
         let work = DispatchWorkItem { [weak self, weak row] in
             guard let self, let row, row.state.hovered, Self.hoverThreadId(row.item) == id else { return }
-            self.showHoverCard(id, over: row, instant: instant)
+            self.showHoverCard(id, over: row)
         }
         hoverWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (instant ? 0 : 0.15), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverCardDelay, execute: work)
     }
 
     /// The thread a row's card describes: a thread row not being renamed, or a search result, which gets the
@@ -498,7 +505,7 @@ public final class SidebarListView: DSView {
         }
     }
 
-    private func showHoverCard(_ id: ThreadId, over row: SidebarRowBase, instant: Bool = false) {
+    private func showHoverCard(_ id: ThreadId, over row: SidebarRowBase) {
         // The snooze menu's open state disables the card (`disabled={snoozeMenuOpen}`).
         if let card = row as? SidebarCardRowView, card.rowMenuOpen { return }
         // Nothing under a dialog or the palette shows a card (their backdrops cover the rows).
@@ -511,14 +518,13 @@ public final class SidebarListView: DSView {
         closeHoverCard()
         let popup = host.open(SidebarThreadHoverCardView(model), trigger: row, anchorRect: (row as? SidebarCardRowView)?.surfaceFrame,
                               placement: PopupPlacement(side: .right, align: .start, sideOffset: 4),
-                              // `data-instant`: a card that follows another within the provider timeout skips the motion.
-                              motion: instant ? .none : .tooltip, pressesTrigger: false, returnsFocus: false, passive: true)
+                              motion: .tooltip, pressesTrigger: false, returnsFocus: false, passive: true)
         hoverPopup = (id, popup)
         // A press anywhere closes every popup through the host; the row's next hover must open a fresh card.
         popup.onClose = { [weak self, weak popup] in
             guard let self, let popup, self.hoverPopup?.popup === popup else { return }
             self.hoverPopup = nil
-            self.hoverClosedAt = Date()
+            self.hoverClosedAt = nil // a press closed it, so the next one waits again (`dismiss`)
         }
     }
 
