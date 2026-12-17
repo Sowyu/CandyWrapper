@@ -4,6 +4,10 @@ import Features
 import T3Client
 import T3Protocol
 import T3Store
+import T3Transport
+
+/// Settings views read the server's typed error from a failed request, such as the thread an ACP import left behind.
+extension RPCClientError: @retroactive TypedErrorCarrying {}
 
 /// Settings pages: routing, settings search jumps, the scope, and the writes. Client settings go to
 /// `ClientSettingsStore`; server settings go to every connected environment in the scope through
