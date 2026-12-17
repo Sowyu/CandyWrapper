@@ -1676,7 +1676,8 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
     /// A chat link (and an HTML render's link, BrowserDocumentFrame.tsx in 3105): Cmd or Ctrl goes to the system
     /// browser, a pull request or an issue opens in the panel, anything else follows "Open links in".
     func openChatLink(_ url: URL, modified: Bool) {
-        if modified { NSWorkspace.shared.open(url); return }
+        let env = thread?.id.environmentId
+        if modified { SystemBrowser.open(url, env); return }
         // A pull request a project here reads opens in the panel (`useOpenChangeRequestLink`).
         if ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp"), let target = previewTarget(url) {
             panel.mutatePanel {
@@ -1697,7 +1698,7 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
             }
             return
         }
-        if openBrowserLink?(url) != true { NSWorkspace.shared.open(url) }
+        if openBrowserLink?(url) != true { SystemBrowser.open(url, env) }
     }
 
     /// `showExternalLinkContextMenu` with Link to thread or Unlink from thread for a pull request URL.
@@ -1723,7 +1724,7 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
     private func runLinkAction(_ id: String, href: String) {
         switch id {
         case "open-in-preview": if let url = SafeExternalURL.parse(href) { openIntegratedBrowser?(url) }
-        case "open-external": if let u = SafeExternalURL.parse(href) { NSWorkspace.shared.open(u) }
+        case "open-external": if let u = SafeExternalURL.parse(href) { SystemBrowser.open(u, thread?.id.environmentId) }
         case "copy-link":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(href, forType: .string)

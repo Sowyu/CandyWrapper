@@ -667,7 +667,7 @@ final class TerminalController {
     var availableEditors: ((String) -> [String]?)?
     private func openLink(_ link: String, cwd: String, threadId: ThreadId, surface: TerminalSurfaceView) {
         if TerminalLinks.isURL(link) {
-            if let url = URL(string: link), openBrowserLink?(url) != true { NSWorkspace.shared.open(url) }
+            if let url = URL(string: link), openBrowserLink?(url) != true { SystemBrowser.open(url, threadId.environmentId) }
             return
         }
         guard let env = threadId.environmentId else { return }

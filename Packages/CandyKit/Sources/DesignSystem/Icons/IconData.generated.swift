@@ -25,6 +25,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case brain
     case bug
     case building
+    case cable
     case calendar
     case calendarArrowDown
     case calendarArrowUp
@@ -49,6 +50,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case circleSlash
     case circleStop
     case circleX
+    case clipboardCopy
     case clock
     case clock3
     case cloud
@@ -318,6 +320,8 @@ extension IconName {
         case .circleStop: return "circle-stop"
         case .circleSlash: return "circle-slash"
         case .circleX: return "circle-x"
+        case .cable: return "cable"
+        case .clipboardCopy: return "clipboard-copy"
         case .clock: return "clock"
         case .clock3: return "clock-3"
         case .cloud: return "cloud"
@@ -826,6 +830,24 @@ extension IconName {
                 IconElement(.circle(cx: 12, cy: 12, r: 10)),
                 IconElement(.path(d: "m15 9-6 6")),
                 IconElement(.path(d: "m9 9 6 6")),
+            ])
+        case .cable:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z")),
+                IconElement(.path(d: "M17 21v-2")),
+                IconElement(.path(d: "M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10")),
+                IconElement(.path(d: "M21 21v-2")),
+                IconElement(.path(d: "M3 5V3")),
+                IconElement(.path(d: "M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z")),
+                IconElement(.path(d: "M7 5V3")),
+            ])
+        case .clipboardCopy:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.rect(x: 8, y: 2, w: 8, h: 4, rx: 1, ry: 1)),
+                IconElement(.path(d: "M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2")),
+                IconElement(.path(d: "M16 4h2a2 2 0 0 1 2 2v4")),
+                IconElement(.path(d: "M21 14H11")),
+                IconElement(.path(d: "m15 10-4 4 4 4")),
             ])
         case .clock:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
