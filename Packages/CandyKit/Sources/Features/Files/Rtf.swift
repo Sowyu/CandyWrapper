@@ -127,7 +127,7 @@ enum Rtf {
 
     private struct State {
         var skip = false, nestedTableProperties = false, deleted = false, hiddenText = false, inTable = false
-        var pageBreakBefore = false, bold = false, italic = false, underline = false, strike = false
+        var pageBreakBefore = false, strong = false, italic = false, underline = false, strike = false
         var script: String?
         var uc = 1, font = 0
         var fontTable = false, fontFile = false, listText = false
@@ -201,7 +201,7 @@ enum Rtf {
             guard !run.isEmpty else { return }
             var span = run
             func wrap(_ tag: String) { span = u("<\(tag)>") + span + u("</\(tag)>") }
-            if state.bold { wrap("strong") }
+            if state.strong { wrap("strong") }
             if state.italic { wrap("em") }
             if state.underline { wrap("u") }
             if state.strike { wrap("s") }
@@ -469,7 +469,7 @@ enum Rtf {
                 case "ansicpg":
                     guard let codec = codePage(arg) else { throw .codePage }
                     state.decoder = codec
-                case "b": state.bold = arg != 0
+                case "b": state.strong = arg != 0
                 case "i": state.italic = arg != 0
                 case _ where underlineWords.contains(word): state.underline = arg != 0
                 case "ulnone": state.underline = false
@@ -486,7 +486,7 @@ enum Rtf {
                     state.inTable = word == "intbl"
                     if word == "pard" { state.pageBreakBefore = false }
                 case "plain":
-                    state.deleted = false; state.hiddenText = false; state.bold = false; state.italic = false
+                    state.deleted = false; state.hiddenText = false; state.strong = false; state.italic = false
                     state.underline = false; state.strike = false; state.script = nil; state.font = defaultFont
                 case "uc": state.uc = max(0, arg)
                 // WordPad and older Word versions write list markers as \pntext.
