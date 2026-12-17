@@ -63,6 +63,7 @@ public struct ThreadMinimapItem: Equatable, Sendable {
         case .rule: return ""
         case .image(let alt, _): return alt
         case .math(let math): return math.copySource
+        case .container(let c): return ([runs(c.summaryRuns)] + c.blocks.map(text)).filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
 }

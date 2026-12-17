@@ -118,6 +118,7 @@ struct FileChipResolver {
                        ![FilePreviewKind.image, .video, .audio].contains(FilePreviewKind.of(url.path)) {
                         visit([InlineRun(text: url.lastPathComponent, link: url)])
                     }
+                case .container(let c): visit(c.summaryRuns); walk(c.blocks)
                 case .code, .rule, .math: break
                 }
             }

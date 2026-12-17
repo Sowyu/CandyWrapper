@@ -9,6 +9,8 @@ extension NSAttributedString.Key {
     static let markdownFindText = NSAttributedString.Key("CandyMarkdownFindText")
     /// What copying puts on the pasteboard in place of these characters: a formula's TeX (MarkdownMath.tsx `data-markdown-copy`).
     static let markdownCopyText = NSAttributedString.Key("CandyMarkdownCopyText")
+    /// An element id (`user-content-…`) in raw HTML or a footnote, which a `#fragment` link scrolls to.
+    static let markdownAnchor = NSAttributedString.Key("CandyMarkdownAnchor")
     /// Marks the text of one quote card, its title and comment included: a selection across them copies the card once.
     static let markdownCopyCard = NSAttributedString.Key("CandyMarkdownCopyCard")
 }
@@ -285,6 +287,24 @@ enum MarkdownStyle {
             }
             if run.link?.scheme == "https" || run.link?.scheme == "http" { attributes[.markdownExternalLink] = true }
             if run.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let extras = run.extras {
+                // Preflight: `kbd, samp` in the mono font at 1em; `sub, sup` at 75% with `line-height: 0`, sup 0.5em up and sub
+                // 0.25em down (in their own em); `ins` underlined. A footnote call is `text-[0.6875rem] font-semibold` (index.css:2360-2370).
+                if extras.kbd, !run.code { attributes[.font] = DSFont.mono(size) }
+                if extras.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+                if extras.sup || extras.sub, !run.code, let base = attributes[.font] as? NSFont {
+                    let small = extras.footnote ? font(11, weight: .semibold) : NSFontManager.shared.convert(base, toSize: base.pointSize * 0.75)
+                    attributes[.font] = small
+                    attributes[.baselineOffset] = extras.sup ? 0.5 * small.pointSize : -0.25 * small.pointSize
+                } else if extras.footnote {
+                    attributes[.font] = font(11, weight: .semibold)
+                }
+                if let anchor = extras.anchor {
+                    attributes[.markdownAnchor] = anchor
+                    // An anchor with no text still needs a character to carry it.
+                    if run.text.isEmpty { run.text = "\u{200B}"; attributes[.markdownFindText] = "" }
+                }
+            }
             if let findText { attributes[.markdownFindText] = findText }
             // An image inside running text shows its alt text, like a broken inline image.
             if run.isBreak, run.text == "\n" { run.text = "\u{2028}" }
@@ -414,6 +434,7 @@ public final class MarkdownLayout: @unchecked Sendable {
             case .code: n + 1
             case .blockquote(let c), .alert(_, let c): n + codeBlockCount(c)
             case .list(let l): n + l.items.reduce(0) { $0 + codeBlockCount($1.blocks) }
+            case .container(let c): n + codeBlockCount(c.blocks)
             default: n
             }
         }
@@ -426,6 +447,7 @@ public final class MarkdownLayout: @unchecked Sendable {
             case .code(let language, _, _): ["markdown", "md"].contains(language.lowercased())
             case .blockquote(let c), .alert(_, let c): hasMarkdownFence(c)
             case .list(let l): l.items.contains { hasMarkdownFence($0.blocks) }
+            case .container(let c): hasMarkdownFence(c.blocks)
             default: false
             }
         }
@@ -531,7 +553,11 @@ public final class MarkdownLayout: @unchecked Sendable {
         var unwrapped: Set<Int>, wrapsCode: Bool, bodyColor: NSColor?, cwd: String?, diagrams: Diagrams?, contexts: MarkdownContextChips?, fileLabels: [String: String]
         var runsShell: Bool
         var body: MarkdownBody
+        var toggledDetails: Set<Int>
     }
+
+    /// A `details` block's key in `toggledDetails`: its top-level block and its order among the `details` inside it.
+    static func detailsKey(root: Int, ordinal: Int) -> Int { root << 16 | min(ordinal, 0xFFFF) }
     /// How many top-level blocks came from `reusing` instead of being laid out (tests).
     private(set) var reusedBlocks = 0
 
@@ -558,7 +584,7 @@ public final class MarkdownLayout: @unchecked Sendable {
     public init(document: MarkdownDocument, width: CGFloat, wrapsCode: Bool = true, unwrappedCode: Set<Int> = [], bodyColor: NSColor? = nil, cwd: String? = nil,
                 diagrams: Diagrams? = nil, contexts: MarkdownContextChips? = nil, runsShell: Bool = false,
                 streaming: Bool = false, reusing previous: MarkdownLayout? = nil, parallel: Bool = false,
-                body: MarkdownBody = .chat) {
+                body: MarkdownBody = .chat, toggledDetails: Set<Int> = []) {
         self.width = width
         if streaming, case .code = document.blocks.last { plainRoot = document.blocks.count - 1 }
         let files = FileChipResolver(document: document, cwd: cwd)
@@ -571,7 +597,8 @@ public final class MarkdownLayout: @unchecked Sendable {
         builder.plainRoot = plainRoot
         builder.body = body
         let key = ReuseKey(unwrapped: unwrappedCode, wrapsCode: wrapsCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contexts, fileLabels: files.labelSuffixes,
-                           runsShell: runsShell, body: body)
+                           runsShell: runsShell, body: body, toggledDetails: toggledDetails)
+        builder.toggledDetails = toggledDetails
         if let previous, previous.width == width, previous.reuseKey == key { builder.previous = previous }
         let color = bodyColor ?? MarkdownStyle.body
         if parallel, builder.previous == nil, !Thread.isMainThread, document.blocks.count >= Builder.parallelBlocks {
@@ -660,6 +687,8 @@ private struct Context {
     var color: NSColor
     var ulDepth = 0
     var olDepth = 0
+    /// A raw `align` around the block.
+    var alignment: NSTextAlignment = .natural
 }
 
 /// The code a block's Copy puts on the pasteboard: without the fence's trailing newline (MarkdownCodeBlock.tsx at
@@ -688,6 +717,11 @@ private struct Builder {
     var drawsPlain = false
     var rootTops: [CGFloat] = []
     var rootEnds: [MarkdownLayout.RootEnd] = []
+    /// The top-level block being laid out and how many `details` came before in it (`MarkdownLayout.detailsKey`).
+    var rootIndex = 0
+    var detailsOrdinal = 0
+    /// The `details` whose open state the reader flipped from their `open` attribute.
+    var toggledDetails: Set<Int> = []
 
     var boxes: TextBoxCache
     /// Root boxes laid out ahead, with the code, table and display formula counts after each (`rootBoxes`).
@@ -750,6 +784,7 @@ private struct Builder {
                 reusedBlocks += 1
             } else {
                 drawsPlain = root && index == plainRoot
+                if root { rootIndex = index; detailsOrdinal = 0 }
                 box = layout(blocks[index], width: width, context: context, tight: tight)
                 drawsPlain = false
             }
@@ -786,6 +821,8 @@ private struct Builder {
             case .math(let m): if MathRenderer.layout(m.tex, display: true, textSize: body.size) != nil { math += 1 }
             case .blockquote(let children), .alert(_, let children): children.forEach(count)
             case .list(let list): for item in list.items { item.blocks.forEach(count) }
+            // A closed `details` counts its blocks too (`skipIndices`), so opening it moves no other block's index.
+            case .container(let c): c.blocks.forEach(count)
             default: break
             }
         }
@@ -818,6 +855,7 @@ private struct Builder {
             out.reserveCapacity(range.count)
             for index in range {
                 builder.drawsPlain = index == builder.plainRoot
+                builder.rootIndex = index; builder.detailsOrdinal = 0
                 out.append(builder.layout(blocks[index], width: width, context: context, tight: false))
                 builder.drawsPlain = false
                 guard (builder.codeIndex, builder.tableIndex, builder.mathIndex) == ends[index] else { return }
@@ -849,7 +887,7 @@ private struct Builder {
             box.top = m; box.bottom = m
             return box
         case .paragraph(let runs):
-            var box = text(runs, width: width, size: body.size, lineHeight: body.lineHeight, color: context.color)
+            var box = text(runs, width: width, size: body.size, lineHeight: body.lineHeight, color: context.color, alignment: context.alignment)
             // Tight list items hold their text inline, without a <p> and its margins.
             let m = tight ? 0 : MarkdownStyle.blockMargin
             box.top = m; box.bottom = m
@@ -857,7 +895,7 @@ private struct Builder {
         case .heading(let level, let runs):
             let size = MarkdownStyle.headingSizes[min(max(level, 1), 6) - 1]
             var box = text(runs, width: width, size: size, weight: .semibold, lineHeight: size * 1.3,
-                           color: level == 6 ? MarkdownStyle.muted : MarkdownStyle.strong)
+                           color: level == 6 ? MarkdownStyle.muted : MarkdownStyle.strong, alignment: context.alignment)
             box.top = MarkdownStyle.headingMargin.top
             box.bottom = MarkdownStyle.headingMargin.bottom
             return box
@@ -897,37 +935,162 @@ private struct Builder {
             // show on dark bubbles (4928 index.css:2103-2109, #22367).
             return Box(height: 1, items: [.box(CGRect(x: 0, y: 0, width: width, height: 1), fill: MarkdownStyle.rule, border: nil, radius: 0)])
         case .image(let alt, let url):
-            // A standalone image sits on the paragraph's baseline. Until it decodes it holds the loading slot,
-            // 16:9 and at most 30rem wide, and keeps it if it fails; once its size is known it takes its own box
-            // (ChatMarkdown.tsx:1386-1400). Workspace images keep a 1px frame (`rounded-lg border border-border/40`).
-            let strut = TextLine(NSAttributedString(string: " ", attributes: [.font: MarkdownStyle.font(body.size)]))
-            let below = body.lineHeight - strut.baseline(top: 0, lineHeight: body.lineHeight)
-            let source = MarkdownImageSource.classify(url.absoluteString, workspaceRoot: cwd)
-            if InlineAudioSource.isAudio(name: url.absoluteString) {
-                return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: 76 + below,
-                           items: [.remoteImage(url, alt, CGRect(x: 0, y: 0, width: min(576, width), height: 76))])
-            }
-            // T3 3814 ChatMarkdown.tsx:1408-1412: an arbitrary host-file embed is a file chip.
-            if case .workspaceFile = source, ![FilePreviewKind.image, .video, .audio].contains(FilePreviewKind.of(url.path)) {
-                return layout(.paragraph([InlineRun(text: url.lastPathComponent, link: url)]), width: width, context: context, tight: tight)
-            }
-            let key = source.key
-            if let natural = onMain({ MarkdownImages.failed.contains(key) ? nil : MarkdownImages.sizes[key] }) {
-                let border: CGFloat = source.framed ? 1 : 0
-                let size = MarkdownImages.displaySize(natural: natural, maxWidth: width, border: border)
-                let rect = CGRect(origin: .zero, size: size)
-                var items: [MarkdownLayout.Item] = []
-                if source.framed { items.append(.box(rect, fill: nil, border: Themed.color(\.border, 0.4), radius: 10)) }
-                items.append(.remoteImage(url, alt, rect.insetBy(dx: border, dy: border)))
-                return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: size.height + below, items: items)
-            }
-            let w = min(width, MarkdownStyle.imageMaxWidth), h = w * 9 / 16
-            let rect = CGRect(x: 0, y: 0, width: w, height: h)
-            return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: h + below,
-                       items: [.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10), .remoteImage(url, alt, rect)])
+            return image(alt: alt, url: url, width: width, context: context, tight: tight)
         case .math(let math):
             return displayMath(math, width: width, color: context.color)
+        case .container(let c):
+            return container(c, width: width, context: context, tight: tight)
         }
+    }
+
+    /// A standalone image sits on the paragraph's baseline. Until it decodes it holds the loading slot,
+    /// 16:9 and at most 30rem wide, and keeps it if it fails; once its size is known it takes its own box
+    /// (ChatMarkdown.tsx:1386-1400). Workspace images keep a 1px frame (`rounded-lg border border-border/40`).
+    /// `authored`: a raw `<img>`'s `width` and `height`, which size it as T3's `authoredSizeStyle` does, never past the column.
+    mutating func image(alt: String, url: URL, width: CGFloat, context: Context, tight: Bool,
+                        authored: (width: CGFloat?, height: CGFloat?) = (nil, nil)) -> Box {
+        let strut = TextLine(NSAttributedString(string: " ", attributes: [.font: MarkdownStyle.font(body.size)]))
+        let below = body.lineHeight - strut.baseline(top: 0, lineHeight: body.lineHeight)
+        let source = MarkdownImageSource.classify(url.absoluteString, workspaceRoot: cwd)
+        if InlineAudioSource.isAudio(name: url.absoluteString) {
+            return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: 76 + below,
+                       items: [.remoteImage(url, alt, CGRect(x: 0, y: 0, width: min(576, width), height: 76))])
+        }
+        // T3 3814 ChatMarkdown.tsx:1408-1412: an arbitrary host-file embed is a file chip.
+        if case .workspaceFile = source, ![FilePreviewKind.image, .video, .audio].contains(FilePreviewKind.of(url.path)) {
+            return layout(.paragraph([InlineRun(text: url.lastPathComponent, link: url)]), width: width, context: context, tight: tight)
+        }
+        // An aligned `div` or `p` moves the image as it moves a line.
+        func x(_ w: CGFloat) -> CGFloat {
+            switch context.alignment {
+            case .center: max(0, (width - w) / 2)
+            case .right: max(0, width - w)
+            default: 0
+            }
+        }
+        let key = source.key
+        let natural = onMain({ MarkdownImages.failed.contains(key) ? nil : MarkdownImages.sizes[key] })
+        if authored.width != nil || authored.height != nil {
+            let ratio = natural.map { $0.height / max(1, $0.width) } ?? 9.0 / 16
+            var w = authored.width ?? authored.height.map { $0 / ratio } ?? width
+            var h = authored.height ?? w * ratio
+            if w > width { h *= width / w; w = width }
+            let rect = CGRect(x: x(w), y: 0, width: w, height: h)
+            var items: [MarkdownLayout.Item] = []
+            if natural == nil { items.append(.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10)) }
+            items.append(.remoteImage(url, alt, rect))
+            return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: h + below, items: items)
+        }
+        if let natural {
+            let border: CGFloat = source.framed ? 1 : 0
+            let size = MarkdownImages.displaySize(natural: natural, maxWidth: width, border: border)
+            let rect = CGRect(origin: CGPoint(x: x(size.width), y: 0), size: size)
+            var items: [MarkdownLayout.Item] = []
+            if source.framed { items.append(.box(rect, fill: nil, border: Themed.color(\.border, 0.4), radius: 10)) }
+            items.append(.remoteImage(url, alt, rect.insetBy(dx: border, dy: border)))
+            return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: size.height + below, items: items)
+        }
+        let w = min(width, MarkdownStyle.imageMaxWidth), h = w * 9 / 16
+        let rect = CGRect(x: x(w), y: 0, width: w, height: h)
+        return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: h + below,
+                   items: [.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10), .remoteImage(url, alt, rect)])
+    }
+
+    /// Raw HTML's containers. A `details` is keyed by its top-level block and its order inside it, which stay put while a
+    /// reply streams and in a chunked layout.
+    mutating func container(_ c: MarkdownContainer, width: CGFloat, context: Context, tight: Bool) -> Box {
+        switch c.kind {
+        case .plain:
+            var box = flow(c.blocks, width: width, context: context, tight: true)
+            box.top = 0; box.bottom = 0
+            return box
+        case .align(let alignment):
+            var inner = context
+            inner.alignment = switch alignment {
+            case .center: .center
+            case .right: .right
+            default: .left
+            }
+            return flow(c.blocks, width: width, context: inner, tight: tight)
+        case .details(let summary, let open):
+            let key = MarkdownLayout.detailsKey(root: rootIndex, ordinal: detailsOrdinal)
+            detailsOrdinal += 1
+            return details(summary: summary, blocks: c.blocks, open: open != toggledDetails.contains(key), key: key, width: width, context: context)
+        case .footnotes:
+            return footnotes(c.blocks, width: width, context: context)
+        case .image(let w, let h, let dark, let light):
+            guard case .image(let alt, let url)? = c.blocks.first else { return flow(c.blocks, width: width, context: context, tight: tight) }
+            let themed = NSAppearance.currentDrawing().isDark ? dark : light
+            return image(alt: alt, url: themed ?? url, width: width, context: context, tight: tight,
+                         authored: (w.map { CGFloat($0) }, h.map { CGFloat($0) }))
+        }
+    }
+
+    /// `MarkdownDetails` (6316 components/chat/MarkdownDetails.tsx:50-125): `my-2 border-y border-border/60`, a full-width
+    /// trigger `py-2 gap-2` with a 16pt chevron in muted and the summary in `text-sm font-medium text-foreground`, and while
+    /// open the content at `ps-6 pb-3` in 90% foreground. The whole trigger row toggles it.
+    mutating func details(summary: [InlineRun], blocks: [MarkdownBlock], open: Bool, key: Int, width: CGFloat, context: Context) -> Box {
+        let border = Themed.color(\.border, 0.6)
+        let size = MarkdownStyle.fontSize, lineHeight = 20 * FontRuntime.interfaceScale
+        var box = Box(top: 8, bottom: 8)
+        let label = text(summary, width: max(1, width - 24), size: size, weight: .medium, lineHeight: lineHeight, color: MarkdownStyle.strong)
+        let rowHeight = max(16, label.height)
+        var y: CGFloat = 1
+        let row = CGRect(x: 0, y: y, width: width, height: rowHeight + 16)
+        box.items.append(.icon(open ? .chevronDown : .chevronRight, CGRect(x: 0, y: y + 8 + (rowHeight - 16) / 2, width: 16, height: 16), MarkdownStyle.muted))
+        box.add(label, at: CGPoint(x: 24, y: y + 8 + (rowHeight - label.height) / 2))
+        // `candy-details:` never leaves the view: `MarkdownView` toggles the block instead of opening it.
+        box.items.append(.link(row, URL(string: "candy-details:\(key)")!))
+        y = row.maxY
+        if open {
+            var inner = context
+            inner.color = OKLab.mix(MarkdownStyle.strong, 0.9, .clear)
+            let content = flow(blocks, width: max(1, width - 24), context: inner)
+            y += content.top
+            box.add(content, at: CGPoint(x: 24, y: y))
+            y += content.height + content.bottom + 12
+        } else {
+            skipIndices(blocks)
+        }
+        box.items.insert(.box(CGRect(x: 0, y: 0, width: width, height: 1), fill: border, border: nil, radius: 0), at: 0)
+        box.items.insert(.box(CGRect(x: 0, y: y, width: width, height: 1), fill: border, border: nil, radius: 0), at: 1)
+        box.height = y + 1
+        box.baseline = nil
+        return box
+    }
+
+    /// Moves the code, table and formula counters past blocks a closed `details` hides, as `rootBoxes` counts them.
+    mutating func skipIndices(_ blocks: [MarkdownBlock]) {
+        for block in blocks {
+            switch block {
+            case .code: codeIndex += 1
+            case .table: tableIndex += 1
+            case .math(let m): if MathRenderer.layout(m.tex, display: true, textSize: body.size) != nil { mathIndex += 1 }
+            case .blockquote(let children), .alert(_, let children): skipIndices(children)
+            case .list(let list): for item in list.items { skipIndices(item.blocks) }
+            case .container(let c):
+                if case .details = c.kind { detailsOrdinal += 1 }
+                skipIndices(c.blocks)
+            default: break
+            }
+        }
+    }
+
+    /// `section[data-footnotes]` (index.css:2344-2358): 20pt above, a 1px `--contrast-border` rule, 12pt below it, then the
+    /// list in 12pt muted text with 5.6pt between items. The "Footnotes" heading is `sr-only`, so nothing draws for it.
+    mutating func footnotes(_ blocks: [MarkdownBlock], width: CGFloat, context: Context) -> Box {
+        var inner = context
+        inner.color = MarkdownStyle.muted
+        let saved = body
+        body = MarkdownBody(size: 12, lineHeight: 12 * 1.625 * FontRuntime.interfaceScale)
+        let content = flow(blocks, width: width, context: inner)
+        body = saved
+        var box = Box(top: 20, bottom: 0)
+        box.items.append(.box(CGRect(x: 0, y: 0, width: width, height: 1), fill: Themed.color(\.contrastBorder), border: nil, radius: 0))
+        // `ol { margin: 0 }`: the list's own margin is gone, so the content starts right under the padding.
+        box.add(content, at: CGPoint(x: 0, y: 13))
+        box.height = 13 + content.height
+        return box
     }
 
     /// A display formula, centered, scrolling sideways when wider than `width` (MarkdownMath.tsx:20-58). A formula stage 1

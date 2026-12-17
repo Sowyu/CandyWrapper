@@ -31,7 +31,7 @@ public final class MarkdownView: DSView {
     public var messageID: String? {
         didSet {
             guard messageID != oldValue else { return }
-            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
+            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; toggledDetails = []; codeOffsets = [:]
             for reset in copiedResets.values { reset.cancel() }
             copiedResets = [:]
             scrollLatch = nil; thumbDrag = nil
@@ -51,19 +51,33 @@ public final class MarkdownView: DSView {
         public var unwrappedCode: Set<Int> = []
         public var diagramCode: Set<Int> = []
         public var renderedMarkdown: Set<Int> = []
+        /// Raw `details` blocks the reader opened or closed (`MarkdownLayout.detailsKey`).
+        public var toggledDetails: Set<Int> = []
         public init() {}
     }
     public var layoutChoices: LayoutChoices {
         get {
             var choices = LayoutChoices()
             choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode; choices.renderedMarkdown = renderedMarkdown
+            choices.toggledDetails = toggledDetails
             return choices
         }
         set {
             guard newValue != layoutChoices else { return }
             unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode; renderedMarkdown = newValue.renderedMarkdown
+            toggledDetails = newValue.toggledDetails
             invalidate()
         }
+    }
+    private var toggledDetails: Set<Int> = []
+
+    /// A link that stays in the message: a `details` summary (`candy-details:`) toggles its block. True when handled.
+    func followInternalLink(_ url: URL) -> Bool {
+        guard url.scheme == "candy-details", let key = Int(url.absoluteString.dropFirst("candy-details:".count)) else { return false }
+        if toggledDetails.contains(key) { toggledDetails.remove(key) } else { toggledDetails.insert(key) }
+        invalidate()
+        onLayoutChoicesChange?(layoutChoices)
+        return true
     }
     /// A toggle changed `layoutChoices`.
     public var onLayoutChoicesChange: ((LayoutChoices) -> Void)?
@@ -79,7 +93,7 @@ public final class MarkdownView: DSView {
             }
             clearAssistantSelection()
             if messageID == nil && !fadesNewBlocks {
-                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
+                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; toggledDetails = []; codeOffsets = [:]
             }
             let previous = wraps == wrapsCode ? cache[bounds.width] : nil
             wrapsCode = wraps
@@ -465,12 +479,12 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
             let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd,
-                runsShell = onRunShellCommand != nil, streaming = streaming
+                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
                                wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
-                               reusing: reuse, parallel: true, body: body)
+                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails)
             }
             return standIn(width)
         }
@@ -478,7 +492,7 @@ public final class MarkdownView: DSView {
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
-                                  streaming: streaming, reusing: reuse, body: body)
+                                  streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails)
         if reuse != nil { reusable = nil }
         store(made, width)
         lastLayout = made
@@ -1976,7 +1990,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         didSet {
             // A pull request link shows its card instead of the URL. A quote card is `AssistantCitationEmbed`, which
             // replaces the link and has no URL tooltip (AssistantCitationChip.tsx:117 at 4928).
-            tooltip.text = hasPreview || citation != nil ? "" : url?.absoluteString ?? ""
+            tooltip.text = hasPreview || citation != nil || url?.scheme == "candy-details" ? "" : url?.absoluteString ?? ""
             window?.invalidateCursorRects(for: self)
         }
     }
@@ -2038,6 +2052,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         tooltip.hide()
         pending?.cancel()
         if previewing { previewing = false; handler?.hideLinkPreview(anchor: self) }
+        if owner.followInternalLink(url) { return }
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)
@@ -2047,7 +2062,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard let url, let owner else { return }
+        guard let url, let owner, url.scheme != "candy-details" else { return }
         tooltip.hide()
         if let handler {
             handler.showLinkMenu(url, event: event, in: self, from: owner)
@@ -2073,6 +2088,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
     override func accessibilityLabel() -> String? { url?.absoluteString }
     override func accessibilityPerformPress() -> Bool {
         guard let url, let owner else { return false }
+        if owner.followInternalLink(url) { return true }
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)

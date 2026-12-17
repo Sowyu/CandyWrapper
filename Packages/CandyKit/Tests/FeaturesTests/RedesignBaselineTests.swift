@@ -64,6 +64,14 @@ struct RedesignBaselineTests {
                 if rendered { fence.toggleRenderedMarkdown(0) }
                 try capture(rendered ? "markdown-fence-rendered" : "markdown-fence-source", fence, NSSize(width: 480, height: 260))
             }
+            // A raw HTML `details` in a reply, closed and opened (6316 MarkdownDetails.tsx).
+            for open in [false, true] {
+                let details = MarkdownView(frame: NSRect(x: 0, y: 0, width: 480, height: 200))
+                details.messageID = "baseline-details"
+                details.setMarkdown("Before.\n\n<details>\n<summary>Build <b>log</b></summary>\n\nRetries keep their **place**.\n\n- one\n- two\n\n</details>\n\nAfter.")
+                if open { _ = details.followInternalLink(URL(string: "candy-details:\(MarkdownLayout.detailsKey(root: 1, ordinal: 0))")!) }
+                try capture(open ? "markdown-details-open" : "markdown-details-closed", details, NSSize(width: 480, height: 200))
+            }
             // A file read's lines in the work row inspector (6316 #49341).
             let read = FileReadResultView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))
             read.shownPath = "src/upload/queue.ts"
@@ -568,7 +576,7 @@ struct RedesignBaselineTests {
             gradientDraft.composer.footerControls = [try PickersFidelityTests.pickers().controlsView]
             try capture("composer-empty-gradient", gradientDraft, NSSize(width: 1100, height: 780))
         }
-        #expect(count == 246)
+        #expect(count == 250)
         print("Redesign baseline: \(count) images; failure artifacts: \(Self.output.path)")
     }
 

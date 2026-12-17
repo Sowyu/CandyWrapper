@@ -49,7 +49,493 @@ public struct MarkdownDocument: Sendable, Equatable {
             builder.root.keepWrittenNumbers(lines: lines)
             return containedBlocks(builder.root).map(decimalLists)
         }
+        // Sent messages show their HTML as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503 at 6316).
+        if builder.sawHTML, !preservesLineBreaks { return htmlBlocks(builder.root) }
         return containedBlocks(builder.root)
+    }
+
+    // MARK: Raw HTML
+
+    /// The tree with its raw HTML parsed: Markdown nodes become elements of one HTML tree, so raw tags around them
+    /// hold them, and the tree comes back as blocks with what the sanitizer keeps.
+    private static func htmlBlocks(_ root: Node) -> [MarkdownBlock] {
+        var stubs: [Node] = []
+        var tree = MarkdownHTML.TreeBuilder()
+        var rawText: String?
+        var tokens: [MarkdownHTML.Token] = []
+        func emit(_ node: Node) {
+            for child in node.children {
+                switch child {
+                case .run(let run) where run.html:
+                    tokens.removeAll(keepingCapacity: true)
+                    MarkdownHTML.tokenize(run.text, rawText: &rawText, into: &tokens)
+                    for token in tokens { tree.feed(token) }
+                case .run(let run):
+                    tree.feed(.text(run, raw: false))
+                case .blocks(let blocks):
+                    for block in blocks { tree.feed(.block(block)) }
+                case .node(let n):
+                    switch n.kind {
+                    case .codeBlock, .math, .mathFence, .thematicBreak:
+                        for block in blocks(from: n) { tree.feed(.block(block)) }
+                    default:
+                        var stub = n
+                        stub.children = []
+                        stubs.append(stub)
+                        let name = htmlName(n.kind)
+                        tree.feed(.start(name, [:], markdown: stubs.count - 1))
+                        emit(n)
+                        tree.feed(.end(name))
+                    }
+                }
+            }
+        }
+        emit(root)
+        let converter = HTMLConverter(stubs: stubs)
+        return converter.group(converter.pieces(tree.root.children, style: .init(), depth: 0), mode: .anonymous)
+    }
+
+    private static func htmlName(_ kind: Node.Kind) -> String {
+        switch kind {
+        case .paragraph: "p"
+        case .header(let level): "h\(min(max(level, 1), 6))"
+        case .orderedList: "ol"
+        case .unorderedList: "ul"
+        case .listItem: "li"
+        case .blockQuote: "blockquote"
+        case .table: "table"
+        case .tableHeaderRow, .tableRow: "tr"
+        case .tableCell: "td"
+        default: "div"
+        }
+    }
+
+    /// The styles raw HTML elements put on the text inside them.
+    struct HTMLStyle {
+        var bold = false, italic = false, strike = false, code = false
+        var extras = InlineExtras()
+        var link: URL?
+
+        func apply(_ run: InlineRun) -> InlineRun {
+            var run = run
+            if bold { run.bold = true }
+            if italic { run.italic = true }
+            if strike { run.strikethrough = true }
+            if code, !run.isBreak { run.code = true }
+            if run.link == nil, let link { run.link = link }
+            if extras != InlineExtras() {
+                var e = run.extras ?? InlineExtras()
+                e.sub = e.sub || extras.sub
+                e.sup = e.sup || extras.sup
+                e.kbd = e.kbd || extras.kbd
+                e.underline = e.underline || extras.underline
+                run.extras = e
+            }
+            return run
+        }
+    }
+
+    private enum Piece { case run(InlineRun), block(MarkdownBlock), node(Node) }
+
+    private struct HTMLConverter {
+        let stubs: [Node]
+        typealias Element = MarkdownHTML.Element
+
+        enum GroupMode { case anonymous, paragraph }
+
+        func pieces(_ children: [MarkdownHTML.Child], style: HTMLStyle, depth: Int) -> [Piece] {
+            var out: [Piece] = []
+            for child in children {
+                switch child {
+                case .text(let run, let raw):
+                    var run = run
+                    if raw { run.text = run.text.replacing(/[ \t\n\r\f]+/, with: " ") }
+                    if !run.text.isEmpty { out.append(.run(style.apply(run))) }
+                case .block(let block):
+                    out.append(.block(block))
+                case .element(let element):
+                    guard depth < MarkdownHTML.maxDepth + 4 else { continue }
+                    if let index = element.markdown { out.append(.node(node(element, stub: stubs[index], style: style, depth: depth))) }
+                    else { out += raw(element, style: style, depth: depth + 1) }
+                }
+            }
+            return out
+        }
+
+        /// A Markdown element rebuilt as its node, so `blocks(from:)` reads its list numbers, tasks and alerts as before.
+        private func node(_ element: Element, stub: Node, style: HTMLStyle, depth: Int) -> Node {
+            var node = stub
+            let inner = pieces(element.children, style: style, depth: depth + 1)
+            switch stub.kind {
+            case .paragraph, .header, .tableCell:
+                for piece in inner {
+                    switch piece {
+                    case .run(let run): node.children.append(.run(run))
+                    case .block(let block): node.children.append(.blocks([block]))
+                    case .node(let n): node.children.append(.node(n))
+                    }
+                }
+                if case .paragraph = stub.kind { node.children = Self.trimmed(node.children) }
+            default:
+                var runs: [InlineRun] = []
+                func flush() {
+                    if !runs.isEmpty { node.children.append(.blocks(group(runs.map(Piece.run), mode: .anonymous))) }
+                    runs = []
+                }
+                for piece in inner {
+                    switch piece {
+                    case .run(let run): runs.append(run)
+                    case .block(let block): flush(); node.children.append(.blocks([block]))
+                    case .node(let n): flush(); node.children.append(.node(n))
+                    }
+                }
+                flush()
+            }
+            return node
+        }
+
+        /// Blocks from pieces: Markdown nodes as `blocks(from:)` makes them, and each stretch of inline content as
+        /// an anonymous block, or a paragraph in a list item.
+        func group(_ pieces: [Piece], mode: GroupMode) -> [MarkdownBlock] {
+            var out: [MarkdownBlock] = []
+            var runs: [InlineRun] = []
+            func flush() {
+                let line = MarkdownDocument.trimmedRuns(runs)
+                runs = []
+                guard !line.isEmpty else { return }
+                let block = Self.standalone(line) ?? .paragraph(line)
+                out.append(mode == .paragraph ? block : .container(MarkdownContainer(kind: .plain, blocks: [block])))
+            }
+            for piece in pieces {
+                switch piece {
+                case .run(let run): runs.append(run)
+                case .block(let block): flush(); out.append(block)
+                case .node(let n): flush(); out += MarkdownDocument.blocks(from: n)
+                }
+            }
+            flush()
+            return out
+        }
+
+        /// Inline content only: blocks inside it (a list in a table cell) join it with line breaks.
+        func inline(_ pieces: [Piece]) -> [InlineRun] {
+            var out: [InlineRun] = []
+            func lineBreak() { if let last = out.last, !last.isBreak { out.append(InlineRun(text: "\n", isBreak: true)) } }
+            for piece in pieces {
+                switch piece {
+                case .run(let run): out.append(run)
+                case .block(let block): lineBreak(); out += Self.runs(of: block); lineBreak()
+                case .node(let n): for block in MarkdownDocument.blocks(from: n) { lineBreak(); out += Self.runs(of: block); lineBreak() }
+                }
+            }
+            return MarkdownDocument.trimmedRuns(out)
+        }
+
+        /// An image alone on its line as a block, with a raw `<img>`'s size and color scheme sources around it.
+        static func standalone(_ line: [InlineRun]) -> MarkdownBlock? {
+            guard let block = MarkdownDocument.standaloneImage(line) else { return nil }
+            guard let e = line.first(where: { $0.image != nil })?.extras,
+                  e.imageWidth != nil || e.imageHeight != nil || e.darkImage != nil || e.lightImage != nil else { return block }
+            return .container(MarkdownContainer(kind: .image(width: e.imageWidth, height: e.imageHeight, dark: e.darkImage, light: e.lightImage), blocks: [block]))
+        }
+
+        static func runs(of block: MarkdownBlock) -> [InlineRun] {
+            switch block {
+            case .paragraph(let r), .heading(_, let r): return r
+            case .image(let alt, let url): return [InlineRun(text: alt, image: url)]
+            default:
+                let text = block.plainText
+                return text.isEmpty ? [] : [InlineRun(text: text)]
+            }
+        }
+
+        private static func trimmed(_ children: [Node.Child]) -> [Node.Child] {
+            var children = children
+            func edit(_ index: Int, _ change: (inout String) -> Void) {
+                guard case .run(var run) = children[index], !run.code, !run.isBreak else { return }
+                change(&run.text)
+                children[index] = .run(run)
+            }
+            if !children.isEmpty { edit(0) { $0 = String($0.drop { $0 == " " }) } }
+            if !children.isEmpty { edit(children.count - 1) { while $0.last == " " { $0.removeLast() } } }
+            // Text on both sides of a dropped tag or comment: HTML shows one space where both had one.
+            for index in children.indices.dropFirst() {
+                guard case .run(let previous) = children[index - 1], !previous.code, previous.text.hasSuffix(" ") else { continue }
+                edit(index) { $0 = String($0.drop { $0 == " " }) }
+            }
+            return children
+        }
+
+        // MARK: Raw elements
+
+        /// Each tag's work sits in its own small function: the conversion recurses once per nesting level, and one
+        /// function holding every case had a frame big enough to overflow a 512 KB thread stack at 48 levels in Debug.
+        private func raw(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            let name = element.name
+            if name == "script" { return [] }
+            // What the schema doesn't list gives way to its content; `style` and `textarea` text shows as text, as in T3.
+            guard MarkdownHTML.allowedTags.contains(name) else { return pieces(element.children, style: style, depth: depth) }
+            if let inner = Self.inlineStyle(name, style) { return pieces(element.children, style: inner, depth: depth) }
+            switch name {
+            case "br": return [.run(InlineRun(text: "\n", isBreak: true))]
+            case "rp", "source": return []
+            case "hr": return [.block(.rule)]
+            case "span", "ruby": return Self.anchored(element, pieces(element.children, style: style, depth: depth))
+            case "q": return quoted(element, style: style, depth: depth, open: "\u{201C}", close: "\u{201D}")
+            // ponytail: a ruby reading shows after its base in parentheses, not above it; draw it above if replies use ruby
+            case "rt": return quoted(element, style: style, depth: depth, open: "(", close: ")")
+            case "a": return anchor(element, style: style, depth: depth)
+            case "img": return image(element, style: style).map { [.run($0)] } ?? []
+            case "picture": return picture(element, style: style, depth: depth)
+            case "input": return [.run(Self.checkbox(element, style: style))]
+            case "p": return paragraph(element, style: style, depth: depth)
+            case "h1", "h2", "h3", "h4", "h5", "h6": return heading(element, style: style, depth: depth)
+            case "blockquote": return [.block(.blockquote(group(pieces(element.children, style: style, depth: depth), mode: .anonymous)))]
+            case "ul", "ol": return [.block(list(element, ordered: name == "ol", style: style, depth: depth))]
+            case "details": return [.block(details(element, style: style, depth: depth))]
+            case "table": return tableWithCaption(element, style: style, depth: depth)
+            case "pre": return [.block(pre(element))]
+            case "div", "section", "dl", "dt", "dd", "summary", "li": return division(element, style: style, depth: depth)
+            // Table parts outside a table never reach here (the tree builder drops them); other listed tags show their content.
+            default: return pieces(element.children, style: style, depth: depth)
+            }
+        }
+
+        /// The style a formatting tag puts on its text, nil for other tags.
+        private static func inlineStyle(_ name: String, _ style: HTMLStyle) -> HTMLStyle? {
+            var s = style
+            switch name {
+            case "b", "strong": s.bold = true
+            case "i", "em", "var": s.italic = true
+            case "s", "strike", "del": s.strike = true
+            case "ins": s.extras.underline = true
+            case "code": s.code = true
+            case "kbd", "samp", "tt": s.extras.kbd = true
+            case "sub": s.extras.sub = true
+            case "sup": s.extras.sup = true
+            default: return nil
+            }
+            return s
+        }
+
+        /// An `id` (or an `a`'s `name`) as an empty run ahead of the content, which a `#fragment` link finds.
+        private static func anchored(_ element: Element, _ out: [Piece]) -> [Piece] {
+            guard let marker = anchorRun(element) else { return out }
+            return [.run(marker)] + out
+        }
+        private static func anchorRun(_ element: Element) -> InlineRun? {
+            let a = element.attributes
+            guard let id = MarkdownHTML.clobbered(a["id"] ?? (element.name == "a" ? a["name"] : nil)) else { return nil }
+            var marker = InlineRun(text: "")
+            var e = InlineExtras(); e.anchor = id
+            marker.extras = e
+            return marker
+        }
+        private static func aligned(_ element: Element, _ blocks: [MarkdownBlock]) -> [Piece] {
+            let alignment: MarkdownTable.Alignment? = switch element.attributes["align"]?.lowercased() {
+            case "center", "middle": .center
+            case "right": .right
+            case "left", "justify": .left
+            default: nil
+            }
+            guard let alignment, !blocks.isEmpty else { return blocks.map(Piece.block) }
+            return [.block(.container(MarkdownContainer(kind: .align(alignment), blocks: blocks)))]
+        }
+        private static func checkbox(_ element: Element, style: HTMLStyle) -> InlineRun {
+            let checked = element.attributes["checked"] != nil
+            var run = style.apply(InlineRun(text: checked ? "\u{2611}" : "\u{2610}"))
+            var e = run.extras ?? InlineExtras()
+            e.checkbox = checked
+            run.extras = e
+            return run
+        }
+        private func quoted(_ element: Element, style: HTMLStyle, depth: Int, open: String, close: String) -> [Piece] {
+            [.run(style.apply(InlineRun(text: open)))] + pieces(element.children, style: style, depth: depth) + [.run(style.apply(InlineRun(text: close)))]
+        }
+        private func anchor(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            var s = style
+            if let url = MarkdownHTML.safeURL(element.attributes["href"], schemes: MarkdownHTML.hrefSchemes) { s.link = url }
+            return Self.anchored(element, pieces(element.children, style: s, depth: depth))
+        }
+        private func paragraph(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            var line = inline(pieces(element.children, style: style, depth: depth))
+            if let marker = Self.anchorRun(element) { line.insert(marker, at: 0) }
+            return line.isEmpty ? [] : Self.aligned(element, [Self.standalone(line) ?? .paragraph(line)])
+        }
+        private func heading(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            var line = inline(pieces(element.children, style: style, depth: depth))
+            if let marker = Self.anchorRun(element) { line.insert(marker, at: 0) }
+            return Self.aligned(element, [.heading(level: Int(String(element.name.last!)) ?? 1, line)])
+        }
+        private func division(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            Self.anchored(element, []) + Self.aligned(element, group(pieces(element.children, style: style, depth: depth), mode: .anonymous))
+        }
+        /// A caption isn't in the schema, so its text shows before the table's rows.
+        private func tableWithCaption(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            var out: [Piece] = []
+            for case .element(let caption) in element.children where caption.name == "caption" {
+                out += group(pieces(caption.children, style: style, depth: depth + 1), mode: .anonymous).map(Piece.block)
+            }
+            return out + (table(element, style: style, depth: depth).map { [.block($0)] } ?? [])
+        }
+
+        private func image(_ element: Element, style: HTMLStyle) -> InlineRun? {
+            let a = element.attributes
+            let alt = a["alt"] ?? ""
+            guard let src = MarkdownHTML.safeURL(a["src"], schemes: MarkdownHTML.srcSchemes) else {
+                return alt.isEmpty ? nil : style.apply(InlineRun(text: alt))
+            }
+            var run = style.apply(InlineRun(text: alt, image: src))
+            var e = run.extras ?? InlineExtras()
+            func pixels(_ value: String?) -> Double? {
+                guard let value = value?.trimmingCharacters(in: .whitespaces), !value.hasSuffix("%") else { return nil }
+                return Double(value.prefix { $0.isNumber || $0 == "." }).flatMap { $0 > 0 ? $0 : nil }
+            }
+            e.imageWidth = pixels(a["width"])
+            e.imageHeight = pixels(a["height"])
+            if e != InlineExtras() { run.extras = e }
+            return run
+        }
+
+        /// The `img` inside, with the first `source` for each color scheme as its dark or light image (markdownHast.ts:122-145).
+        private func picture(_ element: Element, style: HTMLStyle, depth: Int) -> [Piece] {
+            var dark: URL?, light: URL?
+            for case .element(let source) in element.children where source.name == "source" {
+                guard let media = source.attributes["media"]?.lowercased(),
+                      let set = source.attributes["srcset"]?.split(whereSeparator: { " \t\n\r\u{0C}".contains($0) }).first,
+                      let url = MarkdownHTML.safeURL(String(set).replacing(/,+$/, with: ""), schemes: MarkdownHTML.srcSchemes) else { continue }
+                if media.contains("prefers-color-scheme") && media.contains("dark") { if dark == nil { dark = url } }
+                else if media.contains("prefers-color-scheme") && media.contains("light") { if light == nil { light = url } }
+            }
+            return pieces(element.children, style: style, depth: depth).map { piece in
+                guard case .run(var run) = piece, run.image != nil, dark != nil || light != nil else { return piece }
+                var e = run.extras ?? InlineExtras()
+                e.darkImage = dark
+                e.lightImage = light
+                run.extras = e
+                return .run(run)
+            }
+        }
+
+        private func list(_ element: Element, ordered: Bool, style: HTMLStyle, depth: Int) -> MarkdownBlock {
+            var items: [MarkdownListItem] = []
+            let start = ordered ? Int(element.attributes["start"]?.trimmingCharacters(in: .whitespaces) ?? "") ?? 1 : 1
+            for child in element.children {
+                if case .element(let item) = child, item.name == "li", item.markdown == nil {
+                    let blocks = group(pieces(item.children, style: style, depth: depth + 1), mode: .paragraph)
+                    items.append(MarkdownListItem(task: nil, blocks: blocks, number: ordered ? start + items.count : nil))
+                } else {
+                    let blocks = group(pieces([child], style: style, depth: depth + 1), mode: .paragraph)
+                    guard !blocks.isEmpty else { continue }
+                    if items.isEmpty { items.append(MarkdownListItem(task: nil, blocks: blocks, number: ordered ? start : nil)) }
+                    else { items[items.count - 1].blocks += blocks }
+                }
+            }
+            return .list(MarkdownList(ordered: ordered, start: start, items: items))
+        }
+
+        private func details(_ element: Element, style: HTMLStyle, depth: Int) -> MarkdownBlock {
+            var summary: [InlineRun]?
+            var rest: [MarkdownHTML.Child] = []
+            for child in element.children {
+                if summary == nil, case .element(let e) = child, e.name == "summary", e.markdown == nil {
+                    summary = inline(pieces(e.children, style: style, depth: depth + 1))
+                } else {
+                    rest.append(child)
+                }
+            }
+            // T3's fallback title (MarkdownDetails.tsx:44-47).
+            let title = summary.flatMap { $0.isEmpty ? nil : $0 } ?? [InlineRun(text: "Details")]
+            let blocks = group(pieces(rest, style: style, depth: depth + 1), mode: .anonymous)
+            return .container(MarkdownContainer(kind: .details(summary: title, open: element.attributes["open"] != nil), blocks: blocks))
+        }
+
+        private func table(_ element: Element, style: HTMLStyle, depth: Int) -> MarkdownBlock? {
+            var head: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
+            var body: [[(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]] = []
+            func row(_ tr: Element) -> [(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)] {
+                tr.children.compactMap { child in
+                    guard case .element(let cell) = child, cell.name == "td" || cell.name == "th" else { return nil }
+                    let align: MarkdownTable.Alignment = switch cell.attributes["align"]?.lowercased() {
+                    case "center": .center
+                    case "right": .right
+                    case "left": .left
+                    default: .none
+                    }
+                    return (inline(pieces(cell.children, style: style, depth: depth + 2)), align, cell.name == "th")
+                }
+            }
+            func collect(_ parent: Element, inHead: Bool) {
+                for case .element(let child) in parent.children {
+                    switch child.name {
+                    case "tr": if inHead { head.append(row(child)) } else { body.append(row(child)) }
+                    case "thead": collect(child, inHead: true)
+                    case "tbody", "tfoot": collect(child, inHead: false)
+                    default: break
+                    }
+                }
+            }
+            collect(element, inHead: false)
+            // ponytail: a table without a header row draws its first row as the header; add a headerless table if replies need it
+            var rows = head + body
+            guard !rows.isEmpty else { return nil }
+            let header = rows.removeFirst()
+            let columns = max(1, ([header] + rows).map(\.count).max() ?? 1)
+            let alignments = (0..<columns).map { c in c < header.count ? header[c].align : .none }
+            func cells(_ r: [(runs: [InlineRun], align: MarkdownTable.Alignment, header: Bool)]) -> [[InlineRun]] {
+                (0..<columns).map { c in c < r.count ? r[c].runs : [] }
+            }
+            return .table(MarkdownTable(alignments: alignments, header: cells(header), rows: rows.map(cells)))
+        }
+
+        private func pre(_ element: Element) -> MarkdownBlock {
+            var language = "text"
+            func text(_ children: [MarkdownHTML.Child]) -> String {
+                children.map { child -> String in
+                    switch child {
+                    case .text(let run, _): return run.text
+                    case .element(let e):
+                        if e.name == "code", let cls = e.attributes["class"], let lang = cls.split(separator: " ").first(where: { $0.hasPrefix("language-") && $0.count > 9 }) {
+                            language = String(lang.dropFirst(9))
+                        }
+                        if e.name == "br" { return "\n" }
+                        return e.name == "script" ? "" : text(e.children)
+                    case .block(let b): return b.plainText
+                    }
+                }.joined()
+            }
+            var code = text(element.children)
+            // The parser drops a newline right after `<pre>`.
+            if code.hasPrefix("\n") { code.removeFirst() }
+            if code.hasSuffix("\n") { code.removeLast() }
+            return .code(language: language, title: nil, code: code)
+        }
+    }
+
+    /// Runs without the white space a block's start and end, and a line's ends, drop.
+    static func trimmedRuns(_ runs: [InlineRun]) -> [InlineRun] {
+        var out: [InlineRun] = []
+        for var run in runs {
+            let atLineStart = out.last.map { $0.isBreak && $0.text == "\n" } ?? true
+            if !run.code, !run.isBreak, run.math == nil, run.image == nil {
+                if atLineStart || out.last.map({ !$0.code && $0.text.hasSuffix(" ") }) == true {
+                    run.text = String(run.text.drop { $0 == " " })
+                }
+                if run.text.isEmpty, run.extras?.anchor == nil { continue }
+            }
+            if run.isBreak, run.text == "\n", let last = out.last, !last.code, last.math == nil, last.image == nil, last.text.hasSuffix(" ") {
+                out[out.count - 1].text = String(last.text.dropLast())
+            }
+            out.append(run)
+        }
+        // A trailing `<br>` adds no line, as in Blink.
+        while let last = out.last, last.isBreak || (!last.code && last.math == nil && last.image == nil && last.extras?.anchor == nil && last.text.allSatisfy { $0 == " " }) {
+            out.removeLast()
+        }
+        if let last = out.last, !last.code, last.math == nil, last.image == nil, !last.isBreak, last.text.hasSuffix(" ") {
+            out[out.count - 1].text = String(last.text.dropLast())
+        }
+        return out
     }
 
     /// A line starting with up to nine digits and `.` or `)`, after indentation and quote markers.
@@ -439,6 +925,10 @@ public struct MarkdownDocument: Sendable, Equatable {
                            stable: markdown[..<start], stableBlocks: stableBlocks)
     }
 
+    private static let containerTags = ["details", "div", "table", "dl", "ul", "ol", "blockquote", "section", "center", "summary", "p",
+                                        "h1", "h2", "h3", "h4", "h5", "h6", "li", "dd", "dt", "tr", "td", "th", "picture", "ruby"]
+    private static func isNameByte(_ c: UInt8) -> Bool { (c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39) || c == 0x2D }
+
     /// Link reference definitions and footnotes resolve across blocks, and HTML blocks of CommonMark
     /// types 1 to 5 run over blank lines: text with any of them always parses whole.
     static func canSplit(_ text: String) -> Bool {
@@ -455,6 +945,9 @@ public struct MarkdownDocument: Sendable, Equatable {
                 let next = bytes[i + 1]
                 if next == UInt8(ascii: "!") || next == UInt8(ascii: "?") { return false }
                 if word(i + 1, "pre") || word(i + 1, "script") || word(i + 1, "style") || word(i + 1, "textarea") { return false }
+                // A raw container opened in one block holds the blocks after it (`<details>` around Markdown), so a stable
+                // block before its end isn't final. Other tags (`Vec<T>`, `<br>`) close within their block.
+                if Self.containerTags.contains(where: { tag in word(i + 1, tag) && !isNameByte(lower(i + 1 + tag.utf8.count)) }) { return false }
             default: break
             }
         }
@@ -593,6 +1086,9 @@ public struct MarkdownDocument: Sendable, Equatable {
             case .node(let n):
                 flush()
                 out += blocks(from: n)
+            case .blocks(let b):
+                flush()
+                out += b
             case .run(let run):
                 for scalar in run.text.unicodeScalars {
                     if [" ", "\t", "\n", "\r", "\u{0C}"].contains(scalar) { gap = !loose.isEmpty; continue }
@@ -821,6 +1317,14 @@ extension MarkdownBlock {
         case .image(let alt, _): return alt.isEmpty ? "image" : alt
         // 5258's formula is an SVG with role img labelled with its TeX (wordsHast.ts:873-892).
         case .math(let math): return math.tex.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .container(let c):
+            let inner = c.blocks.map(\.plainText).filter { !$0.isEmpty }
+            switch c.kind {
+            // A closed `details` reads its summary only; the hidden heading names the footnotes.
+            case .details(let summary, let open): return ([runs(summary)] + (open ? inner : [])).joined(separator: "\n")
+            case .footnotes: return (["Footnotes"] + inner).joined(separator: "\n")
+            case .align, .plain, .image: return inner.joined(separator: "\n")
+            }
         }
     }
 }
@@ -839,6 +1343,8 @@ public indirect enum MarkdownBlock: Sendable, Equatable {
     /// A display formula: `$$…$$` or `\[…\]` (alone or split out of its paragraph) or a closed ```` ```math ```` fence,
     /// parsed only while "Render math" is on (T3's `mathRenderingEnabled`).
     case math(MarkdownMath)
+    /// Raw HTML's `details`, aligned `div`s, inline content outside a paragraph, and the footnotes section.
+    case container(MarkdownContainer)
 }
 
 /// One TeX formula, as T3's `remark-math` reads it (shared/src/markdownMath.ts).
@@ -912,12 +1418,77 @@ public struct InlineRun: Sendable, Equatable {
     public var isBreak = false
     /// An inline formula; `text` holds its copy source.
     public var math: MarkdownMath?
+    /// Raw HTML as the parser handed it over (`inlineHTML` or `blockHTML`): `text` is markup, read by `MarkdownHTML`.
+    var html = false
+    /// What raw HTML and footnotes add. Plain Markdown leaves it nil, so a run stays as small as before.
+    public var extras: InlineExtras? {
+        get { extrasRef?.value }
+        set { extrasRef = newValue.map(InlineExtrasRef.init) }
+    }
+    private var extrasRef: InlineExtrasRef?
 
     public init(text: String, bold: Bool = false, italic: Bool = false, strikethrough: Bool = false, code: Bool = false,
                 link: URL? = nil, image: URL? = nil, isBreak: Bool = false) {
         self.text = text; self.bold = bold; self.italic = italic; self.strikethrough = strikethrough
         self.code = code; self.link = link; self.image = image; self.isBreak = isBreak
     }
+}
+
+/// Inline styles only raw HTML and footnotes give (Tailwind preflight's `sub`, `sup`, `kbd` and `ins`).
+public struct InlineExtras: Sendable, Hashable {
+    public var sub = false
+    public var sup = false
+    /// `kbd`, `samp` and `tt`: the monospace font at the text's size, without inline code's box.
+    public var kbd = false
+    public var underline = false
+    /// An element id here (`user-content-…`), which a `#fragment` link scrolls to.
+    public var anchor: String?
+    /// A footnote call or back link (`a[data-footnote-ref]`, index.css:2360-2370).
+    public var footnote = false
+    /// An HTML checkbox (`<input type=checkbox>`, always disabled), checked or not.
+    public var checkbox: Bool?
+    /// An `<img>`'s `width` and `height` in CSS pixels.
+    public var imageWidth: Double?
+    public var imageHeight: Double?
+    /// A `<picture>`'s `prefers-color-scheme` sources (markdownHast.ts:122-145).
+    public var darkImage: URL?
+    public var lightImage: URL?
+    public init() {}
+}
+
+final class InlineExtrasRef: Sendable, Equatable {
+    let value: InlineExtras
+    init(_ value: InlineExtras) { self.value = value }
+    static func == (a: InlineExtrasRef, b: InlineExtrasRef) -> Bool { a === b || a.value == b.value }
+}
+
+/// A raw HTML container with no Markdown equivalent.
+public struct MarkdownContainer: Sendable, Equatable {
+    /// The same container with `runs` applied to its summary and `blocks` to its content, for passes that rewrite runs.
+    public func mapping(runs: ([InlineRun]) -> [InlineRun], blocks: (MarkdownBlock) -> MarkdownBlock) -> MarkdownContainer {
+        var copy = self
+        if case .details(let summary, let open) = kind { copy.kind = .details(summary: runs(summary), open: open) }
+        copy.blocks = self.blocks.map(blocks)
+        return copy
+    }
+    /// The summary's runs, then every block's, for passes that only read.
+    public var summaryRuns: [InlineRun] { if case .details(let summary, _) = kind { return summary }; return [] }
+
+    public enum Kind: Sendable, Equatable {
+        /// `<details>` (MarkdownDetails.tsx): the summary row, then the blocks while open.
+        case details(summary: [InlineRun], open: Bool)
+        /// `align` on a `div` or `p` (Chromium's `text-align: -webkit-center` and friends).
+        case align(MarkdownTable.Alignment)
+        /// Inline content outside any `<p>` (an anonymous block box): no paragraph margins.
+        case plain
+        /// GFM's `<section data-footnotes>` with its hidden "Footnotes" heading.
+        case footnotes
+        /// A raw `<img>` alone on its line with a `width` or `height`, or a `<picture>`'s color scheme sources, around its `.image`.
+        case image(width: Double?, height: Double?, dark: URL?, light: URL?)
+    }
+    public var kind: Kind
+    public var blocks: [MarkdownBlock]
+    public init(kind: Kind, blocks: [MarkdownBlock]) { self.kind = kind; self.blocks = blocks }
 }
 
 // MARK: - Presentation intents to a tree
@@ -928,6 +1499,8 @@ private struct TreeBuilder {
     var root = Node(kind: .root, identity: -1)
     /// The formulas `MarkdownMathScanner` hid from the parser.
     var math: MarkdownMathScanner.Placeholders?
+    /// A run was raw HTML: the tree goes through `MarkdownHTML`, as T3 parses HTML only when present (`rehypeRawWhenPresent`).
+    var sawHTML = false
 
     mutating func append(text: String, run: AttributedString.Runs.Run, preservesLineBreaks: Bool) {
         let path = (run.presentationIntent?.components ?? []).reversed().map { (Node.kind($0.kind, math: math), $0.identity) }
@@ -940,6 +1513,7 @@ private struct TreeBuilder {
             inline.code = i.contains(.code)
             if i.contains(.lineBreak) { inline.text = "\n"; inline.isBreak = true }
             if i.contains(.softBreak) { inline.text = preservesLineBreaks ? "\n" : " "; inline.isBreak = true }
+            if i.contains(.inlineHTML) || i.contains(.blockHTML) { inline.html = true; sawHTML = true }
         }
         inline.link = run.link
         inline.image = run.imageURL
@@ -964,7 +1538,8 @@ private struct Node {
         /// A display formula's placeholder fence, and a closed ```` ```math ```` fence whose code is the TeX.
         case math(MarkdownMath), mathFence
     }
-    enum Child { case node(Node), run(InlineRun); var node: Node? { if case .node(let n) = self { return n }; return nil } }
+    /// `blocks`: what raw HTML inside the node became.
+    enum Child { case node(Node), run(InlineRun), blocks([MarkdownBlock]); var node: Node? { if case .node(let n) = self { return n }; return nil } }
 
     var kind: Kind
     var identity: Int
@@ -1022,6 +1597,7 @@ private struct Node {
             switch child {
             case .run(let r): [r]
             case .node(let n): n.runs
+            case .blocks: []
             }
         }
     }
@@ -1083,6 +1659,6 @@ private struct Node {
 private extension InlineRun {
     func sameStyle(as other: InlineRun) -> Bool {
         bold == other.bold && italic == other.italic && strikethrough == other.strikethrough && code == other.code
-            && link == other.link && image == other.image && math == nil && other.math == nil
+            && link == other.link && image == other.image && math == nil && other.math == nil && html == other.html && extras == other.extras
     }
 }
