@@ -21,10 +21,13 @@ public struct SshEnvironmentTarget: Codable, Equatable, Sendable {
         guard !host.isEmpty else { throw SshEnvironmentError("SSH host or alias is required.") }
         var user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         var parsedPort: Int?
+        // `ssh` also takes its URI form, ssh://[user@]host[:port][/], with a percent-encoded user (6360, #58195).
+        let uri = host.wholeMatch(of: /(?i)ssh:\/\/(.*?)\/?/)
+        if let uri { host = String(uri.1) }
         if let at = host.lastIndex(of: "@"), at > host.startIndex {
             let inline = host[..<at].trimmingCharacters(in: .whitespaces)
             host = host[host.index(after: at)...].trimmingCharacters(in: .whitespaces)
-            if user.isEmpty { user = inline }
+            if user.isEmpty { user = uri == nil ? inline : inline.removingPercentEncoding ?? inline }
         }
         if let m = host.wholeMatch(of: /\[([^\]]+)\](?::(\d+))?/) {
             parsedPort = m.2.flatMap { Int($0) }

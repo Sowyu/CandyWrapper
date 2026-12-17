@@ -55,6 +55,7 @@ struct ConnectionsTests {
         #expect(EnvironmentRoute.kind(u("http://127.0.0.1:3773")) == .loopback)
         #expect(EnvironmentRoute.kind(u("http://192.168.1.4")) == .lan)
         #expect(EnvironmentRoute.kind(u("http://mini.local")) == .lan)
+        #expect(EnvironmentRoute.kind(u("http://nas.lan:3773/")) == .lan)
         #expect(EnvironmentRoute.kind(u("http://100.80.1.2")) == .tailnet)
         #expect(EnvironmentRoute.kind(u("https://box.example.com")) == .public)
         #expect(EnvironmentRoute.label(u("https://box.example.com")) == "box.example.com")

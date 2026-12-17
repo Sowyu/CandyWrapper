@@ -63,7 +63,8 @@ public enum ConnectRoutes {
         let h = normalize(host)
         if isLoopback(h) { return .loopback }
         if isTailnet(h) { return .tailnet }
-        return isPrivate(h) ? .lan : .public
+        // OpenWrt and many home routers name LAN hosts under `.lan` (6360 routes.ts:128, #58192).
+        return isPrivate(h) || h.hasSuffix(".lan") ? .lan : .public
     }
 
     static func normalize(_ host: String) -> String {
