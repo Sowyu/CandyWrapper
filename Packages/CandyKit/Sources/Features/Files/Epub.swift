@@ -8,6 +8,15 @@ public struct Epub: Sendable {
         public var path: String
         public var mime: String
         public var linear: Bool
+        /// The SMIL media overlay that reads this chapter aloud.
+        public var narration: String? = nil
+    }
+    /// `EpubNarrationCue`: a stretch of a book's audio file and the element it reads.
+    public struct Cue: Equatable, Sendable {
+        public var audio: String
+        public var begin: Double
+        public var end: Double?
+        public var anchor: String?
     }
     public struct Location: Equatable, Hashable, Sendable {
         public var index: Int
@@ -72,14 +81,19 @@ public struct Epub: Sendable {
         guard !refs.isEmpty, refs.count <= 4096 else { throw .chapterCount }
         var manifest: [String: XMLElement] = [:]
         for item in package.descendants("item") { if let id = item.attr("id"), manifest[id] == nil { manifest[id] = item } }
-        func source(_ id: String?) -> (path: String, mime: String)? {
+        func source(_ id: String?) -> (path: String, mime: String, narration: String?)? {
             var id = id, seen = Set<String>()
             // A spine item the reader can't show names a fallback in the manifest.
             while let current = id, !seen.contains(current), let item = manifest[current] {
                 seen.insert(current)
                 let mime = Self.normalizedMime(item.attr("media-type"))
                 if let path = Self.resolve(base: rootfile, href: item.attr("href") ?? "").path, paths.contains(path),
-                   xhtmlTypes.contains(mime) || imageTypes.contains(mime) { return (path, mime) }
+                   xhtmlTypes.contains(mime) || imageTypes.contains(mime) {
+                    let overlay = item.attr("media-overlay").flatMap { manifest[$0] }
+                    let narration = Self.normalizedMime(overlay?.attr("media-type")) == "application/smil+xml"
+                        ? overlay.flatMap { Self.resolve(base: rootfile, href: $0.attr("href") ?? "").path } : nil
+                    return (path, mime, narration)
+                }
                 id = item.attr("fallback")
             }
             return nil
@@ -88,7 +102,7 @@ public struct Epub: Sendable {
         let chapters = refs.compactMap { ref -> Chapter? in
             guard let found = source(ref.attr("idref")) else { return nil }
             spinePaths.append(ref.attr("idref").flatMap { manifest[$0] }.flatMap { Self.resolve(base: rootfile, href: $0.attr("href") ?? "").path })
-            return Chapter(path: found.path, mime: found.mime, linear: ref.attr("linear") != "no")
+            return Chapter(path: found.path, mime: found.mime, linear: ref.attr("linear") != "no", narration: found.narration)
         }
         guard !chapters.isEmpty else { throw .noChapters }
         // A link to a spine item reaches the chapter its fallback renders (#48740): spine paths first, then sources.
@@ -154,12 +168,64 @@ public struct Epub: Sendable {
 
     /// `switchBranch`: the first `epub:case` for MathML or SVG with no required modules, else `epub:default`.
     static func switchBranch(_ element: XMLElement) -> XMLElement? {
-        let children = element.children?.compactMap { $0 as? XMLElement } ?? []
+        // The OPS namespace may go by any prefix, like `ops:case`.
+        let children = element.children?.compactMap { $0 as? XMLElement }.filter { $0.uri == "http://www.idpf.org/2007/ops" || $0.name?.hasPrefix("epub:") == true } ?? []
         return children.first { child in
-            guard child.name == "epub:case", (child.attr("required-modules") ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+            guard child.localName == "case", (child.attr("required-modules") ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { return false }
             let required = (child.attr("required-namespace") ?? "").trimmingCharacters(in: .whitespaces)
             return required == "http://www.w3.org/1998/Math/MathML" || required == "http://www.w3.org/2000/svg"
-        } ?? children.first { $0.name == "epub:default" }
+        } ?? children.first { $0.localName == "default" }
+    }
+
+    /// The two parts of T3's chapter `render` (6360 epubPreview.ts:950-985) that WebKit would get wrong from the book's
+    /// own XHTML: an `epub:switch` shows only its chosen branch (#52791), and an `object` holding an image, by a data
+    /// URL or a file of the book, becomes an `img`, since the page policy keeps `object-src 'none'` (#52797). Any other
+    /// chapter, and one that doesn't parse, is served as it is.
+    static func rewriteChapter(_ data: Data) -> Data {
+        guard data.count <= 8 * 1024 * 1024, data.range(of: Data("switch".utf8)) != nil || data.range(of: Data("object".utf8)) != nil,
+              let document = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever, .nodePreserveWhitespace, .nodePreserveCDATA]),
+              (document.dtd?.childCount ?? 0) == 0, let root = document.rootElement() else { return data }
+        let ops = "http://www.idpf.org/2007/ops", xhtml = "http://www.w3.org/1999/xhtml"
+        var switches: [XMLElement] = [], objects: [XMLElement] = []
+        var stack: [XMLElement] = [root]
+        while let element = stack.popLast() {
+            let uri = element.uri ?? ""
+            if uri == ops, element.localName == "switch" { switches.append(element) }
+            // MathML and SVG have no object element of their own to keep.
+            if element.localName == "object", uri.isEmpty || uri == xhtml { objects.append(element) }
+            stack.append(contentsOf: (element.children ?? []).reversed().compactMap { $0 as? XMLElement })
+        }
+        guard !switches.isEmpty || !objects.isEmpty else { return data }
+        for element in switches {
+            guard let parent = element.parent as? XMLElement else { continue }
+            let branch = switchBranch(element)?.children ?? []
+            branch.forEach { $0.detach() }
+            let at = element.index
+            element.detach()
+            parent.insertChildren(branch, at: at)
+        }
+        for object in objects where object.rootDocument === document {
+            guard let parent = object.parent as? XMLElement else { continue }
+            let source = (object.attr("data") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let type = normalizedMime(object.attr("type"))
+            guard type.isEmpty || imageTypes.contains(type) else { continue }
+            if source.lowercased().hasPrefix("data:") {
+                let header = source.prefix { $0 != "," }.lowercased()
+                let declared = normalizedMime(String(header.dropFirst(5).prefix { $0 != ";" }))
+                guard imageTypes.contains(declared) else { continue }
+            } else {
+                guard !source.isEmpty, imageTypes.contains(mime(String(source.prefix { $0 != "#" && $0 != "?" }))) else { continue }
+            }
+            let image = XMLElement(name: "img", uri: object.uri)
+            for name in ["id", "class", "style", "title", "width", "height", "lang", "xml:lang", "dir", "role", "aria-label"] {
+                if let value = object.attribute(forName: name)?.stringValue { image.addAttribute(XMLNode.attribute(withName: name, stringValue: value) as! XMLNode) }
+            }
+            let alt = object.attr("alt") ?? shortTitle(labelText(object)) ?? ""
+            image.addAttribute(XMLNode.attribute(withName: "alt", stringValue: alt) as! XMLNode)
+            image.addAttribute(XMLNode.attribute(withName: "src", stringValue: source) as! XMLNode)
+            parent.replaceChild(at: object.index, with: image)
+        }
+        return document.xmlData(options: [.nodePreserveWhitespace, .nodePreserveCDATA])
     }
 
     /// `rubyText` (documentPreviewXml.ts:169-185): a reading goes in brackets unless the book gives `rp` brackets.
@@ -213,6 +279,28 @@ public struct Epub: Sendable {
 
     /// A file of the book by its path inside it, at most 10 MB.
     public func resource(_ path: String) throws(Archive.Failure) -> Data { try archive.entry(path) }
+
+    /// `narration` (6360 epubPreview.ts:794-819): the chapter's read-aloud cues from its media overlay, at most 4,096,
+    /// keeping only pars that read this chapter from an audio file inside the book.
+    public func narration(_ index: Int) -> [Cue] {
+        guard chapters.indices.contains(index), let smil = chapters[index].narration, let data = try? archive.entry(smil),
+              let overlay = try? XNode.parse(data) else { return [] }
+        let path = chapters[index].path
+        let files = Set(archive.entries.map(\.path))
+        var cues: [Cue] = []
+        for par in overlay.find("smil:par").prefix(4096) {
+            let target = par.children.first { $0.name == "smil:text" }?.attrs["src"]
+            guard let target, let audio = par.children.first(where: { $0.name == "smil:audio" }) else { continue }
+            let text = Self.resolve(base: smil, href: target)
+            guard text.path == path else { continue }
+            let begin = EpubMedia.mediaTime(audio.attrs["clipBegin"]) ?? 0
+            let end = EpubMedia.mediaTime(audio.attrs["clipEnd"])
+            if let end, end <= begin { continue }
+            guard let file = Self.resolve(base: smil, href: audio.attrs["src"] ?? "").path, files.contains(file) else { continue }
+            cues.append(Cue(audio: file, begin: begin, end: end, anchor: text.anchor))
+        }
+        return cues
+    }
 
     /// Where a link in `base` goes: a chapter and an anchor, or nil when it leaves the reading order.
     public func location(base: String, href: String) -> Location? {
@@ -279,6 +367,8 @@ public struct Epub: Sendable {
         case "woff2": "font/woff2"
         case "mp3": "audio/mpeg"
         case "m4a", "mp4": "audio/mp4"
+        case "ttml", "dfxp": "application/ttml+xml"
+        case "vtt": "text/vtt"
         default: "application/octet-stream"
         }
     }

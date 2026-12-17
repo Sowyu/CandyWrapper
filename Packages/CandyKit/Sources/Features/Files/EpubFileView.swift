@@ -24,6 +24,8 @@ final class EpubFileView: DSView, WKNavigationDelegate {
     private var web: WKWebView?
     private var handler: EpubSchemeHandler?
     private var task: Task<Void, Never>?
+    private var narration: EpubNarrationView?
+    private var narrationTask: Task<Void, Never>?
     private(set) var book: Epub?
     private var size = 0
     /// The reading position: the chapter and the anchor last opened in it.
@@ -78,7 +80,10 @@ final class EpubFileView: DSView, WKNavigationDelegate {
         }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-    isolated deinit { task?.cancel() }
+    isolated deinit {
+        task?.cancel()
+        narrationTask?.cancel()
+    }
 
     /// `No preview for this file` and the reason (OfficeViewer.tsx's error state).
     static func failure(_ message: String) -> NSView {
@@ -196,6 +201,8 @@ final class EpubFileView: DSView, WKNavigationDelegate {
     }
 
     private func tearDown() {
+        narrationTask?.cancel()
+        setNarration(nil)
         web?.navigationDelegate = nil
         web?.stopLoading()
         if body === web { show(nil) }
@@ -217,6 +224,30 @@ final class EpubFileView: DSView, WKNavigationDelegate {
               let url = Self.url(chapter.path, anchor: location.anchor) else { return }
         web.setAccessibilityLabel(book.title(location.index))
         web.load(URLRequest(url: url))
+        loadNarration()
+    }
+
+    /// Read aloud for a chapter with a media overlay; the SMIL parses off the main thread.
+    private func loadNarration() {
+        narrationTask?.cancel()
+        setNarration(nil)
+        guard let book, book.chapters[safe: location.index]?.narration != nil else { return }
+        let index = location.index
+        narrationTask = Task { [weak self] in
+            let cues = await Task.detached(priority: .utility) { book.narration(index) }.value
+            guard !Task.isCancelled, let self, !cues.isEmpty, self.web != nil, self.location.index == index else { return }
+            self.setNarration(EpubNarrationView(book: book, cues: cues) { [weak self] anchor in
+                self?.web?.callAsyncJavaScript(EpubNarrationView.markScript, arguments: ["anchor": anchor ?? NSNull()], in: nil, in: .defaultClient)
+            })
+        }
+    }
+
+    private func setNarration(_ view: EpubNarrationView?) {
+        narration?.stop()
+        narration?.removeFromSuperview()
+        narration = view
+        if let view { addSubview(view) }
+        needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -269,6 +300,10 @@ final class EpubFileView: DSView, WKNavigationDelegate {
             lines[1].frame = CGRect(x: 0, y: y + 39, width: w, height: 1)
             y += 40
         }
+        if let narration {
+            narration.frame = NSRect(x: 0, y: y, width: w, height: 44)
+            y += 44
+        }
         body?.frame = NSRect(x: 0, y: y, width: w, height: max(0, bounds.height - y))
     }
 
@@ -314,27 +349,55 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
         return Archive.safePath(String(url.path.drop { $0 == "/" }))
     }
 
+    /// Requests WebKit stopped while their file was still being read; they must get no reply.
+    private var stopped = Set<ObjectIdentifier>()
+
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let path = Self.path(url), var data = try? book.resource(path) else {
+        guard let url = task.request.url, let path = Self.path(url) else {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
-        let mime = book.chapters.first { $0.path == path }?.mime ?? Epub.mime(path)
-        if Epub.xhtmlTypes.contains(mime) { data = Self.prepare(data, dark: dark) }
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": mime, "Content-Security-Policy": Self.policy, "Content-Length": "\(data.count)"])!
-        task.didReceive(response)
-        task.didReceive(data)
-        task.didFinish()
+        let book = book, dark = dark, id = ObjectIdentifier(task)
+        // Inflating, parsing and rewriting a chapter (up to 8 MB) runs off the main thread.
+        Task { [weak self] in
+            let reply = await Task.detached(priority: .userInitiated) { Self.reply(book: book, path: path, dark: dark) }.value
+            guard let self else { return }
+            if self.stopped.remove(id) != nil { return }
+            guard let (data, mime) = reply else { task.didFailWithError(URLError(.cannotDecodeContentData)); return }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": mime, "Content-Security-Policy": Self.policy, "Content-Length": "\(data.count)"])!
+            task.didReceive(response)
+            task.didReceive(data)
+            task.didFinish()
+        }
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) { stopped.insert(ObjectIdentifier(task)) }
+
+    /// A book file as the page gets it, with its Content-Type, or nil when it can't be served.
+    nonisolated static func reply(book: Epub, path: String, dark: Bool) -> (Data, String)? {
+        guard var data = try? book.resource(path) else { return nil }
+        var mime = book.chapters.first { $0.path == path }?.mime ?? Epub.mime(path)
+        if mime == "application/ttml+xml" {
+            // `captions` (6360 epubPreview.ts:765-792): TTML and DFXP captions reach WebKit's track as WebVTT, at most 1 MB.
+            guard data.count <= 1024 * 1024, let root = try? XNode.parse(data), case let vtt = EpubMedia.ttmlCaptions(root), !vtt.isEmpty else {
+                return nil
+            }
+            data = Data(vtt.utf8)
+            mime = "text/vtt"
+        }
+        if mime == "application/xhtml+xml" { data = Epub.rewriteChapter(data) }
+        if Epub.xhtmlTypes.contains(mime) { data = prepare(data, dark: dark) }
+        return (data, mime)
+    }
 
     /// T3's page style after `<head>`: no animation or transition, and a dark color scheme for a chapter without
     /// its own styles in a dark theme.
     nonisolated static func prepare(_ data: Data, dark: Bool) -> Data {
         guard var page = String(data: data, encoding: .utf8) else { return data }
         let styled = page.range(of: "<style", options: .caseInsensitive) != nil || page.range(of: "stylesheet", options: .caseInsensitive) != nil
+        // The narration outline is epubSource.ts's; only a chapter with narration ever gets the class.
         let css = "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}:root{color-scheme:\(dark && !styled ? "dark" : "light")}"
+            + ".t3-epub-narration-active{outline:2px solid #3195ac!important;outline-offset:2px}"
         let style = "<style>\(css)</style>"
         if let head = page.range(of: #"<head(\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive]) {
             page.insert(contentsOf: style, at: head.upperBound)

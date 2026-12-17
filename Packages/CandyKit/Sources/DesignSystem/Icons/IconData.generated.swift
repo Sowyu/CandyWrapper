@@ -106,6 +106,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case hammer
     case hardDrive
     case hash
+    case headphones
     case history
     case home
     case hourglass
@@ -165,6 +166,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case panelRight
     case panelsTopLeft
     case paperclip
+    case pause
     case penLine
     case pencil
     case pencilLine
@@ -380,6 +382,7 @@ extension IconName {
         case .hammer: return "hammer"
         case .hardDrive: return "hard-drive"
         case .hash: return "hash"
+        case .headphones: return "headphones"
         case .history: return "history"
         case .home: return "home"
         case .hourglass: return "hourglass"
@@ -439,6 +442,7 @@ extension IconName {
         case .panelRight: return "panel-right"
         case .panelsTopLeft: return "panels-top-left"
         case .paperclip: return "paperclip"
+        case .pause: return "pause"
         case .penLine: return "pen-line"
         case .pencil: return "pencil"
         case .pencilLine: return "pencil-line"
@@ -1223,6 +1227,10 @@ extension IconName {
                 IconElement(.line(x1: 10, y1: 3, x2: 8, y2: 21)),
                 IconElement(.line(x1: 16, y1: 3, x2: 14, y2: 21)),
             ])
+        case .headphones:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3")),
+            ])
         case .history:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8")),
@@ -1594,6 +1602,11 @@ extension IconName {
         case .paperclip:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
                 IconElement(.path(d: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551")),
+            ])
+        case .pause:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.rect(x: 14, y: 3, w: 5, h: 18, rx: 1, ry: 1)),
+                IconElement(.rect(x: 5, y: 3, w: 5, h: 18, rx: 1, ry: 1)),
             ])
         case .penLine:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
