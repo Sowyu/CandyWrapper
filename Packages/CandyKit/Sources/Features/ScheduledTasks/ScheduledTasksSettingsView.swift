@@ -1098,15 +1098,28 @@ final class ScheduledTaskDestinationField: DSView {
             e.draft = next
             e.changed()
         }]
-        if !d.threadId.isEmpty { items.append(.radio(e.destinationLabel, checked: true)) }
-        for t in e.destinationThreads {
-            items.append(.radio(t.title.isEmpty ? "Untitled thread" : t.title, checked: false) { [weak e] _ in
-                guard let e else { return }
-                e.draft = ScheduledTaskLogic.move(e.draft, toThread: t.id, projectId: t.projectId)
-                e.changed()
-            })
+        // `scheduledTaskDestinationRows`: the current thread first, then the rest newest first, all by title words.
+        let rows: (String) -> [MenuItem] = { [weak e] query in
+            guard let e else { return [] }
+            var rows: [MenuItem] = []
+            if !e.draft.threadId.isEmpty, PaletteScoring.threadTitleMatches(e.destinationLabel, query: query) {
+                rows.append(.radio(e.destinationLabel, checked: true))
+            }
+            for t in e.destinationThreads where PaletteScoring.threadTitleMatches(t.title, query: query) {
+                rows.append(.radio(t.title.isEmpty ? "Untitled thread" : t.title, checked: false) { [weak e] _ in
+                    guard let e else { return }
+                    e.draft = ScheduledTaskLogic.move(e.draft, toThread: t.id, projectId: t.projectId)
+                    e.changed()
+                })
+            }
+            return rows
         }
-        MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4))
+        items += rows("")
+        let menu = MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4))
+        // ponytail: filters the listed threads only; T3 also mounts older settled threads from the server's title search
+        menu?.search = MenuSearch(placeholder: "Search all threads...") { query in
+            query.trimmingCharacters(in: .whitespaces).isEmpty ? items : rows(query)
+        }
     }
 
     override func layout() {

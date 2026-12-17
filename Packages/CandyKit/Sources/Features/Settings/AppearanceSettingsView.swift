@@ -300,12 +300,14 @@ public final class AppearanceSettingsView: SettingsPageBase {
             let title = imported.count == 1 ? "\(first.label) \(verb)" : "\(imported.count) themes \(verb)"
             self.context.toast?(title, imported.map(\.label).joined(separator: ", "), .success)
         }
-        dialog.confirmUpdate = { [weak self] name, answer in
+        dialog.confirmUpdate = { [weak dialog] name, answer in
             let alert = DialogView(kind: .alertDialog, title: "Update “\(name)”?",
                                    message: "This replaces its installed variants, including any local edits. Variants no longer in the extension will be removed.")
             let cancel = ButtonView("Cancel", variant: .outline), update = ButtonView("Update theme")
             alert.footerButtons = [cancel, update]
-            guard let host = self?.context.presentDialog?(alert) else { return answer(false) }
+            // The Add a theme dialog holds the page's one modal slot, so the confirm nests over it.
+            guard let window = dialog?.window else { return answer(false) }
+            let host = ModalHost.present(alert, in: window)
             cancel.action = { [weak host] in host?.close(); answer(false) }
             update.action = { [weak host] in host?.close(); answer(true) }
         }
@@ -454,12 +456,17 @@ public final class AppearanceSettingsView: SettingsPageBase {
                                                      write: { [weak self] patch in self?.context.writeClient?(patch) })
             MenuPopupView.show(items, from: trigger, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4))
         }
-        binder.add(read: { [weak self] () -> [String: Bool] in self.map { ThreadDetailsItems.visibility($0.client) } ?? [:] },
+        // The reset shows for a moved block too (ThreadDetailsItemsRow.tsx at 6360); the order rides along under a key no item has.
+        binder.add(read: { [weak self] () -> [String: Bool] in
+            guard let self else { return [:] }
+            return ThreadDetailsItems.visibility(self.client)
+                .merging(["\u{0}order": ThreadDetailsItems.Order.isDefault(ThreadDetailsItems.Order.resolve(self.client))]) { $1 }
+        },
                    update: { [weak trigger, weak slot, weak r] shown in
             let enabled = offered.filter { shown[$0.id] == true }.count
             trigger?.title = "\(enabled) of \(total) on"
             trigger?.setAccessibilityLabel("Thread details: \(enabled) of \(total) on")
-            slot?.isShown = !ThreadDetailsItems.isDefault(shown, redesign: redesign)
+            slot?.isShown = !ThreadDetailsItems.isDefault(shown, redesign: redesign) || shown["\u{0}order"] == false
             r?.needsLayout = true
         })
         return r
@@ -571,14 +578,17 @@ public final class AppearanceSettingsView: SettingsPageBase {
         let families = installedFamilies
         Task { [weak picker] in
             let options = await families.value
-            picker?.options = options
+            // The default font comes first, found by its displayed name or by "default" (8cce58541c).
+            picker?.optionKeys = ["default"] + options.map { _ in "" }
+            picker?.optionTrailingDetails = ["default"] + options.map { _ in nil }
+            picker?.options = [defaultFamily] + options
         }
         let input = picker.input
         input.size = .sm
         picker.frame.size = NSSize(width: 176, height: 28)
         picker.onChange = { [weak self, weak picker] i in
             guard let picker else { return }
-            self?.context.writeClient?([family: .string(picker.options[i])])
+            self?.context.writeClient?([family: .string(i == 0 ? "" : picker.options[i])])
         }
         input.frame.size = NSSize(width: 176, height: 28)
         input.setAccessibilityLabel("\(title ?? SettingsSearch.title(id)) family")

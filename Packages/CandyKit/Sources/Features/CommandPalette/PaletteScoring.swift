@@ -394,6 +394,16 @@ public enum PaletteScoring {
         return !words.isEmpty && isExactQuery(query) ? "\"\(words)\"" : words
     }
 
+    /// `threadTitleMatchesQuery` (6360 client-runtime threadSearch.ts:174-185, aebbc37bc2): folded like the server's
+    /// search. An exact query ("fix sidebar") matches its words together; otherwise each word matches anywhere.
+    public static func threadTitleMatches(_ title: String, query: String) -> Bool {
+        let needle = foldSearchQuery(query)
+        if needle.isEmpty { return true }
+        let words = needle.hasPrefix("\"") ? [String(needle.dropFirst().dropLast())] : needle.split(separator: " ").map(String.init)
+        let folded = foldWords(title)
+        return words.allSatisfy { folded.contains($0) }
+    }
+
     /// `exactPhrase`: the words of a folded exact query, nil when it is not exact.
     static func exactPhrase(_ normalized: String) -> String? {
         guard normalized.utf16.count > 2, normalized.hasPrefix("\""), normalized.hasSuffix("\"") else { return nil }

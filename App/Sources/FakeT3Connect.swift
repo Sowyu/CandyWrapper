@@ -114,7 +114,22 @@ enum FakeT3Connect {
                 return (200, #"{"environments":[\#(list.joined(separator: ","))]}"#, [:])
             case ("GET", "/v1/client/t3chat-link"):
                 // No T3 Chat plan linked: 3 tunnels, "Get more tunnels" links one (relay.ts:972-987).
-                return (200, #"{"available":true,"link":null}"#, [:])
+                // `CANDY_FAKE_T3CHAT_LINKED=1` shows a linked Pro plan instead.
+                let linked = ProcessInfo.processInfo.environment["CANDY_FAKE_T3CHAT_LINKED"] == "1"
+                return (200, linked ? #"{"available":true,"link":{"email":"candy@example.com","plan":"pro"}}"#
+                                    : #"{"available":true,"link":null}"#, [:])
+            case ("DELETE", "/v1/client/t3chat-link"):
+                return (200, #"{"ok":true}"#, [:])
+            case ("GET", "/v2/client/devices"):
+                return (200, """
+                    {"devices":[
+                      {"deviceId":"dev_ios","label":"Candy's iPhone","platform":"ios","iosMajorVersion":19,"appVersion":"0.1.17",
+                       "notifications":{"enabled":true,"notifyOnApproval":true,"notifyOnInput":true,"notifyOnCompletion":false,"notifyOnFailure":true},
+                       "liveActivities":{"enabled":true},"updatedAt":"2026-12-16T18:05:00.000Z"},
+                      {"deviceId":"dev_android","label":"Pixel","platform":"android","iosMajorVersion":null,"appVersion":null,
+                       "notifications":{"enabled":false,"notifyOnApproval":false,"notifyOnInput":false,"notifyOnCompletion":false,"notifyOnFailure":false},
+                       "liveActivities":{"enabled":false},"updatedAt":"2026-12-01T08:00:00.000Z"}]}
+                    """, [:])
             case ("POST", "/v1/client/t3chat-link-requests"):
                 return (200, #"{"url":"https://t3.chat.fake.invalid/link"}"#, [:])
             case ("POST", "/v1/client/dpop-token"):

@@ -176,10 +176,12 @@ public enum AddProjectToMachine {
     /// `ProjectListIgnoredFilesResult`: the files and whether the server stopped at its limit of 200.
     public static func ignoredFiles(_ json: JSONValue?) -> (files: [IgnoredFile], truncated: Bool) {
         let files = (json?["files"]?.arrayValue ?? []).compactMap { entry -> IgnoredFile? in
-            guard let path = entry["path"]?.stringValue, !path.isEmpty, let bytes = entry["byteLength"]?.doubleValue else { return nil }
+            guard let path = entry["path"]?.stringValue, !path.isEmpty, let bytes = entry["byteLength"]?.doubleValue,
+                  bytes.isFinite, bytes >= 0, bytes < 1e15 else { return nil }
             return IgnoredFile(path: path, byteLength: Int(bytes))
         }
-        return (files, json?["truncated"]?.boolValue ?? false)
+        // The server caps a listing at 200; a larger answer is cut here too.
+        return (Array(files.prefix(1000)), json?["truncated"]?.boolValue ?? false)
     }
 
     private static let defaultCopiedName = try! NSRegularExpression(pattern: #"^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$"#)
@@ -202,16 +204,25 @@ public enum AddProjectToMachine {
         Set(files.filter { !$0.tooLarge && isDefaultCopiedFile($0.path) }.map(\.path))
     }
 
-    /// The All and None button (AddProjectToMachineDialog.tsx:319-332): every copyable file, or none once all are picked.
-    public static func toggleAll(_ files: [IgnoredFile], selected: Set<String>) -> Set<String> {
-        let copyable = files.filter { !$0.tooLarge }
-        return selected.count == copyable.count ? [] : Set(copyable.map(\.path))
+    /// `COPIED_FILES_MAX_COUNT` (6360 addProjectToMachine.ts:27).
+    public static let copiedFilesMaxCount = 200
+
+    /// The All and None button (6360 `toggleShownFiles`): every shown copyable file up to the cap, or none of them once
+    /// all are picked. Picks made under another search stay.
+    public static func toggleShown(_ shown: [IgnoredFile], selected: [String: IgnoredFile]) -> [String: IgnoredFile] {
+        let copyable = shown.filter { !$0.tooLarge }
+        let allPicked = copyable.allSatisfy { selected[$0.path] != nil }
+        var next = selected
+        for file in copyable {
+            if allPicked { next[file.path] = nil } else if next.count < copiedFilesMaxCount { next[file.path] = file }
+        }
+        return next
     }
 
-    /// "N of M · size" beside "Copy ignored files" (AddProjectToMachineDialog.tsx:315-318).
-    public static func selectionSummary(_ files: [IgnoredFile], selected: Set<String>) -> String {
-        let bytes = files.filter { selected.contains($0.path) }.reduce(0) { $0 + $1.byteLength }
-        return "\(selected.count) of \(files.count)" + (bytes > 0 ? " \u{00B7} \(StorageCleanupReport.formatBytes(Double(bytes)))" : "")
+    /// "N of M · size" beside "Copy ignored files", M counting every ignored file whatever the search shows.
+    public static func selectionSummary(_ selected: [String: IgnoredFile], total: Int) -> String {
+        let bytes = selected.values.reduce(0) { $0 + $1.byteLength }
+        return "\(selected.count) of \(total)" + (bytes > 0 ? " \u{00B7} \(StorageCleanupReport.formatBytes(Double(bytes)))" : "")
     }
 
     /// The arrow's caption (AddProjectToMachineDialog.tsx:234-238).
@@ -242,7 +253,11 @@ public enum AddProjectToMachine {
     // MARK: Requests
 
     /// `projects.listIgnoredFiles` (contracts/src/project.ts:309-311).
-    public static func listIgnoredFilesPayload(cwd: String) -> JSONValue { .object(["cwd": .string(cwd)]) }
+    /// A query is a case-insensitive path substring the server applies before its cap, at most 256 characters.
+    public static func listIgnoredFilesPayload(cwd: String, query: String? = nil) -> JSONValue {
+        guard let q = query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty else { return .object(["cwd": .string(cwd)]) }
+        return .object(["cwd": .string(cwd), "query": .string(String(q.prefix(256)))])
+    }
 
     /// `projects.readFile` for one file to copy (addProjectToMachine.ts:146-152).
     public static func readFilePayload(cwd: String, relativePath: String) -> JSONValue {

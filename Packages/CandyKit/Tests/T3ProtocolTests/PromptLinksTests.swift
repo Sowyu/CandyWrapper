@@ -49,6 +49,15 @@ struct PromptLinksTests {
     @Test func readsRepositoriesOnEveryKnownHost() {
         let hello = PromptLinks.Repository.github("octocat/Hello-World")
         let gitlab = PromptLinks.Repository(host: "gitlab.com", path: "group/sub/project", url: "https://gitlab.com/group/sub/project")
+        let tanstack = PromptLinks.Repository(host: "source.tanstack.com", path: "@TanStack/router", url: "https://source.tanstack.com/@TanStack/router")
+        let origin = PromptLinks.Repository(host: "origin.cursor.com", path: "acme/app", url: "https://origin.cursor.com/acme/app")
+        #expect(PromptLinks.readPullRequest("https://source.tanstack.com/TanStack/router/pull/42")?.url
+                == "https://source.tanstack.com/@TanStack/router/pull/42")
+        #expect(PromptLinks.readPullRequest("https://source.tanstack.com/TanStack/router/pull/42")?.number == 42)
+        for value in ["https://source.tanstack.com/@TanStack/router/settings", "https://source.tanstack.com/@TanStack/router.private",
+                      "https://cursor.com/codebase/acme/app/settings", "https://cursor.com/codebase/../app"] {
+            #expect(PromptLinks.parseRepository(value) == nil, "\(value)")
+        }
         let cases: [(String, PromptLinks.Repository)] = [
             ("octocat/Hello-World", hello),
             ("http://github.com/octocat/Hello-World", hello),
@@ -69,6 +78,13 @@ struct PromptLinksTests {
             ("https://forgejo.example.com/a/b/src/branch/owner/repo/commit/0123456789abcdef0123456789abcdef01234567",
              .init(host: "forgejo.example.com", path: "a/b/src/branch/owner/repo", url: "https://forgejo.example.com/a/b/src/branch/owner/repo")),
             ("https://git.cafe/owner/repo", .init(host: "git.cafe", path: "owner/repo", url: "https://git.cafe/owner/repo")),
+            // 6360 promptLinks.test.ts (27a4a4c80b, 90d52b9829).
+            ("https://source.tanstack.com/@TanStack/router", tanstack),
+            ("https://source.tanstack.com/@TanStack/router/tree/main", tanstack),
+            ("https://source.tanstack.com/TanStack/router/pull/42", tanstack),
+            ("https://cursor.com/codebase/acme/app", origin),
+            ("https://cursor.com/codebase/acme/app/tree/main", origin),
+            ("https://cursor.com/codebase/acme/app/pull/42", origin),
         ]
         for (value, repository) in cases { #expect(PromptLinks.parseRepository(value) == repository, "\(value)") }
         for value in ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a", "https://github.com/a/b/issues/9",

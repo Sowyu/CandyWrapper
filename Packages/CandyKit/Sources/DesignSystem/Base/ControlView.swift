@@ -141,7 +141,14 @@ open class ControlView: DSView {
     /// Set by PopupHost when a press on this trigger closed its popup.
     var pressClosedPopup = false
 
+    /// A press that moves 6pt sweeps the control's action over the rows it crosses (the sidebar's settle buttons,
+    /// `handleActionPointerDown` at 6347; the pull request list's Close, PullRequestSpeedActions.tsx at 6360). The
+    /// handler runs the sweep to the release, and the press then does not click.
+    public final var onSweep: (@MainActor (NSEvent) -> Void)?
+    private var sweepPress: NSPoint?
+
     open override func mouseDown(with event: NSEvent) {
+        sweepPress = onSweep == nil || !state.enabled ? nil : event.locationInWindow
         guard state.enabled else { return }
         pressClosedPopup = false
         state.active = true
@@ -155,6 +162,12 @@ open class ControlView: DSView {
     }
 
     open override func mouseDragged(with event: NSEvent) {
+        if let p = sweepPress, let onSweep, hypot(event.locationInWindow.x - p.x, event.locationInWindow.y - p.y) >= 6 {
+            sweepPress = nil
+            state.active = false
+            onSweep(event)
+            return
+        }
         guard state.enabled else { return }
         if pressOpenedAt != nil {
             pressedMenu?.mouseMoved(with: event)
@@ -166,6 +179,7 @@ open class ControlView: DSView {
     }
 
     open override func mouseUp(with event: NSEvent) {
+        sweepPress = nil
         guard state.enabled else {
             // The press's own action disabled the control (a menu that loads first): drop the press,
             // or it keeps its pressed style until the next one.

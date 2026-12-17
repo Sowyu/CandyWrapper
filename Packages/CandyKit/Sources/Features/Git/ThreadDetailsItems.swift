@@ -74,7 +74,7 @@ public enum ThreadDetailsItems {
     }
 
     /// `RESET_THREAD_DETAILS_ITEMS`: also clears the retired Labs flag, so Usage and Context return to off.
-    public static let reset: [String: JSONValue] = ["threadDetailsItems": .object([:]), "threadDetailsUsageEnabled": .bool(false)]
+    public static let reset: [String: JSONValue] = ["threadDetailsItems": .object([:]), "threadDetailsOrder": .array([]), "threadDetailsUsageEnabled": .bool(false)]
 
     /// The reset a theme offers. Under Redesign it leaves the items Redesign doesn't offer as they show now, so the
     /// other themes get them back unchanged.
@@ -85,7 +85,7 @@ public enum ThreadDetailsItems {
         for item in all where redesignInert.contains(item.id) && shown[item.id] != item.defaultVisible {
             kept[item.id] = .bool(shown[item.id] ?? item.defaultVisible)
         }
-        return ["threadDetailsItems": .object(kept), "threadDetailsUsageEnabled": .bool(false)]
+        return ["threadDetailsItems": .object(kept), "threadDetailsOrder": .array([]), "threadDetailsUsageEnabled": .bool(false)]
     }
 
     /// `ThreadDetailsItemsMenuItems`: the card's context menu and the Settings row share it. `settings` reads the
@@ -104,7 +104,62 @@ public enum ThreadDetailsItems {
             rows.append(row)
         }
         rows.append(.separator)
-        rows.append(MenuItem("Reset to default", disabled: isDefault(shown, redesign: redesign)) { write(reset(settings(), redesign: redesign)) })
+        let ordered = Order.isDefault(Order.resolve(settings()))
+        rows.append(MenuItem("Reset to default", disabled: isDefault(shown, redesign: redesign) && ordered) {
+            write(reset(settings(), redesign: redesign))
+        })
         return rows
+    }
+
+    /// The card's movable blocks (`THREAD_DETAILS_BLOCKS`, 6360 threadDetailsItems.ts:90-116, 314b013673). A block in
+    /// a group shares one section with group neighbors next to it. Ids are saved in `threadDetailsOrder`, never rename one.
+    public enum Order {
+        public enum Group: Sendable { case workspace, versionControl }
+        public struct Block: Sendable, Equatable {
+            public let id: String
+            public let group: Group?
+            public let label: String
+        }
+        public static let blocks: [Block] = [
+            Block(id: "environment", group: .workspace, label: "Environment"),
+            Block(id: "workspace", group: .workspace, label: "Local checkout or worktree"),
+            Block(id: "openIn", group: .workspace, label: "Open in editor"),
+            Block(id: "scripts", group: .workspace, label: "Project scripts"),
+            Block(id: "branch", group: .versionControl, label: "Branch and pull request"),
+            Block(id: "git", group: .versionControl, label: "Git actions"),
+            Block(id: "repositories", group: .versionControl, label: "Repositories"),
+            Block(id: "servers", group: nil, label: "Servers"),
+            Block(id: "automations", group: nil, label: "Automations"),
+            Block(id: "relationships", group: nil, label: "Lineage and side chats"),
+            Block(id: "tasks", group: nil, label: "Agent tasks"),
+            Block(id: "usage", group: nil, label: "Usage limits"),
+            Block(id: "context", group: nil, label: "Context window"),
+            Block(id: "machineLoad", group: nil, label: "Machine load"),
+        ]
+        public static let defaultOrder = blocks.map(\.id)
+        public static func block(_ id: String) -> Block? { blocks.first { $0.id == id } }
+
+        /// `resolveThreadDetailsOrder`: the saved order first; a block it never mentions, such as one added later,
+        /// keeps its default neighbor. Unknown ids drop, so a downgrade keeps working.
+        public static func resolve(_ settings: ClientSettings) -> [String] {
+            let saved = settings["threadDetailsOrder"].arrayValue?.prefix(256).compactMap(\.stringValue) ?? []
+            var order: [String] = []
+            for id in saved where defaultOrder.contains(id) && !order.contains(id) { order.append(id) }
+            for (index, id) in defaultOrder.enumerated() where !order.contains(id) {
+                let at = index == 0 ? 0 : (order.firstIndex(of: defaultOrder[index - 1]).map { $0 + 1 } ?? order.count)
+                order.insert(id, at: at)
+            }
+            return order
+        }
+
+        /// `moveThreadDetailsBlock`: moves `id` to where `target` is; an order equal to the default saves as `[]`.
+        public static func move(_ order: [String], _ id: String, to target: String) -> JSONValue {
+            guard let from = order.firstIndex(of: id), let to = order.firstIndex(of: target) else { return .array(order.map(JSONValue.string)) }
+            var next = order
+            next.insert(next.remove(at: from), at: to)
+            return isDefault(next) ? .array([]) : .array(next.map(JSONValue.string))
+        }
+
+        public static func isDefault(_ order: [String]) -> Bool { order == defaultOrder }
     }
 }

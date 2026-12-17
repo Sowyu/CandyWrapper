@@ -182,11 +182,7 @@ public enum DeviceSourcesLogic {
     }
 
     /// `easSessionLimits`: the session caps an Expo host holds.
-    static func easLimits(_ host: JSONValue) -> String {
-        let n = host["maxConcurrentSessions"]?.doubleValue.map { Int($0) }
-        let minutes = host["maxSessionMinutes"]?.doubleValue.map { Int($0) }
-        return [n.map { "Up to \($0) at once" }, minutes.map { "\($0) min sessions" }].compactMap { $0 }.joined(separator: " · ")
-    }
+    static func easLimits(_ host: JSONValue) -> String { EasHosts.limits(host) }
 
     /// `SourcePlatforms`: the platforms some environment reports for the source, with whether they are available.
     public static func platforms(_ row: Row) -> [(platform: String, label: String, available: Bool, partial: Bool, detail: String)] {
@@ -240,6 +236,11 @@ final class DeviceSourcesSection {
             var ssh = MenuItem("Machine over SSH")
             ssh.action = { [weak self] in self?.edit(nil) }
             var items = [ssh]
+            if supportsEas, let primary = easCheckEnvironment(holding: nil) {
+                var eas = MenuItem("Expo Simulators")
+                eas.action = { [weak self] in self?.editEas(nil, on: primary) }
+                items.append(eas)
+            }
             if supportsSimlock && DeviceSourcesLogic.simlockEnabled(members) {
                 var simlock = MenuItem("Simlock pool (alpha)")
                 simlock.action = { [weak self] in self?.editSimlock(nil) }
@@ -270,7 +271,7 @@ final class DeviceSourcesSection {
     func refresh() {
         let disabled = context.scope.isProjectScope || busy || context.scope.targets.isEmpty || !context.scope.canWrite
         add.isEnabled = !disabled
-        let supportsEas = states.values.contains { $0.supportsEasHosts == true }
+        easEditor?.refresh()
         section.group.rows = DeviceSourcesLogic.rows(members, supportsEas: supportsEas, supportsSimlock: supportsSimlock).map { row in
             let view = DeviceSourceRowView(row: row, testing: testing)
             view.onAction = { [weak self] env, retry in self?.list(env, retryHostId: retry) }
@@ -278,12 +279,31 @@ final class DeviceSourcesSection {
                 view.actions(edit: { [weak self] in self?.edit(host) },
                              more: [("Test connection", { [weak self] in self?.test(host, ids: row.hostIds) }), ("Remove", { [weak self] in self?.remove(sshHost: host, holders: holders) })])
             } else if !disabled, case .eas(let host) = row.kind {
-                view.actions(edit: nil, more: [("Remove", { [weak self] in self?.remove(easHost: host) })])
+                let checkOn = easCheckEnvironment(holding: host["id"]?.stringValue)
+                view.actions(edit: checkOn.map { env in { [weak self] in self?.editEas(host, on: env) } },
+                             more: [("Remove", { [weak self] in self?.remove(easHost: host) })])
             } else if !disabled, case .simlock(let host) = row.kind {
                 view.actions(edit: { [weak self] in self?.editSimlock(host) }, more: [("Remove", { [weak self] in self?.remove(simlockHost: host) })])
             }
             return view
         }
+    }
+
+    /// `supportsEasHosts` from any selected environment's device state.
+    private var supportsEas: Bool { states.values.contains { $0.supportsEasHosts == true } }
+    private var easEditor: EasHostEditor?
+
+    /// Where the editor checks the Expo account: the primary environment if it holds the host, else the first that does.
+    /// A new host checks on the primary.
+    private func easCheckEnvironment(holding id: String?) -> String? {
+        let targets = context.scope.targets
+        let holders = id.map { id in targets.filter { ($0.settings["easDeviceHosts"].arrayValue ?? []).contains { $0["id"]?.stringValue == id } } } ?? targets
+        return (holders.first { $0.environmentId == context.scope.primaryId } ?? holders.first)?.environmentId
+    }
+
+    private func editEas(_ host: JSONValue?, on environmentId: String) {
+        easEditor = EasHostEditor(context: context, original: host, environmentId: environmentId)
+        easEditor?.present()
     }
 
     /// `supportsSimlockHosts` from any selected environment's device state.

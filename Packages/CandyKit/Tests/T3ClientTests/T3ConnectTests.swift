@@ -394,6 +394,24 @@ struct RelayClientTests {
         #expect(header(delete, "Authorization") == "Bearer oauth-or-jwt")
     }
 
+    @Test func mobileClientsAndT3ChatUnlinkUseTheBearer() async throws {
+        // RelayListDevicesResponse (6360 relay.ts:86-109): an Android device carries a null iosMajorVersion.
+        http.on("GET", "/v2/client/devices", 200, """
+            {"devices":[{"deviceId":"d1","label":"Phone","platform":"android","iosMajorVersion":null,"androidApiLevel":34,
+             "appVersion":null,"notifications":{"enabled":true,"notifyOnApproval":true,"notifyOnInput":false,
+             "notifyOnCompletion":false,"notifyOnFailure":false},"liveActivities":{"enabled":false},"updatedAt":"2026-12-01T08:00:00.000Z"}]}
+            """)
+        http.on("DELETE", "/v1/client/t3chat-link", 200, #"{"ok":true}"#)
+        let relay = relay
+        let devices = try await relay.listDevices(bearer: "jwt")
+        #expect(devices.map(\.label) == ["Phone"])
+        #expect(devices[0].iosMajorVersion == nil && devices[0].notifications.notifyOnApproval)
+        #expect(header(http.requests[0], "Authorization") == "Bearer jwt")
+        try await relay.unlinkT3Chat(bearer: "jwt")
+        #expect(http.requests[1].httpMethod == "DELETE")
+        #expect(http.requests[1].url?.path == "/v1/client/t3chat-link")
+    }
+
     @Test func statusIsValidatedAgainstItsRecord() throws {
         let endpoint = RelayEndpoint(httpBaseUrl: "https://a/", wsBaseUrl: "wss://a/", providerKind: "cloudflare_tunnel")
         let record = RelayEnvironmentRecord(environmentId: "env-1", label: "A", endpoint: endpoint, linkedAt: "x")

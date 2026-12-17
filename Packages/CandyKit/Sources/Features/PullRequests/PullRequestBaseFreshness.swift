@@ -17,6 +17,8 @@ final class PullRequestBaseFreshnessTrigger: DSView {
     private var popup: OpenPopup?
     private var pointerInPopup = false
     private var closeWork: DispatchWorkItem?
+    /// Opened by a press or a key: hover leaving does not close it.
+    private var sticky = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -36,6 +38,26 @@ final class PullRequestBaseFreshnessTrigger: DSView {
 
     override func mouseEntered(with event: NSEvent) {
         closeWork?.cancel()
+        open()
+    }
+
+    /// Base UI's `PopoverTrigger openOnHover` is still a button: a press or Enter and Space open it and keep it open
+    /// until the next press, Escape or a press outside (6360 PullRequestBaseBranch.tsx:53-68).
+    override func mouseDown(with event: NSEvent) { toggle() }
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 { toggle() } else { super.keyDown(with: event) }
+    }
+    override func accessibilityPerformPress() -> Bool { toggle(); return true }
+
+    private func toggle() {
+        if popup != nil, sticky { close(); return }
+        open()
+        sticky = popup != nil
+    }
+
+    private func open() {
         guard !headerHidden, popup == nil, let host = popupHost else { return }
         let body = PullRequestBaseFreshnessBody(summary: Self.summary(baseBranch: baseBranch, behindBy: behindBy), methods: methods, pending: pending)
         body.onUpdate = { [weak self] method in self?.close(); self?.onUpdate?(method) }
@@ -44,14 +66,21 @@ final class PullRequestBaseFreshnessTrigger: DSView {
             if inside { self?.closeWork?.cancel() } else { self?.scheduleClose() }
         }
         let popover = PopoverView(content: body, padding: .compact)
-        popup = host.open(popover, trigger: self, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4, fallbackAxisSide: .none),
-                          motion: .popover, pressesTrigger: false, returnsFocus: false)
+        let opened = host.open(popover, trigger: self, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4, fallbackAxisSide: .none),
+                               motion: .popover, pressesTrigger: false, returnsFocus: false)
+        // Escape or a press outside closes it through the host.
+        opened.onClose = { [weak self, weak opened] in
+            guard let self, self.popup === opened else { return }
+            self.popup = nil; self.sticky = false; self.pointerInPopup = false
+        }
+        popup = opened
     }
 
     override func mouseExited(with event: NSEvent) { scheduleClose() }
 
     private func scheduleClose() {
         closeWork?.cancel()
+        guard !sticky else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.pointerInPopup else { return }
             self.close()
@@ -63,6 +92,7 @@ final class PullRequestBaseFreshnessTrigger: DSView {
     func close() {
         closeWork?.cancel()
         pointerInPopup = false
+        sticky = false
         if let popup, let window { PopupHost.host(for: window).close(popup, returnFocus: false) }
         popup = nil
     }

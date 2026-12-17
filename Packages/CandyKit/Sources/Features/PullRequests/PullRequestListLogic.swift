@@ -644,6 +644,13 @@ public enum PullRequestListLogic {
         return forState.filter(can.contains)
     }
 
+    /// The toast after a close sweep (`usePullRequestCloseBatch`, 6360 usePullRequestActions.ts:353-375): a total of
+    /// one reads "pull request" even when it failed (#47464).
+    public static func batchCloseTitle(closed: Int, total: Int, failed: Bool) -> String {
+        failed ? "Closed \(closed) of \(total) pull request\(total == 1 ? "" : "s")"
+            : "Closed \(closed) pull request\(closed == 1 ? "" : "s")"
+    }
+
     /// `getSourceControlPresentationForKind(kind).providerName`.
     public static func providerName(_ kind: String) -> String {
         switch kind {

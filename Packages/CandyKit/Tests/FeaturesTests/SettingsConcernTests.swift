@@ -26,6 +26,28 @@ struct SettingsConcernTests {
         #expect(nav.bounds.contains(nav.convert(row.bounds, from: row)))
     }
 
+    /// A search with more results than fit scrolls them above the footer, and an arrow key brings its result into view.
+    @Test(arguments: [false, true]) func longSearchResultsScrollAboveTheFooter(modal: Bool) throws {
+        let nav = SettingsSidebarView(frame: NSRect(x: 0, y: 0, width: 256, height: 360))
+        nav.isRouteModal = modal
+        nav.t3Connect = .signedOut
+        let window = NSWindow(contentRect: nav.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = nav
+        defer { window.contentView = nil; window.close() }
+        nav.setQuery("e")
+        nav.layoutSubtreeIfNeeded()
+        #expect(nav.resultRows.count > 10)
+        let scroll = try #require(nav.resultRows.first?.enclosingScrollView)
+        let area = nav.convert(scroll.bounds, from: scroll)
+        #expect(area.maxY <= nav.bounds.height - 40, "the list stops above the sign-in row")
+        let last = try #require(nav.resultRows.last { !$0.isHidden })
+        #expect(!area.contains(nav.convert(last.bounds, from: last)))
+        #expect(nav.search.onCommand?(#selector(NSResponder.moveUp(_:))) == true)
+        nav.layoutSubtreeIfNeeded()
+        #expect(area.contains(nav.convert(last.bounds, from: last)), "Up from the first result wraps to the last one")
+    }
+
     @Test func routesReachTheNewPagesAndRetainOldAliases() {
         for section in [SettingsSection.chat, .diffs, .threads, .browser, .devices, .worktrees, .access, .maintenance, .about] {
             #expect(SettingsSection.fromPath("/settings/" + section.rawValue) == section)

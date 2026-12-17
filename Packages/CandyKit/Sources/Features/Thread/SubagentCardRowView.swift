@@ -33,16 +33,31 @@ struct SubagentCardPresentation {
     var memberRow = false
     /// A resumed workflow reused this member's earlier answer.
     var cached = false
+    /// The record's own selection and instance, for the effort on the hover card.
+    var modelSelection: ModelSelection?
+    var providerInstanceId = ""
+    /// The reasoning label beside the model on the hover card (SubagentTooltipContent.tsx:82-85 at 6360).
+    var effort: String?
 
     init(_ p: ProjectedTurnItem, live: JSONValue? = nil) {
         self.init(title: p.item.title, fallbackStatus: p.item.status.rawValue, driver: p.string("driver"),
                   child: p.string("childThreadId"), event: nil) { live?[$0]?.stringValue ?? p.string($0) }
+        modelSelection = (try? live?["modelSelection"]?.decode(as: ModelSelection.self)) ?? nil
+        providerInstanceId = live?["providerInstanceId"]?.stringValue ?? p.string("providerInstanceId") ?? ""
     }
 
     /// The card for a notification about a subagent the parent has a record of.
     init(record: JSONValue, event: Event?) {
         self.init(title: record["title"]?.stringValue, fallbackStatus: "completed", driver: record["driver"]?.stringValue,
                   child: record["childThreadId"]?.stringValue, event: event) { record[$0]?.stringValue }
+        modelSelection = (try? record["modelSelection"]?.decode(as: ModelSelection.self)) ?? nil
+        providerInstanceId = record["providerInstanceId"]?.stringValue ?? ""
+    }
+
+    /// Fills `effort` from the environment's providers.
+    mutating func resolveEffort(_ providers: [ServerProvider]) {
+        effort = ThreadRelationships.subagentEffort(model: model, selection: modelSelection, providerInstanceId: providerInstanceId,
+                                                    providers: providers)
     }
 
     /// A Lineage row's agent (ThreadLineageSectionView): the same hover card.
@@ -58,6 +73,8 @@ struct SubagentCardPresentation {
             default: nil
             }
         }
+        modelSelection = a.modelSelection
+        providerInstanceId = a.providerInstanceId
     }
 
     /// A workflow member: the coordinator's driver, the member's own title, and its error, result or prompt once it
@@ -216,7 +233,8 @@ final class SubagentCardRowView: WorkRowBase {
         while links.count < agents.count { let link = SubagentLineView(); links.append(link); addSubview(link) }
         for (link, agent) in zip(links, agents) {
             let live = item.ui.subagentRecords.first { $0["id"]?.stringValue == agent.string("subagentId") }
-            let presentation = SubagentCardPresentation(agent, live: live)
+            var presentation = SubagentCardPresentation(agent, live: live)
+            presentation.resolveEffort(context.model?.providers ?? [])
             link.configure(presentation, attention: context.model?.subagentAttention(presentation.child))
             link.action = { [weak self, weak link] in
                 guard let child = link?.presentation?.child else { return }
@@ -607,7 +625,7 @@ final class SubagentCardLinkView: ControlView {
 }
 
 /// ThreadHoverCard.tsx and SubagentTooltipContent.tsx: title, model, status, elapsed and preview.
-// ponytail: no provider catalog name, workspace, branch, effort or speed lines (SubagentTooltipContent.tsx:62-140); add them with the provider list in the timeline context
+// ponytail: no provider catalog name, workspace, branch or speed lines (SubagentTooltipContent.tsx:62-140); add them with the provider list in the timeline context
 final class SubagentCardHoverView: DSView, PopupContent {
     private let box = BoxDecorationLayer()
     private let title = LabelView("", font: TL.font(12, .medium))
@@ -627,7 +645,8 @@ final class SubagentCardHoverView: DSView, PopupContent {
         box.boxStyle = style; box.outset = 32
         title.text = p?.title ?? "Subagent"; title.lineHeight = 15
         // `resolveSubagentMetadata` without a provider catalog: `formatModelSlugName`.
-        model.text = p?.model.map(ThreadRelationships.modelSlugName) ?? "Not reported"; model.lineHeight = 16
+        model.text = (p?.model.map(ThreadRelationships.modelSlugName) ?? "Not reported") + (p?.effort.map { " · \($0)" } ?? "")
+        model.lineHeight = 16
         status.text = p?.liveStatus.replacingOccurrences(of: "_", with: " ").capitalized ?? ""; status.lineHeight = 16
         elapsed.text = p?.elapsed(now: SubagentClock.nowMs) ?? ""; elapsed.lineHeight = 16
         preview.value = p?.hoverDetail ?? ""; preview.lineHeight = 16; preview.showsTitle = false

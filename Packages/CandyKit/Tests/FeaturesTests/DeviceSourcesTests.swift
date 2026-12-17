@@ -86,7 +86,7 @@ struct DeviceSourcesTests {
         let m = L.Member(environmentId: "a", label: "Mac", settings: s, state: Self.ready)
         #expect(L.rows([m], supportsEas: false).count == 1)
         let rows = L.rows([m], supportsEas: true)
-        #expect(rows.last?.badge == "Expo" && rows.last?.description == "Up to 2 at once")
+        #expect(rows.last?.badge == "Expo" && rows.last?.description == "Up to 2 sessions at once, each stopped after 30 min or 10 idle min")
     }
 
     @Test func rowViewShowsProblemsAndRetry() {
