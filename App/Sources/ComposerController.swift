@@ -35,7 +35,12 @@ final class ComposerController {
     /// (`trackPendingDraftCheckout`, 6316 lib/draftWorkspaceDefaults.ts:41-66).
     fileprivate var pendingCheckouts: [String: PullRequestCheckoutHandoff.Gate] = [:]
     fileprivate var checkoutSendPending = false
-    private(set) var target: Target? { didSet { if target != oldValue { navigationGeneration += 1 } } }
+    private(set) var target: Target? { didSet {
+        guard target != oldValue else { return }
+        navigationGeneration += 1
+        // Dialogs opened for one thread close when this window shows another (threadOverlayRetention.ts at 6347).
+        ModalHost.retainThreadDialogs(in: panel.window, shown: openThreadId)
+    } }
     private(set) var navigationGeneration = 0
     private var projection: ThreadProjection?
     /// Sent messages the stream hasn't confirmed, for the open thread.
@@ -62,6 +67,7 @@ final class ComposerController {
     private var recoveryResetKey: String?
     private var threadWorktreeSetupTask: Task<Void, Never>?
     private var threadWorktreeSetupTarget: ThreadId?
+    private var heldWorktreeSetup: ThreadWorktreeSetupSnapshot.Held?
     private var threadFindTask: Task<Void, Never>?
     private var threadFindRefreshTask: Task<Void, Never>?
     private var threadFindSearching = false
@@ -601,7 +607,9 @@ final class ComposerController {
         composer.onQuestionPrevious = { [weak self] in self?.panel.lazyQuestionPanel.loaded?.previous() }
         panel.lazyGoalBanner.configure { [weak self] banner in banner.onAction = { [weak self] index in
             guard let self, let goal = self.shellThread?.goal, let index else { return }
-            let resume = index == 0 && ThreadGoalPresentation.canResume(goal) && !self.composer.runState.canInterrupt
+            let controls = self.goalControls(goal)
+            guard controls.canClear else { return }
+            let resume = index == 0 && controls.canResume
             // ChatView.tsx:7526, 7534.
             self.sendThreadStandalone(resume ? "/goal resume" : "/goal clear", failure: resume ? "Failed to resume goal." : "Failed to clear goal.")
         } }
@@ -1044,6 +1052,20 @@ final class ComposerController {
                 return false
             }
             return self.panel.composer.handleFormattingKey(event)
+        }
+        // Mod+G and Mod+Shift+G step an open find from anywhere in the chat, ahead of the branch picker's
+        // Mod+Shift+G; in another text field they do nothing (`handleFindShortcut`, useChatShortcuts.ts at 6347, #55353).
+        shortcuts.onKey { [weak self] event in
+            guard let self, self.isActive, self.panel.findOpen,
+                  event.modifierFlags.intersection([.command, .control, .option]) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "g" else { return false }
+            var focused = event.window?.firstResponder as? NSView
+            if let editor = focused as? NSTextView, editor.isFieldEditor { focused = editor.delegate as? NSView }
+            let inBar = focused.map { $0.isDescendant(of: self.panel.findBar) } ?? false
+            let inComposer = focused.map { $0.isDescendant(of: self.panel.composer) } ?? false
+            if focused is NSTextView || focused is NSTextField, !inBar, !inComposer { return true }
+            self.searchThread(delta: event.modifierFlags.contains(.shift) ? -1 : 1)
+            return true
         }
         // Digits 1 to 9 pick a question's option unless focus is in an editable field
         // (ComposerPendingUserInputPanel.tsx:157-182, a document-level listener, not a keybinding).
@@ -7233,6 +7255,13 @@ extension ComposerController {
         }
     }
 
+    /// The goal controls the thread's provider accepts (`providerGoalControls`, ChatView.tsx at 6347).
+    private func goalControls(_ goal: ProviderGoal) -> (canClear: Bool, canResume: Bool) {
+        let instance = shellThread?.modelSelection.instanceId
+        let driver = serverConfig.providers.first { $0.instanceId == instance }?.driver
+        return ThreadGoalPresentation.controls(goal, driver: driver, busy: composer.runState.canInterrupt)
+    }
+
     private func updateThreadBanners() {
         updateFreshSessionBanner()
         updateHeldSend()
@@ -7243,7 +7272,8 @@ extension ComposerController {
         if let goal = thread?.goal {
             // Clear stops goal work, so it shows while working; Resume would stop unrelated work, so it waits
             // (ThreadNow goal row, cc0b86ddf1 #25426 at 3814).
-            let actions = ThreadGoalPresentation.canResume(goal) && !composer.runState.canInterrupt ? ["Resume", "Clear"] : ["Clear"]
+            let controls = goalControls(goal)
+            let actions = (controls.canResume ? ["Resume"] : []) + (controls.canClear ? ["Clear"] : [])
             panel.goalBanner.apply(.init(variant: .neutral, icon: .target, title: ThreadGoalPresentation.title(goal, working: composer.runState.canInterrupt), description: goal.objective, actions: actions))
         }
         updateBackgroundWorkBanner(thread)
@@ -7363,14 +7393,24 @@ extension ComposerController {
 
 
 extension ComposerController {
+    /// `useWorktreeSetup` (6347 useWorktreeSetup.ts:58-110): the subscription runs while the thread has a worktree, a run
+    /// prepares one, or a held setup still runs (Stop settles the run before cleanup publishes the last snapshot). The
+    /// card shows the held snapshot through `ThreadWorktreeSetupSnapshot.visible`, so it stays after the turn ends and
+    /// after switching back (#47545, #52150) and shows a failure that ends after a follow-up (#47563).
     private func syncWorktreeSetup() {
-        let followUpSent = (projection?.messages.filter { $0.role == "user" }.count ?? 0) > 1
-        let setupApplies = projection?.thread.worktreePath != nil || projection?.runs.last?.status.rawValue == "preparing"
-        let target = !followUpSent && setupApplies ? openThreadId : nil
-        guard threadWorktreeSetupTarget != target else { return }
+        let heldRunning = heldWorktreeSetup.map { $0.snapshot.phase == "running" && $0.snapshot.threadId == openThreadId?.localId.rawValue } ?? false
+        // A checkout that failed leaves no worktree path, so a run whose preparation can be retried also subscribes
+        // (#47530). ponytail: any failed or unstarted interrupted preparing run, not T3's turn-item match.
+        let retryable = projection?.runs.contains { $0.workspacePreparation != nil
+            && ($0.status.rawValue == "failed" || ($0.status.rawValue == "interrupted" && $0.startedAt == nil)) } ?? false
+        let setupApplies = projection?.thread.worktreePath != nil || projection?.runs.last?.status.rawValue == "preparing" || heldRunning || retryable
+        let target = setupApplies ? openThreadId : nil
+        guard threadWorktreeSetupTarget != target else { showWorktreeSetup(); return }
         threadWorktreeSetupTask?.cancel(); threadWorktreeSetupTask = nil
+        // Switching threads drops the held snapshot (`routeChanged`).
+        if heldWorktreeSetup?.snapshot.threadId != openThreadId?.localId.rawValue { heldWorktreeSetup = nil }
         threadWorktreeSetupTarget = target
-        panel.timeline.worktreeSetup.snapshot = nil
+        showWorktreeSetup()
         guard let target, let supervisor = shell?.supervisor else { return }
         panel.timeline.worktreeSetup.onCancel = { [weak self] in
             guard self?.openThreadId == target else { return }
@@ -7382,13 +7422,25 @@ extension ComposerController {
             let snapshot = try? json.decode(as: ThreadWorktreeSetupSnapshot.self)
             await MainActor.run {
                 guard let self, self.threadWorktreeSetupTarget == target else { return }
-                if let snapshot, snapshot.threadId == target.localId.rawValue,
-                   snapshot.sequence >= (self.panel.timeline.worktreeSetup.snapshot?.sequence ?? -1) {
-                    self.panel.timeline.worktreeSetup.snapshot = snapshot
-                    self.syncSendBlock()
-                }
+                if let snapshot, snapshot.threadId != target.localId.rawValue { return }
+                self.heldWorktreeSetup = ThreadWorktreeSetupSnapshot.hold(self.heldWorktreeSetup, snapshot)
+                self.showWorktreeSetup()
+                // A held running setup that the server dropped can end the subscription.
+                if snapshot == nil { self.syncWorktreeSetup() }
             }
         }
+    }
+
+    private func showWorktreeSetup() {
+        let held = heldWorktreeSetup?.snapshot
+        let shown = held?.threadId == openThreadId?.localId.rawValue ? held : nil
+        let runs = (projection?.runs ?? []).map { (status: $0.status.rawValue, started: $0.startedAt != nil, userMessageId: $0.userMessageId?.rawValue,
+                                                   requestedAtMs: $0.requestedAt.epochMs) }
+        let messages = (projection?.messages ?? []).filter { $0.role == "user" }.map { (id: $0.id.rawValue, createdAtMs: $0.createdAt.epochMs) }
+        let visible = ThreadWorktreeSetupSnapshot.visible(shown, runs: runs, messages: messages)
+        guard panel.timeline.worktreeSetup.snapshot != visible else { return }
+        panel.timeline.worktreeSetup.snapshot = visible
+        syncSendBlock()
     }
 }
 

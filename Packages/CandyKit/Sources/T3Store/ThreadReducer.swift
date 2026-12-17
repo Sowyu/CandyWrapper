@@ -210,6 +210,10 @@ public enum ThreadReduction {
             if event.type == .threadVisited || event.type == .threadMarkedUnread || event.type == .threadTagsUpdated {
                 next.updatedAt = projection.updatedAt
             }
+            // Reordering and PR or issue refreshes keep the server's activity time (orchestrationV2Projection.ts at 6347, #44819).
+            if ["thread.active-reordered", "thread.pull-request-synced", "thread.issue-synced"].contains(event.type.rawValue) {
+                next.updatedAt = thread.updatedAt ?? projection.updatedAt
+            }
             next.thread = thread
         case .run(let run):
             let wasQueued = projection.runs.contains { $0.id == run.id && $0.status == .queued }
@@ -285,7 +289,9 @@ public enum ThreadReduction {
                 next.updatedAt = projection.updatedAt
                 if let thread = next.thread.applyingVisit(payload) { next.thread = thread }
             case .threadPullRequestLinkUpdated:
-                // `thread.pull-request-link-updated` (orchestrationV2Projection.ts:297-301).
+                // `thread.pull-request-link-updated` (orchestrationV2Projection.ts:297-301): a link refresh is not
+                // activity (6347, #44789).
+                next.updatedAt = projection.updatedAt
                 if let thread = next.thread.applyingPullRequestLink(payload) { next.thread = thread }
             default: break // checkpoint.rollback-requested only bumps updatedAt.
             }
@@ -566,8 +572,9 @@ public struct ThreadReducer: Sendable {
     ) -> (changes: ThreadChangeSet, nextCursor: String?) {
         var changes = ThreadChangeSet()
         guard history.historyCursor == requestCursor, let current = projection else { return (changes, nil) }
+        // A human steer also ends the load, so it doesn't page through a long run (threadHistoryMerge.ts at 6347, #48720).
         let keepPaging = throughEntryId == nil && page.hasMoreHistory
-            && !page.items.contains { Self.startsTurn($0.item) }
+            && !page.items.contains { Self.startsTurn($0.item) || ($0.item.type == .userMessage && $0.item.string("createdBy") == "user") }
         // "History did not advance." (threads.ts:820-825): a page that repeats its cursor ends the load.
         let next = keepPaging && page.nextCursor != requestCursor ? page.nextCursor : nil
         let merged = ThreadReduction.mergePageRecords(ThreadReduction.mergeOlderHistory(current, page.items), page)

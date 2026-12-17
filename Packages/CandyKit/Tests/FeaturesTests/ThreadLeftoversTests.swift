@@ -44,6 +44,13 @@ struct ThreadLeftoversTests {
         #expect(ThreadContextWindowUsage.tokens(999) == "999")
         #expect(ThreadContextWindowUsage.tokens(1500) == "1.5k")
         #expect(ThreadContextWindowUsage.tokens(12000) == "12k")
+        // workflowRunLinks.test.ts at 6347 (#54101): a relative run link names its environment and run.
+        #expect(MarkdownView.workflowRun("/workflows?env=env-1&run=run-2#x").map { [$0.environmentId, $0.runId] } == ["env-1", "run-2"])
+        #expect(MarkdownView.workflowRun("/workflows?env=env-1") == nil)
+        #expect(MarkdownView.workflowRun("https://a.dev/workflows?env=e&run=r") == nil)
+        // contextWindow.test.ts at 6347 (#49207): exact half steps round up in both units.
+        #expect([1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map { ThreadContextWindowUsage.tokens(Double($0)) }
+            == ["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"])
         #expect(ThreadContextWindowUsage.tokens(1500000) == "1.5m")
         let usage = ThreadContextWindowUsage(used: 200, maximum: 100, automatically: true)
         #expect(usage.percentage == 100)

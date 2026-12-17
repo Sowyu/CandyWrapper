@@ -74,6 +74,7 @@ public final class QuestionPanelView: ComposerBannerView {
     /// Resolves file links in the question (`gitCwd`).
     public var markdownCwd: String? { didSet { questionText.cwd = markdownCwd; previews.forEach { $0.cwd = markdownCwd } } }
     private var questionSource = ""
+    private var scrolledQuestionId: String?
     private let multiHint = glassLabel("Select one or more options.", font: DSFont.ui(12), color: Themed.color(\.secondaryLabel), lineHeight: 16)
     private var rows: [OptionRow] = []
     /// Each option's `preview` under its button, outside it so a click there never picks the option (#34784,
@@ -257,6 +258,8 @@ public final class QuestionPanelView: ComposerBannerView {
         dismiss.isHidden = !session.request.dismissible
         dismiss.isEnabled = !isResponding
         scroll.isHidden = collapsed
+        // A new question starts at the top, not at the previous question's offset (ComposerPendingUserInputPanel.tsx at 6347, #57705).
+        if question.id != scrolledQuestionId { scrolledQuestionId = question.id; scroll.scroll(to: .zero) }
 
         if question.question != questionSource { questionSource = question.question; questionText.document = MarkdownDocument(parsing: question.question) }
         multiHint.isHidden = !question.multiSelect

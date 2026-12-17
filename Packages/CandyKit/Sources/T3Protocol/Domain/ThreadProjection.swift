@@ -242,6 +242,8 @@ public struct PlanArtifact: Codable, Hashable, Sendable, Identifiable {
     public var markdown: String?
     public var steps: JSONValue?
     public var explanation: String?
+    /// The run that sent the latest update; a later turn can update a list another run wrote (6347, #55005).
+    public var reportedByRunId: RunId?
 }
 
 /// `{path, kind, additions, deletions}` of a checkpoint or a turn diff summary.

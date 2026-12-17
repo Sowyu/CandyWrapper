@@ -45,6 +45,7 @@ final class GuestShareController {
         let sheet = GuestShareDialog(hasActiveShare: active, canCreate: environments.canCreateGuestShare(env))
         let stopWatching = sheet.follow(threadId, watchThread: threads?.lineage.watchThread)
         let host = ModalHost.present(sheet.dialog, in: window)
+        host.thread = threadId
         self.host = host
         self.sheet = sheet
         sheetThread = threadId

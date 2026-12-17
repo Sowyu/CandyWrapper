@@ -1573,6 +1573,7 @@ final class ThreadPullRequestsController {
         let canLink: (ChangeRequestURL.Link) -> Bool = { link in multiple || projects.contains { $0.repositoryIdentity?.owns(link) == true } }
         let dialog = LinkPullRequestDialog(project: own, canLink: canLink)
         let host = ModalHost.present(dialog.dialog, in: window)
+        host.thread = thread.id
         host.onDismiss = { [weak self] in self?.modal = nil; self?.linkDialog = nil }
         linkDialog = dialog
         modal = host

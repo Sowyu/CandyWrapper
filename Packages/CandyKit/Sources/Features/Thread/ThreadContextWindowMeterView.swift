@@ -43,8 +43,12 @@ public struct ThreadContextWindowUsage: Equatable, Sendable {
         // `updatedAt` among the active provider thread's turns, ties to the later entry, since live upserts append;
         // with none and no provider usage, a fork reads its parent's.
         var latest: (usage: JSONValue, at: Date?)?
+        // `keptProviderTurns` (6347, #50794): usage from a rewound run describes context the conversation dropped.
+        let rolledBack = Set(projection.runs.filter { $0.status == .rolledBack }.map(\.id))
+        let discarded: Set<String> = rolledBack.isEmpty ? [] : Set(projection.attempts.filter { rolledBack.contains($0.runId) }.map(\.id.rawValue))
         for turn in projection.providerTurns {
             guard let usage = turn["tokenUsage"] else { continue }
+            if let attempt = turn["runAttemptId"]?.stringValue, discarded.contains(attempt) { continue }
             if let providerId, turn["providerThreadId"]?.stringValue != providerId { continue }
             let at = date(usage["updatedAt"])
             if latest == nil || (at ?? .distantPast) >= (latest!.at ?? .distantPast) { latest = (usage, at) }
@@ -108,10 +112,11 @@ public struct ThreadContextWindowUsage: Equatable, Sendable {
         // The server's counts are unchecked: `Int(_:)` traps on a negative one past `Int.min`, and none below 0 is real.
         guard value.isFinite, value > 0 else { return "0" }
         if value < 1_000 { return String(Int(value.rounded())) }
-        if value < 10_000 { return decimal(value / 1_000) + "k" }
+        // Rounded half up before formatting, as `Math.round`: "%.1f" rounds 1,250 to "1.2k" but 1,350 to "1.4k" (#49207).
+        if value < 10_000 { return decimal((value / 100).rounded() / 10) + "k" }
         // Anything from 999,500 rounds to 1000k, so it belongs to the next unit (contextWindow.ts:174-177).
         if value < 999_500 { return String(Int((value / 1_000).rounded())) + "k" }
-        return decimal(value / 1_000_000) + "m"
+        return decimal((value / 100_000).rounded() / 10) + "m"
     }
     private static func decimal(_ value: Double) -> String {
         String(format: "%.1f", value).replacingOccurrences(of: ".0", with: "")

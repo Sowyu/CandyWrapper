@@ -329,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WorkflowsPageController.workflowEnvironmentIds(environments) { threads?.composer.config($0) }
         }
         WorkflowRunsAboutReader.open = { [weak commands] env, runId in commands?.openWorkflowRun(environmentId: env, runId: runId) }
+        MarkdownView.onOpenWorkflowRun = { [weak commands] env, runId in commands?.openWorkflowRun(environmentId: env, runId: runId) }
         // Issues shows in the sidebar and palette once a connected server has the capability.
         let capabilityChange = threads.pullRequests.capabilities.onChange
         threads.pullRequests.capabilities.onChange = { [weak commands] in capabilityChange?(); commands?.syncIssuesEntry() }
