@@ -99,6 +99,16 @@ public actor T3ConnectAccount {
         try await relay.t3ChatLinkRequest(bearer: try await clerk.clientBearer())
     }
 
+    /// The T3 Chat page's "Unlink" (`unlinkManagedRelayT3ChatCommand`).
+    public func unlinkT3Chat() async throws {
+        try await relay.unlinkT3Chat(bearer: try await clerk.clientBearer())
+    }
+
+    /// The account's mobile clients (`devicesAtom`, 6360 client-runtime managedRelayState.ts:394-415).
+    public func devices() async throws -> [RelayClientDeviceRecord] {
+        try await relay.listDevices(bearer: try await clerk.clientBearer())
+    }
+
     /// Saves a listed machine as a T3 Connect route in the catalog (`RelayConnectionRegistration`).
     @discardableResult
     public func add(_ machine: T3ConnectMachine, to catalog: EnvironmentCatalog) async throws -> EnvironmentRegistration {

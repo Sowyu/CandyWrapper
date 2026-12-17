@@ -35,18 +35,6 @@ public struct T3ConnectAccountModel: Equatable {
     }
 }
 
-public enum T3ConnectAccountDialog {
-    public static func make() -> (dialog: DialogView, page: T3ConnectAccountView, identity: AccountIdentityView) {
-        let dialog = DialogView(title: "T3 Connect",
-                                message: "Environments registered to your account. Connections on this device are managed in Settings.")
-        dialog.maxWidth = 560
-        let page = T3ConnectAccountView()
-        let identity = AccountIdentityView()
-        dialog.panelContent = [identity, page]
-        return (dialog, page, identity)
-    }
-}
-
 /// Who is signed in, the way Clerk's account modal opens its profile: the avatar, the name, the address.
 // ponytail: stands in for Clerk's Profile section, which this dialog does not otherwise copy
 public final class AccountIdentityView: DSView {

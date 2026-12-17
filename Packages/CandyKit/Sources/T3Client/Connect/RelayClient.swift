@@ -76,6 +76,20 @@ public actor RelayClient {
         return try await perform(request, .listEnvironments, as: RelayListEnvironmentsResponse.self).environments
     }
 
+    /// `GET /v2/client/devices` (6360 managedRelay.ts:917-930): the account's mobile clients, at most 200.
+    public func listDevices(bearer: String) async throws -> [RelayClientDeviceRecord] {
+        var request = makeRequest("GET", "/v2/client/devices")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        return Array(try await perform(request, .listDevices, as: RelayListDevicesResponse.self).devices.prefix(200))
+    }
+
+    /// `DELETE /v1/client/t3chat-link` (relay.ts:1227-1231): the T3 Chat page's "Unlink".
+    public func unlinkT3Chat(bearer: String) async throws {
+        var request = makeRequest("DELETE", "/v1/client/t3chat-link")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        _ = try await perform(request, .unlinkT3Chat, as: RelayOkResponse.self)
+    }
+
     /// `DELETE /v1/client/environment-links/:id`, the account page's "Deregister". It works while
     /// the host is offline (client-runtime/src/relay/managedRelayState.ts:191-209).
     public func deregister(environmentId: String, bearer: String) async throws {
