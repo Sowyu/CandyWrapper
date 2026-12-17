@@ -28,6 +28,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case notebook
     /// ZIP, TAR and gzip listings (`binaryPreviewKind` "archive").
     case archive
+    /// An RTF document page (`officePreviewKind` "rtf").
+    case rtf
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -50,6 +52,7 @@ public enum FilePreviewKind: Equatable, Sendable {
         if lower.hasSuffix(".tsv") { return .table(delimiter: "\t") }
         if lower.hasSuffix(".ipynb") { return .notebook }
         if Archive.handles(lower) { return .archive }
+        if lower.hasSuffix(".rtf") { return .rtf }
         return .text
     }
 
