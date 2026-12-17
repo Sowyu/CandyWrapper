@@ -1598,6 +1598,80 @@ public final class MarkdownView: DSView {
         return last
     }
 
+    // MARK: Citation highlight (AssistantCitationSource.tsx:12-18,282-317 at 6360)
+
+    /// The cited quote, as offsets into `selectionText`, and its tint's opacity now.
+    private(set) var citationTint: (range: NSRange, opacity: CGFloat)?
+    private var citationTimer: Timer?
+    private var citationKeys: Any?
+    private var citationStart = Date.distantPast
+    /// `CITATION_PULSE_DURATION_MS`, `_HOLD_MS`, `_FADE_MS` and `_PEAK`.
+    static let citationPulse = 0.65, citationHold = 1.575, citationFade = 0.45, citationPeak: CGFloat = 0.45
+    static var citationTotal: Double { 1.5 * citationPulse + citationHold + citationFade }
+    /// Whether Escape belongs to an open Find in Thread first; that Escape closes the bar and keeps the highlight (#46522).
+    public var citationFindBarOpen: (() -> Bool)?
+
+    /// The tint's opacity `t` seconds in: two pulses, a hold, then a fade; with reduced motion only the hold and fade.
+    static func citationOpacity(at t: Double, reducedMotion: Bool) -> CGFloat {
+        let total = citationTotal, holdEnd = total - citationFade
+        guard t >= 0, t < total else { return 0 }
+        if t >= holdEnd { return citationPeak * CGFloat(1 - (t - holdEnd) / citationFade) }
+        if reducedMotion { return citationPeak }
+        let p = citationPulse
+        switch t {
+        case ..<(p * 0.5): return citationPeak * CGFloat(t / (p * 0.5))
+        case ..<p: return citationPeak * CGFloat(1 - (t - p * 0.5) / (p * 0.5))
+        case ..<(p * 1.5): return citationPeak * CGFloat((t - p) / (p * 0.5))
+        default: return citationPeak
+        }
+    }
+
+    /// Tints the cited quote, as T3 paints `::highlight(t3-assistant-citation)`. False when the quote is gone.
+    @discardableResult
+    public func highlightCitation(_ citation: ThreadAssistantCitation) -> Bool {
+        dismissCitationHighlight()
+        guard let range = AssistantSelectionText.locate(citation, in: selectionText) else { return false }
+        citationTint = (range, 0)
+        citationStart = Date()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Runs only for the three seconds the pulse lasts.
+        citationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let tint = self.citationTint else { return }
+                let t = Date().timeIntervalSince(self.citationStart)
+                guard t < Self.citationTotal else { self.dismissCitationHighlight(); return }
+                self.citationTint = (tint.range, Self.citationOpacity(at: t, reducedMotion: reduced))
+                for rect in self.selectedLineRects(tint.range) { self.setNeedsDisplay(rect) }
+            }
+        }
+        citationKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            let window = event.window, bare = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            nonisolated(unsafe) let unsafeWindow = window
+            let dismissed = MainActor.assumeIsolated { () -> Bool in
+                guard let self, unsafeWindow === self.window, self.citationFindBarOpen?() != true else { return false }
+                self.dismissCitationHighlight()
+                return true
+            }
+            // A bare Escape ends here; one with modifiers still reaches the app.
+            return dismissed && bare ? nil : event
+        }
+        return true
+    }
+
+    /// The first line of the cited quote, for scrolling it into view.
+    public var citationRect: NSRect? { citationTint.flatMap { selectedLineRects($0.range).first } }
+
+    public func dismissCitationHighlight() {
+        citationTimer?.invalidate()
+        citationTimer = nil
+        if let keys = citationKeys { NSEvent.removeMonitor(keys) }
+        citationKeys = nil
+        guard let tint = citationTint else { return }
+        citationTint = nil
+        for rect in selectedLineRects(tint.range) { setNeedsDisplay(rect) }
+    }
+
     // MARK: Read-aloud highlight (readAloudHighlight.ts at 6347)
 
     /// The reply this view shows, for the read-aloud highlight; nil while it streams.
@@ -1679,7 +1753,7 @@ public final class MarkdownView: DSView {
     }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { clearAssistantSelection() }
+        if window == nil { clearAssistantSelection(); dismissCitationHighlight() }
         updateMediaPriority()
         if readAloudId != nil, ReadAloudController.shared.readingId == readAloudId {
             ReadAloudController.shared.visibilityChanged()
@@ -1791,6 +1865,16 @@ public final class MarkdownView: DSView {
                                         width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
                     }
                 } }
+                if let cited = citationTint, cited.opacity > 0 {
+                    let overlap = NSIntersectionRange(cited.range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
+                    if overlap.length > 0 {
+                        ctx.setFillColor(Themed.color(\.primary, cited.opacity).cgColor(in: self))
+                        for span in box.spans(NSRange(location: overlap.location - selectionOffset, length: overlap.length), clip: boxClip) {
+                            ctx.fill(CGRect(x: origin.x + span.x0, y: origin.y + box.lineTop(baseline: span.baseline),
+                                            width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
+                        }
+                    }
+                }
                 if let range = assistantRange {
                     let overlap = NSIntersectionRange(range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
                     if overlap.length > 0 {
