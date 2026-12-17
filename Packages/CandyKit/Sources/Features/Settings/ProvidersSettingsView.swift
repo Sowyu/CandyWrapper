@@ -108,6 +108,8 @@ public enum ProvidersLogic {
         if !p.enabled || p.status.rawValue == "disabled" {
             return ("Disabled", p.message ?? "This provider is installed but disabled for new sessions in T3 Code.")
         }
+        // The first check reports installed false, so it read Not found until it ended (6360 providerStatus.ts:80, #58182).
+        if WelcomePageLogic.state(p, settings: nil) == .checking { return ("Checking provider status", p.message) }
         if !p.installed { return ("Not found", p.message ?? "CLI not detected on PATH.") }
         let authLabel = p.auth?["label"]?.stringValue ?? p.auth?["type"]?.stringValue
         switch p.auth?["status"]?.stringValue {

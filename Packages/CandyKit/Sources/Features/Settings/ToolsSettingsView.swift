@@ -314,6 +314,15 @@ public final class ToolsSettingsView: ScopedSettingsPage {
         row.lockedReason = lock
         if let config {
             var edits: [NSView] = []
+            // A server switched off here gets Turn on beside Edit (6360 ToolsSettingsPanel.tsx:877, #58014).
+            if project == nil, !config.enabled, var entry = settings?["mcpServers"]?[s.name]?.objectValue {
+                let on = ButtonView("Turn on", variant: .outline, size: .sm)
+                on.isEnabled = canEdit
+                on.setAccessibilityLabel("Turn \(s.name) back on for agents in T3 Code")
+                entry["enabled"] = .bool(true)
+                on.action = { [weak self] in self?.write(["mcpServers": .object([s.name: .object(entry)])], env: env) }
+                edits.append(on)
+            }
             if project == nil {
                 let edit = ButtonView(icon: .pencil, variant: .ghost, size: .iconSm)
                 edit.isEnabled = canEdit
