@@ -306,6 +306,8 @@ public struct IssueCandidates: Codable, Hashable, Sendable {
     }
     public var labels: [Label]
     public var assignees: [Assignee]
+    /// `assignees` is incomplete, and the tracker searches the rest by a `query`, such as an email (6360 issue.ts:502, #50581).
+    public var assigneeSearch: Bool?
     public var truncated: Bool
 }
 
