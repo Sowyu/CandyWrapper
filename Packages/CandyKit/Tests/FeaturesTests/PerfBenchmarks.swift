@@ -557,6 +557,29 @@ struct PerfBenchmarks {
         #expect(!line.isEmpty)
     }
 
+    /// Find in thread over 2,000 rows of 600 characters: one word, and two words that take the whitespace pattern.
+    @Test func threadFind() {
+        let row = String(repeating: "The deploy step reads Sources/App/Main.swift and use client before the café opens. ", count: 7)
+        let rows = (0..<2_000).map { "\($0) " + row }
+        var hits = 0
+        // The scan before 6347, for a before and after in one build.
+        func before(_ text: String, _ query: String) -> Int {
+            let haystack = ThreadFindText.fold(text), needle = ThreadFindText.fold(query)
+            guard let first = needle.first else { return 0 }
+            var count = 0, cursor = 0
+            while cursor <= haystack.count - needle.count {
+                guard let start = haystack[cursor...].firstIndex(of: first), start <= haystack.count - needle.count else { break }
+                if haystack[start..<start + needle.count].elementsEqual(needle) { count += 1; cursor = start + needle.count } else { cursor = start + 1 }
+            }
+            return count
+        }
+        measure("thread_find_word_2k_rows_before", runs: 7) { hits = rows.reduce(0) { $0 + before($1, "deploy") } }
+        measure("thread_find_phrase_2k_rows_before", runs: 7) { hits = rows.reduce(0) { $0 + before($1, "use client") } }
+        measure("thread_find_word_2k_rows", runs: 7) { hits = rows.reduce(0) { $0 + ThreadFindText.count($1, "deploy") } }
+        measure("thread_find_phrase_2k_rows", runs: 7) { hits = rows.reduce(0) { $0 + ThreadFindText.count($1, "use client") } }
+        #expect(hits > 0)
+    }
+
     /// A message that links 800 files of the same name, each told apart by its package folder (#34340).
     @Test func fileLinkLabels() {
         let paths = (0..<800).map { "/repo/packages/p\($0)/src/index.ts" }

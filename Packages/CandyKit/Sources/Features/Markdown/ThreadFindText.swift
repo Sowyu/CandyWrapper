@@ -5,16 +5,21 @@ import Foundation
 /// matches left to right. Offsets are UTF-16, as in JavaScript, so the occurrence numbers agree with the
 /// server's `countThreadSearchOccurrences`.
 public enum ThreadFindText {
+    /// At 6347 (threadSearch.ts): whitespace in the query matches any run of whitespace (#51477), a query typed with
+    /// or without combining accents finds both forms, and a match never ends inside a character.
     public static func occurrences(_ text: String, _ query: String) -> [NSRange] {
         guard !text.isEmpty, !query.isEmpty else { return [] }
-        let haystack = fold(text), needle = fold(query)
+        let haystack = fold(text)
+        let compiled = compile(query)
+        if let pattern = compiled.pattern { return scan(pattern, haystack) }
+        let needle = compiled.folded
         guard needle.count <= haystack.count, let first = needle.first else { return [] }
         var ranges: [NSRange] = []
         var cursor = 0
         while cursor <= haystack.count - needle.count {
             guard let start = haystack[cursor...].firstIndex(of: first), start <= haystack.count - needle.count else { break }
             if haystack[start..<start + needle.count].elementsEqual(needle) {
-                ranges.append(NSRange(location: start, length: needle.count))
+                if !splitsCharacter(haystack, start + needle.count) { ranges.append(NSRange(location: start, length: needle.count)) }
                 cursor = start + needle.count
             } else {
                 cursor = start + 1
@@ -25,15 +30,77 @@ public enum ThreadFindText {
 
     public static func count(_ text: String, _ query: String) -> Int { occurrences(text, query).count }
 
-    /// `foldThreadSearchCase`. A typed straight apostrophe finds a curly one (#29759, at 4928): `‘` and `’` fold to `'`,
-    /// one UTF-16 unit each, so offsets stay put.
-    static func fold(_ text: String) -> [UInt16] {
-        apostrophes(caseFolded(text))
+    /// `splitsCharacter`: the unit at `end` is a mark (U+0300 and up) that composes with the one before it.
+    private static func splitsCharacter(_ units: [UInt16], _ end: Int) -> Bool {
+        guard end > 0, end < units.count, units[end] >= 0x300 else { return false }
+        return String(utf16CodeUnits: [units[end - 1], units[end]], count: 2).precomposedStringWithCanonicalMapping.utf16.count == 1
     }
 
-    private static func apostrophes(_ units: [UInt16]) -> [UInt16] {
-        guard units.contains(where: { $0 == 0x2018 || $0 == 0x2019 }) else { return units }
-        return units.map { $0 == 0x2018 || $0 == 0x2019 ? 0x27 : $0 }
+    private struct Compiled { var query: String; var folded: [UInt16]; var pattern: NSRegularExpression? }
+    /// NSCache is thread safe.
+    nonisolated(unsafe) private static let cache = NSCache<NSString, Box>()
+    private final class Box { let value: Compiled; init(_ v: Compiled) { value = v } }
+
+    /// `compileThreadSearchQuery`: a plain scan for one word in one form, else one pattern over every form.
+    private static func compile(_ query: String) -> Compiled {
+        if let hit = cache.object(forKey: query as NSString) { return hit.value }
+        var forms: [[UInt16]] = []
+        for form in [query, query.precomposedStringWithCanonicalMapping, query.decomposedStringWithCanonicalMapping].map(fold)
+        where !forms.contains(form) { forms.append(form) }
+        let folded = forms[0]
+        let words = String(utf16CodeUnits: folded, count: folded.count).split(separator: /\s+/, omittingEmptySubsequences: false)
+        var pattern: NSRegularExpression?
+        if words.count > 1 || forms.count > 1 {
+            // A leading run starts only where whitespace starts, so a miss scans each run once.
+            let anchor = words.first?.isEmpty == true ? #"(?<!\s)"# : ""
+            var alternatives = forms.map { form in
+                String(utf16CodeUnits: form, count: form.count).split(separator: /\s+/, omittingEmptySubsequences: false)
+                    .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s+"#)
+            }
+            if forms.count > 1, let decomposed = forms.firstIndex(of: fold(query.decomposedStringWithCanonicalMapping)) {
+                // ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
+                alternatives[decomposed] += #"(?![\p{M}ᅠ-ᇿힰ-퟿])"#
+            }
+            pattern = try? NSRegularExpression(pattern: anchor + "(?:" + alternatives.joined(separator: "|") + ")")
+        }
+        let compiled = Compiled(query: query, folded: folded, pattern: pattern)
+        cache.setObject(Box(compiled), forKey: query as NSString)
+        return compiled
+    }
+
+    private static func scan(_ pattern: NSRegularExpression, _ units: [UInt16]) -> [NSRange] {
+        let text = String(utf16CodeUnits: units, count: units.count)
+        var ranges: [NSRange] = []
+        var position = 0
+        while position <= units.count,
+              let m = pattern.firstMatch(in: text, options: .withTransparentBounds, range: NSRange(location: position, length: units.count - position)) {
+            if m.range.length == 0 { position = m.range.location + 1; continue }
+            if splitsCharacter(units, m.range.upperBound) {
+                // Resume inside the rejected hit: a valid match can overlap it.
+                position = m.range.location + (UTF16.isLeadSurrogate(units[m.range.location]) ? 2 : 1)
+                continue
+            }
+            ranges.append(m.range)
+            position = m.range.upperBound
+        }
+        return ranges
+    }
+
+    /// `foldThreadSearchCase`. A typed straight apostrophe or double quote finds a curly one (#29759, #50330): `‘’`
+    /// fold to `'` and `“”` to `"`, one UTF-16 unit each, so offsets stay put. İ folds to i for the same reason.
+    static func fold(_ text: String) -> [UInt16] {
+        quotes(caseFolded(text.contains("İ") ? text.replacingOccurrences(of: "İ", with: "i") : text))
+    }
+
+    private static func quotes(_ units: [UInt16]) -> [UInt16] {
+        guard units.contains(where: { $0 >= 0x2018 && $0 <= 0x201D }) else { return units }
+        return units.map {
+            switch $0 {
+            case 0x2018, 0x2019: 0x27
+            case 0x201C, 0x201D: 0x22
+            default: $0
+            }
+        }
     }
 
     private static func caseFolded(_ text: String) -> [UInt16] {

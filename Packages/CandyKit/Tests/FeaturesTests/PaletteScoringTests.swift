@@ -559,6 +559,17 @@ struct PaletteScoringTests {
         func exactFind() {
             #expect(PS.findQuery(snippet: "cafe opening; Café open", query: "\"cafe open\"") == "Café open")
         }
+
+        /// threadFindStore.test.ts:141-156 at 6347 (#52263, #51611, #53011).
+        @Test("a message result opens find on a whole word, else a word start, from the longest word shown", arguments: [
+            ("autoresume, then Résumé", "resume", "Résumé"),
+            ("Check autoresume before résumés", "resume", "résumé"),
+            ("Please fix the sidebar…", "fix configuracion", "fix"),
+            ("Please fix the sidebar…", "fix sidebar", "sidebar"),
+        ])
+        func messageFind(_ snippet: String, _ query: String, _ expected: String) {
+            #expect(PS.findQuery(snippet: snippet, query: query) == expected)
+        }
     }
 
     @Suite("scoreMessageMatch") @MainActor
