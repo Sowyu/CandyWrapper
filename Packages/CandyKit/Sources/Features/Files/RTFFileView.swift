@@ -73,7 +73,7 @@ final class RTFFileView: DSView {
         parsed.removeAttribute(.backgroundColor, range: whole)
         parsed.addAttributes([.foregroundColor: NSColor.textColor, .paragraphStyle: line], range: whole)
         parsed.enumerateAttribute(.font, in: whole) { value, range, _ in
-            let traits = (value as? NSFont)?.fontDescriptor.symbolicTraits.intersection([.bold, .italic]) ?? []
+            let traits = (value as? NSFont)?.fontDescriptor.symbolicTraits.intersection([.bold, .italic]) ?? [] // redesign-weight-exempt: the file's own bold text, not app chrome
             let font = NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: 15) ?? base
             parsed.addAttribute(.font, value: font, range: range)
         }
