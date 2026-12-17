@@ -366,12 +366,14 @@ public final class SidebarContentView: DSView {
         list.onGroupDrop = { [weak self] key, before in self?.moveProjectGroup(key, before: before) }
         list.sortContextProvider = { [weak self] in
             guard let self else { return SidebarSortPlanner.Context() }
-            let snoozed = self.snapshot.map {
-                SidebarListBuilder.Context(snapshot: $0, state: self.state, nowMs: self.nowMs).shelves.snoozed.count
-            } ?? 0
+            let shelves = self.snapshot.map { SidebarListBuilder.Context(snapshot: $0, state: self.state, nowMs: self.nowMs).shelves }
+            let timeOrdered = self.state.workingShelfEnabled && !self.state.usesProjectFolders
+            // Only a list with groups has a thread that can leave one in place.
+            let grouped = timeOrdered && !self.state.threadGroupEnvironments.isEmpty
             return SidebarSortPlanner.Context(settledExpanded: self.state.settledExpanded, settledVisibleCount: self.state.settledVisibleCount,
-                                              routeThreadId: self.state.activeThreadId, snoozedCount: snoozed,
-                                              activeTimeOrdered: self.state.workingShelfEnabled && !self.state.usesProjectFolders)
+                                              routeThreadId: self.state.activeThreadId, snoozedCount: shelves?.snoozed.count ?? 0,
+                                              activeTimeOrdered: timeOrdered,
+                                              activeTimeOrder: grouped ? shelves?.active.map(\.id) ?? [] : [])
         }
         list.onShowMore = { [weak self] in self?.state.settledVisibleCount += SidebarListBuilder.settledPageCount }
         list.onShowAnyTime = { [weak self] in self?.setSettledRange(.any) }

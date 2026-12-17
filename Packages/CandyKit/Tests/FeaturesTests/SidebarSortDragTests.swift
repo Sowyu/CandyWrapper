@@ -97,6 +97,51 @@ struct SidebarSortDragTests {
         f.window.contentView = nil
     }
 
+    /// With groups in Active, a loose thread dragged among the loose rows takes the headings along with their members,
+    /// below the Pinned and Active labels; dropped on a member, it joins that group.
+    @Test func groupHeadingsMoveWithTheirMembers() throws {
+        _ = NSApplication.shared
+        let content = SidebarContentView()
+        content.now = { SidebarPreview.referenceNow }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 255, height: 780), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        content.frame = NSRect(x: 0, y: 0, width: 255, height: 780)
+        content.state = SidebarThreadGroupTests.state()
+        content.setSnapshot(SidebarThreadGroupTests.snapshot(), animated: false)
+        content.layoutSubtreeIfNeeded()
+        let list = content.list
+        list.layoutSubtreeIfNeeded()
+        list.canSortDrop = { _, _, _ in true }
+        var drops: [SidebarDropTarget] = []
+        list.onSortDrop = { drops.append($2) }
+        let heading = "group:active:g-docs"
+        func gap() throws -> CGFloat {
+            try #require(list.rowView("thread:a1")).frame.minY - #require(list.rowView(heading)).frame.minY
+        }
+        let restGap = try gap()
+        let restHeading = try #require(list.rowView(heading)).frame.minY
+        let lifted = try #require(list.rowView("thread:l2")), over = try #require(list.rowView("thread:l1"))
+        let a3Middle = try #require(list.rowView("thread:a3")).frame.midY
+        list.sort = SidebarSortSession(id: ThreadId("l2"), section: .active, grabOffset: lifted.frame.height / 2, sortable: true,
+                                       session: FakeDragSession(), ghost: NSImage(size: NSSize(width: 10, height: 10)))
+        list.rebuildSortPlan(animated: false)
+        list.moveSort(to: list.convert(NSPoint(x: list.bounds.midX, y: over.frame.midY - 2), to: nil))
+        let target = try #require(list.sort?.target)
+        #expect(target.group == nil)
+        // The labels opened above the heading, which kept its place over its first member.
+        #expect(try #require(list.rowView(heading)).frame.minY > restHeading)
+        #expect(try gap() == restGap)
+
+        // Onto a3, Docs' last member: it joins Docs.
+        list.moveSort(to: list.convert(NSPoint(x: list.bounds.midX, y: a3Middle), to: nil))
+        #expect(list.sort?.target?.group == "g-docs")
+        #expect(try gap() == restGap)
+        list.endSort(commit: true)
+        #expect(drops.last?.group == "g-docs")
+        window.contentView = nil
+    }
+
     /// A drop the app can't store (`canSortDrop` false) sends nothing.
     @Test func refusedDropSendsNothing() throws {
         var drops = 0

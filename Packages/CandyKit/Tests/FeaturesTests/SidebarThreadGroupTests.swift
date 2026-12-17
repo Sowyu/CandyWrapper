@@ -207,6 +207,33 @@ struct SidebarThreadGroupTests {
         #expect(members.count == 4 && members.allSatisfy(\.inProjectSection))
     }
 
+    /// Redesign's drop line: a thread joins an Active group dropped in its section and leaves it dropped in its
+    /// project's; the group's rows never count as Pinned's.
+    @Test func redesignDropsJoinAndLeaveGroups() throws {
+        var state = Self.state()
+        state.dither = true
+        let items = SidebarListBuilder.items(snapshot: Self.snapshot(), state: state, nowMs: TimestampFormat.nowMs(P.referenceNow))
+        var y: CGFloat = 0
+        let tops = items.map { item in defer { y += item.height + SidebarListView.gap }; return y }
+        func at(_ id: String) -> Int { items.firstIndex { if case .row(let r) = $0 { r.id.rawValue == id } else { false } }! }
+        let demo = try #require(items.lazy.compactMap { if case .projectHeader(let h) = $0, h.label == "demo-repo" { h.key } else { nil } }.first)
+        let sections = SidebarDitherDropPlanner.sections(items)
+        #expect(sections.compactMap(\.group) == ["g-docs", "g-release"])
+        #expect(sections.first { $0.group == "g-docs" }?.rows == [at("a1"), at("a3")])
+
+        // l1 onto the line above a3: it joins Docs between its members.
+        let join = try #require(SidebarDitherDropPlanner.threadDrop(items: items, tops: tops, dragged: "l1", ownSection: demo, y: tops[at("a3")] + 4))
+        guard case .thread(let joined) = join.action else { Issue.record("not a thread drop"); return }
+        #expect(joined.group == "g-docs")
+        #expect(Array(joined.activeOrder.prefix(3)) == ["a1", "l1", "a3"])
+        // a1 onto the line above l2, in its project's section: it leaves Docs.
+        let leave = try #require(SidebarDitherDropPlanner.threadDrop(items: items, tops: tops, dragged: "a1", ownSection: demo, y: tops[at("l2")] + 4))
+        guard case .thread(let left) = leave.action else { Issue.record("not a thread drop"); return }
+        #expect(left.group == nil)
+        // a3 back on its own place in Docs: nothing.
+        #expect(SidebarDitherDropPlanner.threadDrop(items: items, tops: tops, dragged: "a3", ownSection: demo, y: tops[at("a3")] + 4) == nil)
+    }
+
     @Test func tintTakesTheIconsColor() {
         var state = Self.state()
         state.groupTint = true

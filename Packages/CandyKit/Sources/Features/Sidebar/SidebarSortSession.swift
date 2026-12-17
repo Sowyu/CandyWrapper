@@ -298,7 +298,9 @@ extension SidebarListView: NSDraggingSource {
                 s.heights.append(0)
             }
         }
-        guard let active = s.items.firstIndex(of: .thread(s.id, s.section)) else {
+        guard let active = s.items.firstIndex(where: {
+            if case .thread(let id, let section, _, false) = $0 { id == s.id && section == s.section } else { false }
+        }) else {
             // The row left the list (another client moved it): T3 cancels the sort; the rest is thread context.
             s.lost = true
             s.outside = true
@@ -334,7 +336,9 @@ extension SidebarListView: NSDraggingSource {
         guard let s = sort else { return 0 }
         let center = liftedTop + s.heights[s.active] / 2
         func distance(_ j: Int) -> CGFloat { abs(center - (s.tops[j] + s.heights[j] / 2)) }
-        var order = s.items.indices.sorted { distance($0) == distance($1) ? $0 < $1 : distance($0) < distance($1) }
+        // A collapsed group's hidden members mount no row, so they are no target.
+        var order = s.items.indices.filter { !s.items[$0].isHidden }
+            .sorted { distance($0) == distance($1) ? $0 < $1 : distance($0) < distance($1) }
         if let divider = s.items.firstIndex(of: .marker(.pinnedDivider)) {
             // The Active label as drawn. Only pointer movement changes sides: opening the destination
             // moves the label, but must not flip a still gesture back.

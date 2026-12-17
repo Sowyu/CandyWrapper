@@ -182,6 +182,8 @@ public enum OptimisticThreadUpdate: Sendable, Equatable {
     case pin(orderKey: String?)
     case setAutoSettle(Bool)
     case reorder(pinned: Bool, orderKey: String)
+    /// `thread.group.set`: a drop shows the thread in its new group while the keys land (Sidebar.tsx:766-768 at 6316).
+    case setGroup(ThreadGroup?)
 
     static let settleBlocking: Set<ThreadStatus> = [.preparing, .queued, .starting, .running, .waiting]
     static let snoozeBlocking: Set<ThreadStatus> = [.preparing, .queued, .starting]
@@ -231,6 +233,8 @@ public enum OptimisticThreadUpdate: Sendable, Equatable {
             t.snoozedAt = nil
         case .reorder(let pinned, let key):
             if pinned { t.pinOrderKey = key } else { t.activeOrderKey = key }
+        case .setGroup(let group):
+            t.group = group
         case .unpin:
             t.pinnedAt = nil
             t.pinOrderKey = nil

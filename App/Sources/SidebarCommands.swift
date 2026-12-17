@@ -231,8 +231,9 @@ final class SidebarCommands {
         id.environmentId.flatMap { threads.composer.config($0)?.capabilities }
     }
 
-    /// `SidebarThreadDropPlan` (Sidebar.logic.ts:226-255).
+    /// `SidebarThreadDropPlan` (6316 Sidebar.logic.ts:463-488).
     private enum SortDropPlan {
+        case none
         case reorderPinned([(id: ThreadId, key: String)])
         case pin(orderKey: String?, extra: [(id: ThreadId, key: String)])
         /// `assignments` is empty when the inbox is time-ordered (Working beta).
@@ -240,14 +241,68 @@ final class SidebarCommands {
         case settle
     }
 
-    /// `planSidebarThreadDrop` (Sidebar.logic.ts:304-410), nil for `none`.
-    private func planSortDrop(_ id: ThreadId, from source: SidebarSection, _ target: SidebarDropTarget) -> SortDropPlan? {
-        guard let thread = shell(id), let sidebar, let caps = capabilities(id) else { return nil }
-        let activeSettled = thread.settledOverride == .settled
-        if !caps.contains("threadSettlement") && (target.section == .settled || activeSettled) { return nil }
-        func displayed(_ section: SidebarSection) -> [ThreadId] {
-            sidebar.shownItems.compactMap { if case .row(let r) = $0, r.section == section { r.id } else { nil } }
+    /// What a drop does: the plan, and the group the thread joins when it changes group (`.some(nil)` leaves it).
+    private struct SortDrop {
+        var plan: SortDropPlan
+        var regroup: ThreadGroup??
+    }
+
+    /// The section's threads in list order, a collapsed group's hidden members included (`pinnedKeys`, `activeKeys`).
+    private func listedOrder(_ section: SidebarSection) -> [ThreadId] {
+        var order: [ThreadId] = [], seen = Set<ThreadId>()
+        for item in sidebar?.shownItems ?? [] {
+            switch item {
+            case .groupHeader(let h) where h.section == section: for m in h.memberIds where seen.insert(m).inserted { order.append(m) }
+            case .row(let r) where r.section == section: if seen.insert(r.id).inserted { order.append(r.id) }
+            default: break
+            }
         }
+        return order
+    }
+
+    /// `planDrop` (6316 Sidebar.tsx:2565-2650): the plan, and the group change a drop into or out of a group makes.
+    /// Nil when the drop changes nothing.
+    private func planSortDrop(_ id: ThreadId, from listed: SidebarSection, _ target: SidebarDropTarget) -> SortDrop? {
+        guard let thread = shell(id), let sidebar, let caps = capabilities(id) else { return nil }
+        // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
+        let source: SidebarSection = listed == .pinned && thread.pinnedAt == nil ? .active : listed
+        let plan = planThreadDrop(thread, source: source, target, caps: caps)
+        // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
+        if listed == .pinned || target.group != nil, case .pin(let key, let extra) = plan, key == nil, !extra.contains(where: { $0.id == id }) {
+            return nil
+        }
+        // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
+        var regroup: ThreadGroup??
+        if target.group != thread.group?.id, listed == .pinned || listed == .active, environments.canOperate(id.environmentId),
+           groupsEnabled(thread) {
+            if let g = target.group {
+                let heading = sidebar.shownItems.lazy.compactMap { item -> SidebarGroupHeaderModel? in
+                    if case .groupHeader(let h) = item, h.groupId == g { h } else { nil }
+                }.first
+                if let heading { regroup = .some(heading.group) }
+            } else {
+                regroup = .some(nil)
+            }
+        }
+        if case .none = plan {
+            // No plan also means the order could not be written. Only a drop that keeps the order and leaves the
+            // group's first place alone can change the group with no key write. A time-ordered inbox has no order
+            // to keep.
+            guard regroup != nil, target.section == source else { return nil }
+            if !(target.section == .active && sidebar.state.workingShelfEnabled) {
+                let order = target.section == .pinned ? target.pinnedOrder : target.activeOrder
+                guard target.heir == nil, order == listedOrder(target.section) else { return nil }
+            }
+        }
+        return SortDrop(plan: plan, regroup: regroup)
+    }
+
+    /// `planSidebarThreadDrop` (6316 Sidebar.logic.ts:577-760).
+    private func planThreadDrop(_ thread: ThreadShell, source: SidebarSection, _ target: SidebarDropTarget, caps: Set<String>) -> SortDropPlan {
+        let id = thread.id
+        let activeSettled = thread.settledOverride == .settled
+        if source == .working || target.stays { return .none }
+        if !caps.contains("threadSettlement") && (target.section == .settled || activeSettled) { return .none }
         // Rows whose server cannot store an order are never written; keyless ones leave the plan, keyed
         // ones stay as bounds.
         func arrange(_ order: [ThreadId], pinned: Bool) -> [(id: ThreadId, key: String)]? {
@@ -259,38 +314,91 @@ final class SidebarCommands {
             // `activeKeysById` (Sidebar.tsx:624-632 at 5258, #41885): every Active row has its sort key, implied when
             // nobody arranged it, so a row from an offline machine is a bound and never a write.
             if !pinned {
-                let active = Set(displayed(.active))
+                let active = Set(listedOrder(.active))
                 for t in snapshot?.threads ?? [] where active.contains(t.id) && keys[t.id] == nil { keys[t.id] = SidebarModel.activeThreadSortKey(t) }
             }
+            if let bounds = target.bounds { return arrangeWithin(bounds, order: order, keys: keys, pinned: pinned, writable: writable) }
             let assignments = PinOrderKey.assignments(order: order.filter { writable($0) || keys[$0] != nil }, keys: keys, moved: id)
             return assignments.allSatisfy { writable($0.id) } ? assignments : nil
+        }
+        // A group sits at its first member, so the keys come from the drop's bounds (Sidebar.logic.ts:618-680).
+        func arrangeWithin(_ bounds: SidebarDropTarget.Bounds, order: [ThreadId], keys: [ThreadId: String], pinned: Bool,
+                           writable: (ThreadId) -> Bool) -> [(id: ThreadId, key: String)]? {
+            // The next member takes the thread's key, so the group stays put. In Pinned the next member can be
+            // unpinned: the key pins it, and the group stays pinned.
+            let own = keys[id]
+            var heir: (id: ThreadId, key: String)?
+            if let h = target.heir, source == target.section, let own, pinned || keys[h] != nil { heir = (h, own) }
+            // An heir on an offline machine cannot take the key, so the group would move with the thread.
+            if let h = heir, !writable(h.id) { return nil }
+            if let h = heir, pinned {
+                // Machines choose pin keys alone, so a row next to the group can hold the same key. Equal keys order by
+                // thread identity, and the heir's differs. It takes a key on its own side.
+                let at = order.firstIndex(of: h.id) ?? order.count
+                func tied(_ t: ThreadId) -> Bool { t != id && t != h.id && keys[t] == h.key }
+                let above = order[..<at].contains(where: tied), below = order.dropFirst(at + 1).contains(where: tied)
+                if above || below {
+                    var lower: String?, upper: String?
+                    for k in keys.values {
+                        if k < h.key, lower.map({ k > $0 }) ?? true { lower = k }
+                        if k > h.key, upper.map({ k < $0 }) ?? true { upper = k }
+                    }
+                    guard !(above && below), let key = above ? PinOrderKey.between(h.key, upper) : PinOrderKey.between(lower, h.key) else { return nil }
+                    heir?.key = key
+                }
+            }
+            var placed = keys
+            if let heir { placed[heir.id] = heir.key }
+            // A pinned group lists its members with no key last, oldest first. Each one above the drop takes a key, so
+            // the thread can list below it.
+            let above = pinned ? target.above : nil
+            let from = above?.firstIndex { placed[$0] == nil } ?? -1
+            let run = above.map { from == -1 ? [id] : Array($0[from...]) + [id] } ?? [id]
+            let open = from > 0 || (above != nil && bounds.after.map { placed[$0] == nil } == true)
+            if from != 0, run.allSatisfy(writable),
+               let newKeys = PinOrderKey.keysWithin(before: from > 0 ? above?[from - 1] : bounds.before, after: open ? nil : bounds.after,
+                                                    keys: placed, count: run.count,
+                                                    topKey: pinned ? nil : SidebarModel.activeOrderKey(atMs: nowMs)) {
+                let moved = zip(run, newKeys).map { (id: $0, key: $1) }
+                return [moved[moved.count - 1]] + (heir.map { [$0] } ?? []) + moved.dropLast()
+            }
+            // With no key to write, a thread that changes section takes that section's default place.
+            return source == target.section ? nil : []
         }
         switch target.section {
         case .active:
             // Threads can enter a time-ordered inbox, but not be arranged inside it.
-            if sidebar.state.workingShelfEnabled { return source == .active ? nil : .moveActive([]) }
-            if source == .active && target.activeOrder == displayed(.active) { return nil }
-            return arrange(target.activeOrder, pinned: false).map { .moveActive($0) }
+            if sidebar?.state.workingShelfEnabled == true { return source == .active ? .none : .moveActive([]) }
+            if source == .active && target.heir == nil && target.activeOrder == listedOrder(.active) { return .none }
+            return arrange(target.activeOrder, pinned: false).map { .moveActive($0) } ?? .none
         case .settled:
-            return source == .settled ? nil : .settle
+            return source == .settled ? .none : .settle
         case .pinned:
             // Dropped back where it started: nothing to write.
-            if source == .pinned && target.pinnedOrder == displayed(.pinned) { return nil }
-            guard let assignments = arrange(target.pinnedOrder, pinned: true) else { return nil }
-            if source == .pinned { return assignments.isEmpty ? nil : .reorderPinned(assignments) }
+            if source == .pinned && target.heir == nil && target.pinnedOrder == listedOrder(.pinned) { return .none }
+            guard let assignments = arrange(target.pinnedOrder, pinned: true) else { return .none }
+            if source == .pinned { return assignments.isEmpty ? .none : .reorderPinned(assignments) }
             // A thread already pinned under a snooze or settle keeps its key on `thread.pin` (the server's
             // re-pin ignores orderKey, Orchestrator.ts:2849-2858), so its key goes out once, as a reorder.
             if thread.pinnedAt != nil { return .pin(orderKey: nil, extra: assignments) }
             return .pin(orderKey: assignments.first { $0.id == id }?.key, extra: assignments.filter { $0.id != id })
         case .working, .snoozed:
-            return nil
+            return .none
         }
     }
 
     /// `handleThreadDragEnd` (Sidebar.tsx:3999-4160). A drag expresses unpin intent without the menu's confirmation.
     private func sortDrop(_ id: ThreadId, from source: SidebarSection, _ target: SidebarDropTarget) {
-        guard let thread = shell(id), let plan = planSortDrop(id, from: source, target) else { return }
+        guard let thread = shell(id), let drop = planSortDrop(id, from: source, target) else { return }
+        let plan = drop.plan
         if case .settle = plan { return settle(id) }
+        let keyed: [ThreadId] = switch plan {
+        case .moveActive(let a), .reorderPinned(let a), .pin(_, let a): a.map(\.id)
+        case .none, .settle: []
+        }
+        if drop.regroup != nil, !checkThreadOperations([thread] + keyed.compactMap(shell)) { return }
+        // The thread shows in its new group at once, though the command goes out after the keys (Sidebar.tsx:2803-2816).
+        let regroupToken = drop.regroup.flatMap { environments.beginOptimistic(.setGroup($0), threadId: id) }
         // Hold the order the drop showed until the writes finish (T3 holds it until the keys land).
         // ponytail: released when the last write returns; read the landed keys like T3 if a slow echo reorders rows
         var hold: (section: SidebarSection, order: [ThreadId])?
@@ -308,6 +416,7 @@ final class SidebarCommands {
             do {
                 switch plan {
                 case .settle: return
+                case .none: break
                 case .moveActive(let assignments):
                     pinned = false
                     writes = assignments
@@ -325,11 +434,26 @@ final class SidebarCommands {
                 }
                 // Stop on failure; each key written is a valid placement.
                 for assignment in writes {
+                    // An unpinned member of a pinned group has no key to reorder. The key pins it.
+                    if pinned, shell(assignment.id)?.pinnedAt == nil {
+                        try await environments.dispatch(assignment.id, ThreadCommands.pin(assignment.id.localId, orderKey: assignment.key),
+                                                        optimistic: .pin(orderKey: assignment.key))
+                        continue
+                    }
                     try await environments.dispatch(assignment.id, ThreadCommands.reorder(assignment.id.localId, pinned: pinned, orderKey: assignment.key),
                                                     optimistic: .reorder(pinned: pinned, orderKey: assignment.key))
                 }
             } catch {
+                if let regroupToken { environments.cancelOptimistic(regroupToken, threadId: id) }
                 fail(pinned ? "Failed to reorder pinned threads" : "Failed to reorder active threads", error)
+                return
+            }
+            // `thread.group.set` with the group this client read (Sidebar.tsx:2803-2816).
+            guard let regroup = drop.regroup else { return }
+            do {
+                try await environments.dispatch(id, ThreadCommands.setGroup(id.localId, regroup, expected: thread.group), begun: regroupToken)
+            } catch {
+                fail("Failed to update the thread group", error)
             }
         }
     }
