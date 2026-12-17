@@ -70,6 +70,47 @@ private func dynamicTool(_ name: String, input: String) -> TurnItem {
         #expect(formatWorkspaceRelativePath("/repo/demo", workspaceRoot: "/repo/demo") == "demo")
     }
 
+    /// 6347 presentation.ts `workEntryCommandDescription` and `workEntryFileLabel` (#57448, #57460).
+    @Test func commandDescriptionsAndFileActions() {
+        let item = turnItem(#"{"id":"c","type":"command_execution","command":"ls -la","description":" List files "}"#)
+        // Own ids: indicatesFailure caches by entry id and revision, and the default id is shared with other tests.
+        let command = entry("described-command", label: "Ran command") {
+            $0.itemType = .commandExecution; $0.command = "ls -la"; $0.structuredPayload = item; $0.toolLifecycleStatus = .completed
+        }
+        let statuses: [(ToolLifecycleStatus, String)] = [
+            (.completed, "List files"), (.inProgress, "Running · List files"), (.declined, "Declined · List files"),
+            (.stopped, "Stopped · List files"),
+        ]
+        for (status, label) in statuses {
+            let e = { var e = command; e.toolLifecycleStatus = status; return e }()
+            #expect(WorkLog.displayLabel(e, workspaceRoot: nil) == label)
+            #expect(WorkLog.liveLabel(e, workspaceRoot: nil, active: false) == label)
+        }
+        let blank = turnItem(#"{"id":"c","type":"command_execution","command":"ls -la","description":"  "}"#)
+        #expect(WorkLog.displayLabel({ var e = command; e.structuredPayload = blank; return e }(), workspaceRoot: nil) == "ls -la")
+
+        func change(_ json: String, _ status: ToolLifecycleStatus) -> WorkLogEntry {
+            entry("file-change-\(json.hashValue)-\(status)", label: "File change") {
+                $0.itemType = .fileChange; $0.changedFiles = ["src/a.ts"]; $0.toolLifecycleStatus = status
+                $0.structuredPayload = turnItem(#"{"id":"f","type":"file_change","# + json + "}")
+            }
+        }
+        let cases: [(String, ToolLifecycleStatus, String)] = [
+            (#""changes":[{"path":"src/a.ts","operation":"add"}]"#, .completed, "Created src/a.ts"),
+            (#""changes":[{"path":"src/a.ts","operation":"update"}]"#, .completed, "Edited src/a.ts"),
+            (#""changes":[{"path":"src/a.ts","operation":"create"}]"#, .inProgress, "Creating src/a.ts"),
+            (#""changes":[{"path":"src/a.ts","operation":"edit"}]"#, .failed, "Failed to edit src/a.ts"),
+            (#""operation":"create""#, .failed, "Failed to create src/a.ts"),
+            (#""operation":"edit""#, .declined, "Declined · src/a.ts"),
+            (#""changes":[{"path":"src/a.ts","oldPath":"src/b.ts","operation":"modify"}]"#, .completed, "src/a.ts"),
+            (#""changes":[{"path":"src/a.ts","operation":"delete"}]"#, .completed, "src/a.ts"),
+        ]
+        for (json, status, label) in cases {
+            #expect(WorkLog.displayLabel(change(json, status), workspaceRoot: nil) == label, "\(json)")
+        }
+        #expect(WorkLog.fileAction(change(#""changes":[{"path":"a","operation":"add"},{"path":"b","operation":"add"}]"#, .completed)) == nil)
+    }
+
     // LT:99-352
     /// MessagesTimeline.active-tools.test.ts at 5258 (#39837): a commandless ACP command reads by its status.
     @Test func commandlessCommandReadsByItsStatus() {

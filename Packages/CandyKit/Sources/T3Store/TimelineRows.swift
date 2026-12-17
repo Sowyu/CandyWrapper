@@ -1340,7 +1340,8 @@ public enum TimelineRows {
                     if expanded { rows.append(expandedBody(groupId, entry.createdAt, visible)) }
                 } else if visible.count == 1, WorkLog.isToolLike(visible[0]) {
                     let single = visible[0]
-                    let label = WorkLog.toolGroupAction(single) == .edit
+                    // A one-file create or edit reads "Created a.ts" from its own label (#57460).
+                    let label = WorkLog.toolGroupAction(single) == .edit && WorkLog.fileAction(single) == nil
                         ? WorkLog.summarizeToolGroup(visible).summary : WorkLog.singleToolCallLabel(single)
                     rows.append(TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .work(groupedEntries: visible, isExpandedToolGroup: false, displayLabel: label)))
                 } else {
