@@ -303,6 +303,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        ReadAloudController.shared.addRevealer(self)
         minimap.threadTitle = { [weak self] key in self?.context.model?.linkedThread?(ThreadId(key))?.title }
         context.onMarkdownHeightChange = { [weak self] id in
             self?.remeasure { $0.id == id }
@@ -618,6 +619,12 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
             return false
         }
         return item.map { revealFindEntry($0.id) } ?? false
+    }
+
+    /// `setReadAloudRevealer`: a reply whose row left the timeline scrolls back in, here only if it is this thread's.
+    public func revealReadAloud(_ id: String) -> Bool {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, indexById[id] != nil else { return false }
+        return revealEntry(containing: id)
     }
 
     // T3 3814 MessagesTimeline.tsx:794-802 keeps endpoint headings mounted. A native rotor
@@ -1463,3 +1470,5 @@ final class TimelineScrollView: NSScrollView {
         super.scrollWheel(with: event)
     }
 }
+
+extension TimelineView: ReadAloudRevealer {}

@@ -4,9 +4,8 @@ import T3Protocol
 
 /// The Voice page's Read aloud section (settings/ReadAloudSettingsSection.tsx:542-985 at 6347): the provider (system
 /// voices, an environment's local model, or a hosted provider through an environment), its model and voice, speed,
-/// Skip code blocks and a preview. The client setting is `readAloud`.
-// ponytail: no local model browser or word-timing download here; a local provider with nothing installed says to download
-// one. Port `LocalSpeechModels` when someone reads aloud with a local model from CandyWrapper.
+/// Skip code blocks and a preview. The client setting is `readAloud`. A local provider gets the model browser and the
+/// word-timing download (`LocalSpeechModelBrowser`, `WordTimingRow` at 6360).
 extension SettingsPageBase {
     static let readAloudPreviewId = "settings-preview"
 
@@ -20,17 +19,68 @@ extension VoiceSettingsView {
     private var readAloud: ReadAloudSettings { ReadAloudSettings(decoding: client["readAloud"]) }
 
     /// Loads the provider's catalog, and a hosted provider's key state, once per provider and environment.
-    private func loadReadAloudCatalog(_ s: ReadAloudSettings) {
+    private func loadReadAloudCatalog(_ s: ReadAloudSettings, force: Bool = false) {
         guard s.remote, let env = s.environmentId, let request = context.voiceRequest else { return }
         let key = "\(s.provider):\(env)"
-        guard readAloudCatalog?.key != key else { return }
-        readAloudCatalog = (key, nil, false, nil)
+        guard force || readAloudCatalog?.key != key else { return }
+        // A forced reload keeps what shows until the new catalog arrives.
+        if readAloudCatalog?.key != key { readAloudCatalog = (key, nil, false, nil) }
         Task { @MainActor [weak self] in
             let catalog = try? await request(env, "GET", ReadAloudSynthesis.modelsPath(s.provider), nil)
             let keys = s.provider == "local" ? nil : try? await request(env, "GET", Speech.cloudKeysPath, nil)
             guard let self, self.readAloudCatalog?.key == key else { return }
+            if force, catalog == nil, self.readAloudCatalog?.catalog != nil { return }
             self.readAloudCatalog = (key, catalog.map(ReadAloudSynthesis.Catalog.init), catalog == nil,
                                      Speech.hasCloudKey(keys, provider: s.provider))
+            self.refresh()
+        }
+    }
+
+    /// Polls once a second while a local model or the word-timing model downloads (`LocalSpeechModel`'s effect).
+    private func pollReadAloudCatalog(_ s: ReadAloudSettings, catalog: ReadAloudSynthesis.Catalog?) {
+        let moving = readAloudModelBusy || (catalog.map(ReadAloudLocalModels.downloading) ?? false)
+        guard moving, window != nil, readAloudPoll == nil else {
+            if !moving { readAloudPoll?.cancel(); readAloudPoll = nil }
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.readAloudPoll = nil
+            self.loadReadAloudCatalog(self.readAloud, force: true)
+        }
+        readAloudPoll = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    /// Download, cancel, remove or link on the read-aloud environment; the reply is the new catalog.
+    private func readAloudModelAction(_ path: String, _ body: JSONValue, download: String? = nil, wordTiming: Bool = false) {
+        let s = readAloud
+        guard let env = s.environmentId, let request = context.voiceRequest else { return }
+        readAloudModelBusy = true
+        readAloudWordTimingError = nil
+        refresh()
+        Task { @MainActor [weak self] in
+            var failure: String?
+            var reply: JSONValue?
+            do { reply = try await request(env, "POST", path, body) } catch {
+                failure = ReadAloudLocalModels.failure(error, download: path == ReadAloudLocalModels.downloadPath)
+            }
+            guard let self else { return }
+            self.readAloudModelBusy = false
+            if let reply, self.readAloudCatalog?.key == "\(s.provider):\(env)" {
+                let catalog = ReadAloudSynthesis.Catalog(reply)
+                self.readAloudCatalog?.catalog = catalog
+                // `onDownloaded`: a finished download becomes the model, if read aloud still uses this environment.
+                let now = self.readAloud
+                if let download, now.provider == "local", now.environmentId == env,
+                   catalog.models.first(where: { $0.id == download })?.install?["state"]?.stringValue == "installed" {
+                    self.writeReadAloud { $0.model = download; $0.voice = "" }
+                }
+            }
+            if let failure {
+                if wordTiming { self.readAloudWordTimingError = failure } else { self.context.toast?(failure, nil, .error) }
+            }
+            self.loadReadAloudCatalog(self.readAloud, force: true)
             self.refresh()
         }
     }
@@ -77,6 +127,40 @@ extension VoiceSettingsView {
             self?.writeReadAloud { $0.model = modelIds[i]; $0.voice = "" }
         }
         let model = row(nil, title: "Model", detail: "", control: modelSelect)
+
+        // `LocalSpeechModelBrowser`: the dictation browser's search, language filter and cards, sorted two ways and
+        // without the transcription test. Selecting a model writes the client setting.
+        let browser = SpeechModelBrowserView()
+        browser.sortLabels = Array(SpeechModelBrowserView.allSortLabels.prefix(2))
+        browser.showsTest = false
+        browser.setAccessibilityLabel("Read-aloud models")
+        browser.onHeightChange = { [weak self] in self?.onHeightChange?() }
+        let id = { (modelId: String) -> JSONValue in .object(["modelId": .string(modelId)]) }
+        browser.actions = SpeechModelActions(
+            download: { [weak self] m in self?.readAloudModelAction(ReadAloudLocalModels.downloadPath, id(m), download: m) },
+            select: { [weak self] m in self?.writeReadAloud { $0.model = m; $0.voice = "" } },
+            cancel: { [weak self] m in self?.readAloudModelAction(ReadAloudLocalModels.cancelPath, id(m)) },
+            remove: { [weak self] m in self?.readAloudModelAction(ReadAloudLocalModels.removePath, id(m)) },
+            link: { [weak self] path in self?.readAloudModelAction(ReadAloudLocalModels.linkPath, .object(["path": .string(path)])) },
+            transcribe: nil,
+            // Never called: read aloud shows no transcription test.
+            makeSource: { MicrophoneDictationSource() })
+        let localModels = row("read-aloud-models", title: "Models",
+                              detail: "Downloaded once to the selected environment, which reads replies without the text leaving it.")
+        localModels.footer = browser
+
+        // `WordTimingRow`: the environment's model that times words for providers that report none.
+        let timingDownload = ButtonView("Download", icon: .download, variant: .outline, size: .sm)
+        let timingCancel = ButtonView(nil, icon: .x, variant: .outline, size: .iconSm)
+        timingCancel.setAccessibilityLabel("Cancel word timing download")
+        let timingRemove = ButtonView(nil, icon: .trash2, variant: .outline, size: .iconSm)
+        timingRemove.setAccessibilityLabel("Delete the word timing model")
+        timingRemove.setTooltip("Delete the word timing model")
+        let timingId = id(ReadAloudSynthesis.Catalog.wordTimingModelId)
+        timingDownload.action = { [weak self] in self?.readAloudModelAction(ReadAloudLocalModels.downloadPath, timingId, wordTiming: true) }
+        timingCancel.action = { [weak self] in self?.readAloudModelAction(ReadAloudLocalModels.cancelPath, timingId, wordTiming: true) }
+        timingRemove.action = { [weak self] in self?.readAloudModelAction(ReadAloudLocalModels.removePath, timingId, wordTiming: true) }
+        let wordTiming = row(nil, title: "Word timing", detail: "", control: timingDownload)
 
         // The system voice list is read once the section shows them, never before.
         var systemVoices: [(id: String, name: String)]?
@@ -158,11 +242,31 @@ extension VoiceSettingsView {
                 : loaded?.failed == true ? "Could not load speech models. Check the selected environment and provider configuration."
                 : catalog?.error ?? defaultDetail
 
-            // Model: a hosted provider's list, or a local model already downloaded to the environment.
+            // Model: a hosted provider's list; a local provider picks from the browser of its downloadable models.
             let models = (catalog?.models ?? []).filter { s.provider != "local" || $0.installed == true }
             let current = s.model.isEmpty ? catalog?.defaultModel ?? "" : s.model
+            let local = catalog.map { ReadAloudLocalModels.models($0, selected: current) } ?? []
+            localModels.isHidden = s.provider != "local" || local.isEmpty
+            browser.models = local
+            browser.busy = self.readAloudModelBusy || local.contains { $0.state == "downloading" || $0.state == "verifying" }
+            // ponytail: offers "Use existing" to every session; hide it without `filesystem:read` once scopes reach this page
+            browser.canLink = true
             model.isHidden = !s.remote || catalog == nil || (s.provider != "local" && !(catalog?.supportsModelSelection ?? false))
-            if s.provider == "local", catalog != nil, models.isEmpty {
+                || (s.provider == "local" && !local.isEmpty)
+            if let install = s.speaks ? catalog?.wordTimingModel : nil {
+                wordTiming.isHidden = false
+                wordTiming.detail = self.readAloudWordTimingError ?? ReadAloudLocalModels.wordTimingDetail(install)
+                wordTiming.detailIsError = self.readAloudWordTimingError != nil
+                let state = install["state"]?.stringValue
+                timingDownload.title = "Download \(ReadAloudLocalModels.size(install["size"]?.doubleValue))"
+                wordTiming.control = ReadAloudLocalModels.downloading(install) ? timingCancel : state == "installed" ? timingRemove : timingDownload
+                timingDownload.isEnabled = !self.readAloudModelBusy
+                timingRemove.isEnabled = !self.readAloudModelBusy
+            } else {
+                wordTiming.isHidden = true
+            }
+            self.pollReadAloudCatalog(s, catalog: catalog)
+            if s.provider == "local", catalog != nil, models.isEmpty, local.isEmpty {
                 model.control = nil
                 model.detail = "Download a local speech model in Settings → Voice on the environment."
             } else {
@@ -194,6 +298,63 @@ extension VoiceSettingsView {
             speedSelect.selectedIndex = speeds.firstIndex(of: s.speed) ?? speeds.firstIndex(of: 1)
             skipSwitch.isOn = s.skipCodeBlocks
         }
-        return section("read-aloud", "Read aloud", [provider, model, voice, speed, skip, preview])
+        return section("read-aloud", "Read aloud", [provider, localModels, model, voice, speed, wordTiming, skip, preview])
+    }
+}
+
+/// The local read-aloud models an environment runs (contracts environmentHttp.ts:983-1020 and readAloud.ts:140-190 at 6360).
+enum ReadAloudLocalModels {
+    static let downloadPath = "api/voice/synthesis/local/models/download"
+    static let cancelPath = "api/voice/synthesis/local/models/cancel"
+    static let linkPath = "api/voice/synthesis/local/models/link"
+    static let removePath = "api/voice/synthesis/local/models/remove"
+
+    /// The catalog's downloadable models as the dictation browser's cards; `selected` reads "Selected".
+    static func models(_ catalog: ReadAloudSynthesis.Catalog, selected: String) -> [Speech.Model] {
+        catalog.models.compactMap { m in
+            guard let install = m.install, let state = install["state"]?.stringValue else { return nil }
+            var json: [String: JSONValue] = [
+                "id": .string(m.id), "name": .string(m.name), "state": .string(state),
+                "size": .number(finite(install["size"]?.doubleValue)), "downloaded": .number(finite(install["downloaded"]?.doubleValue)),
+                "active": .bool(m.id == selected), "description": .string(m.description),
+                "languages": .array(m.languages.map(JSONValue.string)), "recommended": .bool(m.recommended),
+            ]
+            if let linked = install["linkedFrom"]?.stringValue { json["linkedFrom"] = .string(linked) }
+            return Speech.Model(.object(json))
+        }
+    }
+
+    private static func finite(_ v: Double?) -> Double { v.map { $0.isFinite ? max(0, $0) : 0 } ?? 0 }
+
+    static func downloading(_ install: JSONValue?) -> Bool {
+        let state = install?["state"]?.stringValue
+        return state == "downloading" || state == "verifying"
+    }
+
+    /// Whether any local model or the word-timing model is downloading, which keeps the catalog polling.
+    static func downloading(_ catalog: ReadAloudSynthesis.Catalog) -> Bool {
+        downloading(catalog.wordTimingModel) || catalog.models.contains { downloading($0.install) }
+    }
+
+    /// `formatSize`: "640 MB".
+    static func size(_ bytes: Double?) -> String { "\(Int((finite(bytes) / 1024 / 1024).rounded())) MB" }
+
+    /// The word-timing row's description: the progress while it downloads, else what the model does.
+    static func wordTimingDetail(_ install: JSONValue) -> String {
+        if install["state"]?.stringValue == "verifying" { return "Verifying download…" }
+        if downloading(install) {
+            let size = finite(install["size"]?.doubleValue), done = finite(install["downloaded"]?.doubleValue)
+            let percent = size == 0 ? 0 : Int((min(100, done / size * 100)).rounded())
+            return "\(percent)% downloaded"
+        }
+        return "Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only."
+    }
+
+    // ponytail: finds `speech_busy` in the error's text, since Features can't see T3Client's HTTP error; type it if the text changes
+    static func failure(_ error: Error, download: Bool) -> String {
+        if String(describing: error).contains("speech_busy") {
+            return "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again."
+        }
+        return download ? "Could not download the model. Check the environment’s connection and disk space." : "Could not change the model. Try again."
     }
 }

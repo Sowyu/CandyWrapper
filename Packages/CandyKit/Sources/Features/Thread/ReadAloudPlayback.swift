@@ -23,6 +23,28 @@ public protocol ReadAloudSpeaker: AnyObject {
     func setSpeed(_ speed: Double)
     /// Word events are sent only while a reply on screen shows them, so a hidden thread costs nothing.
     var reportsWords: Bool { get set }
+    /// `SpeechPlayback.levels`: reports the loudness every 50 ms until the returned stop, nil when this speaker can't.
+    func followLevels(_ listener: @escaping @MainActor (Double) -> Void) -> (() -> Void)?
+}
+
+public extension ReadAloudSpeaker {
+    /// System voices report no loudness (T3's `speechSynthesis` playback has no `levels` either).
+    func followLevels(_ listener: @escaping @MainActor (Double) -> Void) -> (() -> Void)? { nil }
+}
+
+/// Which way the word being read is scrolled out of view (`readAloudAway`, readAloudHighlight.ts at 6360).
+public enum ReadAloudAway: Sendable, Equatable { case above, below }
+
+/// The reply view showing the word being read: brings it back into view.
+@MainActor
+public protocol ReadAloudFollowing: AnyObject {
+    func revealReadAloudWord() -> Bool
+}
+
+/// A timeline that can scroll a reply back in after its row left (`setReadAloudRevealer`).
+@MainActor
+public protocol ReadAloudRevealer: AnyObject {
+    func revealReadAloud(_ id: String) -> Bool
 }
 
 /// An environment request failed with this `reason` (an HTTP error's tagged body) or message.
@@ -110,6 +132,9 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     private var observers: [NSObjectProtocol] = []
     private var failed: NSKeyValueObservation?
     private var words: [ReadAloudSynthesis.Word] = []
+    /// The loudness the environment measured, asked for beside the timings: AVPlayer's stream has no tap to measure.
+    private var levels: [ReadAloudSynthesis.Level] = []
+    private var meter = 0.0
     private var current = -1
     private var next: DispatchWorkItem?
     private var paused = false
@@ -179,11 +204,13 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
         timings = Task { [weak self] in
             var received: [ReadAloudSynthesis.Word] = []
             while let self, !Task.isCancelled {
-                guard let json = try? await self.access.request(env, "POST", ReadAloudSynthesis.timingsPath,
-                                                                .object(["token": .string(token), "after": .number(Double(received.count))]), 130),
+                let body: JSONValue = .object(["token": .string(token), "after": .number(Double(received.count)),
+                                               "levelsAfter": .number(Double(self.levels.count))])
+                guard let json = try? await self.access.request(env, "POST", ReadAloudSynthesis.timingsPath, body, 130),
                       !Task.isCancelled else { return }
                 let t = ReadAloudSynthesis.timings(json)
                 received += t.words
+                if self.levels.count < 200_000 { self.levels += ReadAloudSynthesis.levels(json) }
                 self.words = received
                 if t.done, received.isEmpty, let duration = t.duration { self.words = ReadAloudSynthesis.estimate(text, duration: duration) }
                 self.refresh()
@@ -230,6 +257,24 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     }
 
     func stop() { finish(.ended) }
+
+    /// `followLevels` (client-runtime readAloud.ts:223-236): the measured level at the playing position, smoothed.
+    func followLevels(_ listener: @escaping @MainActor (Double) -> Void) -> (() -> Void)? {
+        meter = 0
+        let timer = Timer(timeInterval: ReadAloudSynthesis.levelInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let seconds = self.player?.currentTime().seconds ?? .nan
+                let playing = !self.paused && (self.player?.rate ?? 0) > 0 && seconds.isFinite
+                let next = ReadAloudSynthesis.smoothLevel(self.meter, playing ? ReadAloudSynthesis.level(self.levels, at: seconds) : 0)
+                guard next != self.meter else { return }
+                self.meter = next
+                listener(next)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate(); listener(0) }
+    }
 
     private func finish(_ event: ReadAloudEvent) {
         work?.cancel()
@@ -289,6 +334,13 @@ public final class ReadAloudController {
     private var generation = 0
     private let listeners = NSHashTable<AnyObject>.weakObjects()
     private let store: ClientSettingsStore
+    /// Where the word being read sits while it is scrolled out of view; nil while it shows or nothing reads.
+    public private(set) var away: ReadAloudAway?
+    /// The reply view showing the word being read, set by that view.
+    public weak var following: ReadAloudFollowing?
+    private let revealers = NSHashTable<AnyObject>.weakObjects()
+    private var levelListeners: [UUID: @MainActor (Double) -> Void] = [:]
+    private var unlevel: (() -> Void)?
 
     private func newSpeaker(_ settings: ReadAloudSettings) -> ReadAloudSpeaker {
         if let makeSpeaker { return makeSpeaker(settings) }
@@ -308,6 +360,40 @@ public final class ReadAloudController {
     public var settings: ReadAloudSettings { ReadAloudSettings(decoding: store.current["readAloud"]) }
 
     public func add(_ listener: ReadAloudListener) { listeners.add(listener) }
+    public func addRevealer(_ revealer: ReadAloudRevealer) { revealers.add(revealer) }
+
+    /// `subscribeLevel`: the player measures loudness only while something shows it.
+    public func subscribeLevel(_ listener: @escaping @MainActor (Double) -> Void) -> () -> Void {
+        let id = UUID()
+        levelListeners[id] = listener
+        if levelListeners.count == 1 { followLevels() }
+        return { [weak self] in
+            guard let self, self.levelListeners.removeValue(forKey: id) != nil else { return }
+            if self.levelListeners.isEmpty { self.unlevel?(); self.unlevel = nil }
+        }
+    }
+
+    private func followLevels() {
+        unlevel?()
+        unlevel = speaker?.followLevels { [weak self] level in
+            guard let self else { return }
+            for l in self.levelListeners.values { l(level) }
+        }
+    }
+
+    /// The reading view's measurement after a word or a scroll.
+    public func reportAway(_ next: ReadAloudAway?) {
+        guard readingId != nil, next != away else { return }
+        away = next
+        notify()
+    }
+
+    /// `returnToReadAloud`: the word back into view, or its reply scrolled back in by the timeline that holds it.
+    public func returnToCurrent() {
+        guard let id = readingId else { return }
+        if following?.revealReadAloudWord() == true { return }
+        for case let r as ReadAloudRevealer in revealers.allObjects where r.revealReadAloud(id) { return }
+    }
 
     /// `readAloudButtonAction`.
     public enum Action: Equatable, Sendable { case read, cancel, stop, resume }
@@ -359,6 +445,8 @@ public final class ReadAloudController {
         spokenText = text
         word = nil
         speaker.reportsWords = watched
+        away = nil
+        if !levelListeners.isEmpty { followLevels() }
         notify()
         speaker.speak(text, settings: settings) { [weak self] event in
             guard let self, self.generation == current else { return }
@@ -418,7 +506,11 @@ public final class ReadAloudController {
     }
 
     private func ended() {
+        unlevel?()
+        unlevel = nil
         speaker = nil
+        away = nil
+        following = nil
         readingId = nil
         status = .idle
         word = nil
