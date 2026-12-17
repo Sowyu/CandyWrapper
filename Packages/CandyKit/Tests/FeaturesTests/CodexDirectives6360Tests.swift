@@ -99,6 +99,22 @@ struct CodexDirectives6360Tests {
         #expect(CodexDirectives.promptToAppend("x\(prompt)", template) == prompt)
     }
 
+    /// Follow-ups inside follow-ups, and labels nobody closes, stay bounded.
+    @Test func hostileDirectivesAreBounded() {
+        let nested = String(repeating: ":codex-followup[", count: 120) + "x" + String(repeating: "]{prompt=a}", count: 120)
+        #expect(String(CodexDirectives.rendering(Substring(nested))).contains("x"))
+        let open = String(repeating: ":codex-followup[", count: 20_000)
+        let start = Date()
+        #expect(CodexDirectives.rendering(Substring(open)) == open)
+        #expect(Date().timeIntervalSince(start) < 10)
+    }
+
+    /// A fence after a hard break is still a fence.
+    @Test func directivesInAFenceAfterAHardBreakStay() {
+        let text = "a\\\n```\n\(Self.citation)\n```"
+        #expect(CodexDirectives.rendering(Substring(text)) == text)
+    }
+
     /// timelineMinimapItems.test.ts (#53407): citations and follow-ups read as the chat shows them, a template as its name.
     @Test func minimapReadsDirectivesAsShown() {
         let item = ThreadMinimapItem(id: "turn-1", rowIndex: 0,

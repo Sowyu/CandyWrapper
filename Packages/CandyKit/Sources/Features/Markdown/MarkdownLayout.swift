@@ -907,7 +907,33 @@ private struct Builder {
         return (boxes, ends)
     }
 
+    /// Only the blocks that hold other blocks. A background thread has 512 KB of stack, so everything a nested block
+    /// doesn't need lives in `leaf`, whose frame is gone before the next level.
     mutating func layout(_ block: MarkdownBlock, width: CGFloat, context: Context, tight: Bool) -> Box {
+        switch block {
+        case .list(let list): self.list(list, width: width, context: context)
+        case .blockquote(let children): quote(children, width: width, context: context)
+        case .alert(let kind, let children): alert(kind, children, width: width, context: context)
+        case .container(let c): container(c, width: width, context: context, tight: tight)
+        default: leaf(block, width: width, context: context, tight: tight)
+        }
+    }
+
+    @inline(never)
+    private mutating func quote(_ children: [MarkdownBlock], width: CGFloat, context: Context) -> Box {
+        // 3669 keeps the quote in the surrounding text color and draws the bar in that color at 35%,
+        // `color-mix(in srgb, currentcolor 35%, transparent)` (index.css:1982-1990, 1df9c32943).
+        let indent: CGFloat = 2 + 12.8
+        let content = flow(children, width: width - indent, context: context)
+        for case .text(let t, _) in content.items { t.copyMarker = "> " + (t.copyMarker ?? "") }
+        var box = Box(top: max(MarkdownStyle.blockMargin, content.top), bottom: max(MarkdownStyle.blockMargin, content.bottom), height: content.height)
+        box.items.append(.box(CGRect(x: 0, y: 0, width: 2, height: content.height), fill: OKLab.mix(context.color, 0.35, .clear), border: nil, radius: 0))
+        box.add(content, at: CGPoint(x: indent, y: 0))
+        return box
+    }
+
+    @inline(never)
+    private mutating func leaf(_ block: MarkdownBlock, width: CGFloat, context: Context, tight: Bool) -> Box {
         switch block {
         case .paragraph(let runs) where fileQuoteRecord(runs) != nil:
             var box = fileQuoteCard(fileQuoteRecord(runs)!, width: width)
@@ -936,20 +962,6 @@ private struct Builder {
             box.bottom = MarkdownStyle.headingMargin.bottom
             for case .text(let t, _) in box.items { t.copyMarker = String(repeating: "#", count: min(max(level, 1), 6)) + " " }
             return box
-        case .list(let list):
-            return self.list(list, width: width, context: context)
-        case .blockquote(let children):
-            // 3669 keeps the quote in the surrounding text color and draws the bar in that color at 35%,
-            // `color-mix(in srgb, currentcolor 35%, transparent)` (index.css:1982-1990, 1df9c32943).
-            let indent: CGFloat = 2 + 12.8
-            let content = flow(children, width: width - indent, context: context)
-            for case .text(let t, _) in content.items { t.copyMarker = "> " + (t.copyMarker ?? "") }
-            var box = Box(top: max(MarkdownStyle.blockMargin, content.top), bottom: max(MarkdownStyle.blockMargin, content.bottom), height: content.height)
-            box.items.append(.box(CGRect(x: 0, y: 0, width: 2, height: content.height), fill: OKLab.mix(context.color, 0.35, .clear), border: nil, radius: 0))
-            box.add(content, at: CGPoint(x: indent, y: 0))
-            return box
-        case .alert(let kind, let children):
-            return alert(kind, children, width: width, context: context)
         case .code(let language, let title, let code):
             let index = codeIndex
             codeIndex += 1
@@ -978,8 +990,8 @@ private struct Builder {
             return image(alt: alt, url: url, width: width, context: context, tight: tight)
         case .math(let math):
             return displayMath(math, width: width, color: context.color)
-        case .container(let c):
-            return container(c, width: width, context: context, tight: tight)
+        case .list, .blockquote, .alert, .container:
+            return layout(block, width: width, context: context, tight: tight)
         }
     }
 

@@ -100,6 +100,14 @@ struct EmbeddedScripts6360Tests {
         #expect(s.attribute(.foregroundColor, at: printRange.location, effectiveRange: nil) as? NSColor == pythonColors.first)
     }
 
+    /// Substitutions thousands deep neither overflow the stack nor hang, and a few still read.
+    @Test func deepSubstitutionsAreBounded() {
+        for (open, close) in [("$(", ")"), ("<(", ")"), ("$((1+", "))"), ("\"$(", ")\"")] {
+            #expect(EmbeddedScripts.scripts(String(repeating: open, count: 4_000) + "x" + String(repeating: close, count: 4_000)).isEmpty)
+        }
+        #expect(Self.scripts("echo $(echo $(echo $(node -e 'a()')))").map { $0[1] } == ["a()"])
+    }
+
     /// The scan runs on the main thread while a command box lays out. 450 lines of heredoc, near the cap, stay well under a frame.
     @Test func longCommandsStayFast() {
         let body = String(repeating: "print('x' * 80)  # \(String(repeating: "y", count: 40))\n", count: 450)

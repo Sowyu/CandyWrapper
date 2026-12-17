@@ -428,6 +428,11 @@ public enum EmbeddedScripts {
         var pendingHereDocs: [(command: Int, redirect: Int, delimiter: String, strip: Bool)] = []
         let end: Int
 
+        /// How deep in substitutions this scanner is. Each one is scanned on its own stack frame, so a command past
+        /// `maxSubstitutions` counts as one that doesn't parse.
+        var depth = 0
+        static let maxSubstitutions = 32
+
         init(u: [UInt16], start: Int = 0, end: Int? = nil) { self.u = u; i = start; self.end = end ?? u.count }
 
         mutating func commands() -> [Command]? {
@@ -629,6 +634,9 @@ public enum EmbeddedScripts {
 
         /// The end of the expansion at `at` (`$name`, `${…}`, `$(…)`, `$((…))`, `` `…` ``). Commands inside run too.
         private mutating func expansion(at: Int) -> Int? {
+            guard depth < Self.maxSubstitutions else { return nil }
+            depth += 1
+            defer { depth -= 1 }
             if u[at] == 96 {
                 var j = at + 1
                 while j < end, u[j] != 96 { j += u[j] == 92 ? 2 : 1 }
@@ -693,7 +701,9 @@ public enum EmbeddedScripts {
         }
 
         private mutating func nested(_ from: Int, _ to: Int) {
+            guard depth < Self.maxSubstitutions else { failed = true; return }
             var inner = Scanner(u: u, start: from, end: to)
+            inner.depth = depth + 1
             if let commands = inner.commands(), !inner.failed { nestedCommands += commands } else { failed = true }
         }
         var nestedCommands: [Command] = []

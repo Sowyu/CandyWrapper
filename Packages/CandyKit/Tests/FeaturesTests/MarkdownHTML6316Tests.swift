@@ -229,6 +229,20 @@ struct MarkdownHTML6316Tests {
         #expect(Date().timeIntervalSince(start) < 10)
     }
 
+    /// Apple's parser nests plain Markdown without a limit, and 10,000 quotes overflowed a background layout's stack.
+    @Test func deepQuotesAndListsAreBounded() {
+        for marker in ["> ", "- ", "> - ", "1. "] {
+            let deep = String(repeating: marker, count: 10_000) + "deep"
+            for sent in [false, true] {
+                let document = MarkdownDocument(parsing: deep, preservesLineBreaks: sent)
+                #expect(MarkdownLayout(document: document, width: 600).height > 0)
+                #expect(Self.describe(document.blocks).contains("deep"))
+            }
+        }
+        // Depth people write stays as it was.
+        #expect(Self.html("> > > - - a") == "quote{quote{quote{ul[li(ul[li(p(a))])]}}}")
+    }
+
     /// Sent messages keep their tags as text (`parseRawHtml={false}`, TimelineUserMessageRow.tsx:1503).
     @Test func userMessagesShowTheirTags() {
         let doc = MarkdownDocument(parsing: "Use <b>bold</b> here", preservesLineBreaks: true)

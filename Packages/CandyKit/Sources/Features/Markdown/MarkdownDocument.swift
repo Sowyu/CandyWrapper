@@ -1527,8 +1527,19 @@ private struct TreeBuilder {
     /// A run was raw HTML: the tree goes through `MarkdownHTML`, as T3 parses HTML only when present (`rehypeRawWhenPresent`).
     var sawHTML = false
 
+    /// Apple's parser passes thousands of nested quotes on, and every pass over the tree recurses. Text nested deeper than
+    /// `MarkdownHTML.maxDepth` quotes and lists stays in the deepest one kept.
+    private static func capped(_ path: [(Node.Kind, Int)]) -> [(Node.Kind, Int)] {
+        guard path.count > MarkdownHTML.maxDepth else { return path }
+        let containers = path.prefix { if case .blockQuote = $0.0 { return true }; return $0.0.isList || $0.0.isListItem }.count
+        var kept = min(containers, MarkdownHTML.maxDepth)
+        // A list holds only items, so one cut off from its item goes too.
+        if kept < containers, path[kept - 1].0.isList { kept -= 1 }
+        return Array(path[..<kept] + path[containers...])
+    }
+
     mutating func append(text: String, run: AttributedString.Runs.Run, preservesLineBreaks: Bool) {
-        let path = (run.presentationIntent?.components ?? []).reversed().map { (Node.kind($0.kind, math: math), $0.identity) }
+        let path = Self.capped((run.presentationIntent?.components ?? []).reversed().map { (Node.kind($0.kind, math: math), $0.identity) })
         var inline = InlineRun(text: text)
         let lines = run.markdownSourcePosition.map { $0.startLine...max($0.startLine, $0.endLine) }
         if let i = run.inlinePresentationIntent {
@@ -1562,6 +1573,8 @@ private struct Node {
         case codeBlock(String?), thematicBreak, table([MarkdownTable.Alignment]), tableHeaderRow, tableRow, tableCell(Int), other
         /// A display formula's placeholder fence, and a closed ```` ```math ```` fence whose code is the TeX.
         case math(MarkdownMath), mathFence
+        var isList: Bool { switch self { case .orderedList, .unorderedList: true; default: false } }
+        var isListItem: Bool { if case .listItem = self { return true }; return false }
     }
     /// `blocks`: what raw HTML inside the node became.
     enum Child { case node(Node), run(InlineRun), blocks([MarkdownBlock]); var node: Node? { if case .node(let n) = self { return n }; return nil } }

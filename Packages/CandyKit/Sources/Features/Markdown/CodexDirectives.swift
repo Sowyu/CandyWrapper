@@ -86,7 +86,7 @@ public enum CodexDirectives {
     private static func isSpace(_ c: UInt8) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 }
 
     /// Rewrites each directive outside code; `template` gives a template line's text.
-    private static func rewrite(_ text: Substring, labelEscapes: Bool, template: (Template) -> String) -> Substring {
+    private static func rewrite(_ text: Substring, labelEscapes: Bool, depth: Int = 0, template: (Template) -> String) -> Substring {
         let b = Array(text.utf8)
         var out: [UInt8] = []
         var copied = 0, i = 0
@@ -129,7 +129,8 @@ public enum CodexDirectives {
             case 10:
                 lineStart = true; i += 1
             case 92:
-                i += 2
+                // A backslash before the line's end is a hard break; the next line may open a fence.
+                i += i + 1 < b.count && b[i + 1] == 10 ? 1 : 2
             case 96:
                 let n = run(i, 96)
                 i = closingBackticks(b, from: i + n, count: n) ?? i + n
@@ -137,7 +138,7 @@ public enum CodexDirectives {
                 guard let found = textDirective(b, at: i) else { i += 1; continue }
                 let parsed = found.tail
                 if let parsed, let replacement = inline(name: found.name, label: found.label.map { String(decoding: b[$0], as: UTF8.self) },
-                                                         attributes: parsed.attributes, labelEscapes: labelEscapes, template: template) {
+                                                         attributes: parsed.attributes, labelEscapes: labelEscapes, depth: depth, template: template) {
                     emit(i, replacement)
                     copied = parsed.end
                 }
@@ -200,10 +201,12 @@ public enum CodexDirectives {
         return (label, attributes.values, attributes.end)
     }
 
-    /// The `]` that closes the label at `open`: brackets nest and `\` escapes; a blank line ends it unclosed.
+    /// The `]` that closes the label at `open`: brackets nest and `\` escapes; a blank line ends it unclosed. So does
+    /// 4 KB, so a text full of open labels isn't read to its end for each.
     private static func labelEnd(_ b: [UInt8], open: Int) -> Int? {
         var depth = 0, k = open
-        while k < b.count {
+        let end = min(b.count, open + 4_096)
+        while k < end {
             switch b[k] {
             case 92: k += 1
             case 91: depth += 1
@@ -267,12 +270,12 @@ public enum CodexDirectives {
     }
 
     private static func inline(name: [UInt8], label: String?, attributes: [String: String], labelEscapes: Bool,
-                               template: (Template) -> String) -> String? {
+                               depth: Int, template: (Template) -> String) -> String? {
         if name == citationName { return citationMarkdown(attributes) }
         // A follow-up shows its label, which may hold citations of its own.
         guard let label, attributes["prompt"].map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) == true,
               !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let shown = String(rewrite(Substring(label), labelEscapes: labelEscapes, template: template))
+        let shown = depth < 8 ? String(rewrite(Substring(label), labelEscapes: labelEscapes, depth: depth + 1, template: template)) : label
         return labelEscapes ? escapingBlockStart(shown) : shown
     }
 
