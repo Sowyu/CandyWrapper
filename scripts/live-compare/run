@@ -1,0 +1,54 @@
+#!/bin/zsh
+# Compares the real T3 web app with a running test app, screen by screen, on the 6316 sandbox server.
+# Usage:
+#   scripts/live-compare/run t3 <out> [plan.json]     pictures of T3 in headless Chromium, into <out>/t3
+#   scripts/live-compare/run ours <out> [name...]     pictures of the test app in CW_UI_PID, into <out>/ours, all or the named ones
+#   scripts/live-compare/run diff <out> x y w h       ranks them by differing pixels, writes t3 | ours | diff into <out>/diff
+# Settings pages compare in 352 80 1020 758, the thread column in 256 0 1244 860, the sidebar in 0 0 256 860.
+# Each run uses its own copy of the paired profile and its own DevTools port, so several agents can capture at once.
+# The test app must be launched with --background, in the default dark theme, with a 1500 x 860 window. It is
+# clicked from behind the other windows, so this needs no screen lock. A few differences are right: T3's web app
+# has no traffic lights, no T3 Connect sign-in and no desktop-only rows.
+set -u
+(( $# >= 2 )) || { sed -n 2,12p $0; exit 2 }
+mode=$1
+out=${2:A}
+shift 2
+cd ${0:A:h}/../..
+tools=/tmp/cw-live-compare
+mkdir -p $tools $out
+case $mode in
+  t3)
+    plan=${1:-scripts/live-compare/plan.json}
+    [[ $tools/capture -nt scripts/capture-reference.swift ]] || swiftc -O -o $tools/capture scripts/capture-reference.swift 2> $tools/capture.log || exit 1
+    profile=$out/profile
+    [[ -d $profile ]] || cp -R /tmp/cw-ref-6316-chrome-profile $profile
+    CAPTURE_PORT=$(( 9400 + $$ % 500 )) CAPTURE_PROFILE=$profile timeout -k 10 400 $tools/capture $plan $out/t3 ;;
+  ours)
+    pid=${CW_UI_PID:?the test app pid}
+    mkdir -p $out/ours
+    origin=($(/tmp/cw-ui/shot $pid $out/ours/.origin.png | sed -E 's/.*origin ([0-9-]+) ([0-9-]+).*/\1 \2/'))
+    click() { /tmp/cw-ui/click $(( $1 + origin[1] )) $(( $2 + origin[2] )) > /dev/null; sleep ${3:-1.5} }
+    shot() { /tmp/cw-ui/shot $pid $out/ours/$1.dark.png > /dev/null; echo $1 }
+    wanted=("$@")
+    want() { (( ${#wanted} == 0 )) || (( ${wanted[(Ie)$1]} )) }
+    top=(general 105 appearance 141 chat 177 diffs 213 keybindings 249 voice 285 snap-shot 321 providers 389 tools 425 threads 461
+      browser 497 devices 533 scheduled-tasks 569 projects 637 source-control 673 worktrees 709)
+    bottom=(connections 527 access 563 maintenance 611 labs 647 about 683 archived 719)
+    /tmp/cw-ui/key escape > /dev/null
+    sleep 1
+    want thread-long && { click 120 402 2.5; shot thread-long }
+    want thread-note && { click 120 319 2.5; shot thread-note }
+    click 24 836 2
+    /tmp/cw-ui/scroll $(( 230 + origin[1] )) $(( 600 + origin[2] )) 900 > /dev/null
+    sleep 1
+    for name y in $top; do want $name && { click 190 $y 2; shot $name }; done
+    /tmp/cw-ui/scroll $(( 230 + origin[1] )) $(( 600 + origin[2] )) -900 > /dev/null
+    sleep 1
+    for name y in $bottom; do want $name && { click 190 $y 2; shot $name }; done
+    /tmp/cw-ui/key escape > /dev/null ;;
+  diff)
+    [[ $tools/compare -nt scripts/live-compare/compare.swift ]] || swiftc -O -o $tools/compare scripts/live-compare/compare.swift || exit 1
+    $tools/compare $out/t3 $out/ours $out/diff $1 $2 $3 $4 ;;
+  *) echo "t3, ours or diff"; exit 2 ;;
+esac

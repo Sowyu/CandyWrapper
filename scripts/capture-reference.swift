@@ -43,7 +43,7 @@ guard let chrome, FileManager.default.isExecutableFile(atPath: chrome) else { pr
 // Persistent profile keeps the paired session cookie between runs.
 let profile = ProcessInfo.processInfo.environment["CAPTURE_PROFILE"]
     ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/../CandyWrapper-research/sandbox/chrome-profile").standardized.path
-let port = 9333
+let port = ProcessInfo.processInfo.environment["CAPTURE_PORT"].flatMap { Int($0) } ?? 9333
 let proc = Process()
 proc.executableURL = URL(fileURLWithPath: chrome)
 proc.arguments = ["--remote-debugging-port=\(port)", "--user-data-dir=\(profile)", "--hide-scrollbars",
