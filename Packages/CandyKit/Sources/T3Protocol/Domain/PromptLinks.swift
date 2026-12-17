@@ -7,18 +7,26 @@ public enum PromptLinks {
     /// `PROMPT_LINK_MAX_PROMPT_LENGTH`, in UTF-16 units like JavaScript's `length`.
     public static let maxPromptLength = 8_000
 
+    /// `PromptLinkRepository` (6347 shared/promptLinks.ts:7-14): a repository on a host CandyWrapper knows.
     public struct Repository: Equatable, Sendable {
-        public var owner: String
-        public var name: String
-        public init(owner: String, name: String) { self.owner = owner; self.name = name }
+        /// Lower case, without the port.
+        public var host: String
+        /// The path below the host as the link wrote it, like `owner/name`.
+        public var path: String
+        /// The browser URL, which also clones it.
+        public var url: String
+        public init(host: String, path: String, url: String) { self.host = host; self.path = path; self.url = url }
+        public static func github(_ path: String) -> Repository { Repository(host: "github.com", path: path, url: "https://github.com/\(path)") }
+        /// `promptLinkRepositoryName`: the host too, unless GitHub.
+        public var displayName: String { host == "github.com" ? path : "\(host)/\(path)" }
     }
 
+    /// `PromptLinkPullRequest`: the URL is the host's own, built below the repository URL.
     public struct PullRequest: Equatable, Sendable {
         public var repository: Repository
         public var number: Int
-        public init(_ repository: Repository, number: Int) { self.repository = repository; self.number = number }
-        /// `promptLinkPullRequestUrl`.
-        public var url: String { "https://github.com/\(repository.owner)/\(repository.name)/pull/\(number)" }
+        public var url: String
+        public init(_ repository: Repository, number: Int, url: String) { self.repository = repository; self.number = number; self.url = url }
     }
 
     /// `LinkedPrompt`: the prompt after hidden characters were removed, and how many there were.
@@ -120,31 +128,115 @@ public enum PromptLinks {
         return trimmed.contains(where: \.isNewline) && !slash ? String(trimmed) : String(body)
     }
 
-    /// `parsePromptLinkRepository`: `owner/name` or a GitHub repository URL.
+    /// `readRepository` (shared/promptLinks.ts:104-112): `owner/name` is short for GitHub, else a known host's URL.
     public static func parseRepository(_ value: String) -> Repository? {
         let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let m = t.wholeMatch(of: /(?i)https?:\/\/(?:www\.)?github\.com\/([^\/?#]+)\/([^\/?#]+)\/?/).map { (String($0.1), String($0.2)) }
-            ?? t.wholeMatch(of: /([^\/\s]+)\/([^\/\s]+)/).map { (String($0.1), String($0.2)) }
-        return m.flatMap { repository($0.0, $0.1) }
+        if let short = t.wholeMatch(of: /([^\/\s]+)\/([^\/\s]+)/) {
+            return shortFormRepositoryURL(String(short.1), String(short.2)).flatMap(readRepository)
+        }
+        return readRepository(t)
     }
 
-    /// `parsePromptLinkPullRequest`: `owner/name/123`, `owner/name#123` or a GitHub pull request URL.
+    /// `readPullRequest`: `owner/name/123` and `owner/name#123` are short for GitHub, else a known host's URL.
     static func parsePullRequest(_ value: String) -> PullRequest? {
         let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let m = t.wholeMatch(of: /(?i)https?:\/\/(?:www\.)?github\.com\/([^\/?#]+)\/([^\/?#]+)\/pull\/(\d+)(?:[\/?#].*)?/)
-            .map { (String($0.1), String($0.2), String($0.3)) }
-            ?? t.wholeMatch(of: /([^\/\s#]+)\/([^\/\s#]+)(?:\/|#)(\d+)/).map { (String($0.1), String($0.2), String($0.3)) }
-        guard let m, let repo = repository(m.0, m.1), let number = Int(m.2), number > 0 else { return nil }
-        return PullRequest(repo, number: number)
+        guard let short = t.wholeMatch(of: /([^\/\s#]+)\/([^\/\s#]+)(?:\/|#)(\d+)/) else { return readPullRequest(t) }
+        return shortFormRepositoryURL(String(short.1), String(short.2)).flatMap { readPullRequest("\($0)/pull/\(short.3)") }
+    }
+
+    /// `promptLinkSourceControl.repository` (client-runtime promptLinks.ts:75-101 at 6347): the repository a
+    /// repository, page, commit or change request URL is in, on a host CandyWrapper knows.
+    // ponytail: hosts are the built-in ones below; TanStack Source, Cursor Origin pages and Bitbucket Data Center
+    // read as unknown, add them when T3's source control definitions get a Swift port.
+    public static func readRepository(_ value: String) -> Repository? {
+        guard let c = URLComponents(string: value), let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              var host = c.host?.lowercased(), !host.isEmpty else { return nil }
+        if host == "www.github.com" { host = "github.com" }
+        // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
+        guard let kind = HostKind(host), c.percentEncodedPath.range(of: #"/issues/\d+(?:/|$)"#, options: .regularExpression) == nil,
+              var path = kind.repositoryPath(c.percentEncodedPath, host: host) else { return nil }
+        // Azure's repository keys keep a `.git` the URL names; the other hosts drop it.
+        if kind != .azure { path = path.replacing(/(?i)\.git$/, with: "") }
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.count >= 2, !segments.contains(where: { $0.allSatisfy { $0 == "." } }) else { return nil }
+        let port = c.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : $0 }
+        // A link may say http, but the clone it offers always goes over https.
+        return Repository(host: host, path: path, url: "https://\(port.map { "\(host):\($0)" } ?? host)/\(path)")
+    }
+
+    /// `promptLinkSourceControl.pullRequest`: the change request's repository and the host's own URL for it.
+    public static func readPullRequest(_ value: String) -> PullRequest? {
+        guard let link = ChangeRequestURL.parse(value), let repository = readRepository(value), let kind = HostKind(repository.host) else { return nil }
+        return PullRequest(repository, number: link.number, url: repository.url + kind.changeRequestRoute + String(link.number))
     }
 
     // MARK: Private
 
-    private static func repository(_ owner: String, _ name: String) -> Repository? {
+    /// `shortFormRepositoryUrl`: GitHub's owner and name rules.
+    private static func shortFormRepositoryURL(_ owner: String, _ name: String) -> String? {
         let trimmed = name.replacing(/(?i)\.git$/, with: "")
         guard owner.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9-]{0,38}/) != nil, trimmed.wholeMatch(of: /[A-Za-z0-9._-]{1,100}/) != nil,
               trimmed.wholeMatch(of: /\.+/) == nil else { return nil }
-        return Repository(owner: owner, name: trimmed)
+        return "https://github.com/\(owner)/\(trimmed)"
+    }
+
+    /// The built-in hosts `recognizeRemote` knows, with the routes `isRepositoryRoot` accepts below a repository.
+    enum HostKind: Equatable {
+        case github, gitcafe, gitlab, bitbucket, azure, forgejo
+
+        init?(_ host: String) {
+            let labels = host.split(separator: ".")
+            if host == "git.cafe" || host == "staging.git.cafe" { self = .gitcafe }
+            else if host == "github.com" || host.hasSuffix(".ghe.com") || labels.contains("github") { self = .github }
+            else if host == "gitlab.com" || labels.contains("gitlab") { self = .gitlab }
+            else if host == "bitbucket.org" { self = .bitbucket }
+            else if host == "dev.azure.com" || host.hasSuffix(".visualstudio.com") { self = .azure }
+            else if host == "codeberg.org" || labels.contains("forgejo") || labels.contains("gitea") { self = .forgejo }
+            else { return nil }
+        }
+
+        /// `changeRequestUrl`'s route below the repository URL.
+        var changeRequestRoute: String {
+            switch self {
+            case .github: "/pull/"
+            case .gitcafe, .forgejo: "/pulls/"
+            case .gitlab: "/-/merge_requests/"
+            case .bitbucket: "/pull-requests/"
+            case .azure: "/pullrequest/"
+            }
+        }
+
+        /// The repository path a URL path is in, or nil for a page that isn't a repository's.
+        func repositoryPath(_ rawPath: String, host: String) -> String? {
+            let path = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let segments = path.split(separator: "/").map(String.init)
+            func owned(_ routes: [String: (ArraySlice<String>) -> Bool]) -> String? {
+                if segments.count == 2 { return path }
+                guard segments.count > 2, let accepts = routes[segments[2]], accepts(segments[3...]) else { return nil }
+                return segments[0..<2].joined(separator: "/")
+            }
+            let any: (ArraySlice<String>) -> Bool = { !$0.isEmpty }
+            let number: (ArraySlice<String>) -> Bool = { $0.first.flatMap { Int($0) } != nil }
+            let sha: (ArraySlice<String>) -> Bool = { $0.first?.wholeMatch(of: /[0-9a-fA-F]{7,40}/) != nil }
+            func group(_ regex: Regex<(Substring, Substring)>) -> String? { path.wholeMatch(of: regex).map { String($0.1) } }
+            switch self {
+            case .github: return owned(["tree": any, "blob": any, "pull": number, "commit": sha])
+            case .gitcafe: return owned(["tree": any, "blob": any, "pulls": number])
+            case .bitbucket: return owned(["src": any, "pull-requests": number, "commits": sha])
+            case .azure: return group(/((?:[^\/]+\/)*_git\/[^\/]+)(?:\/pullrequest\/\d+(?:\/.*)?)?/)
+            case .gitlab:
+                guard let dash = path.range(of: "/-/") else { return path }
+                let rest = path[dash.upperBound...].split(separator: "/").map(String.init)
+                let routes: [String: (ArraySlice<String>) -> Bool] = ["tree": any, "blob": any, "merge_requests": number, "commit": sha]
+                guard let first = rest.first, let accepts = routes[first], accepts(rest[1...]) else { return nil }
+                return String(path[..<dash.lowerBound])
+            case .forgejo:
+                if let repository = group(/(.+)\/pulls\/\d+(?:\/.*)?/) ?? group(/(.+)\/commit\/[0-9a-fA-F]{7,40}(?:\/.*)?/) { return repository }
+                // A Forgejo mounted below a path may name `src/branch/` itself, so only Codeberg's pages are cut.
+                if host == "codeberg.org", let repository = group(/(.+?)\/src\/(?:branch|tag|commit)\/.+/) { return repository }
+                return path
+            }
+        }
     }
 
     private static func readPrompt(_ params: [(String, String)]) -> Result<Prompt?, Failure> {
@@ -240,32 +332,39 @@ extension PromptLinks {
         return out
     }
 
-    /// A link's `owner/name` is GitHub's. GitCafe syncs a repository two-way with GitHub under the same path, so a
-    /// checkout cloned from git.cafe counts as the linked repository (promptLinks.ts:21-23 at 3814).
-    static let repositoryHosts = ["github.com", "git.cafe", "staging.git.cafe"]
+    /// `PROMPT_LINK_REPOSITORY_MIRRORS`: GitCafe syncs a repository two-way with GitHub under the same path, so a
+    /// checkout cloned from git.cafe counts as the linked GitHub repository.
+    static let repositoryMirrors = ["github.com": ["git.cafe", "staging.git.cafe"]]
 
     /// `findPromptLinkProjects`: `projects` come most recently active first. A fork matches only its own owner.
     public static func project(in projects: [ProjectShell], for repository: Repository) -> ProjectShell? {
-        let path = "\(repository.owner)/\(repository.name)".lowercased()
-        let keys = Set(repositoryHosts.map { "\($0)/\(path)" })
+        let hosts = [repository.host] + (repositoryMirrors[repository.host] ?? [])
+        let keys = Set(hosts.map { ChangeRequestURL.canonicalRepositoryKey("\($0)/\(repository.path)".lowercased()) })
         // An archived checkout is never the link's project (#54944).
-        return projects.first { p in p.archivedAt == nil && (p.repositoryIdentity.map { keys.contains($0.groupingKey.lowercased()) } ?? false) }
+        return projects.first { p in
+            p.archivedAt == nil && (p.repositoryIdentity.map { keys.contains(ChangeRequestURL.canonicalRepositoryKey($0.groupingKey.lowercased())) } ?? false)
+        }
     }
 
-    /// `findPromptLinkPullRequestThread`: the most recently updated thread linked to the pull request.
+    /// `findPromptLinkPullRequestThread`: the most recently updated thread linked to the pull request. A Forgejo or
+    /// Azure DevOps Server port is part of the key, so a link on :3000 never opens a thread linked on :3001 (#53150).
     public static func thread(in threads: [ThreadShell], for pullRequest: PullRequest) -> ThreadShell? {
-        let key = ThreadPullRequestKey(host: "github.com", repository: "\(pullRequest.repository.owner)/\(pullRequest.repository.name)",
-                                       number: pullRequest.number).normalized
+        func id(_ key: ThreadPullRequestKey, url: String) -> String { key.id + "@" + (ChangeRequestURL.parse(url)?.authority ?? "") }
+        let key = id(ThreadPullRequestKey(host: pullRequest.repository.host, repository: pullRequest.repository.path, number: pullRequest.number),
+                     url: pullRequest.url)
         var latest: ThreadShell?
         for thread in threads {
             if let latest, (thread.updatedAt.epochMs ?? 0) <= (latest.updatedAt.epochMs ?? 0) { continue }
-            let keys: [ThreadPullRequestKey] = if let links = thread.pullRequests {
-                ThreadPullRequests.visible(links).map(\.key)
+            // Side chats inherit their parent's links but stay hidden.
+            if thread.lineage.sideChat == true { continue }
+            let keys: [String] = if let links = thread.pullRequests {
+                ThreadPullRequests.visible(links).map { id($0.key, url: $0.url) }
             } else if let legacy = thread.linkedPullRequest {
                 // `legacyThreadPullRequestKey`, short of its Azure DevOps authority rules.
-                [ChangeRequestURL.parse(legacy.url)?.key ?? ThreadPullRequestKey(host: "github.com", repository: legacy.repository, number: legacy.number)]
+                [id(ChangeRequestURL.parse(legacy.url)?.key ?? ThreadPullRequestKey(host: "github.com", repository: legacy.repository, number: legacy.number),
+                    url: legacy.url)]
             } else { [] }
-            if keys.contains(where: { $0.normalized == key }) { latest = thread }
+            if keys.contains(key) { latest = thread }
         }
         return latest
     }
