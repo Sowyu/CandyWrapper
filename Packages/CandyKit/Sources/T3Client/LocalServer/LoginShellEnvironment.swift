@@ -63,7 +63,8 @@ public enum LoginShellEnvironment {
             let finish: @Sendable () -> Void = {
                 guard box.finish() else { return }
                 pipe.fileHandleForReading.readabilityHandler = nil
-                if process.isRunning { process.terminate() }
+                // SIGKILL, because an interactive shell ignores SIGTERM.
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                 done.resume(returning: box.text)
             }
             process.terminationHandler = { _ in

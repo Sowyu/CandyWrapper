@@ -113,4 +113,19 @@ struct ReadAloudBarExtrasTests {
         w.reset()
         #expect(w.levels.allSatisfy { $0 == 0 })
     }
+
+    /// Idle cost stays zero: a paused reply's level timer stops once the meter settles, and resume starts it again.
+    @Test func pausedSpeakerStopsItsLevelTimer() {
+        let access = ReadAloudEnvironmentAccess(request: { _, _, _, _, _ in nil }, url: { _, _ in nil })
+        let speaker = EnvironmentReadAloudSpeaker(access: access)
+        let stop = speaker.followLevels { _ in }
+        #expect(speaker.followsLevels)
+        speaker.pause()
+        for _ in 0..<200 where speaker.followsLevels { speaker.stepLevel() }
+        #expect(!speaker.followsLevels)
+        speaker.resume()
+        #expect(speaker.followsLevels)
+        stop?()
+        #expect(!speaker.followsLevels)
+    }
 }

@@ -41,4 +41,20 @@ struct LoginShellEnvironmentTests {
         #expect(LoginShellEnvironment.parse("\(m("START"))\n/a\n", names: ["GH_CONFIG_DIR"]).isEmpty)
         #expect(!LoginShellEnvironment.captureCommand(["GH_CONFIG_DIR", "bad;rm"]).contains("bad"))
     }
+
+    /// An interactive shell ignores SIGTERM, so the deadline must SIGKILL it or it stays running.
+    @Test func aShellIgnoringSIGTERMIsKilledAtTheDeadline() async throws {
+        let pidFile = FileManager.default.temporaryDirectory.appending(path: "cw-login-shell-pid-\(UUID().uuidString)")
+        let shell = try fakeShell("trap '' TERM; echo $$ > '\(pidFile.path)'; while :; do sleep 0.1; done")
+        _ = await LoginShellEnvironment.read(shell: shell, inherited: ["PATH": "/usr/bin:/bin"], timeout: .milliseconds(500))
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        // Process reaps the killed shell shortly after; until then kill(pid, 0) still finds the zombie.
+        var alive = true
+        for _ in 0..<40 where alive {
+            alive = kill(pid, 0) == 0
+            if alive { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(!alive)
+        if alive { kill(pid, SIGKILL) }
+    }
 }

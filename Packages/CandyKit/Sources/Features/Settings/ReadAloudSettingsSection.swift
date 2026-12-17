@@ -337,14 +337,15 @@ enum ReadAloudLocalModels {
     }
 
     /// `formatSize`: "640 MB".
-    static func size(_ bytes: Double?) -> String { "\(Int((finite(bytes) / 1024 / 1024).rounded())) MB" }
+    /// Clamped to 0...1 PB, so a huge or negative server number can not trap the Int conversion.
+    static func size(_ bytes: Double?) -> String { "\(Int((min(max(finite(bytes), 0), 1e15) / 1024 / 1024).rounded())) MB" }
 
     /// The word-timing row's description: the progress while it downloads, else what the model does.
     static func wordTimingDetail(_ install: JSONValue) -> String {
         if install["state"]?.stringValue == "verifying" { return "Verifying download…" }
         if downloading(install) {
             let size = finite(install["size"]?.doubleValue), done = finite(install["downloaded"]?.doubleValue)
-            let percent = size == 0 ? 0 : Int((min(100, done / size * 100)).rounded())
+            let percent = size == 0 ? 0 : Int(min(100, max(0, done / size * 100)).rounded())
             return "\(percent)% downloaded"
         }
         return "Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only."

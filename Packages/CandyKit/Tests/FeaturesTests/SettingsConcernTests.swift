@@ -42,14 +42,14 @@ struct SettingsConcernTests {
     /// 4928 adds Voice and names source control "Source control & issues" (settingsSearch.ts:96-178). CandyWrapper's Redesign
     /// tab closes the list.
     @Test func pageNamesAndOrderFollow4928WithRedesignLast() {
-        #expect(SettingsSection.navSections.map(\.label) == ["General", "Appearance", "Chat", "Diffs & pull requests", "Keybindings", "Voice", "SnapShots", "Providers", "Tools", "Threads", "Browser", "Devices", "Scheduled tasks", "Projects", "Source control & issues", "Worktrees", "Environments", "Sharing & access", "Maintenance", "Labs", "About", "Archive", "Redesign"])
+        #expect(SettingsSection.navSections.map(\.label) == ["General", "Appearance", "Chat", "Diffs & pull requests", "Keybindings", "Voice", "SnapShots", "Providers", "Tools", "Threads", "Browser", "Devices", "Scheduled tasks", "Projects", "Source control & issues", "Worktrees", "Environments", "Sharing & access", "Secrets", "Maintenance", "Labs", "About", "Archive", "Redesign"])
     }
 
     /// Round 3: Redesign's own order, every group labelled, About last, and the same pages as the default nav.
     @Test func redesignNavGroupsEveryPageWithLabels() {
         let groups = SettingsSection.navGroups(dither: true)
         #expect(groups.map(\.label) == ["App", "Agents", "Code", "Connections", "System"])
-        #expect(SettingsSection.navSections(dither: true).map(\.label) == ["General", "Appearance", "Redesign", "Keybindings", "Chat", "Voice", "SnapShots", "Providers", "Tools", "Threads", "Archive", "Scheduled tasks", "Browser", "Devices", "Projects", "Source control & issues", "Diffs & pull requests", "Worktrees", "Environments", "Sharing & access", "Maintenance", "Labs", "About"])
+        #expect(SettingsSection.navSections(dither: true).map(\.label) == ["General", "Appearance", "Redesign", "Keybindings", "Chat", "Voice", "SnapShots", "Providers", "Tools", "Threads", "Archive", "Scheduled tasks", "Browser", "Devices", "Projects", "Source control & issues", "Diffs & pull requests", "Worktrees", "Environments", "Sharing & access", "Secrets", "Maintenance", "Labs", "About"])
         #expect(Set(SettingsSection.navSections(dither: true)) == Set(SettingsSection.navSections(dither: false)))
     }
 

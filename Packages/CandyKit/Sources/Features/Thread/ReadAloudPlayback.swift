@@ -135,6 +135,8 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     /// The loudness the environment measured, asked for beside the timings: AVPlayer's stream has no tap to measure.
     private var levels: [ReadAloudSynthesis.Level] = []
     private var meter = 0.0
+    private var levelTimer: Timer?
+    private var levelListener: (@MainActor (Double) -> Void)?
     private var current = -1
     private var next: DispatchWorkItem?
     private var paused = false
@@ -249,6 +251,7 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
         paused = false
         player?.playImmediately(atRate: Float(settings.speed / synthesizedSpeed))
         refresh()
+        startLevelTimer()
     }
 
     func setSpeed(_ speed: Double) {
@@ -259,21 +262,40 @@ final class EnvironmentReadAloudSpeaker: ReadAloudSpeaker {
     func stop() { finish(.ended) }
 
     /// `followLevels` (client-runtime readAloud.ts:223-236): the measured level at the playing position, smoothed.
+    /// The timer stops once a pause has settled the meter to 0, and `resume` starts it again, so a paused reply costs nothing.
     func followLevels(_ listener: @escaping @MainActor (Double) -> Void) -> (() -> Void)? {
         meter = 0
+        levelListener = listener
+        startLevelTimer()
+        return { [weak self] in
+            self?.levelTimer?.invalidate()
+            self?.levelTimer = nil
+            self?.levelListener = nil
+            listener(0)
+        }
+    }
+
+    /// Whether the level timer runs, for tests.
+    var followsLevels: Bool { levelTimer != nil }
+
+    private func startLevelTimer() {
+        guard levelListener != nil, levelTimer == nil else { return }
         let timer = Timer(timeInterval: ReadAloudSynthesis.levelInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let seconds = self.player?.currentTime().seconds ?? .nan
-                let playing = !self.paused && (self.player?.rate ?? 0) > 0 && seconds.isFinite
-                let next = ReadAloudSynthesis.smoothLevel(self.meter, playing ? ReadAloudSynthesis.level(self.levels, at: seconds) : 0)
-                guard next != self.meter else { return }
-                self.meter = next
-                listener(next)
-            }
+            MainActor.assumeIsolated { self?.stepLevel() }
         }
         RunLoop.main.add(timer, forMode: .common)
-        return { timer.invalidate(); listener(0) }
+        levelTimer = timer
+    }
+
+    func stepLevel() {
+        let seconds = player?.currentTime().seconds ?? .nan
+        let playing = !paused && (player?.rate ?? 0) > 0 && seconds.isFinite
+        let next = ReadAloudSynthesis.smoothLevel(meter, playing ? ReadAloudSynthesis.level(levels, at: seconds) : 0)
+        if next != meter {
+            meter = next
+            levelListener?(next)
+        }
+        if paused, meter == 0 { levelTimer?.invalidate(); levelTimer = nil }
     }
 
     private func finish(_ event: ReadAloudEvent) {

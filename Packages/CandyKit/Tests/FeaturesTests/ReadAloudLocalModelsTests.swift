@@ -42,6 +42,10 @@ struct ReadAloudLocalModelsTests {
         #expect(ReadAloudLocalModels.wordTimingDetail(.object(["state": .string("installed"), "size": .number(1)])).hasPrefix("Follows each spoken word"))
         #expect(ReadAloudLocalModels.size(104_857_600) == "100 MB")
         #expect(ReadAloudLocalModels.size(.nan) == "0 MB")
+        // Huge or negative server numbers clamp instead of trapping the Int conversion.
+        #expect(ReadAloudLocalModels.size(1e300) == "953674316 MB")
+        #expect(ReadAloudLocalModels.size(-1e300) == "0 MB")
+        #expect(ReadAloudLocalModels.wordTimingDetail(.object(["state": .string("downloading"), "size": .number(1), "downloaded": .number(-1e300)])) == "0% downloaded")
     }
 
     @Test func busyErrorsSayWhy() {

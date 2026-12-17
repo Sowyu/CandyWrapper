@@ -142,7 +142,9 @@ final class SourceControlAppSignInView: DSView, SettingsGroupRow {
     private var hostSettings: JSONValue? { context.configs[environmentId]?.settings.sourceControlHost("github") }
     private var canSignIn: Bool { context.scope.environments.first { $0.id == environmentId }?.canWrite == true }
 
-    private func open(_ link: String) { if let url = URL(string: link) { context.openURL?(url) } }
+    /// The server names the page, so only http and https open: never `file:` or an app's own scheme.
+    private func open(_ link: String) { if let url = Self.openable(link) { context.openURL?(url) } }
+    static func openable(_ link: String) -> URL? { SafeExternalURL.parse(link) }
 
     private func copyUserCode() {
         guard case .waiting(let prompt) = state else { return }

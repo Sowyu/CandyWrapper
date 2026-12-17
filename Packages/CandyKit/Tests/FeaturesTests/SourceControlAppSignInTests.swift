@@ -124,4 +124,11 @@ struct SourceControlAppSignInTests {
         #expect(!old.appSignIn)
         #expect(new.appSignIn)
     }
+
+    /// The server picks the verification page, so a `file:` or custom-scheme link never reaches NSWorkspace.
+    @Test func onlyWebVerificationLinksOpen() {
+        #expect(SourceControlAppSignInView.openable("https://github.com/login/device") != nil)
+        #expect(SourceControlAppSignInView.openable("file:///Applications/Calculator.app") == nil)
+        #expect(SourceControlAppSignInView.openable("x-apple.systempreferences:com.apple.preference") == nil)
+    }
 }
