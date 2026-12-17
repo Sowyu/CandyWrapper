@@ -9,7 +9,15 @@ import T3Store
 // Port GuideExcerpt's commenting and the ask handoff if users review from the guide.
 public final class PullRequestGuideView: DSView {
     /// The last `pullRequests.reviewGuide` answer, nil before the first one.
-    public var result: PullRequestReviewGuideResult? { didSet { if result != oldValue { rebuild() } } }
+    public var result: PullRequestReviewGuideResult? { didSet { if result != oldValue { rebuild(); reportTourShown() } } }
+    /// A loaded tour came on screen (`onTourShown`, PullRequestGuideTab.tsx:86-91 at 6360). The Pull requests page maximizes.
+    public var onTourShown: (() -> Void)?
+    private var tourShown = false
+    private func reportTourShown() {
+        let shown = active && guide != nil
+        defer { tourShown = shown }
+        if shown, !tourShown { onTourShown?() }
+    }
     /// A failed read's message; the last good answer stays.
     public var readError: String? { didSet { if readError != oldValue { rebuild() } } }
     /// `generateReviewGuide.permissionAtom`.
@@ -24,6 +32,7 @@ public final class PullRequestGuideView: DSView {
     public var active = false {
         didSet {
             guard active != oldValue else { return }
+            reportTourShown()
             if active {
                 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     guard let self, event.window === self.window else { return event }

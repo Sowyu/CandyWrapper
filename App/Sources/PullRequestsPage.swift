@@ -199,11 +199,21 @@ final class PullRequestsPageController {
                   // Not over an open menu or dialog (PullRequestsColumn.tsx and PullRequestsPage.tsx at 6347, #46691, #47079).
                   !PopupHost.hasOpenLayer(in: self.page.window), !ModalHost.isPresented(in: self.page.window) else { return event }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f" {
+                // A maximized panel squeezes the list away and its search with it (PullRequestsColumn.tsx:148 at 6360).
+                if self.container.maximizedAway { return event }
                 self.page.focusSearch()
                 return nil
             }
-            guard ActiveKeymap.resolve(event, context: KeybindingContext()) == "rightPanel.toggle" else { return event }
-            if !event.isARepeat { self.togglePanel() }
+            switch ActiveKeymap.resolve(event, context: KeybindingContext()) {
+            case "rightPanel.toggle":
+                if !event.isARepeat { self.togglePanel() }
+            case "rightPanel.toggleMaximized":
+                // 6360 PullRequestsPage.tsx:1660-1665: nothing to open or maximize leaves the key alone.
+                guard self.container.panelState.isOpen || self.container.panelState.active?.pullRequest != nil else { return event }
+                if !event.isARepeat { self.container.toggleMaximized() }
+            default:
+                return event
+            }
             return nil
         }
         activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
