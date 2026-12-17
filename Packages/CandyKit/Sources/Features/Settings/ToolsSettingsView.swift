@@ -25,10 +25,12 @@ public final class ToolsSettingsView: ScopedSettingsPage {
 
     public init(context: SettingsPageContext) {
         super.init(context: context)
+        // Tools is one of the single-environment pages ("on <machine>"), _chat.settings.tsx:193-197 at 6316.
+        sentence.singleEnvironment = true
         binder.add { [weak self] in self?.update() }
     }
 
-    var environment: SettingsScopeEnvironment? { context.scope.representative }
+    var environment: SettingsScopeEnvironment? { context.scope.singleEnvironment }
     /// "Managed by {organization}." for a setting the environment's managed policy locks (ToolsSettingsPanel.tsx:178-181).
     private func locked(_ path: String) -> String? { environment.flatMap { context.configs[$0.id]?.managedLock(path) } }
     /// Add is locked only when the whole `mcpServers` setting is.
@@ -104,6 +106,8 @@ public final class ToolsSettingsView: ScopedSettingsPage {
     // MARK: Body
 
     private func update() {
+        sentence.impliedMachine = environment?.id
+        sentence.refresh()
         guard let env = environment else {
             body = [SettingsSectionView(title: "MCP servers", rows: [])]
             return
@@ -389,7 +393,7 @@ public final class ToolsSettingsView: ScopedSettingsPage {
             b.action = { [weak self] in self?.write(McpServerNames.offPatch(raw, name, off: false, perServer: perServer), env: env.id) }
             return b
         }
-        var rows: [any SettingsGroupRow] = servers.map { server in
+        var rows: [McpAgentServerRowView] = servers.map { server in
             let added = server.isInT3(configs)
             let unsupported = server.transport == nil
             let off = McpServerNames.isAgentServerOff(raw, server.name)
@@ -415,7 +419,7 @@ public final class ToolsSettingsView: ScopedSettingsPage {
             row.control = turnOn(name)
             return row
         }
-        return make(rows, filter: filter)
+        return make([McpAgentTableView(rows: rows)], filter: filter)
     }
 
     // MARK: Remembered tool approvals
@@ -857,10 +861,20 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     private var lines: Int { 1 + (address == nil ? 0 : 1) + (sources == nil ? 0 : 1) }
-    func height(forWidth width: CGFloat) -> CGFloat { max(42, 16 + CGFloat(lines) * 20 + CGFloat(lines - 1) * 2) }
+    func height(forWidth width: CGFloat) -> CGFloat {
+        if width >= McpAgentTableView.wideWidth { return max(42, 12 + max(20, control?.intrinsicContentSize.height ?? 0)) }
+        return max(42, 16 + CGFloat(lines) * 20 + CGFloat(lines - 1) * 2)
+    }
+
+    /// The action column's width, the widest action in the table (`max-content` on a subgrid).
+    var actionWidth: CGFloat = 0
 
     override func layout() {
         super.layout()
+        if let columns = McpAgentTableView.columns(width: bounds.width, action: actionWidth) {
+            layoutWide(columns)
+            return
+        }
         var right = bounds.width - 16
         if let control {
             let s = control.intrinsicContentSize
@@ -878,6 +892,105 @@ final class McpAgentServerRowView: DSView, SettingsGroupRow {
             for logo in logos { logo.frame = NSRect(x: x, y: y + 3, width: 14, height: 14); x += 14 + 4 }
             if !logos.isEmpty { x += 2 } // the line's `gap-1.5` after the icons' `gap-1` (:1349)
             sources.frame = NSRect(x: x, y: y, width: max(0, 16 + w - x), height: 20)
+        }
+    }
+
+    private func layoutWide(_ c: McpAgentTableView.Columns) {
+        let y = (bounds.height - 20) / 2
+        if let control {
+            let s = control.intrinsicContentSize
+            control.frame = NSRect(x: c.action + c.actionWidth - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        }
+        icon.frame = NSRect(x: c.server, y: y + 2, width: 16, height: 16)
+        name.frame = NSRect(x: c.server + 24, y: y, width: max(0, c.address - 16 - c.server - 24), height: 20)
+        address?.frame = NSRect(x: c.address, y: y, width: c.from - 16 - c.address, height: 20)
+        var x = c.from
+        for logo in logos { logo.frame = NSRect(x: x, y: y + 3, width: 14, height: 14); x += 14 + 4 }
+        if !logos.isEmpty { x += 2 }
+        sources?.frame = NSRect(x: x, y: y, width: max(0, c.from + c.fromWidth - x), height: 20)
+    }
+}
+
+/// `Found in your agents` at 42rem and wider (`AGENT_GRID`, ToolsSettingsPanel.tsx:78-81 and 1285-1305 at 6316): the rows
+/// share four columns, Server `13rem`, Address or command `minmax(0,1fr)`, From `minmax(9rem,11.5rem)` and the action,
+/// `gap-x-4` inside `px-4`, under a header row (`px-4 py-2 text-xs text-muted-foreground/75 border-b`). Narrower, each
+/// row stacks its lines and the header hides.
+final class McpAgentTableView: DSView, SettingsGroupRow {
+    static let wideWidth: CGFloat = 672
+
+    struct Columns: Equatable {
+        var server: CGFloat, address: CGFloat, from: CGFloat, fromWidth: CGFloat, action: CGFloat, actionWidth: CGFloat
+    }
+
+    /// The grid's columns for a row `width` wide, or nil under 42rem.
+    static func columns(width: CGFloat, action: CGFloat) -> Columns? {
+        guard width >= wideWidth else { return nil }
+        let inner = width - 32, gaps: CGFloat = 48, server: CGFloat = 208
+        // `minmax(9rem,11.5rem)` grows to its limit before the `1fr` column takes what is left.
+        let fromWidth = max(144, min(184, inner - gaps - server - action))
+        let addressWidth = max(0, inner - gaps - server - action - fromWidth)
+        let address = 16 + server + 16
+        let from = address + addressWidth + 16
+        return Columns(server: 16, address: address, from: from, fromWidth: fromWidth, action: from + fromWidth + 16, actionWidth: action)
+    }
+
+    let rows: [McpAgentServerRowView]
+    private let headings = ["Server", "Address or command", "From"].map {
+        LabelView($0, font: DSFont.ui(12), color: Themed.color(\.mutedForeground, 0.75))
+    }
+    private var dividers: [CALayer] = []
+
+    init(rows: [McpAgentServerRowView]) {
+        self.rows = rows
+        super.init(frame: .zero)
+        let action = rows.map { $0.control?.intrinsicContentSize.width ?? 0 }.max() ?? 0
+        for row in rows { row.actionWidth = action; addSubview(row) }
+        for h in headings { h.lineHeight = 16; h.setAccessibilityElement(false); addSubview(h) }
+        dividers = rows.map { _ in
+            let l = CALayer()
+            l.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+            layer?.addSublayer(l)
+            return l
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private static let headerHeight: CGFloat = 32
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let header = width >= Self.wideWidth ? Self.headerHeight + 1 : 0
+        return header + rows.reduce(0) { $0 + $1.height(forWidth: width) } + CGFloat(max(0, rows.count - 1))
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        let color = SettingsGroupView.dividerColor(dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark)).cgColor(in: self)
+        for d in dividers { d.backgroundColor = color }
+    }
+
+    override func layout() {
+        super.layout()
+        let columns = Self.columns(width: bounds.width, action: rows.first?.actionWidth ?? 0)
+        var y: CGFloat = 0
+        for h in headings { h.isHidden = columns == nil }
+        if let c = columns {
+            let xs = [c.server, c.address, c.from]
+            let ends = [c.address - 16, c.from - 16, c.from + c.fromWidth]
+            for (i, h) in headings.enumerated() { h.frame = NSRect(x: xs[i], y: 8, width: max(0, ends[i] - xs[i]), height: 16) }
+            y = Self.headerHeight
+        }
+        for (i, row) in rows.enumerated() {
+            // The header's `border-b`, then each later row's `border-t`.
+            let divided = i > 0 || columns != nil
+            dividers[i].isHidden = !divided
+            if divided {
+                dividers[i].frame = CGRect(x: 0, y: y, width: bounds.width, height: 1)
+                y += 1
+            }
+            let h = row.height(forWidth: bounds.width)
+            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+            y += h
         }
     }
 }

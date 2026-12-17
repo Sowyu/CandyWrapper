@@ -33,7 +33,9 @@ public final class ConcernSettingsView: SettingsPageBase {
             default: GeneralSettingsView(context: context, groups: groups)
             }
         }
+        worktreeAdvanced = section == .worktrees ? Self.mergeWorktreeCreation(sources) : nil
         super.init(context: context)
+        worktreeAdvanced?.onHeightChange = { [weak self] in self?.onHeightChange?() }
         let clientOnly = [.general, .chat, .diffs, .about].contains(section)
         for (slice, source) in zip(slices, sources) {
             (source as? GeneralSettingsView)?.usesBoundary = !clientOnly
@@ -48,7 +50,35 @@ public final class ConcernSettingsView: SettingsPageBase {
             Self.orderRows(slice, source: source)
             source.onHeightChange = { [weak self] in self?.onHeightChange?() }
         }
-        items = sources
+        // The first Storage slice gave Worktree location to Creation; it stays in `sources` for the row's binding.
+        items = section == .worktrees ? Array(sources.dropFirst()) : sources
+    }
+
+    private var worktreeAdvanced: SettingsAdvancedRows?
+
+    /// Builds 6316's Creation card in the General slice (`sources[1]`): Worktree location from the Storage slice
+    /// (`sources[0]`), Start from remote, then Submodules inside an Advanced fold (WorktreesSettings.tsx:58-72). It
+    /// lives outside Storage so a server without storage cleanup still shows it, as T3 does.
+    static func mergeWorktreeCreation(_ sources: [SettingsPageBase]) -> SettingsAdvancedRows? {
+        guard sources.count > 1, let storage = sources.first, let general = sources.dropFirst().first,
+              let location = storage.anchors["storage-worktrees-location"] as? NSView & SettingsGroupRow,
+              let origin = general.anchors["start-from-origin"] as? NSView & SettingsGroupRow,
+              let submodules = general.anchors["worktree-submodules"] as? NSView & SettingsGroupRow,
+              let creation = general.anchors["projects-and-threads"] as? SettingsSectionView else { return nil }
+        for item in storage.items + general.items {
+            guard let s = item as? SettingsSectionView else { continue }
+            s.group.rows = s.group.rows.filter { $0 !== location && $0 !== submodules }
+        }
+        if let defaults = general.anchors["project-defaults"] { general.items.removeAll { $0 === defaults } }
+        storage.anchors["storage-worktrees-location"] = nil
+        let advanced = SettingsAdvancedRows(rows: [submodules])
+        var rows = creation.group.rows
+        let at = rows.firstIndex { $0 === origin } ?? 0
+        rows.insert(location, at: at)
+        rows.insert(advanced, at: at + 2)
+        creation.group.rows = rows
+        general.anchors["storage-worktrees-location"] = location
+        return advanced
     }
 
     public override func refresh() {
@@ -57,6 +87,8 @@ public final class ConcernSettingsView: SettingsPageBase {
     }
     public override func didShow() { sources.forEach { $0.didShow() } }
     public override func anchor(_ id: String) -> NSView? {
+        // A search jump opens the fold first (AdvancedSettings.tsx `targetIds`).
+        if id == "worktree-submodules" { worktreeAdvanced?.setOpen(true) }
         for source in sources {
             if let target = source.anchor(id), DitherSettingsSectionView.isShown(target, in: source) { return target }
         }
@@ -139,8 +171,12 @@ public final class ConcernSettingsView: SettingsPageBase {
         ]
         case .devices: return [.init(.integrations, scope: true, [G("devices", nil), G("device-sources", nil), G("device-hosts", nil)])]
         case .worktrees: return [
-            .init(.storage, scope: true, [G("storage-notice", nil), G("storage-worktrees", "Creation", rows: ["storage-worktrees-location"])]),
-            .init(.general, [G("projects-and-threads", "Defaults", rows: ["start-from-origin"]), G("project-defaults", "Submodules", rows: ["worktree-submodules"])]),
+            // 6316 WorktreesSettings.tsx:58-72: one Creation card. `mergeWorktreeCreation` moves Worktree location
+            // into the General slice's card, so the first Storage slice only keeps its binding alive.
+            .init(.storage, [G("storage-worktrees", nil, rows: ["storage-worktrees-location"])]),
+            .init(.general, scope: true, [G("projects-and-threads", "Creation", rows: ["storage-worktrees-location", "start-from-origin", "worktree-submodules"]),
+                                              // Builds the Submodules row for Creation; `mergeWorktreeCreation` then drops the emptied section.
+                                              G("project-defaults", nil, rows: [])]),
             .init(.sourceControl, [G("source-control-text-generation", "Branches", rows: ["worktree-branch-naming"])]),
             .init(.storage, [G("storage-notice", nil), G("storage-worktrees", "Cleanup", rows: ["storage-worktree-mode", "storage-worktree-after-days", "storage-worktree-settled-after-days", "storage-worktree-on-merge", "storage-worktree-on-delete", "storage-worktree-unchanged", "storage-worktree-keep-when"])])
         ]
@@ -163,7 +199,7 @@ public final class ConcernSettingsView: SettingsPageBase {
             }
             return [.init(.providers, scope: true)]
         case .sourceControl: return [.init(.sourceControl, scope: true, [G("source-control-defaults", nil), G("source-control", nil),
-            G("Version Control", nil), G("Source Control Providers", nil), G("Server environment", nil),
+            G("Version Control", nil), G("Source control providers", nil), G("Server environment", nil),
             // `IssueTrackerSettings` after discovery (SourceControlSettings.tsx:658-660).
             G("issue-trackers", nil),
             G("source-control-text-generation", "Writing", rows: ["source-control-writer-model", "source-control-writing-style"])])]

@@ -131,8 +131,8 @@ public enum ProjectSettings {
 
     // MARK: Providers
 
-    /// `DEFAULT_DISABLED_PROVIDER_DRIVERS` (settings.ts:1356-1360).
-    public static let defaultDisabledDrivers: Set<String> = ["cursor", "grok", "muse", "pi", "opencode", "antigravity"]
+    /// `DEFAULT_DISABLED_PROVIDER_DRIVERS` (6316 settings.ts:2031-2035). Grok stays: 6316 turns it off outright (:2050).
+    public static let defaultDisabledDrivers: Set<String> = ["cursor", "fx", "kiro", "grok", "muse", "pi", "opencode", "antigravity"]
 
     /// A project's own `providerInstances[id].enabled` (contracts settings.ts:975-1021, 2994), nil when it inherits.
     /// `resolveProjectProviderInstanceEnabled` (settings.ts:1398-1414) uses it before the machine-wide value.
@@ -165,6 +165,7 @@ public enum ProjectSettings {
     /// `resolveProviderInstanceEnabled`: an explicit false on the envelope or in the config wins, then the
     /// envelope, the config, and the driver's default.
     public static func providerInstanceEnabled(_ instance: JSONValue) -> Bool {
+        if instance["driver"]?.stringValue == "grok" { return false }
         let configEnabled = instance["config"]?["enabled"]?.boolValue
         let enabled = instance["enabled"]?.boolValue
         if enabled == false || configEnabled == false { return false }

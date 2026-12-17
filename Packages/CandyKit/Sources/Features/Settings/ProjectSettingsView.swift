@@ -23,7 +23,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
     private var repositories: ProjectRepositoriesSection!
     private var danger: SettingsSectionView!
     private let dangerButton = ButtonView("Remove project", icon: .trash2, variant: .destructiveOutline, size: .sm)
-    private let addAction = ButtonView("Add action", icon: .plus, variant: .outline, size: .xs)
+    private let addAction = ButtonView("Add", icon: .plus, variant: .outline, size: .sm)
     private var savingActions = false
     /// The open Add/Edit Action dialog.
     private var openEditor: ProjectActionEditor?
@@ -95,16 +95,19 @@ public final class ProjectSettingsView: ScopedSettingsPage {
             body = [list]
             return
         }
-        if let choices {
-            let n: NSView & SettingsGroupRow = DesignGeometry.usesClassic(self)
-                ? SettingsScopeNoticeView("Choose a project to manage its name, icon, checkouts and actions.", choices: choices)
-                : SettingsProjectChoicesView(context: context)
+        if let choices, DesignGeometry.usesClassic(self) {
+            let n = SettingsScopeNoticeView("Choose a project to manage its name, icon, checkouts and actions.", choices: choices)
             scopeNotice = n
             body = [n]
             return
         }
+        if choices != nil {
+            showChooser()
+            return
+        }
         if scopeNotice != nil {
             scopeNotice = nil
+            gap = DesignGeometry.usesClassic(self) ? 24 : 32
             body = [notice, info, overview, defaults, actions, repositories.section, checkouts, danger]
         }
         notice.message = message ?? ""
@@ -171,6 +174,47 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         dangerButton.title = hasOtherMembers ? "Remove checkout" : members.count > 1 ? "Remove all entries" : "Remove project"
         dangerButton.isEnabled = canEditGroup
         row?.needsLayout = true
+        updateActions()
+    }
+
+    // MARK: No project picked (6316 ProjectsSettings.tsx:57-86)
+
+    private lazy var chooserEmpty: PageEmptyStateView = {
+        let empty = PageEmptyStateView(icon: .folderOpen, title: "Choose a project",
+                                       detail: "Choose a project to manage its name, icon, checkouts and actions.")
+        let add = ButtonView("Add project", icon: .folderPlus, variant: .outline, size: .sm)
+        add.iconSize = 16
+        add.action = { [weak self] in self?.context.addProject?() }
+        empty.accessory = add
+        return empty
+    }()
+    private let importRow: SettingsRowView = {
+        let open = ButtonView("Open", variant: .outline, size: .sm)
+        return SettingsRowView(title: "Import projects and their threads", detail: "", control: open)
+    }()
+    private lazy var importSection = headless("import-projects", [importRow])
+
+    /// `selectSingleEnvironmentScope`: the chosen environment, else the primary, else the first connected.
+    private var importEnvironment: SettingsScopeEnvironment? {
+        let scope = context.scope
+        if let machine = scope.selection.machine { return scope.environments.first { $0.id == machine && $0.connected } }
+        return scope.connected.first { $0.id == scope.primaryId } ?? scope.connected.first
+    }
+
+    /// The empty state, the import card, "Your projects" and the environment's default actions, `gap-4` apart.
+    private func showChooser() {
+        let choices = SettingsProjectChoicesView(context: context)
+        let projects = SettingsSectionView(title: "Your projects", rows: [choices], variant: .plain)
+        scopeNotice = choices
+        let environment = importEnvironment
+        importRow.detail = environment?.label ?? ""
+        (importRow.control as? ButtonView)?.action = { [weak self] in
+            guard let id = self?.importEnvironment?.id else { return }
+            self?.context.openWelcome?(id)
+        }
+        gap = 16
+        body = [chooserEmpty] + (environment == nil ? [] : [importSection]) + (choices.count > 0 ? [projects] : []) + [actions]
+        setHidden(actions, false)
         updateActions()
     }
 
@@ -293,21 +337,34 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         importAction.action = { [weak self] in self?.showImportScripts() }
         addAction.iconSize = 14
         addAction.action = { [weak self] in self?.openEditor(nil) }
-        let header = SettingsRowView(title: "Actions", detail: "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-                                     control: SettingsControlGroup([importAction, addAction], gap: 6))
-        _ = bindServerRow(header, keys: ["defaultProjectScripts"], reset: "Actions")
+        // 6316 ProjectActionsSettings.tsx:180-245: the import menu in the header, the list, then an "Add action" row.
+        addActionRow.titleIcon = IconView(name: .plus, size: 14, strokeColor: Themed.color(\.mutedForeground))
+        addActionRow.titleIconGap = 8
+        _ = bindServerRow(addActionRow, keys: ["defaultProjectScripts"], reset: "Actions")
         // `onResetOverride`: back to the environment's list, with the shortcuts that leaves behind.
-        if let slot = header.accessories.last as? ResetSlot {
+        if let slot = addActionRow.accessories.last as? ResetSlot {
             slot.action = { [weak self] in self?.persist(transform: { _ in nil }, scriptId: nil, keybinding: nil) }
         }
-        let s = SettingsSectionView(title: "Actions", rows: [header])
+        let s = SettingsSectionView(title: "Actions", rows: [addActionRow])
+        s.headerAction = importAction
         anchors["project-actions"] = s
         return s
     }
 
+    private lazy var addActionRow = SettingsRowView(title: "Add action", detail: "", control: addAction)
+
     private var actionTargets: [ProjectActionsLogic.Target] {
         let scope = context.scope
         let byId = Dictionary(scope.connected.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if !scope.isProjectScope {
+            // Default actions (ProjectActionsSettings.tsx:180-190): the environment's `defaultProjectScripts`.
+            return scope.connected.compactMap { e in
+                guard let s = e.settings else { return nil }
+                let others = scope.projects.flatMap(\.members).filter { $0.environmentId == e.id }.map { (id: $0.projectId, scripts: $0.scripts) }
+                return ProjectActionsLogic.Target(environmentId: e.id, settings: s, keybindings: context.configs[e.id]?.keybindings ?? [],
+                                                  otherProjects: others)
+            }
+        }
         return members.compactMap { m in
             guard let e = byId[m.environmentId], let s = e.settings, e.capabilities.contains("projectSettingsOverrides") else { return nil }
             let others = scope.projects.flatMap(\.members).filter { $0.environmentId == m.environmentId && $0.projectId != m.projectId }
@@ -320,16 +377,20 @@ public final class ProjectSettingsView: ScopedSettingsPage {
     private var shownScripts: [ProjectScript] { ProjectScript.list(context.scope.values["defaultProjectScripts"]) }
 
     private func updateActions() {
-        guard let header = actions.group.rows.first else { return }
         let targets = context.scope.targets
         let scripts = shownScripts
         let mixed = targets.contains { ProjectScript.list($0.settings["defaultProjectScripts"]) != scripts }
+        let environmentScope = !context.scope.isProjectScope
+        actions.title = environmentScope ? "Default actions" : "Actions"
+        actions.sectionDescription = environmentScope ? "Inherited by every project on this environment unless overridden." : nil
+        addActionRow.detail = environmentScope ? "Runs in each project's checkout or worktree, with an optional shortcut."
+            : "Runs in this checkout or its worktree, with an optional shortcut."
         addAction.isEnabled = !savingActions && context.scope.canWrite && !targets.isEmpty
         let keybindings = context.scope.target.flatMap { context.configs[$0.environmentId]?.keybindings } ?? []
-        var rows: [any SettingsGroupRow] = [header]
+        var rows: [any SettingsGroupRow] = []
         if mixed {
-            rows.append(SettingsRowView(title: "Different actions across environments",
-                                        detail: "Choose one environment to edit its list. Adding an action here adds it on every selected environment."))
+            rows.append(SettingsRowView(title: "Different actions across checkouts",
+                                        detail: "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout."))
         } else if scripts.isEmpty {
             rows.append(SettingsGroupNote("No actions configured."))
         } else {
@@ -341,6 +402,7 @@ public final class ProjectSettingsView: ScopedSettingsPage {
                 rows.append(r)
             }
         }
+        rows.append(addActionRow)
         if let contents = projectFileContents, ProjectActionsLogic.validatedFileScripts(contents) == nil {
             rows.append(SettingsRowView(title: "t3.json is invalid", detail: "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values."))
         }

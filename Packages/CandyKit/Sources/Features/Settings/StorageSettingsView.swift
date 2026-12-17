@@ -337,7 +337,8 @@ public final class StorageSettingsView: ScopedSettingsPage {
     private func buildWorktrees() -> SettingsSectionView {
         // `WorktreesDirectoryRow`: commits on blur when edited.
         let input = InputView(placeholder: "Default", text: "", size: .sm)
-        input.frame.size = NSSize(width: 256, height: 28)
+        // T3's `Input` has no width class here, so it takes Chromium's default text field width, 178pt in 6316.
+        input.frame.size = NSSize(width: 178, height: 28)
         input.setAccessibilityLabel("Worktree location")
         locationRow = row("storage-worktrees-location",
                           detail: ThemeRuntime.isDither(dark: NSApp.effectiveAppearance.isDark)

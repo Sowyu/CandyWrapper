@@ -77,6 +77,13 @@ public struct SourceControlDiscoveryItem: Equatable, Sendable {
         }
     }
 
+    /// The signed-in account, which the row blurs until clicked (`RedactedAccount`, SourceControlSettings.tsx:101-111).
+    var authenticatedAccount: (account: String, detail: String?)? {
+        guard status == "available", auth?["status"]?.stringValue == "authenticated",
+              let account = optionValue(auth?["account"])?.stringValue else { return nil }
+        return (account, optionValue(auth?["detail"])?.stringValue)
+    }
+
     var badge: String? { notReady ? "Coming Soon" : authStatus == "unauthenticated" ? "Not authenticated" : nil }
 
     var icon: IconDefinition? {
@@ -85,10 +92,14 @@ public struct SourceControlDiscoveryItem: Equatable, Sendable {
         case "gitlab": IconName.brandGitLab.definition
         case "forgejo": IconName.brandForgejo.definition
         case "git": IconName.brandGit.definition
-        // ponytail: Azure DevOps, Bitbucket and Jujutsu glyphs are not in the icon set; their rows show the dot alone
+        case "cursor-origin": SourceControlMarks.cursorOrigin
+        // ponytail: Azure DevOps and Bitbucket glyphs are not in the icon set; their rows show the dot alone
         default: nil
         }
     }
+
+    /// Rows with a mark beside the status dot: an icon, or Jujutsu's drawn tile (`JujutsuMarkView`).
+    var hasMark: Bool { icon != nil || kind == "jj" }
 }
 
 /// Settings > Source Control (SourceControlSettings.tsx, ProjectDefaultsSettings.tsx with
@@ -100,7 +111,7 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
     private var scanning = false
     private var scannedEnvironment: String?
     private let vcsSection = SettingsSectionView(title: "Version Control", rows: [])
-    private let providersSection = SettingsSectionView(title: "Source Control Providers", rows: [])
+    private let providersSection = SettingsSectionView(title: "Source control providers", rows: [])
     private let emptySection = SettingsSectionView(title: "Server environment", rows: [])
     private let scanButton = ButtonView(nil, icon: .refreshCw, variant: .ghostMuted, size: .iconXs)
     private var expanded: Set<String> = []
@@ -364,10 +375,13 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         guard has else { return }
         vcsSection.title = "Version Control\(suffix)"
         vcsSection.headerAction = vcs.isEmpty ? nil : scanButton
-        providersSection.title = vcs.isEmpty ? "Source Control Providers\(suffix)" : "Source Control Providers"
+        // 6316 SourceControlSettings.tsx:634-637.
+        providersSection.title = vcs.isEmpty ? "Source control providers\(suffix)" : "Source control providers"
         providersSection.headerAction = vcs.isEmpty ? scanButton : nil
         anchors["source-control"] = vcs.isEmpty ? providersSection : vcsSection
-        vcsSection.group.rows = vcs.map { item in discoveryRow(item, details: item.kind == "git" ? fetchIntervalView() : nil) }
+        // 6316 passes no details to a version control row (SourceControlSettings.tsx:619-621): the Git fetch
+        // interval moved to Background activity.
+        vcsSection.group.rows = vcs.map { item in discoveryRow(item, details: nil) }
         let env = environmentId!
         let rescan: () -> Void = { [weak self] in self?.scan() }
         providersSection.group.rows = providers.map { item in
@@ -385,7 +399,6 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
                 return discoveryRow(item, details: nil)
             }
         }
-        if let gitRow = vcsSection.group.rows.first(where: { ($0 as? SourceControlDiscoveryRow)?.item.kind == "git" }) { anchors["git-fetch-interval"] = gitRow }
         // One search item per host with settings, `source-control-host-<kind>` (settingsSearch.ts:115-145 at 3669).
         for row in providersSection.group.rows {
             if let kind = (row as? SourceControlDiscoveryRow)?.item.kind { anchors[Self.hostSearchPrefix + kind] = row }
@@ -393,7 +406,13 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
     }
 
     private func discoveryRow(_ item: SourceControlDiscoveryItem, details: (NSView & SettingsGroupRow)?) -> SourceControlDiscoveryRow {
-        let row = SourceControlDiscoveryRow(item: item, details: details)
+        var offered: SourceControlDiscoveryRow.Offered?
+        if item.isProvider, let env = environmentId {
+            let saved = context.configs[env]?.settings.raw["offeredSourceControlProviders"]
+            offered = (Self.isOffered(saved, kind: item.kind), context.scope.environments.first { $0.id == env }?.canWrite == true,
+                       { [weak self] on in self?.setOffered(item.kind, on, env: env) })
+        }
+        let row = SourceControlDiscoveryRow(item: item, details: details, offered: offered)
         row.isExpanded = expanded.contains(item.kind)
         row.onToggle = { [weak self, weak row] in
             guard let self, let row else { return }
@@ -408,46 +427,35 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         return row
     }
 
-    /// Opens a discovery row (a settings search jump to the git fetch interval or the GitHub token).
+    /// `isSourceControlProviderOffered` (6316 client-runtime operations/projects.ts:204-209): an unset host is off,
+    /// except GitHub, the first built-in host (source-control-definitions registry.ts:19-27).
+    static func isOffered(_ saved: JSONValue?, kind: String) -> Bool {
+        saved?[kind]?.boolValue ?? (kind == "github")
+    }
+
+    /// Writes one host's offer to the discovery environment, as T3 patches only that environment.
+    private func setOffered(_ kind: String, _ on: Bool, env: String) {
+        guard let request = context.request else { return }
+        Task { [weak self] in
+            do {
+                let result = try await request(env, "server.updateSettings", .object(["patch": .object(["offeredSourceControlProviders": .object([kind: .bool(on)])])]))
+                self?.context.applySettings?(env, result)
+            } catch {
+                self?.context.toast?("Could not save source control providers", "\(error)", .error)
+                self?.updateDiscovery()
+            }
+        }
+    }
+
+    /// Opens a discovery row (a settings search jump to a host's settings, such as the GitHub token).
     public override func anchor(_ id: String) -> NSView? {
         let host = id.hasPrefix(Self.hostSearchPrefix) ? String(id.dropFirst(Self.hostSearchPrefix.count)) : nil
-        if id == "git-fetch-interval" { expanded.insert("git") }
-        if let host { expanded.insert(host) }
-        if id == "git-fetch-interval" || host != nil { updateDiscovery(); onHeightChange?() }
+        if let host { expanded.insert(host); updateDiscovery(); onHeightChange?() }
         return super.anchor(id)
     }
 
     /// `sourceControlHostSettingsSearchId` (settingsSearch.ts:115).
     static let hostSearchPrefix = "source-control-host-"
-
-    /// `GitFetchIntervalSettings`: seconds, step 5, the shared policy note, and a reset to the profile's interval.
-    private func fetchIntervalView() -> IntervalDetailView {
-        let v = IntervalDetailView(title: "Git fetch interval", detail: "Refresh remote branches in the background. Set to 0 to avoid automatic Git prompts.",
-                                   policy: "This interval is configured for Git only. The shared Background activity policy still decides whether Git refreshes may run when the timer fires. Custom intervals appear as Advanced in General settings.",
-                                   step: 5)
-        let s = server
-        let seconds = (BackgroundActivity.resolveServer(s).automaticGitFetchInterval / 1000).rounded()
-        let preset = (BackgroundActivity.presets[BackgroundActivity.baseProfile(s["backgroundActivity"])]!.automaticGitFetchInterval / 1000).rounded()
-        v.field.value = seconds
-        v.reset.isShown = seconds != preset
-        v.field.onChange = { [weak self] value in
-            guard let self else { return }
-            let ms = BackgroundActivity.normalizeIntervalSeconds(value) * 1000
-            self.context.patchServer(["backgroundActivity": BackgroundActivity.overrideSettings(self.server, ["automaticGitFetchInterval": .number(ms)])])
-        }
-        v.reset.action = { [weak self] in
-            guard let self else { return }
-            var ba = BackgroundActivity.overrideSettings(self.server, [:])
-            if case .object(var o) = ba, case .object(var overrides)? = o["overrides"] {
-                overrides.removeValue(forKey: "automaticGitFetchInterval")
-                o["overrides"] = .object(overrides)
-                ba = .object(o)
-            }
-            self.context.patchServer(["backgroundActivity": ba])
-        }
-        v.inertReason = context.scope.inertReason(for: ["backgroundActivity"])
-        return v
-    }
 
     // MARK: Text generation (SourceControlWritingSettings.tsx, BranchNamingSettings.tsx)
 
@@ -456,7 +464,8 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
         let (naming, _) = serverSelect("worktree-branch-naming", "Choose how new worktree branches are named from your first message.",
                                        key: "branchNamingMode", options: modes, width: nil, reset: "branch naming")
         let prefix = InputView(placeholder: "No prefix", text: "", size: .sm)
-        prefix.frame.size = NSSize(width: 224, height: 28)
+        // Chromium's default text field width, as T3's `Input` has no width class (BranchNamingSettings.tsx:105).
+        prefix.frame.size = NSSize(width: 178, height: 28)
         prefix.setAccessibilityLabel("Branch prefix")
         let prefixRow = row(nil, title: "Branch prefix", detail: "For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.", control: prefix)
         _ = bindServerRow(prefixRow, keys: ["branchNamePrefix"], reset: "branch prefix")
@@ -737,11 +746,17 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
         didSet { details?.isHidden = !isExpanded; toggle.setIconRotation(isExpanded ? 180 : 0); toggle.setAccessibilityExpanded(isExpanded); needsLayout = true }
     }
 
-    init(item: SourceControlDiscoveryItem, details: (NSView & SettingsGroupRow)?) {
+    typealias Offered = (checked: Bool, enabled: Bool, onChange: @MainActor (Bool) -> Void)
+    private var account: UsageRedactedTextView?
+    private var accountDetail: LabelView?
+
+    init(item: SourceControlDiscoveryItem, details: (NSView & SettingsGroupRow)?, offered: Offered? = nil) {
         self.item = item
         self.details = details
         if let icon = item.icon {
             mark = IconView(definition: icon, size: 18, color: Themed.color(\.foreground, 0.8))
+        } else if item.kind == "jj" {
+            mark = JujutsuMarkView()
         } else {
             mark = DSView()
         }
@@ -753,7 +768,7 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
         addSubview(mark)
         dot.cornerRadius = 4
         dot.backgroundColor = item.dot.cgColor
-        if item.icon != nil {
+        if item.hasMark {
             dot.borderWidth = 2
             dot.borderColor = Themed.color(\.background).cgColor
         }
@@ -769,6 +784,20 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
             addSubview(v)
         }
         summary.text = item.summary
+        if let signedIn = item.authenticatedAccount {
+            // "Authenticated as", the blurred account, then "· detail", `gap-x-1` (SourceControlSettings.tsx:192-210).
+            summary.text = "Authenticated as"
+            let a = UsageRedactedTextView(signedIn.account, revealTooltip: "Click to reveal account", hideTooltip: "Click to hide account")
+            a.setAccessibilityLabel("Toggle source control account visibility")
+            account = a
+            addSubview(a)
+            if let detail = signedIn.detail {
+                let t = LabelView("· " + detail, font: DSFont.ui(12), color: Themed.color(\.mutedForeground, 0.8))
+                t.lineHeight = 18
+                accountDetail = t
+                addSubview(t)
+            }
+        }
         summary.font = DSFont.ui(12)
         summary.lineHeight = 18
         summary.color = Themed.color(\.mutedForeground, 0.8)
@@ -780,6 +809,15 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
         availability.isEnabled = false
         availability.setAccessibilityLabel("\(item.label) availability")
         availability.isHidden = item.notReady
+        if let offered {
+            // A host's switch says whether the add and publish project pickers offer it (SourceControlSettings.tsx:343-357).
+            availability.isOn = offered.checked
+            availability.isEnabled = offered.enabled
+            availability.isHidden = false
+            availability.setAccessibilityLabel("Offer \(item.label) when adding or publishing a project")
+            availability.setTooltip("Offer when adding or publishing a project")
+            availability.onChange = offered.onChange
+        }
         for v in [label, version, summary, toggle, availability] as [NSView] { addSubview(v) }
         details.map(addSubview)
         details?.isHidden = true
@@ -815,7 +853,7 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
         let summaryH = summary.height(forWidth: textWidth)
         let headerH = 12 + 20 + 4 + summaryH + 12
         var x: CGFloat = 16
-        if item.icon != nil {
+        if item.hasMark {
             mark.frame = NSRect(x: x + 1, y: 13, width: 18, height: 18)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             dot.frame = CGRect(x: x - 2 - 2, y: 12 - 2 - 2, width: 8 + 4, height: 8 + 4)
@@ -841,6 +879,15 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
             badge.frame = NSRect(x: x, y: 12 + (20 - s.height) / 2, width: s.width, height: s.height)
         }
         summary.frame = NSRect(x: 16, y: 36, width: textWidth, height: summaryH)
+        if let account {
+            let lead = ceil(("Authenticated as" as NSString).size(withAttributes: [.font: DSFont.ui(12)]).width)
+            let aw = min(account.intrinsicContentSize.width, max(0, textWidth - lead - 4))
+            account.frame = NSRect(x: 16 + lead + 4, y: 37, width: aw, height: 16)
+            if let accountDetail {
+                let x = account.frame.maxX + 4
+                accountDetail.frame = NSRect(x: x, y: 36, width: max(0, 16 + textWidth - x), height: 18)
+            }
+        }
         var cx = w - 16
         if !availability.isHidden {
             let s = availability.intrinsicContentSize
@@ -859,53 +906,7 @@ final class SourceControlDiscoveryRow: DSView, SettingsGroupRow {
         restyleHover(transitioning: false)
         if item.badge == "Not authenticated" { badge?.variant = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? .warning : .secondary }
         dot.backgroundColor = item.dot.cgColor(in: self)
-        if item.icon != nil { dot.borderColor = Themed.color(\.background).cgColor(in: self) }
-    }
-}
-
-/// An interval field inside a row's details (`GitFetchIntervalSettings`, the health check row's control):
-/// the title with the policy info and reset, the description, then the number field and "seconds".
-final class IntervalDetailView: DSView, SettingsGroupRow {
-    private let title = LabelView("", font: DSFont.ui(12, weight: .medium), color: Themed.color(\.foreground))
-    private let detail = TextBlockView()
-    private let info = ButtonView(nil, icon: .info, variant: .ghostMuted, size: .iconMicro)
-    let reset = ResetSlot(label: "fetch interval")
-    let field: NumberFieldView
-    private let unit = LabelView("seconds", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
-    var inertReason: String? { didSet { field.isEnabled = inertReason == nil; field.setTooltip(inertReason) } }
-
-    init(title text: String, detail description: String, policy: String, step: Double) {
-        field = NumberFieldView(value: 0, size: .sm)
-        super.init(frame: .zero)
-        field.step = step
-        field.range = 0 ... .infinity
-        field.setAccessibilityLabel("Automatic Git fetch interval in seconds")
-        title.text = text
-        title.lineHeight = 16
-        detail.text = description
-        detail.font = DSFont.ui(12)
-        detail.lineHeight = 18
-        detail.color = Themed.color(\.mutedForeground)
-        info.iconSize = 14
-        info.setAccessibilityLabel("Background policy details")
-        _ = TooltipController.attach(to: info, text: policy, delay: 0.2)
-        unit.lineHeight = 16
-        for v in [title, detail, info, reset, field, unit] as [NSView] { addSubview(v) }
-    }
-
-    func height(forWidth width: CGFloat) -> CGFloat { max(20 + 4 + detail.height(forWidth: max(0, width - 128 - 8 - 56 - 12)), 28) }
-
-    override func layout() {
-        super.layout()
-        let w = bounds.width
-        unit.frame = NSRect(x: w - ceil(unit.textWidth) - 1, y: 6, width: ceil(unit.textWidth) + 1, height: 16)
-        field.frame = NSRect(x: unit.frame.minX - 8 - 128, y: 0, width: 128, height: 28)
-        let tw = ceil(title.textWidth) + 1
-        title.frame = NSRect(x: 0, y: 2, width: tw, height: 16)
-        info.frame = NSRect(x: tw + 4, y: 0, width: 20, height: 20)
-        reset.frame = NSRect(x: tw + 4 + 20 + 4, y: 0, width: 20, height: 20)
-        let dw = max(0, field.frame.minX - 12)
-        detail.frame = NSRect(x: 0, y: 24, width: dw, height: detail.height(forWidth: dw))
+        if item.hasMark { dot.borderColor = Themed.color(\.background).cgColor(in: self) }
     }
 }
 

@@ -173,6 +173,14 @@ public struct SettingsScopeState: Equatable, Sendable {
     /// The representative environment: the primary, else the first connected.
     public var representative: SettingsScopeEnvironment? { connected.first { $0.id == primaryId } ?? connected.first }
 
+    /// `selectSingleEnvironmentScope`, for Providers and Tools: the chosen environment, else the primary, else the first connected.
+    public var singleEnvironment: SettingsScopeEnvironment? {
+        if let machine = selection.machine { return environments.first { $0.id == machine && $0.connected && $0.settings != nil } }
+        let ids = environmentIds
+        let candidates = environments.filter { ids.contains($0.id) }
+        return candidates.first { $0.id == primaryId && $0.connected } ?? candidates.first { $0.connected && $0.settings != nil }
+    }
+
     /// `resolveScopedSettingsTargets`: members at a project scope, environments otherwise.
     public var targets: [Target] {
         let byId = Dictionary(connected.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
