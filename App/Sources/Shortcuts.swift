@@ -43,8 +43,8 @@ final class Shortcuts {
     var nested: (() -> Shortcuts?)?
     static let sideChatPaneCommands: Set<String> = ["rightPanel.toggle", "rightPanel.close", "rightPanel.toggleMaximized"]
     /// useChatShortcuts.ts `isBlockedByOpenLayer`, useThreadLifecycle.tsx, IssuesPage.tsx and PullRequestsPage.tsx
-    /// at 6347 (#46781, #46993, #47026, #47079).
-    static let blockedByOpenLayer: Set<String> = ["rightPanel.close", "rightPanel.toggle", "terminal.toggle",
+    /// at 6347 (#46781, #46993, #47026, #47079, #49170).
+    static let blockedByOpenLayer: Set<String> = ["rightPanel.close", "rightPanel.toggle", "rightPanel.toggleMaximized", "terminal.toggle",
                                                   "thread.settle", "thread.pin", "thread.regenerateTitle"]
     /// The commands and key handlers the thread view registered (`registerChat`), which a side chat holds back.
     private var chatCommands: Set<String> = []

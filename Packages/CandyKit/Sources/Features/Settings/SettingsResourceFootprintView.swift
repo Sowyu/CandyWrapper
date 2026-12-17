@@ -24,7 +24,11 @@ final class SettingsResourceFootprintView: BoxView, SettingsGroupRow {
         stats = [
             Metric(.cpu, "Current CPU", value("currentCpuPercent") { String(format: "%.1f%%", $0) }, detail("cpuTimeMs") { DiagnosticsFormat.cpuTime($0 / 1000) + " observed CPU time" }),
             Metric(.memoryStick, "Resident memory", value("currentRssBytes", Self.bytes), detail("peakRssBytes") { Self.bytes($0) + " combined process peaks" }),
-            Metric(.activity, "Process count", value("processCount") { String(Int($0)) }, all.map { "\($0["processStarts"]?.intValue ?? 0) starts · \($0["processExits"]?.intValue ?? 0) exits" }),
+            Metric(.activity, "Process count", value("processCount") { String(Int($0)) }, all.map { t3 in
+                // Each count takes its own plural (#43922).
+                let starts = t3["processStarts"]?.intValue ?? 0, exits = t3["processExits"]?.intValue ?? 0
+                return "\(starts) \(starts == 1 ? "start" : "starts") · \(exits) \(exits == 1 ? "exit" : "exits")"
+            }),
             Metric(.hardDrive, "Read throughput", value("ioReadBytesPerSecond") { Self.bytes($0) + "/s" }, detail("ioReadBytes") { Self.bytes($0) + " observed" }),
             Metric(.database, "Write throughput", value("ioWriteBytesPerSecond") { Self.bytes($0) + "/s" }, detail("ioWriteBytes") { Self.bytes($0) + " observed" }),
             Metric(.gauge, "CPU speed limit", snapshot == nil ? "..." : speed.map { String(format: "%.0f%%", $0) } ?? "Unknown",

@@ -164,9 +164,10 @@ final class WorkflowInboxView: DSView {
         decision.onReasonCommand = { [weak self] sel in
             guard let self else { return false }
             if sel == #selector(NSResponder.cancelOperation(_:)) { self.focusList(); return true }
-            // ⌘ Enter sends the choice it is armed with (:720-737).
+            // ⌘ Enter sends the choice it is armed with; with Shift or Option it is another chord (6347 :716-722, #52965).
             if sel == #selector(NSResponder.insertNewline(_:)) || sel == #selector(NSResponder.insertLineBreak(_:)),
-               NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+               let flags = NSApp.currentEvent?.modifierFlags, flags.contains(.command) || flags.contains(.control),
+               flags.isDisjoint(with: [.shift, .option]) {
                 self.confirm()
                 return true
             }

@@ -99,7 +99,17 @@ struct Nightly4928WireTests {
         d.runAt = "2026-03-29T02:30"
         #expect(ScheduledTaskLogic.onceError(d, calendar: berlin) == "That time does not exist in your time zone.")
         #expect(ScheduledTaskLogic.dateTimeLocal(Date(timeIntervalSince1970: 0), calendar: berlin) == "1970-01-01T01:00")
-        #expect(ScheduledTaskLogic.suggestedRunAt(now: Date(timeIntervalSince1970: 3601)).timeIntervalSince1970 == 7200)
+        #expect(ScheduledTaskLogic.suggestedRunAt(now: Date(timeIntervalSince1970: 3601), calendar: berlin).timeIntervalSince1970 == 7200)
+        // #54163, #55275: the next local hour, strictly after now, in half-hour zones and across a repeated hour.
+        var kolkata = Calendar(identifier: .gregorian); kolkata.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        #expect(ScheduledTaskLogic.suggestedRunAt(now: Date(timeIntervalSince1970: 3601), calendar: kolkata).timeIntervalSince1970 == 5400)
+        #expect(ScheduledTaskLogic.suggestedRunAt(now: Date(timeIntervalSince1970: 7200), calendar: berlin).timeIntervalSince1970 == 10800)
+        // scheduledTaskTimeZone.test.ts at 6347: 10:10 IST suggests 11:00 IST, and 01:10 on Lord Howe before its
+        // half-hour jump suggests 03:00, not 02:30.
+        let iso = ISO8601DateFormatter()
+        #expect(ScheduledTaskLogic.suggestedRunAt(now: iso.date(from: "2026-03-10T04:40:00Z")!, calendar: kolkata) == iso.date(from: "2026-03-10T05:30:00Z"))
+        var lordHowe = Calendar(identifier: .gregorian); lordHowe.timeZone = TimeZone(identifier: "Australia/Lord_Howe")!
+        #expect(ScheduledTaskLogic.suggestedRunAt(now: iso.date(from: "2026-10-03T14:40:00Z")!, calendar: lordHowe) == iso.date(from: "2026-10-03T16:00:00Z"))
         d.runAt = ""
         d.title = "T"; d.prompt = "P"
         if case .failure(let e) = ScheduledTaskLogic.upsertInput(d, projectId: "p", projectExists: true, selection: ("c", "m"), storedSecret: false) {
@@ -118,6 +128,9 @@ struct Nightly4928WireTests {
         let left = ScheduledTaskLogic.unbind(moved)
         #expect(left.threadId == "" && left.threadMode == "continue" && left.workspaceMode == .worktree && left.startFromOrigin)
         #expect(ScheduledTaskLogic.changeProject(moved, to: "p3").threadId == "")
+        var checkedOut = moved; checkedOut.baseRef = "feature"; checkedOut.existingWorktreePath = "/w"
+        let other = ScheduledTaskLogic.changeProject(checkedOut, to: "p3")
+        #expect(other.baseRef == "" && other.existingWorktreePath == "")
         #expect(ScheduledTaskLogic.changeProject(moved, to: "p2").threadId == "t9")
         #expect(ScheduledTaskLogic.destinationNotes(mode: "new_thread", bound: false).count == 1)
         #expect(ScheduledTaskLogic.destinationNotes(mode: "continue", bound: true)

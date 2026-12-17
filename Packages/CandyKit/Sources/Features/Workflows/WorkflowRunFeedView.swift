@@ -374,7 +374,7 @@ final class WorkflowRunFeedView: DSView {
         let resumes = run.resumesAt.map(WorkflowTimeline.ms)
         let next = run.retired ? "cannot go on until its workflow version is registered again"
             : resumes == nil ? "waits for you to resume it"
-            : resumes! > nowMs ? "tries again by itself in \(formatDuration(resumes! - nowMs))" : "about to try again by itself"
+            : resumes! > nowMs ? "tries again by itself in \(formatDuration(WorkflowTimeline.wholeSeconds(resumes! - nowMs)))" : "about to try again by itself"
         let sub = (attempts > 0 ? "\(WorkflowTimeline.nthTry(attempts)) · " : "")
             + "\(TimestampFormat.formatRelativeTimeLabel(run.updatedAt, nowMs: Int64(nowMs))) · \(next)"
         let resume = ButtonView("Resume", variant: .default, size: .compact)

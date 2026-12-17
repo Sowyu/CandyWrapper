@@ -563,7 +563,7 @@ public struct ServerEventLoopStall: Decodable, Hashable, Sendable {
     public func notice(hostLabel: String) -> (title: String, description: String) {
         let seconds = Int((Double(durationMs) / 1000).rounded())
         let description = if let loadAverage, loadAverage > Double(cpuCount) {
-            "Its CPU is overloaded (load \(Int(loadAverage.rounded())) on \(cpuCount) cores)."
+            "Its CPU is overloaded (load \(Int(loadAverage.rounded())) on \(cpuCount) \(cpuCount == 1 ? "core" : "cores"))."
         } else {
             "T3 Code on \(hostLabel) was too busy to answer."
         }
