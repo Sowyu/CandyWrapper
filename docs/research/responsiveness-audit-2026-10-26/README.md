@@ -4,7 +4,7 @@ The audit retains **30 supported code findings: 7 P1, 20 P2 and 3 P3**. Twelve r
 
 The largest measured loading bottleneck is cold Markdown work on the main thread. A 256 KiB mixed response took about **984 ms** to parse and lay out; a 1 MiB response took **4.11 s**. These are the sums of component medians, not measured click-to-paint times. Ordinary thread data delivery and image request sharing performed much better in the tested sandbox.
 
-Product baseline: `0ced803c3ec141b3a58ab31e5bc401d6f61a06e3`, following the initial fetch of `origin/main`. All audit commits through the measurements change only tests, harnesses, notes and progress. The app uses the pinned T3 contract `v0.1.2-nightly.20261021.3473`. The shared sandbox integration server is 3234; the frozen-workload app review starts its own 3473 server.
+Product baseline: `df9432607fe40de32333191e0ae115c81fa17936`, following the initial fetch of `origin/main`. All audit commits through the measurements change only tests, harnesses, notes and progress. The app uses the pinned T3 contract `v0.1.2-nightly.20261021.3473`. The shared sandbox integration server is 3234; the frozen-workload app review starts its own 3473 server.
 
 ## Fix first
 
@@ -55,7 +55,7 @@ These measure data readiness, not app first paint. The first Release run complet
 
 ### Whole-app first frames
 
-Release app, three runs per scenario against the frozen workload, compared with the latest saved run `14567ec`. No loading or thread-open stall regression was flagged. No main-thread stall over 50 ms occurred during the open scenarios. [Full standard report](perf/app/2026-10-26-9810696-dirty-w1.md) and [binary provenance](app-provenance.json).
+Release app, three runs per scenario against the frozen workload, compared with the latest saved run `58e87ba`. No loading or thread-open stall regression was flagged. No main-thread stall over 50 ms occurred during the open scenarios. [Full standard report](perf/app/2026-10-26-c757be8-dirty-w1.md) and [binary provenance](app-provenance.json).
 
 | Operation | Median | Range |
 | --- | ---: | ---: |
@@ -71,7 +71,7 @@ Only loading and stall metrics inform this audit. The standard harness also reco
 
 ### Saved microbenchmarks
 
-All 43 Release metrics completed. The [original report](perf/2026-10-26-0ced803-w1.md) compares with `caadcab`; [the same samples compared with the latest saved run](perf/comparison-with-latest.md) use `14567ec`. The latter flags append work at 4.14 ms versus 3.26 ms and the classic sidebar label tick at 0.533 ms versus 0.410 ms. They are small absolute changes, not established user-visible stalls or attributed regressions. A [fresh-process focused recheck](perf/focused-recheck.json), without rebuilding, measured append at **2.57 ms** and the label tick at **0.308 ms**. Both initial flags disappeared. The first measurements remain in the report; no stable regression or cause is established. Huge disk-cache load/write medians were 27.6/35.4 ms; full huge-snapshot decode was 36.1 ms.
+All 43 Release metrics completed. The [original report](perf/2026-10-26-df94326-w1.md) compares with `10bf9d4`; [the same samples compared with the latest saved run](perf/comparison-with-latest.md) use `58e87ba`. The latter flags append work at 4.14 ms versus 3.26 ms and the classic sidebar label tick at 0.533 ms versus 0.410 ms. They are small absolute changes, not established user-visible stalls or attributed regressions. A [fresh-process focused recheck](perf/focused-recheck.json), without rebuilding, measured append at **2.57 ms** and the label tick at **0.308 ms**. Both initial flags disappeared. The first measurements remain in the report; no stable regression or cause is established. Huge disk-cache load/write medians were 27.6/35.4 ms; full huge-snapshot decode was 36.1 ms.
 
 ## Stress and correctness results
 

@@ -10,7 +10,7 @@ Audited 2026-10-25. Research used Git only, without servers or user data. The im
 - Published version verified for these changes after integration: `v0.1.3-nightly.20261025.3669`, tag `5f64c5eb299a23d278ef043c416bd4dc801bc53c`. Every introducing commit in the registry below is an ancestor of that tag. It contains the required fast-load protocol changes; it is not the measured main commit and was not substituted in the matrix.
 - Read-only original checkout: `~/CandyWrapper-research/t3code`, still checked out at the runtime SHA. Only `git fetch origin main` changed its refs.
 - Pinned sparse research checkout: `~/CandyWrapper-research/t3code-fast-load-5b35402623`.
-- CandyWrapper inspected at `8c8e6d3026128894bd48b6d410320fdf0ab4c16b`, before this task's changes.
+- CandyWrapper inspected at `c9e55cfaba3880105c6dfc1f33e3df53cde732ce`, before this task's changes.
 
 Every upstream `file:line` below refers to fetched main unless a different revision is explicit. Commit prefixes in the matrices resolve to the full SHAs in the registry. Runtime membership was checked with `git merge-base --is-ancestor` against the runtime tag, not inferred from dates or version names.
 

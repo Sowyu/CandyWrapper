@@ -1,6 +1,6 @@
 {
- "baseline": "2026-10-25-14567ec-w1.json",
- "commit": "01df2bd",
+ "baseline": "2026-10-25-58e87ba-w1.json",
+ "commit": "13e9064",
  "created": "2026-10-25T23:42:56",
  "idle_seconds": 30,
  "load_average": [
@@ -786,6 +786,6 @@
  },
  "regressions": [],
  "repeat": 3,
- "source": "/tmp/cw-perf/src-01df2bd",
+ "source": "/tmp/cw-perf/src-13e9064",
  "workload": 1
 }

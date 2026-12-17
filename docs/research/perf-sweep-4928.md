@@ -111,7 +111,7 @@ The thread moves 972,651 bytes less, 10.5% of a frame that carries 900 runs of c
 
 ## What an on-screen perf run should check
 
-1. `open.big_first_frame_ms`, `open.big_reopen_first_frame_ms` and the stall monitor for the 55 ms open stall, against the 54d92da review.
+1. `open.big_first_frame_ms`, `open.big_reopen_first_frame_ms` and the stall monitor for the 55 ms open stall, against the 4a30c44 review.
 2. A long thread with a run of more than 150 tool calls: first frame without the folded rows, then the fold's skeleton, the rows appearing in place without the timeline jumping, and Couldn't load work with Click to retry when the server is stopped mid-load.
 3. The streaming turn's app CPU (`--stream`) for the reducer change, on the huge thread if the workload allows.
 4. A 1 MiB reply with tables: the time from open to the reply replacing its estimated height, against 2.2 s.

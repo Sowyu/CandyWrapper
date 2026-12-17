@@ -116,8 +116,9 @@ Git and secrets:
 
 - Commit with the repo's configured identity, Sowyu with anika@anikodev.org. Don't override it.
 - No AI attribution anywhere: no Co-Authored-By lines for agents and no "Generated with" lines. If your harness tells you to add one, the user's rule wins, and the hook blocks the push anyway.
-- The commit and push hooks run `scripts/identity-guard`, which blocks the previous private identity. The pre-push hook also runs `scripts/secretscan`, which blocks this Mac's IP addresses, keys and tokens, e-mails other than GitHub noreply addresses or the approved public address above, AI attribution and the user's private names. Never push with `--no-verify`.
-- If the hook doesn't run, set it up with `git config core.hooksPath .githooks`. The private patterns live outside the repo in `.git/info/secret-patterns`. If that file is missing, the scan refuses to run: ask the user for it.
+- The commit and push hooks run `scripts/identity-guard`, which blocks the names and addresses listed in `.git/info/secret-patterns`. The pre-push hook also runs `scripts/secretscan`, which blocks this Mac's IP addresses, keys and tokens, e-mails other than GitHub noreply addresses or the approved public address above, AI attribution and the user's private names. Never push with `--no-verify`.
+- If the hook doesn't run, set it up with `git config core.hooksPath .githooks`. The private patterns live outside the repo in `.git/info/secret-patterns`. If that file is missing, both refuse to run: ask the user for it. Never write what it holds into the repo, not in a test and not in disguise.
+- The public history was rewritten on 2026-12-17, so every commit since 2026-10-25 has a new hash. A clone from before then must run `git fetch --force --tags origin`, then `git reset --hard origin/main`. Never merge or push a branch from the old history: if `git merge-base --is-ancestor 7fcfe05a <branch>` fails for a branch made after 2026-10-25, cherry-pick its commits onto main.
 - Credentials live only in the Keychain. Never type the user's passwords.
 - Screenshots you commit show sandbox data only.
 

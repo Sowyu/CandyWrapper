@@ -2,7 +2,7 @@
   "cells": [
     {
       "client": "old",
-      "client_commit": "8c8e6d3026128894bd48b6d410320fdf0ab4c16b",
+      "client_commit": "c9e55cfaba3880105c6dfc1f33e3df53cde732ce",
       "history": {
         "blank_messages": 0,
         "pages": [
@@ -137,7 +137,7 @@
     },
     {
       "client": "new",
-      "client_commit": "d7b31a40de11895fce12c7375a9094a50f19e2a0",
+      "client_commit": "c0c4796d939b1535abb839df72817138352b1a2c",
       "history": {
         "blank_messages": 0,
         "pages": [
@@ -272,7 +272,7 @@
     },
     {
       "client": "old",
-      "client_commit": "8c8e6d3026128894bd48b6d410320fdf0ab4c16b",
+      "client_commit": "c9e55cfaba3880105c6dfc1f33e3df53cde732ce",
       "history": {
         "blank_messages": 0,
         "pages": [
@@ -407,7 +407,7 @@
     },
     {
       "client": "new",
-      "client_commit": "d7b31a40de11895fce12c7375a9094a50f19e2a0",
+      "client_commit": "c0c4796d939b1535abb839df72817138352b1a2c",
       "history": {
         "blank_messages": 0,
         "pages": [

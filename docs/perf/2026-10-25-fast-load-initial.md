@@ -8,8 +8,8 @@ The new client improves main's cold shell-plus-thread readiness by 5.6% and redu
 
 ## Setup and scope
 
-- Old client: `8c8e6d3026128894bd48b6d410320fdf0ab4c16b`, built from its own checkout.
-- New client: `d7b31a40de11895fce12c7375a9094a50f19e2a0`. Its T3Protocol, T3Transport, T3Client and T3Store sources match parent implementation `0bc18ce0` exactly. It includes the subscription ownership guard and final shell changes.
+- Old client: `c9e55cfaba3880105c6dfc1f33e3df53cde732ce`, built from its own checkout.
+- New client: `c0c4796d939b1535abb839df72817138352b1a2c`. Its T3Protocol, T3Transport, T3Client and T3Store sources match parent implementation `0ce420e0` exactly. It includes the subscription ownership guard and final shell changes.
 - Old runtime: separate downloaded `0.1.2-nightly.20261021.3473` binary, never installed or substituted into the user's runtime.
 - Main: exact `5b35402623d7d1d88eaa472807272a6c2e78012a`, checked twice against upstream `refs/heads/main`. An independent source archive ran directly under Node 26.11.1. The published 3669 release differs in server files and was not substituted.
 - Link: 400 decimal kbit/s aggregate per direction, 400 ms RTT, over a loopback counting proxy. Two 100,000-byte persistent-HTTP calibration responses took 2.408 and 2.407 s, with 100,043 downstream bytes each including headers.

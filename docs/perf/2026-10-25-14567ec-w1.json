@@ -1,6 +1,6 @@
 {
- "baseline": "2026-10-25-caadcab-w1.json",
- "commit": "14567ec",
+ "baseline": "2026-10-25-10bf9d4-w1.json",
+ "commit": "58e87ba",
  "created": "2026-10-25T19:58:29",
  "idle_seconds": 30,
  "load_average": [
@@ -643,7 +643,7 @@
  "notes": [],
  "prebuilt_app": {
   "binary_sha256": "8e05680a52df9610b88f43b36c040c1ed78f23b64bdb09a27921b988e43a1cc2",
-  "path": "/tmp/cw-perf/prebuilt-14567ec/CandyWrapper.app"
+  "path": "/tmp/cw-perf/prebuilt-58e87ba/CandyWrapper.app"
  },
  "quiet": {
   "max_load": 3.0,
@@ -786,6 +786,6 @@
  },
  "regressions": [],
  "repeat": 3,
- "source": "/tmp/cw-perf/src-14567ec",
+ "source": "/tmp/cw-perf/src-58e87ba",
  "workload": 1
 }

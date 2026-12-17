@@ -1,6 +1,6 @@
 {
   "created": "2026-10-28T09:23:11",
-  "app": "same Release binary as ac5e613-dirty full review",
+  "app": "same Release binary as 4fed567-dirty full review",
   "method": "scripts/perf-review App, probe(window), and timing; three launch-only repeats on its private workload 1 server",
   "quiet": {
     "max_load": 3.0,

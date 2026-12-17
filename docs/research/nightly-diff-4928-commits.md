@@ -52,7 +52,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 35b298a159 | #26874 | sidebar | fix(web): undo notice moves to the sidebar footer so it never covers a thread | ported 9a0153d1 |
+| 35b298a159 | #26874 | sidebar | fix(web): undo notice moves to the sidebar footer so it never covers a thread | ported 4d93743f |
 
 ## Port group thread-details-card (1)
 
@@ -73,13 +73,13 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| cba30591f9 | #26769 | thread | fix(web,mobile): image-only messages show the image, not the placeholder prompt | ported in 46e99443: the attachment-only prompt stays hidden (T3Store/UserMessagePresentation.swift, ThreadMinimapView.swift) |
-| f012fa210d | #27305 | thread | fix(web): back-to-back messages from you stack as one burst with a single steer label | ported in 46e99443 |
-| b8397e5caf | #27306 | thread | feat(web): images and videos sent with text sit above the bubble as their own shape | ported in 11fea921 |
-| 1da41f9499 | #27324 | thread | feat(web): files sent without text show as file cards | ported in 11fea921 |
-| e57ae5a0bf | #27377 | composer | feat(web): pasted text, voice notes, snapshots and sending files get their own shapes | ported in 11fea921: "Pasted text", "Sending…" on cards and the bare voice note. Skipped: the dedicated voice-note bubble style |
-| 6fc9144a60 | #27383 | thread | fix: image-only messages no longer leak the attachment placeholder | ported in 46e99443: bubble and minimap. The search-index and title changes are server-side, so n/a |
-| d6d2433609 | #27978 | thread | fix(web): back-to-back messages stack tight with joined corners | ported in 46e99443 |
+| cba30591f9 | #26769 | thread | fix(web,mobile): image-only messages show the image, not the placeholder prompt | ported in 600d0594: the attachment-only prompt stays hidden (T3Store/UserMessagePresentation.swift, ThreadMinimapView.swift) |
+| f012fa210d | #27305 | thread | fix(web): back-to-back messages from you stack as one burst with a single steer label | ported in 600d0594 |
+| b8397e5caf | #27306 | thread | feat(web): images and videos sent with text sit above the bubble as their own shape | ported in 073a3315 |
+| 1da41f9499 | #27324 | thread | feat(web): files sent without text show as file cards | ported in 073a3315 |
+| e57ae5a0bf | #27377 | composer | feat(web): pasted text, voice notes, snapshots and sending files get their own shapes | ported in 073a3315: "Pasted text", "Sending…" on cards and the bare voice note. Skipped: the dedicated voice-note bubble style |
+| 6fc9144a60 | #27383 | thread | fix: image-only messages no longer leak the attachment placeholder | ported in 600d0594: bubble and minimap. The search-index and title changes are server-side, so n/a |
+| d6d2433609 | #27978 | thread | fix(web): back-to-back messages stack tight with joined corners | ported in 600d0594 |
 
 ## Port group model-picker (13)
 
@@ -103,8 +103,8 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 503bf77668 | #25384 | sidebar | fix(web): prevent sidebar shelf animations from overlapping headers | ported 9a0153d1 |
-| 955e2bfbb5 | #28515 | thread | fix(clients): questions always move a thread out of Working | ported 9a0153d1; the side chat roll-up waits for side chats |
+| 503bf77668 | #25384 | sidebar | fix(web): prevent sidebar shelf animations from overlapping headers | ported 4d93743f |
+| 955e2bfbb5 | #28515 | thread | fix(clients): questions always move a thread out of Working | ported 4d93743f; the side chat roll-up waits for side chats |
 | 34701646e3 | #31269 | sidebar | revert(web): working threads stay in the Working shelf when their environment disconnects | no net change: reverts #26195, which CandyWrapper never had |
 
 ## Port group files-preview (19)
@@ -139,7 +139,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | a4b6afe184 | #27440 | thread | fix(client-runtime): threads with many images no longer flood a remote with URL requests | ported (thread-3): AssetURLLimit, 6 assets.createUrl at a time |
 | e0f69e9ea4 | #29741 | thread | fix(web,mobile): chat images reload when the agent rewrites the file | left (thread-4): needs three pieces: deriveWorkspaceMutationId (threadDetail.ts at 4928) in T3Store over the visible items and the last checkpoint, published by ThreadSession to a MarkdownImages.workspaceMutationId that posts once per change; the id in MarkdownImageSource.key for workspace files so visible images re-sign; and assets.createUrl's fileRevision read in ThreadSession's resourceURL so an unchanged revision with over 5 minutes left keeps the shown image (keepUnchangedFile, client-runtime state/assets.ts). About an hour with tests |
 | a11ad7424d |  | thread | fix(web): show app bundle icons and open apps from markdown links | left (thread-4): needs a bitmap icon path in the Markdown file chip (FileChip and MarkdownLayout draw IconDefinition glyphs only), fed by assets.createUrl native-app-icon {app-path} on remote hosts or NSWorkspace.icon(forFile:) on this Mac, plus Open app through shell.openInEditor file-manager on the client host; needs a component reference for the chip |
-| 330b9f4840 | #34333 | thread | fix(web): arrow keys and buttons step through the images an agent viewed | ported in 2eb8794e |
+| 330b9f4840 | #34333 | thread | fix(web): arrow keys and buttons step through the images an agent viewed | ported in 7cccf879 |
 
 ## Port group scheduled-tasks (4)
 
@@ -170,7 +170,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| c65f8d552b | #28995 | composer | feat(chat): threads show when you switch models or effort | ported in c06c69e7 |
+| c65f8d552b | #28995 | composer | feat(chat): threads show when you switch models or effort | ported in 760dbac1 |
 
 ## Port group timeline-misc (2)
 
@@ -265,14 +265,14 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 |---|---|---|---|---|
 | a7f6c68fe9 | #21542 | terminal | fix(shared): underline styles and colours no longer scramble command output colours | skip: CandyWrapper draws command output as plain text and drops SGR colors (T3Store/CommandOutputBuffer.swift), so there is no color parser to fix |
 | f315da3339 | #24042 | terminal | fix(shared): PASS and FAIL badges stay readable in dark command output | skip: same as #21542, command output has no colors in CandyWrapper |
-| 2bee33eb19 | #34332 | terminal | fix(shared): preserve Unicode during command output overwrites | ported in 5ed8c36a |
-| eb90b79217 | #38946 | thread | fix(client-runtime): command rows unwrap Windows pwsh -Command and cmd /c launchers | ported in 5ed8c36a |
+| 2bee33eb19 | #34332 | terminal | fix(shared): preserve Unicode during command output overwrites | ported in 2076452e |
+| eb90b79217 | #38946 | thread | fix(client-runtime): command rows unwrap Windows pwsh -Command and cmd /c launchers | ported in 2076452e |
 
 ## Port group auto-settle (1)
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| d4247a5a19 | #32325 | settings | feat: auto-settle inactive threads after 7 days by default | ported 9a0153d1 |
+| d4247a5a19 | #32325 | settings | feat: auto-settle inactive threads after 7 days by default | ported 4d93743f |
 
 ## Port group settings-providers (2)
 
@@ -364,16 +364,16 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 |---|---|---|---|---|
 | 5bb5d53312 | #22349 | thread | fix(web): full-screen HTML pages fit their content and zoom by reflowing | ported (thread-4): HtmlRenderDialogView: a min(92vw,1176) p-4 card as tall as the page up to its cap, the frame at the card's width and frameHeight(width / zoom) times zoom, so zoom reflows; needs an on-screen check |
 | 860fa7c7b6 | #34344 | thread | fix(shared): keep HTML bootstrap outside quoted attributes | free with the runtime: the server injects the bootstrap (apps/server/src/htmlRender/HtmlRender.ts:490) |
-| 25123c28d4 | #35022 | thread | fix(shared): html_render pages from OpenCode 2 Code Mode show and are cleaned up | ported in d1f3d2fc |
-| ddd02848e6 | #35434 | thread | fix(shared): html_render pages show for Grok threads | ported in d1f3d2fc |
+| 25123c28d4 | #35022 | thread | fix(shared): html_render pages from OpenCode 2 Code Mode show and are cleaned up | ported in 36507e0b |
+| ddd02848e6 | #35434 | thread | fix(shared): html_render pages show for Grok threads | ported in 36507e0b |
 | 4ab3b98411 | #32129 | thread | fix(shared): MCP apps that fall back to a blob: frame no longer render blank | free with the runtime: the server writes the MCP app CSP (apps/server/src/mcpApps/McpAppSnapshot.ts:82) |
 
 ## Port group markdown-callouts (2)
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 2c74ea6915 | #22239 | thread | fix(web): render Claude insight blocks as a callout | ported in eceea265 |
-| 1a8ecc64b7 | #34181 | thread | feat(web): a quote in a sent message shows as an inset card | ported in 4bb35432; thread-4 made the card, its title and its comment one copy boundary (MarkdownLayout markdownCopyCard, MarkdownView.copiedText), so a selection copies the quote once with its comment |
+| 2c74ea6915 | #22239 | thread | fix(web): render Claude insight blocks as a callout | ported in b2233ef5 |
+| 1a8ecc64b7 | #34181 | thread | feat(web): a quote in a sent message shows as an inset card | ported in 40d07e1b; thread-4 made the card, its title and its comment one copy boundary (MarkdownLayout markdownCopyCard, MarkdownView.copiedText), so a selection copies the quote once with its comment |
 
 ## Port group server-updates (2)
 
@@ -392,9 +392,9 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 5ee7f6fee8 | #23249 | thread | fix(chat): show late async answers in their own runs | ported in f200f135 |
-| 836b86a5d6 | #34501 | thread | fix(chat): keep final replies visible after steering | ported in 082f60cb, without the deferredWork ordinal skip and the Zen filter, which CW lacks |
-| 9fb4492329 | #23420 | thread | fix(chat): requeued steers no longer look delivered | ported in d819c9ef: the client visibility and restore. The rest is server-side |
+| 5ee7f6fee8 | #23249 | thread | fix(chat): show late async answers in their own runs | ported in a032da95 |
+| 836b86a5d6 | #34501 | thread | fix(chat): keep final replies visible after steering | ported in 89335475, without the deferredWork ordinal skip and the Zen filter, which CW lacks |
+| 9fb4492329 | #23420 | thread | fix(chat): requeued steers no longer look delivered | ported in 1ff7ff84: the client visibility and restore. The rest is server-side |
 
 ## Port group pr-review-threads (1)
 
@@ -407,7 +407,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
 | dc032d7c8f | #34978 | thread | feat(web,mobile): Add project lists only GitHub until you turn other hosts on | ported (panels-2): Add project lists the hosts `offeredSourceControlProviders` turns on, GitHub by default; a server without the setting keeps every host. The Settings switch belongs to the Settings agent |
-| f419698aea | #35202 | sidebar | feat(web): drop folders on the sidebar to add them as projects | ported 9a0153d1; adds on the primary environment, see #38722 |
+| f419698aea | #35202 | sidebar | feat(web): drop folders on the sidebar to add them as projects | ported 4d93743f; adds on the primary environment, see #38722 |
 
 ## Port group terminal (2)
 
@@ -420,9 +420,9 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 5f4368165b | #28810 | composer | fix(client): hide Resume while a pending request blocks continuing the run | ported in abe98edb |
-| a34427662b | #27079 | terminal | fix(web): Enter on an empty prompt resumes an interrupted thread | ported in abe98edb |
-| 442b1db161 | #35755 | composer | fix(web): Resume replaces Stop without a lingering Stopped button | ported in abe98edb |
+| 5f4368165b | #28810 | composer | fix(client): hide Resume while a pending request blocks continuing the run | ported in 3e06a856 |
+| a34427662b | #27079 | terminal | fix(web): Enter on an empty prompt resumes an interrupted thread | ported in 3e06a856 |
+| 442b1db161 | #35755 | composer | fix(web): Resume replaces Stop without a lingering Stopped button | ported in 3e06a856 |
 
 ## Port group history-swipe (1)
 
@@ -641,7 +641,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 |---|---|---|---|---|
 | cfb7cae2b9 | #33987 | settings | feat(web): bindable shortcut to regenerate a thread's title | ported (settings-4928): thread.regenerateTitle is listed in Keybindings and regenerates the open thread's title; the wire command was already there |
 | 1c9ea568a1 | #31418 | sidebar | fix(clients): report title regeneration outcomes | ported (composer-6): `lastTitleRegeneration` was already decoded (optional, so 3824 servers leave it out); now each regeneration sends its own command id and waits for the thread to report that request (TitleRegenerationOutcome.settled, App SidebarCommands.regenerateTitles, settled on shell changes, given up after two minutes), then one toast says how they ended: "Title kept", "Titles kept", "Kept N of M titles" or "Failed to regenerate (N of M) thread title(s)", renamed titles silent. Bulk regeneration now sends every request instead of stopping at the first failure. TitleRegenerationOutcomeTests; the server and mobile halves are n/a |
-| ccf96b2f65 | #29383 | sidebar | feat(web): sidebar titles glimmer while they regenerate | ported 9a0153d1 |
+| ccf96b2f65 | #29383 | sidebar | feat(web): sidebar titles glimmer while they regenerate | ported 4d93743f |
 
 ## New feature i18n (11)
 
@@ -694,28 +694,28 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| 85dcfa61ca | #19260 | issues | feat(web): add the Issues page and issue detail panel | ported 39a3ad7d, 0a5ca190: the page, the panel, the issue tab |
+| 85dcfa61ca | #19260 | issues | feat(web): add the Issues page and issue detail panel | ported fa7f96bf, 7108f850: the page, the panel, the issue tab |
 | 0597b9edcd | #19270 | issues | feat(issues): link issues to threads and expose issue tools to agents | port; needs wire: issue links and tools |
 | 86863beede | #19274 | issues | feat(issues): add Linear as a standalone issue tracker | ported: Linear rows, mark and panel; Settings > Source control > Issue trackers connects a tracker and binds projects through `issueTrackers.*` (Features/Settings/IssueTrackerSettingsView.swift, settings-4) |
-| 60f7e5d9b1 | #37760 | issues | feat(issues): filter the issue list by label and assignee, and sort it | ported 39a3ad7d: label and assignee filters and the sort; the candidate submenus have no search field |
-| bb29ee3e71 | #37963 | issues | feat(issues): save named filter views on web and mobile | ported 39a3ad7d, 1aafa321: saved views on Issues and Pull Requests |
-| b78914e4f3 | #37971 | issues | fix(client-runtime): Linear filters keep their choices when a search has no matches | ported 39a3ad7d: chosen labels lead the menu |
-| 983654b3b2 | #38190 | issues | fix(web): an invalid host filter in an Issues link no longer crashes the page | ported 0a5ca190: a remembered host stays a menu choice, preferences bounded |
-| b4dfd75624 | #38205 | issues | fix(client-runtime): issues held by two environments list once | ported 39a3ad7d: rows dedupe by URL |
-| e3949714e3 | #38309 | issues | fix(web): restore the Issues right panel shortcut | ported 0a5ca190 at the default Mod+Alt+B |
-| b648395fa5 | #38489 | issues | fix(web): older comments no longer reappear after refreshing an issue | ported 0a5ca190: older pages reset on a refresh that moves the cursor |
+| 60f7e5d9b1 | #37760 | issues | feat(issues): filter the issue list by label and assignee, and sort it | ported fa7f96bf: label and assignee filters and the sort; the candidate submenus have no search field |
+| bb29ee3e71 | #37963 | issues | feat(issues): save named filter views on web and mobile | ported fa7f96bf, 18da0d45: saved views on Issues and Pull Requests |
+| b78914e4f3 | #37971 | issues | fix(client-runtime): Linear filters keep their choices when a search has no matches | ported fa7f96bf: chosen labels lead the menu |
+| 983654b3b2 | #38190 | issues | fix(web): an invalid host filter in an Issues link no longer crashes the page | ported 7108f850: a remembered host stays a menu choice, preferences bounded |
+| b4dfd75624 | #38205 | issues | fix(client-runtime): issues held by two environments list once | ported fa7f96bf: rows dedupe by URL |
+| e3949714e3 | #38309 | issues | fix(web): restore the Issues right panel shortcut | ported 7108f850 at the default Mod+Alt+B |
+| b648395fa5 | #38489 | issues | fix(web): older comments no longer reappear after refreshing an issue | ported 7108f850: older pages reset on a refresh that moves the cursor |
 | 1c41c5ed89 | #38508 | issues | fix(azure-devops): issue lists reuse each project's states and survive a refresh while loading | n/a: server side; the page keeps rows while a refresh loads |
-| 2d558c4dad | #38537 | issues | fix(web): the issue viewer shows why a refresh failed | ported 39a3ad7d: "Could not refresh this issue" |
+| 2d558c4dad | #38537 | issues | fix(web): the issue viewer shows why a refresh failed | ported fa7f96bf: "Could not refresh this issue" |
 | 6a29d58d14 | #38493 | issues | fix(client-runtime): closed issue searches no longer build up in memory | n/a: client-runtime cache internals; CandyWrapper holds one answer per environment |
 | f1d64aa0b6 | #38263 | pr/git | fix(azure-devops): legacy and project-less remotes list their work items | left (panels-6, not reached): Azure DevOps legacy and project-less remotes list work items |
 | 378584a760 | #38294 | issues | feat(web): hovering an issue link shows its preview card | ported (panels-3): hovering a GitHub or GitLab issue link a project here reads shows IssueLinkPreviewView after issues.detail, spec, reference and IssueLinkPreviewFidelityTests; the branch is in App PullRequestsController's MarkdownLinkHandler (showIssuePreview), Features/Markdown untouched; Linear links and the PR card's issue fallback left (need tracker bindings) |
-| b6a0fd6d62 | #38771 | issues | feat(issues): an issue shows every thread it is linked to | ported 0a5ca190: the linked-threads count opens the palette on the issue URL; the thread picker that links from the Pull Requests and Issues pages is in (panels-3, ThreadLinkPicker with spec, reference and test) |
-| c350ee7e15 | #38256 | issues | feat(web): filter the issues list by project | ported 39a3ad7d: the Project filter |
-| 2e3d9fccdd | #38282 | issues | feat(web): show linked issues beside thread pull requests | ported 9a0153d1, composer-4: the sidebar badge, and since composer-4 its state icon and tone from `issues.detail` for a single issue (SidebarThreadRow.tsx:1137-1171, issuePresentation.tsx:33-53); new issue-badge.open and .completed spec cases. Left: the hover list of issues (ThreadDetailsIssueRows), with #38160 in Features/Thread |
-| 63899c16b9 | #38654 | issues | fix(web): retrying a failed Issues list no longer restarts another environment's read | ported 0a5ca190: Retry reads every environment again in one generation |
+| b6a0fd6d62 | #38771 | issues | feat(issues): an issue shows every thread it is linked to | ported 7108f850: the linked-threads count opens the palette on the issue URL; the thread picker that links from the Pull Requests and Issues pages is in (panels-3, ThreadLinkPicker with spec, reference and test) |
+| c350ee7e15 | #38256 | issues | feat(web): filter the issues list by project | ported fa7f96bf: the Project filter |
+| 2e3d9fccdd | #38282 | issues | feat(web): show linked issues beside thread pull requests | ported 4d93743f, composer-4: the sidebar badge, and since composer-4 its state icon and tone from `issues.detail` for a single issue (SidebarThreadRow.tsx:1137-1171, issuePresentation.tsx:33-53); new issue-badge.open and .completed spec cases. Left: the hover list of issues (ThreadDetailsIssueRows), with #38160 in Features/Thread |
+| 63899c16b9 | #38654 | issues | fix(web): retrying a failed Issues list no longer restarts another environment's read | ported 7108f850: Retry reads every environment again in one generation |
 | 966bdc74f3 | #38854 | issues | fix(client): Linear issue links in messages open in the issue panel | port |
 | 60e54867fc | #38986 | issues | fix(azure-devops): refreshing Issues reads each project's current finished states | n/a: server side |
-| 1d5ebe3f8e | #39000 | issues | fix(client-runtime): a failed issue refresh keeps older comments already loaded | ported 0a5ca190: a failed refresh keeps the loaded comments |
+| 1d5ebe3f8e | #39000 | issues | fix(client-runtime): a failed issue refresh keeps older comments already loaded | ported 7108f850: a failed refresh keeps the loaded comments |
 
 ## New feature pr-saved-views (1)
 
@@ -799,7 +799,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 2828f28145 | #16546 | composer | fix(web): composer follows an optionless thread instead of the settings default | ported: a started thread's options, even none, outrank the project's (T3Store ComposerSelectionStore.resolve `optionSources`) |
 | d56b82c708 | #22193 | composer | fix(web): keep saved default model when changing effort | checked (tail-1): the picker half is covered, since ResolvedComposerSelection.modelTriggerLabel shows the saved slug when the model is hidden instead of the first option; the half that keeps the saved default model when the effort changes is ProjectDefaultsSettings.logic, Features/Settings (another agent's area) |
 | 6700cf6f89 | #21968 | composer | fix(web): reveal expanded work rows hidden behind the composer | left (composer-4, checked): CommandOutputPanel, MessagesTimeline and TimelineWorkEntryRow, Features/Thread (another agent's area) composer-5: rechecked, the reason holds (that area's agent is still working there). |
-| cbc68c9dc1 | #20809 | composer | fix(web): Stop shows a pending state and repeat clicks no longer resume | ported in abe98edb, without the second Stop button beside Send while typing |
+| cbc68c9dc1 | #20809 | composer | fix(web): Stop shows a pending state and repeat clicks no longer resume | ported in 3e06a856, without the second Stop button beside Send while typing |
 | 8f4166b28c | #22997 | composer | fix(web): convert composer list markers completed later | ported (composer-6): a typed insert that completes a top-level `-`, task or ordered marker turns the line into a list item (ComposerRichTextStyler.laterListMarker); a lone `- ` and an unfinished task box stay text while typed, formatted markers stay text. ComposerListNormalizationTests ports 6 cases; left: conversion after a deletion or paste completes the marker, and a converted `- ` that waits for the caret to leave (T3 keeps a pending set) |
 | 9d7384d096 | #23289 | composer | fix(client-runtime): reopening a folder picker refreshes its listing | checked (tail-1): already covered; PaletteAddProject clears browseCache whenever the add-project flow opens, so reopening a folder picker lists again |
 | 21a9aa1d79 | #14870 | composer | fix(web): wrapping a selection in backticks formats it as code | ported: a backtick typed over a one-line selection makes it code, `*` or `_` italic (ComposerEditor `surroundSelection`); T3 also checks the span reparses the same, which CW skips |
@@ -1061,7 +1061,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | ea68f2a667 | #29908 | pr/git | fix(web): picking a branch in a subfolder project keeps the thread in the project folder | left (panels-6, not reached): subfolder project checkout match in the branch picker needs the project's checkout root read (BranchToolbar.logic.ts) |
 | c185d780fc | #29655 | pr/git | fix(preview): a dropped stream withdraws its stale file picker | already in CandyWrapper (panels-4): a dropped stream clears the file picker (BrowserController.swift:464-468) |
 | 48e73f6ca9 | #29360 | pr/git | fix: honor generic MIME aliases in attachment previews | left (panels-6, not reached): MIME aliases in attachment previews; that agent has finished, so the file is free |
-| b3041a8cb9 | #28832 | pr/git | fix(web): show Setting up during worktree setup | ported 9a0153d1 |
+| b3041a8cb9 | #28832 | pr/git | fix(web): show Setting up during worktree setup | ported 4d93743f |
 | 199cb5b6a9 | #30085 | pr/git | fix(web): show the comparison base beside Changes totals | ported (panels-4): the Changes row shows Uncommitted or vs <base> beside its totals (DetailsRowControl.detail, GitActionsLogic.changesBaseLabel) |
 | 7384cf20da | #30704 | pr/git | fix(web,mobile): save pull request description checkbox changes | left (panels-6): ticking a task checkbox in a PR description saves it; needs interactive checkboxes in MarkdownView; needs Features/Markdown, where another agent works now |
 | e4b98f9d39 | #21631 | pr/git | fix(assets): preserve the PR repository for GitHub media | left (panels-6, not reached): GitHub media keep the PR repository; needs the PR media asset route CW doesn't use yet |
@@ -1300,44 +1300,44 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 69310dbd61 | #22412 | sidebar | fix(web): the ~ breadcrumb opens the home folder | skip: files breadcrumb, outside the sidebar |
 | d5536f6052 | #24209 | sidebar | fix(web): name the sidebar logo link T3 Code home | skip: web link name; CW's brand is not a link |
 | c84acfa205 | #24109 | sidebar | fix(web): keep later navigation when thread archival completes | already in CandyWrapper: App/Sources/SidebarCommands.swift navigates before the archive request awaits |
-| f048a9b617 | #25444 | sidebar | fix(web): archiving or deleting a thread expires its earlier Undos | ported 9a0153d1 |
-| 32ce9db80b | #26803 | sidebar | fix(web): remote machine icon no longer forces a third sidebar line | ported 9f448337 |
-| 8df96fb3ec | #26477 | sidebar | fix(web): add tooltips to boring sidebar actions | ported 9a0153d1 for the folder header; the settle check already had its tooltip (RowActionButton) |
-| f204389a66 | #22027 | sidebar | fix(web): match sidebar footer bottom padding to its horizontal inset | ported 0166b1ef |
+| f048a9b617 | #25444 | sidebar | fix(web): archiving or deleting a thread expires its earlier Undos | ported 4d93743f |
+| 32ce9db80b | #26803 | sidebar | fix(web): remote machine icon no longer forces a third sidebar line | ported f58b0776 |
+| 8df96fb3ec | #26477 | sidebar | fix(web): add tooltips to boring sidebar actions | ported 4d93743f for the folder header; the settle check already had its tooltip (RowActionButton) |
+| f204389a66 | #22027 | sidebar | fix(web): match sidebar footer bottom padding to its horizontal inset | ported 3cd4665f |
 | e1e60080b9 | #22311 | sidebar | fix(web): collapsing a changed-files folder no longer leaves a one-frame gap | skip: changed-files tree, outside the sidebar |
 | 033a753e34 | #26195 | sidebar | fix(web): threads on an unreachable environment no longer hide in the Working shelf | no net change: reverted by #31269 |
-| 2a4d1288c5 | #23360 | sidebar | fix(web): line up the Date and Time fields in custom snooze | ported 9f448337 |
+| 2a4d1288c5 | #23360 | sidebar | fix(web): line up the Date and Time fields in custom snooze | ported f58b0776 |
 | 1dacdb9460 | #26112 | sidebar | fix(web): sidebar jump hints are readable and sit in the status slot | skip: CW has no modifier-hold jump hints in the default themes, only Redesign's hover badge |
-| e0fa102aa3 | #27327 | sidebar | fix(web): changing the sidebar project filter starts the list at the top | ported 9f448337 |
+| e0fa102aa3 | #27327 | sidebar | fix(web): changing the sidebar project filter starts the list at the top | ported f58b0776 |
 | c77f755090 | #28179 | sidebar | fix(web): sidebar drops a deleted project's filter with the local environment disabled | skip: web desktop-bridge check |
 | da216062c9 | #28605 | sidebar | fix(web): sidebar project filter no longer refocuses after a pick | already in CandyWrapper: a pointer close leaves no focus ring on the filter trigger |
 | e2ad07abad | #27231 | sidebar | fix(web): settled shelf no longer crashes with several projects filtered | already in CandyWrapper: demandOlderSettled takes a Set, so project order never changes its key |
-| abcff3e49a | #27695 | sidebar | fix(web): the undo notice no longer pushes the update button out of the sidebar | ported 9a0153d1 with the footer row layout |
+| abcff3e49a | #27695 | sidebar | fix(web): the undo notice no longer pushes the update button out of the sidebar | ported 4d93743f with the footer row layout |
 | 52715df387 | #28428 | sidebar | fix(web): folder rows no longer jump at larger interface font sizes | skip: CSS content-visibility hint, web only |
 | 52d755f91c | #28460 | sidebar | fix(clients): pasting a path copied from Finder or Explorer adds that folder | skip: path paste in Add project and the palette, outside the sidebar |
 | e925dd6819 | #27785 | sidebar | fix(web): allow folder references on saved local desktop servers | skip: composer folder references, outside the sidebar |
 | 5b9731cedc | #26690 | sidebar | fix(web): screen readers can browse and Tab through the threads sidebar again without going into focus mode | skip: web ARIA focus mode |
 | e1e520c93c | #29704 | sidebar | fix(web): show the project pin before the remote badge | ported (side-chats): SidebarProjectScopeView rows, sidebar-project-filter spec |
 | 115739c1e0 |  | sidebar | fix(web): keep the project filter menu aligned with its trigger | ported (composer-5): the project filter popup anchors to its filter button at min(288, available), aligned to its start and shifted into the window (SidebarView `toggleScopePopup`) |
-| 7239986680 | #29643 | sidebar | fix(web): deleting the open thread no longer opens a snoozed or settled thread | ported 9a0153d1 |
-| dd8c122c5d | #30063 | sidebar | fix(client): keep snoozed failures hidden without completion times | ported 9a0153d1 |
+| 7239986680 | #29643 | sidebar | fix(web): deleting the open thread no longer opens a snoozed or settled thread | ported 4d93743f |
+| dd8c122c5d | #30063 | sidebar | fix(client): keep snoozed failures hidden without completion times | ported 4d93743f |
 | 20e92ffe02 | #29639 | sidebar | fix(web): sidebar project filter rows line up and stay still on hover | ported (side-chats): the pin column and stand-ins, sidebar-project-filter spec |
 | 37481f044e | #30346 | sidebar | fix(web): dragging a sidebar thread no longer scrolls the list out from under the pointer | skip: dnd-kit auto-scroll, web only |
 | fb9f1c6f33 | #31642 | sidebar | fix(web): keep the folder path caret in place while editing | skip: palette folder path field, outside the sidebar |
-| bfb388415e | #30596 | sidebar | fix(ui): snooze menu times match the menu's typography | ported 9f448337 (MenuItem.detail) |
+| bfb388415e | #30596 | sidebar | fix(ui): snooze menu times match the menu's typography | ported f58b0776 (MenuItem.detail) |
 | 10f88f34ed | #30706 | sidebar | fix(web): restore folder breadcrumb trails when reopening tabs | skip: reopened tab breadcrumbs, outside the sidebar |
 | 86d8838e91 | #27691 | sidebar | fix(web): dragging a sidebar thread no longer scrolls the list to the bottom | skip: dnd-kit auto-scroll, web only |
 | c8267db9ac | #31924 | sidebar | fix(web): tagging a thread by drag no longer scrolls the sidebar | skip: dnd-kit auto-scroll, web only |
 | f8c7c7593f | #24202 | sidebar | fix(web): the main sidebar stays collapsed after relaunch | skip: window layout persistence lives in App/Sources, outside this task |
 | e6d42567ba | #33109 | sidebar | fix(web): cmd+shift+o picks the current project before pinned ones | skip: palette project order, outside the sidebar |
 | 6f8c7433d0 |  | sidebar | fix(web): new threads use the last used project | skip: new-thread project choice in App and the palette, outside the sidebar |
-| 580503ed30 | #33759 | sidebar | fix(web): custom snooze footer stays inside the dialog | ported 9f448337 |
+| 580503ed30 | #33759 | sidebar | fix(web): custom snooze footer stays inside the dialog | ported f58b0776 |
 | 30c11a3c74 | #32507 | sidebar | fix(web): the thread menu works for an older settled thread the sidebar hasn't loaded | skip: thread route menu, outside the sidebar |
 | 8030067470 | #24945 | sidebar | fix(web): snooze times read naturally in context menus | already in CandyWrapper: native menus read "Label (time)" as ElectronMenu.ts does |
 | 2904fea7d5 | #29445 | sidebar | fix(web): Mod+B toggles bold at a collapsed cursor when the sidebar toggle is remapped | skip: composer bold shortcut, outside the sidebar |
 | bb646d2cad | #34759 | sidebar | fix(shared): links to bracketed filenames keep their folder labels | skip: Markdown links, outside the sidebar |
 | 1e848876ee | #34929 | sidebar | fix(web): a sidebar click no longer gets lost when the release reports no buttons | skip: web pointer release quirk |
-| fc2b5de20c | #35426 | sidebar | fix(web): a project filter that hides every active thread says so and offers Show all projects | ported 9a0153d1 |
+| fc2b5de20c | #35426 | sidebar | fix(web): a project filter that hides every active thread says so and offers Show all projects | ported 4d93743f |
 | 8fc1dade71 | #35522 | sidebar | fix(web): keep settled pagination focused while loading | already in CandyWrapper: the Show more row keeps list focus while it loads |
 | a7779fc558 | #35499 | sidebar | fix(web): a focused folder New thread button no longer draws over the hidden-thread count | already in CandyWrapper: SidebarRowViews.swift shows the folder New thread button and the count never together |
 | b1c1e07ded | #23517 | sidebar | fix(web): a click no longer lands on the sidebar row that just slid under it | ported (sidebar-2): SidebarShiftGuard drops presses for 500ms on rows that moved half a row without the user's input |
@@ -1350,24 +1350,24 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | df8c1a1fd4 | #25269 | sidebar | fix(web): Narrator highlights the sidebar thread title where it is drawn | skip: web Narrator highlight |
 | 96735d7311 | #27109 | sidebar | fix(web): picking a sidebar search result scrolls the list to that thread | already in CandyWrapper: revealRouteRow scrolls to the opened result |
 | cc0a7bb9d8 | #28644 | sidebar | fix(shared): file links with parentheses in the path keep their parent folder labels | skip: Markdown links, outside the sidebar |
-| 47474723cb | #28616 | sidebar | fix(web): clear failed badges when threads are opened | ported 9f448337 |
-| 04572419e4 | #36785 | sidebar | fix(clients): a one-hour snooze no longer reads "2h left" | ported 9a0153d1 |
+| 47474723cb | #28616 | sidebar | fix(web): clear failed badges when threads are opened | ported f58b0776 |
+| 04572419e4 | #36785 | sidebar | fix(clients): a one-hour snooze no longer reads "2h left" | ported 4d93743f |
 | 752bdaeb70 | #26376 | sidebar | feat(client): add-project folder search matches substrings and fuzzy subsequences | ported (panels-2): folder search ranks exact, prefix, boundary, substring and fuzzy matches, PaletteAddProjectPaths.filter |
 | 9888694f80 | #36909 | sidebar | fix(client): refresh open archive when threads are archived elsewhere | skip: Settings archive list, outside the sidebar |
 | 304dc13648 | #30428 | sidebar | fix(web): opening a project or deleting the open thread skips delegated tasks | ported (sidebar-2): delegatedFrom decodes; a task from a listed parent leaves lists, the delete fallback and project opening (lineage.isListed) |
 | 26bf047d5e | #30597 | sidebar | fix(client-runtime): a disconnected machine's scratch folder no longer lists as a second "No project" | already in CandyWrapper: ThreadSession.swift keeps the last scratch folder while a machine is away |
-| fe59fa44d0 | #31009 | sidebar | fix(web): renaming a sidebar thread no longer shifts the row or covers it with the hover card | ported 0166b1ef |
+| fe59fa44d0 | #31009 | sidebar | fix(web): renaming a sidebar thread no longer shifts the row or covers it with the hover card | ported 3cd4665f |
 | 81df733306 | #31894 | sidebar | fix(web): opening a project from the command palette skips settled and snoozed threads | skip: palette, outside the sidebar |
 | 86cdf80dbd | #33083 | sidebar | fix(web): sidebar edge uses the same resize cursor as side panels | skip: the sidebar splitter cursor lives in App/Sources |
 | ab319a52dd | #37054 | sidebar | fix(web): attach command palette threads outside the sidebar | skip: palette drag, outside the sidebar |
-| 1b04bab05d | #33053 | sidebar | fix(web): settle check lines up with row timestamps | ported 0166b1ef |
+| 1b04bab05d | #33053 | sidebar | fix(web): settle check lines up with row timestamps | ported 3cd4665f |
 | 40f63b468f | #37067 | sidebar | fix(assets): align app icons and retain a folder placeholder while loading | skip: Markdown file links and server icons, outside the sidebar |
-| 40dcbc5f6a | #37475 | sidebar | fix(web): a stopped run no longer shows the green Done badge in the sidebar | ported 9a0153d1 |
+| 40dcbc5f6a | #37475 | sidebar | fix(web): a stopped run no longer shows the green Done badge in the sidebar | ported 4d93743f |
 | 45dedf2955 | #37500 | sidebar | fix(web): an open delegated task selects its parent's sidebar row | ported (sidebar-2): SidebarModel.resolveListedAncestorThreadId picks the row |
 | 1d1489d0b8 | #37727 | sidebar | fix(web): keyboard-opened sidebar menus select their first item | skip: CW opens native menus, where AppKit handles keyboard selection |
 | d405bd94ac | #29520 | sidebar | fix(web): sidebar width recovers when the window widens after a narrow start | skip: sidebar width lives in App/Sources |
 | 55c134a346 | #37925 | sidebar | fix(client-runtime): Tab completes a folder name when the list shows fuzzy matches | skip: Add project folder completion, outside the sidebar |
-| 9b3b1c79a7 | #38155 | sidebar | fix(client): a thread search that fails says so instead of "No results" | ported 0166b1ef in the sidebar; palette half ported (tail-1): a message search that failed on every machine asked shows Couldn't search thread messages. (Source.threadSearchFailed, PaletteCommands.failedQuery); CommandPaletteTests.failedMessageSearchSaysSo |
+| 9b3b1c79a7 | #38155 | sidebar | fix(client): a thread search that fails says so instead of "No results" | ported 3cd4665f in the sidebar; palette half ported (tail-1): a message search that failed on every machine asked shows Couldn't search thread messages. (Source.threadSearchFailed, PaletteCommands.failedQuery); CommandPaletteTests.failedMessageSearchSaysSo |
 | e6265a926e | #38545 | sidebar | fix(web): thread jump hints re-check when a modifier changes while the hold is already met | skip: modifier-hold jump hints, see #26112 |
 | 6927cfe2ad | #38722 | sidebar | fix(web): dropped folders open on this computer's server when the desktop app's own environment is off | n/a (sidebar-2): the primary is always this computer's server here; no setting turns it off while another connection shares its home |
 
@@ -1415,7 +1415,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 
 | Commit | PR | Area | Change | Status |
 |---|---|---|---|---|
-| d464631407 | #26379 | thread | fix(web): image chips drop the pill and match other chips | already in CandyWrapper (thread-5): 68da35aa dropped the image chip's bubble |
+| d464631407 | #26379 | thread | fix(web): image chips drop the pill and match other chips | already in CandyWrapper (thread-5): d0e0cf65 dropped the image chip's bubble |
 | 725573f358 | #26639 | thread | fix(web): double-click selects the whole inline code span | ported (thread-5): double-click selects a word, or the whole inline code span (MarkdownView.doubleClickRange) |
 | ecea6ca3e6 | #21878 | thread | fix(web): edit from here uses a pencil icon | already in CandyWrapper (thread-4): the user message's edit button draws lucide pencil (TimelineMessageRows editButton) |
 | 3d5baafecf | #22100 | thread | fix(web): respect reduced motion in thread loading controls | already in CandyWrapper (thread-5): the lineage loaders are still icons, so nothing moves under Reduce Motion |
@@ -1424,7 +1424,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 8d012a688e | #27522 | thread | fix(web): a new thread's first reply shows without reloading | n/a (thread-5): the run stop atom keyed on the detail ref is a React mount-order fix; CW's ThreadSession owns one stream per open thread |
 | a0d6cc8ba9 | #21594 | thread | fix(client-runtime): goal token counts no longer read 1000k | ported: goal usage reads 1m, not 1000k, from 999,500 tokens (thread-2, ThreadRecoveryPresentation) |
 | f47700849e | #22141 | thread | fix(web): show the result of the notified delegated task | ported (thread-4): SubagentCardPresentation.notificationCard picks the record a delegated task's taskIds name |
-| 5ad7da060d | #22367 | thread | fix(web): keep markdown separators visible in dark mode | ported in eceea265 |
+| 5ad7da060d | #22367 | thread | fix(web): keep markdown separators visible in dark mode | ported in b2233ef5 |
 | 9ceb949a01 | #22875 | thread | fix(web): copied Markdown tables keep formula pipes | ported (thread-3): table Copy as Markdown keeps formula pipes (MarkdownLayout.markdown) |
 | c40b32a729 | #23448 | thread | fix(web): keep ACP agent logos in multi-model selections | skip (thread-5): the model picker belongs to the Pickers agent |
 | 3bd744fc11 | #23679 | thread | fix(web): show clipboard errors in anchored copy notifications | n/a: web clipboard API errors; NSPasteboard writes don't fail this way |
@@ -1432,7 +1432,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 9ad6c7ef8b | #26145 | thread | fix(web,mobile): long links in secret requests wrap and can be copied | already in CandyWrapper for wrapping (thread-4): TextKit breaks a word longer than the line in SecretRequestRowView's reason. Left: copying the reason, since TextBlockView isn't selectable |
 | 22463861cd | #26151 | thread | fix(web): clicking a secret request card focuses its field again | already in CandyWrapper (thread-4): SecretRequestRowView.mouseDown focuses the field while pending, and AppKit has no pointerdown that takes focus back |
 | 1b9437f6ab | #27078 | thread | fix(web): long pending-question headers truncate instead of overflowing | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
-| 609dd0f7dd | #27144 | thread | fix(web): plain text code blocks match the text around them | ported in eceea265 |
+| 609dd0f7dd | #27144 | thread | fix(web): plain text code blocks match the text around them | ported in b2233ef5 |
 | 12d1e4c23c | #22339 | thread | fix(web): keep truncated Markdown task previews read-only | skip (thread-5): the file preview panel's read-only state is in Features/Files, outside this task |
 | 469afd8b53 | #23351 | thread | fix(chat): commands that exit 0 no longer show as failed | ported (thread-3): WorkLog.checkFailure trusts the exit code over output and command text |
 | da94a13e59 | #23954 | thread | fix(web): tab to equations only when they overflow | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
@@ -1466,7 +1466,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | b7ab02e0f6 | #29755 | thread | fix(web): copied code blocks keep their blank lines in lists, quotes and longer fences | n/a (thread-3): T3 serializes a DOM selection back to Markdown; CandyWrapper copies code blocks from their source |
 | e53672d8fc | #28684 | thread | fix(web): long server lists in thread details now page 4 at a time | ported (settings-4928): Servers shows four, then Show N more pages four at a time, and the extra rows stay out of the density fit |
 | ac10bb4aba | #29038 | thread | fix(web): mouse wheel over the thread minimap glides instead of jumping | n/a (thread-5): a Chromium wheel workaround; the minimap forwards the event to AppKit's scroll view |
-| 65efae1adb | #28637 | thread | fix(shared): relative file links with routing punctuation open as files | ported in 93df13b9 |
+| 65efae1adb | #28637 | thread | fix(shared): relative file links with routing punctuation open as files | ported in 36dacbfa |
 | 31564dece8 | #29759 | thread | fix(shared): find in thread matches a word typed with a curly apostrophe | ported (thread-3): ThreadFindText.fold folds curly apostrophes |
 | 480eb8d219 | #29814 | thread | fix(client): mark unread sticks on a thread reopened within ten minutes | ported (thread-5): ThreadVisitTracker.decide records the seen watermark, so mark unread sticks |
 | a185dd9248 | #30527 | thread | fix(web): give dialog titles a readable line height | skip (thread-5): DesignSystem dialog titles are outside the thread folders |
@@ -1478,15 +1478,15 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 66a2f35711 | #30367 | thread | fix(shared): long assistant quote chips no longer end in a broken character | n/a (thread-3): Swift String.prefix cuts at whole characters (MarkdownContextChips, ThreadAssistantCitation) |
 | 6f51361a27 | #30391 | thread | fix(client-runtime): subagent previews no longer end in a broken character | n/a (thread-3): Swift String.prefix cuts at whole characters (SubagentCardRowView.hoverPreview) |
 | 53f1d09470 | #30528 | thread | fix(web): refresh resource timeline while diagnostics is open | skip (thread-5): the diagnostics resource timeline is App diagnostics, outside this task |
-| 47a89f2ee7 | #30762 | thread | fix(shared): shortened agent paths like /tmp/... no longer become broken file chips | ported in 93df13b9 |
+| 47a89f2ee7 | #30762 | thread | fix(shared): shortened agent paths like /tmp/... no longer become broken file chips | ported in 36dacbfa |
 | fe199e35ca | #30390 | thread | fix(client-runtime): untitled subagent titles no longer end in a broken character | n/a (thread-3): Swift String.prefix cuts at whole characters (ThreadRelationships.swift:72) |
 | ef81fd15ca | #31888 | thread | fix(web): keep task updates static in the timeline | ported (thread-4): todo_list entries stay out of the live work rows and tool groups, like notifications |
 | 6dcaf6cbe7 | #29285 | thread | fix(web): remote subagents no longer split from the lineage list | left (thread-5): CW has no remote subagent or delegated-from lineage rows (RemoteSubagentRow, DelegatedFromRow); port those first |
 | 8bf1b64cae | #32141 | thread | fix(web): the citation comment box opens at the quote instead of sliding in from the corner | n/a (thread-5): a kept-mounted CSS transform transition; CW's popover opens in place |
 | 07508ffd2f | #31794 | thread | fix(web): popovers over the desktop header respond to the pointer | n/a: Electron's title bar drag region; AppKit hit-tests popups above the window chrome |
-| 08a3909406 | #31825 | thread | fix: show latest reply age in active thread rows | ported 9a0153d1 |
-| 48bb784e3d | #32403 | thread | fix(shared): inline code like `allocator.cc:217` becomes a file chip | ported in 93df13b9 |
-| 57ded10b74 | #25694 | thread | fix(web): restore bold weight in rendered Markdown | ported in eceea265 |
+| 08a3909406 | #31825 | thread | fix: show latest reply age in active thread rows | ported 4d93743f |
+| 48bb784e3d | #32403 | thread | fix(shared): inline code like `allocator.cc:217` becomes a file chip | ported in 36dacbfa |
+| 57ded10b74 | #25694 | thread | fix(web): restore bold weight in rendered Markdown | ported in b2233ef5 |
 | 28eff11d81 | #27582 | thread | fix(web): lineage phase headers truncate instead of overflowing the details card | already in CandyWrapper (thread-5): CollapsibleSectionHeaderView truncates its label |
 | 6417151c09 | #32926 | thread | fix(web): fill combobox search fields | n/a (thread-4): browser behavior AppKit doesn't share: CSS width of a combobox input |
 | 9c0baf481e | #24084 | thread | fix(web): keep the wide table scrollbar visible when it overflows | already in CandyWrapper (thread-5): MarkdownView draws the table scrollbar whenever the table overflows |
@@ -1509,12 +1509,12 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 08af12da49 | #33994 | thread | fix(shared): show zero seconds in minute durations | already in CandyWrapper: durations read `1m 0s` (screens-port, T3Store ThreadRelationships `formatDuration`) |
 | 3051b32502 | #33943 | thread | fix: chat file links open the file agents cite | ported (thread-4): WorkspaceLinkLookup (T3Store) with FilesController.citedFile: bare names, package-relative paths and repeated prefixes find their file through projects.searchEntries before opening or revealing |
 | 283fa1f1cd | #34011 | thread | fix(clients): scroll truncated command output notice with logs | ported (thread-5): "Earlier output not shown" heads the output (TimelineWorkInspector.addFetched) |
-| d256170b34 | #34006 | thread | fix: file links with line ranges open at their first line | ported in 93df13b9: a range opens at its first line; the label check compares the end line too (thread-4, FileLinks.endLine). Left: the tooltip's `L42–64`, which needs an endLine on FileLinkMeta |
+| d256170b34 | #34006 | thread | fix: file links with line ranges open at their first line | ported in 36dacbfa: a range opens at its first line; the label check compares the end line too (thread-4, FileLinks.endLine). Left: the tooltip's `L42–64`, which needs an endLine on FileLinkMeta |
 | d6d1763d41 | #33820 | thread | fix(web): sent messages keep the numbers written on list items | ported: sent messages keep each ordered item's written number and draw every level in digits; the gutter widens by the numbers shown (thread-2, MarkdownDocument `keepWrittenNumbers`). Left: copying a list keeps CommonMark's numbers (markdown-clipboard.ts) |
 | 43915a4064 | #34095 | thread | fix(web): question panel header text sits centered in its row | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
 | ccc7b2d96f | #33352 | thread | fix(web): MCP App cards no longer flash white in dark mode while the app loads | ported (thread-5): the app URL carries t3-color-scheme (McpAppHostBridge.withColorScheme); the server injects the meta tag |
 | 32fdad5f49 | #32151 | thread | fix(web): timeline minimap preview no longer steals hover or jumps around | ported (thread-5): previews center on their strip and the rail is max(64, height - 236) (ThreadMinimapView, TimelineView) |
-| 5b11efe5df | #30473 | thread | fix(clients): images the agent opens stay visible in the chat | ported in 2eb8794e |
+| 5b11efe5df | #30473 | thread | fix(clients): images the agent opens stay visible in the chat | ported in 7cccf879 |
 | 11611419f3 | #33396 | thread | fix(web): trackpad flicks over the right panel tabs no longer navigate back | n/a: browser back-swipe navigation, which AppKit views don't have |
 | 1c17285e58 | #28084 | thread | fix(shared): cite assistant messages with IDs over 512 characters | ported (thread-4): ThreadAssistantCitation.parse takes ids up to 4,096 characters and hrefs up to 256,168 |
 | d835e430db | #22874 | thread | fix(web): question answers submit while normal sends are blocked | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
@@ -1529,7 +1529,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 1843c93e39 | #30768 | thread | fix(chat): keep scratch file links usable | left (thread-5): elided segments are already refused (FileLinks.swift:51, :131); bare absolute paths in prose becoming links (remarkLinkAbsoluteFilePaths) needs a post-parse pass over text runs in MarkdownDocument and benchmarks |
 | 3aea6553d3 | #18442 | thread | fix(clients): show the right app name and thread context | already in CandyWrapper (thread-5): WindowTitleController uses WindowTitle.resolve with project and thread |
 | a9f2d7d5f4 | #34306 | thread | fix(web): "Show full message" only appears when it at least doubles the message | ported (thread-4): UserMessageRowView and WorkflowOpeningRowView fold only when the laid-out text is at least 352pt; shouldCollapseUserMessage is gone |
-| b20bbc595d | #34581 | thread | fix: deliver steering after worktree setup | ported in 818d32f4: promote-to-steer on a preparing run. CW already treated preparing and starting runs as running. CW blocks sends during setup, so the planComposerTurn change is n/a |
+| b20bbc595d | #34581 | thread | fix: deliver steering after worktree setup | ported in 2e6deefb: promote-to-steer on a preparing run. CW already treated preparing and starting runs as running. CW blocks sends during setup, so the planComposerTurn change is n/a |
 | b859968cab | #25866 | thread | fix(web): a pending approval is announced once, not once per queued message | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
 | bba1c13d87 | #24313 | thread | fix(web): opening a thread dismisses its notification toasts | ported (thread-5): opening a thread closes its toasts, and turning notifications off closes all (ThreadNotificationCoordinator.threadOpened) |
 | a6c26d3e77 | #27909 | thread | fix(web): the composer shows arrow ligatures like sent messages | already in CandyWrapper (queue-leftovers, checked): nothing in the composer or messages turns off CoreText ligatures or contextual alternates |
@@ -1550,7 +1550,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | dbfbe3993f | #34806 | thread | fix(web): questions without options no longer mention a selected option | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
 | 101e5f99a2 | #34855 | thread | fix(web): review comments in question answers reach the agent with their text | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
 | 204b140073 | #34846 | thread | fix(web): context row under the composer hides chat text scrolling behind it | ported (queue-leftovers): the default themes' context strip draws page-coloured glass (background 80% plus backdrop blur, no outline) so chat text behind it is hidden |
-| 415e1cabe6 | #34883 | thread | fix(web): html render images open with the rest of their page in the viewer | ported in d1f3d2fc |
+| 415e1cabe6 | #34883 | thread | fix(web): html render images open with the rest of their page in the viewer | ported in 36507e0b |
 | d8b0a05a74 | #34784 | thread | fix(clients): Claude question option previews are shown under their option | ported: the option `preview` decodes (T3Store UserInputQuestion.Option) and shows under its option, outside the button, at `ps-8 pe-2 pb-1.5`, 12/16 in foreground/70 (QuestionPanelView `previews`). Plain text with its line breaks; T3 renders it as ChatMarkdown, which needs a 12px MarkdownView composer-5: Markdown previews still left, a 12px MarkdownView needs a body size through MarkdownLayout (13 font-size sites in Features/Markdown, another agent's area). |
 | efd683ccc3 | #35102 | thread | fix(web): a failed send leaves the timeline when a new draft was typed | ported (queue-leftovers): the timeline row already left on failure; added the persistent "Message not sent" toast with "Copy message" when a newer draft kept the composer |
 | 3d6ece2b29 | #35036 | thread | fix(web): file links the agent cited from another project open that project's file | ported (thread-4): citedFile searches the environment's other project roots when the thread's own has no match, after filesystem.getMetadata says the literal file is missing |
@@ -1591,7 +1591,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | f62fa296f0 | #36228 | thread | fix(web): Add to another machine can find ignored files past the first 200 | skip (thread-5): App AddProjectToMachineController is outside this task |
 | c83e78fe07 | #36285 | thread | fix(web): Shift+Return after closed inline code or bold starts a plain line | already in CandyWrapper (queue-leftovers, checked): T3's two cases pass in ComposerMarkdownSourceTests.aLineBreakAfterTypedStyledTextLeavesTheNextLinePlain |
 | 66ec37079a | #36298 | thread | fix(shared): hosted thread URLs inside other links stay as written | already in CandyWrapper (thread-4): thread chips come from parsed link runs, so a thread URL inside another link's label or destination stays that link |
-| 250d372e51 | #36321 | thread | fix(web): images in expanded tool rows page through the group's viewed images | ported in 2eb8794e |
+| 250d372e51 | #36321 | thread | fix(web): images in expanded tool rows page through the group's viewed images | ported in 7cccf879 |
 | cfc71e1a99 | #36357 | thread | fix(web): preview annotations in question answers reach the agent with their text | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
 | 48cdefed5a | #32108 | thread | fix(web): size markdown media whose width and height carry a px unit | skip: CandyWrapper draws no raw HTML `<img>` in replies yet; take it with raw HTML support |
 | c8db8be305 | #36334 | thread | fix(web): a run waiting on foreground subagents says so instead of Thinking | ported: the Thinking row reads Waiting on a subagent or Waiting on N subagents while the run's newest entries are its own running subagents (thread-2, TimelineRows `.thinking(label:)`). Zen keeps Thinking since it hides the cards |
@@ -1642,7 +1642,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | f7a1bacd27 | #30753 | thread | fix(web): subagent status dots no longer jump between corners | already in CandyWrapper (thread-5): ThreadLineageRowView takes `dotOnTop: anyInstanceBadge` |
 | 843893e58c | #30084 | thread | fix(web): the minimap keeps the current turn lit while reading a long reply | already in CandyWrapper (thread-5): TimelineView.updateMinimapPosition lights a turn until the next prompt |
 | 37b71a4ffe | #37079 | thread | fix(web): remove redundant subagent action from background row | ported (thread-5): the Open action is gone (ComposerController.updateBackgroundWorkBanner) |
-| 79e47e9096 | #32402 | thread | fix(shared): inline code paths like `docker/Dockerfile` become file chips | ported in 93df13b9 |
+| 79e47e9096 | #32402 | thread | fix(shared): inline code paths like `docker/Dockerfile` become file chips | ported in 36dacbfa |
 | b35c9702f9 | #36997 | thread | fix(acp): optional text questions can be left blank | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
 | 8897a6ebe1 | #37183 | thread | fix(web): keep thread mentions when editing sent messages | already in CandyWrapper (queue-leftovers, checked): the rewind restore puts every non-attachment record, thread mentions included, back into `menuState.records` |
 | 598296e850 | #37284 | thread | fix(web): copied code blocks drop the fence's trailing newline | ported (thread-4): a code block's Copy drops the fence's trailing newline (MarkdownCodeCopy) |
@@ -1651,7 +1651,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 56f41466f5 | #37557 | thread | fix(web): sending a new thread's first message no longer scrolls the sidebar | skip (thread-4): outside the thread areas, for the agent working on Features/Sidebar |
 | dfeaf7b137 | #37579 | thread | fix(web): Tab from a citation comment reaches Save, not Cancel | ported (thread-5): Tab from the comment goes to Save (AssistantCitationCommentEditorView input.onCommand) |
 | 1ae5590a32 | #37204 | thread | fix(web): find in thread no longer announces streamed count refreshes | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
-| 6f5861fa27 | #37750 | thread | fix(shared): inline code paths with spaces become file chips | ported in 93df13b9 |
+| 6f5861fa27 | #37750 | thread | fix(shared): inline code paths with spaces become file chips | ported in 36dacbfa |
 | 8ca0c88cfd | #31724 | thread | fix(web): screen readers see one Notifications landmark, not two | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
 | 959f422d45 | #31676 | thread | fix(web): screen reader announcements no longer linger after they stop applying | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
 | 6e650b3849 | #31710 | thread | fix(web): returning to the window keeps a text selection | n/a (thread-4): browser behavior AppKit doesn't share: DOM selection on window focus |
@@ -1675,9 +1675,9 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 42763ff8b1 | #38400 | thread | fix(web): screen readers read a pull request's number once in thread details | n/a (thread-4): DOM screen reader, focus or tab order behavior; CandyWrapper's rows use AppKit accessibility |
 | 70e4319da8 | #38458 | thread | fix(web): switching back to a thread no longer jumps through its HTML renders | already in CandyWrapper (thread-5): heights stay in the item's ui.htmlHeights across switches (TimelineWebRows.swift:131, :194) |
 | 9758cf9e13 | #38476 | thread | fix(web): typing into a simulator no longer answers a waiting question | skip (thread-4): the question panel is Features/Composer/Panels/QuestionPanelView, the composer agent's area |
-| 373ec12be6 | #38558 | thread | fix(web): very wide or tall lone images in user messages show the whole image | ported in 11fea921 |
+| 373ec12be6 | #38558 | thread | fix(web): very wide or tall lone images in user messages show the whole image | ported in 073a3315 |
 | eb46038e3a | #38763 | thread | fix(web): Background work details show a subagent as Waiting, like the line above | left (thread-5): with #33647's Background work details dialog |
-| 4c679a21e7 | #38832 | thread | fix(web): page scripts in inline HTML renders no longer scroll the chat | ported in d1f3d2fc |
+| 4c679a21e7 | #38832 | thread | fix(web): page scripts in inline HTML renders no longer scroll the chat | ported in 36507e0b |
 | 245a1ead92 | #38917 | thread | fix(client): resume no longer sends a blank message to older servers | skip (thread-5): resume text belongs to the composer agent |
 | 284d3de3cc | #38963 | thread | fix(web): a thread that finished while you were away opens at its end | already in CandyWrapper (thread-5): TimelineView jumps to the end without a smooth follow |
 | 94b54cfa9f | #39012 | thread | fix(client-runtime): file tooltips keep the size after workspace search | n/a (thread-5): CW keeps no file metadata cache |
@@ -1868,7 +1868,7 @@ Counts: 1167 port, 2 free with the runtime, 444 n/a, 70 skip. No commit reached 
 | 2dc07510e2 | #30038 | issues | perf(web): long reasoning previews format in linear time (600 ms → 1.3 ms median) | ported (thread-3) in kind: liveThoughtLine reads a 1,024-character prefix, see perf-sweep-4928.md |
 | cddfc8db21 | #30714 | composer | fix(composer): bound long path search requests on web and mobile | n/a: web request bounding |
 | 077fd62222 | #33503 | thread | fix(client): finishing a long background thread no longer freezes the app | n/a: web main-thread yield |
-| 9e12eca125 | #33643 | thread | fix(shared): relative Windows file links open the file | ported in 93df13b9 |
+| 9e12eca125 | #33643 | thread | fix(shared): relative Windows file links open the file | ported in 36dacbfa |
 | 65ffcbf647 | #33438 | thread | perf(shared): speed up escaped Markdown in long PR descriptions | already in CandyWrapper: keepingWindowsPathEscapes is a linear byte scan |
 | 56064fc4f6 | #33325 | sidebar | fix(ssh): Intel Mac hosts no longer try to download a missing t3 archive | n/a: SSH host install, server side |
 | fa2f4ff2a2 | #33066 | browser | fix(web): panel resize handles follow touch drags | n/a: touch drags |

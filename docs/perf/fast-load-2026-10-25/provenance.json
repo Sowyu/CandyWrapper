@@ -12,7 +12,7 @@
     "old": {
       "binary_sha256": "ab02bb845d4064be03deddfbbb78a0be959f15c252381aa807b572aa6d8051a8",
       "build_jobs": 2,
-      "commit": "8c8e6d3026128894bd48b6d410320fdf0ab4c16b",
+      "commit": "c9e55cfaba3880105c6dfc1f33e3df53cde732ce",
       "configuration": "release",
       "dependencies": "system libraries and frameworks only"
     }
