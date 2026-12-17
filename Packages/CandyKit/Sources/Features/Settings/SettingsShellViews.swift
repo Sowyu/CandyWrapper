@@ -236,7 +236,7 @@ public final class SettingsSidebarView: DSView {
     public var searchItems: [SettingsSearchItem] = SettingsSearch.available(SettingsSearchAvailability()) { didSet { runSearch() } }
     public private(set) var results: [SettingsSearchItem] = []
     public private(set) var activeResult = 0
-    private var resultRows: [SettingsSearchResultRow] = []
+    private(set) var resultRows: [SettingsSearchResultRow] = []
     private let noResults = LabelView("No settings found", font: DSFont.ui(12), color: Themed.color(\.sidebarMutedForeground, sidebar: true))
     private var isSearching: Bool { !search.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -350,7 +350,7 @@ public final class SettingsSidebarView: DSView {
         activeResult = min(activeResult, max(results.count - 1, 0))
         while resultRows.count < results.count {
             let row = SettingsSearchResultRow()
-            addSubview(row)
+            navDocument.addSubview(row)
             resultRows.append(row)
         }
         for (i, row) in resultRows.enumerated() {
@@ -365,13 +365,18 @@ public final class SettingsSidebarView: DSView {
         noResults.isHidden = !(isSearching && results.isEmpty)
         searchKbd.isHidden = isSearching
         for (section, item) in items { item.isHidden = isSearching }
+        if isSearching { revealsResult = true }
         needsLayout = true
     }
 
-    private func setActive(_ i: Int) {
+    /// Arrow keys keep the active result in view; the pointer is already on the one it picks.
+    private var revealsResult = false
+
+    private func setActive(_ i: Int, reveal: Bool = false) {
         guard i != activeResult, results.indices.contains(i) else { return }
         activeResult = i
         for (j, row) in resultRows.enumerated() { row.isActive = j == i }
+        if reveal { revealInNav(resultRows[i], margin: 0) }
     }
 
     /// The query stays after opening a result (#52955); T3 clears it only in the narrow icon rail, which we lack.
@@ -390,11 +395,11 @@ public final class SettingsSidebarView: DSView {
             return true
         case #selector(NSResponder.moveDown(_:)):
             guard !results.isEmpty else { return false }
-            setActive((activeResult + 1) % results.count)
+            setActive((activeResult + 1) % results.count, reveal: true)
             return true
         case #selector(NSResponder.moveUp(_:)):
             guard !results.isEmpty else { return false }
-            setActive((activeResult - 1 + results.count) % results.count)
+            setActive((activeResult - 1 + results.count) % results.count, reveal: true)
             return true
         case #selector(NSResponder.insertNewline(_:)):
             guard results.indices.contains(activeResult) else { return false }
@@ -442,7 +447,6 @@ public final class SettingsSidebarView: DSView {
         signIn.isHidden = dither || t3Connect != .signedOut
         for v in [ditherHeader, ditherBack] as [NSView] { v.isHidden = !dither }
         concernRows.values.forEach { $0.isHidden = !dither || isSearching }
-        navScroll.isHidden = isSearching
         groupLabels.values.forEach { $0.isHidden = isSearching }
         ditherSignIn.isHidden = !dither || t3Connect != .signedOut
         searchFill.isHidden = !dither
@@ -463,18 +467,12 @@ public final class SettingsSidebarView: DSView {
         search.frame = NSRect(x: 8, y: 60, width: w - 16, height: 32)
         let kbd = searchKbd.intrinsicContentSize
         searchKbd.frame = NSRect(x: w - 8 - 8 - kbd.width, y: 60 + (32 - kbd.height) / 2, width: kbd.width, height: kbd.height)
-        var y: CGFloat = 60 + 32 + 8
+        let y: CGFloat = 60 + 32 + 8
         if isSearching {
             // "No settings found" (`px-2 py-6 text-center text-xs`), then the results (`min-h-10`, p-2, gap-1).
             noResults.frame = NSRect(x: 16, y: y + 24, width: w - 32, height: 16)
-            if results.isEmpty { y += 64 + 8 }
-            for row in resultRows where !row.isHidden {
-                row.frame = NSRect(x: 8, y: y, width: w - 16, height: SettingsSearchResultRow.height)
-                y += SettingsSearchResultRow.height + 4
-            }
-        } else {
-            layoutConcernNavigation(top: y, bottom: h - (t3Connect == .signedOut ? 88 : 48), dither: false)
         }
+        layoutConcernNavigation(top: y, bottom: h - (t3Connect == .signedOut ? 88 : 48), dither: false)
         // `SidebarFooter` (`px-2 py-1 gap-2`): the sign-in row above `flex items-center gap-1` of Back and the avatar.
         let row: CGFloat = avatar.isHidden ? 32 : 36
         let rowY = h - 4 - row
@@ -494,14 +492,8 @@ public final class SettingsSidebarView: DSView {
         searchKbd.frame = NSRect(x: w - 16 - kbd.width, y: 8 + (32 - kbd.height) / 2, width: kbd.width, height: kbd.height)
         if isSearching {
             noResults.frame = NSRect(x: 16, y: 72, width: max(0, w - 32), height: 16)
-            var y: CGFloat = 48
-            for row in resultRows where !row.isHidden {
-                row.frame = NSRect(x: 8, y: y, width: max(0, w - 16), height: SettingsSearchResultRow.height)
-                y += SettingsSearchResultRow.height + 4
-            }
-        } else {
-            layoutConcernNavigation(top: 48, bottom: h - (avatar.isHidden ? (signIn.isHidden ? 0 : 48) : 52), dither: false)
         }
+        layoutConcernNavigation(top: 48, bottom: h - (avatar.isHidden ? (signIn.isHidden ? 0 : 48) : 52), dither: false)
         // #26180: the account hit area has its own px-2 py-1 inside SidebarFooter's px-2 py-1.
         avatar.frame = NSRect(x: 8, y: h - 44, width: 36, height: 36)
         signIn.frame = NSRect(x: 8, y: h - 40, width: max(0, w - 16), height: 32)
@@ -531,11 +523,6 @@ public final class SettingsSidebarView: DSView {
         y += rowH + 10
         if isSearching {
             noResults.frame = NSRect(x: 16, y: y + 24, width: w - 32, height: 16)
-            if results.isEmpty { y += 64 + 8 }
-            for row in resultRows where !row.isHidden {
-                row.frame = NSRect(x: 8, y: y, width: w - 16, height: SettingsSearchResultRow.height)
-                y += SettingsSearchResultRow.height + 4
-            }
         }
         let footer: CGFloat = avatar.isHidden ? rowH : 36
         let rowY = h - 8 - footer
@@ -562,6 +549,7 @@ public final class SettingsSidebarView: DSView {
         navScroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
         var y: CGFloat = 0
         groupLabels.values.forEach { $0.isHidden = true }
+        if isSearching { layoutResults(); return }
         // `flex flex-col gap-4`: the warnings come first, a gap above the groups.
         for row in mcpRows {
             row.isHidden = isSearching
@@ -589,18 +577,37 @@ public final class SettingsSidebarView: DSView {
             if !DesignGeometry.usesClassic(self), !group.sections.isEmpty { y -= 4 }
         }
         navDocument.frame.size = NSSize(width: bounds.width, height: y)
-        if revealsSelected, !isSearching, let row: NSView = dither ? concernRows[selected] : items[selected], navScroll.bounds.height > 0 {
+        if revealsSelected, let row: NSView = dither ? concernRows[selected] : items[selected], navScroll.bounds.height > 0 {
             revealsSelected = false
-            // From the nav's own height, since the inner scroll view takes its new size only on its next layout.
-            let height = navScroll.bounds.height, top = navScroll.scrollView.contentView.bounds.origin.y
-            let rowTop = navDocument.isFlipped ? row.frame.minY : navDocument.bounds.height - row.frame.maxY
-            var y = top
-            if rowTop < top { y = rowTop - 8 } else if rowTop + row.frame.height > top + height { y = rowTop + row.frame.height + 8 - height }
-            if y != top {
-                navScroll.layoutSubtreeIfNeeded()
-                let flippedY = navDocument.isFlipped ? y : navDocument.bounds.height - height - y
-                navScroll.scroll(to: NSPoint(x: 0, y: max(0, min(flippedY, navDocument.bounds.height - height))))
-            }
+            revealInNav(row, margin: 8)
+        }
+    }
+
+    /// The results take the nav's place and scroll there, so a long list never runs over the footer.
+    private func layoutResults() {
+        for row in mcpRows { row.isHidden = true }
+        var y: CGFloat = 0
+        for row in resultRows where !row.isHidden {
+            row.frame = NSRect(x: 8, y: y, width: max(0, bounds.width - 16), height: SettingsSearchResultRow.height)
+            y += SettingsSearchResultRow.height + 4
+        }
+        navDocument.frame.size = NSSize(width: bounds.width, height: max(0, y - 4))
+        guard revealsResult else { return }
+        revealsResult = false
+        if resultRows.indices.contains(activeResult), results.indices.contains(activeResult) { revealInNav(resultRows[activeResult], margin: 0) }
+    }
+
+    /// Scrolls the nav just far enough to show `row`.
+    private func revealInNav(_ row: NSView, margin: CGFloat) {
+        // From the nav's own height, since the inner scroll view takes its new size only on its next layout.
+        let height = navScroll.bounds.height, top = navScroll.scrollView.contentView.bounds.origin.y
+        let rowTop = navDocument.isFlipped ? row.frame.minY : navDocument.bounds.height - row.frame.maxY
+        var y = top
+        if rowTop < top { y = rowTop - margin } else if rowTop + row.frame.height > top + height { y = rowTop + row.frame.height + margin - height }
+        if y != top {
+            navScroll.layoutSubtreeIfNeeded()
+            let flippedY = navDocument.isFlipped ? y : navDocument.bounds.height - height - y
+            navScroll.scroll(to: NSPoint(x: 0, y: max(0, min(flippedY, navDocument.bounds.height - height))))
         }
     }
 
