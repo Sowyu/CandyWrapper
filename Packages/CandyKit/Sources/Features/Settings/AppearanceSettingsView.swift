@@ -211,40 +211,41 @@ public final class AppearanceSettingsView: SettingsPageBase {
         if let window { panel.beginSheetModal(for: window, completionHandler: done) } else { done(panel.runModal()) }
     }
 
-    /// "Add theme": a theme file (ThemeImportDialog's JSON path), then T3's `onImported`.
-    // ponytail: JSON theme files only; T3's dialog also pastes JSON, converts VS Code themes and searches Open VSX
+    /// "Add theme": `ThemeImportDialog` with T3's `onImported` and `onImportedMany` (ThemeSettings.tsx:911-961 at 6360).
     private func addTheme() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let url = panel.url, let self else { return }
-            do {
-                // Check the size before reading: this runs on the main thread. `describeOversizedThemeFile`
-                // (ThemeImportDialog.tsx, 6347) counts bytes against 256 KB.
-                func oversized(_ bytes: Int) -> ThemePalette.FileError? {
-                    let limit = 256 * 1024
-                    guard bytes > limit else { return nil }
-                    let size = StorageCleanupReport.formatBytes(Double(bytes)), max = StorageCleanupReport.formatBytes(Double(limit))
-                    return ThemePalette.FileError(message: "That file is \(size). Theme files are only a few KB, so this one was not read (limit \(max)).")
-                }
-                if let e = oversized((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) { throw e }
-                let data = try Data(contentsOf: url)
-                if let e = oversized(data.count) { throw e }
-                let parsed = ThemePalette.withInstalledThemeId(try ThemeVSCodeImport.parseImport(data), installed: self.themes.customThemes)
-                let theme = try self.themes.install(parsed)
-                if let single = theme.singleAppearance {
-                    self.themes.keepingRedesign { self.themes.assignHalf(single, theme.id) }
-                    self.context.toast?("\(theme.label) added", "It’s now your \(single.rawValue) theme.", .success)
-                } else {
-                    self.themes.keepingRedesign { self.themes.setTheme(theme.id) }
-                    self.context.toast?("\(theme.label) added", "It’s now active.", .success)
-                }
-            } catch {
-                self.context.toast?("Couldn’t add theme", (error as? LocalizedError)?.errorDescription ?? "That theme file is invalid.", .error)
+        let dialog = ThemeImportDialog(themes: themes)
+        guard let host = context.presentDialog?(dialog) else { return }
+        dialog.close = { [weak host] in host?.close() }
+        let previous = host.onDismiss
+        host.onDismiss = { [weak dialog] in dialog?.cancelWork(); previous?() }
+        dialog.onImported = { [weak self] theme in
+            guard let self else { return false }
+            if let single = theme.singleAppearance {
+                self.themes.keepingRedesign { self.themes.assignHalf(single, theme.id) }
+                self.context.toast?("\(theme.label) added", "It’s now your \(single.rawValue) theme.", .success)
+            } else {
+                self.themes.keepingRedesign { self.themes.setTheme(theme.id) }
+                self.context.toast?("\(theme.label) added", "It’s now active.", .success)
             }
+            return true
         }
-        if let window { panel.beginSheetModal(for: window, completionHandler: done) } else { done(panel.runModal()) }
+        dialog.onImportedMany = { [weak self] imported, updated in
+            guard let self, let first = imported.first else { return }
+            if updated { self.themes.apply() }
+            let verb = updated ? "updated" : "added"
+            let title = imported.count == 1 ? "\(first.label) \(verb)" : "\(imported.count) themes \(verb)"
+            self.context.toast?(title, imported.map(\.label).joined(separator: ", "), .success)
+        }
+        dialog.confirmUpdate = { [weak self] name, answer in
+            let alert = DialogView(kind: .alertDialog, title: "Update “\(name)”?",
+                                   message: "This replaces its installed variants, including any local edits. Variants no longer in the extension will be removed.")
+            let cancel = ButtonView("Cancel", variant: .outline), update = ButtonView("Update theme")
+            alert.footerButtons = [cancel, update]
+            guard let host = self?.context.presentDialog?(alert) else { return answer(false) }
+            cancel.action = { [weak host] in host?.close(); answer(false) }
+            update.action = { [weak host] in host?.close(); answer(true) }
+        }
+        dialog.window?.makeFirstResponder(dialog.searchField.input)
     }
 
     /// The single-theme removal dialog (ThemeSettings.tsx:933-1037).

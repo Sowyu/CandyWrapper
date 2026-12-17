@@ -19,7 +19,10 @@ extension ThemeColorRole {
 
 /// `ThemeDefinition` (themePalettes.ts:113-125).
 public struct ThemeDefinition: Equatable, Sendable {
-    public struct Collection: Equatable, Sendable { public var id: String; public var label: String }
+    public struct Collection: Equatable, Sendable {
+        public var id: String; public var label: String
+        public init(id: String, label: String) { self.id = id; self.label = label }
+    }
     public var id: String
     public var label: String
     public var appearance: ThemeAppearance

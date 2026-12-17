@@ -282,6 +282,37 @@ public final class ThemeLibrary {
         return customThemes.first { $0.id == theme.id } ?? theme
     }
 
+    /// `getStoredCustomThemeCollection`.
+    public func collection(_ id: String) -> [ThemeDefinition] { customThemes.filter { $0.collection?.id == id } }
+
+    /// `replaceCustomThemeCollection` (themePalette.ts at 6360): an Open VSX package's themes take the place of the ones
+    /// it installed before, where the first of those sat. `expected` is the collection when the download began; a
+    /// change since then fails rather than overwrite it.
+    @discardableResult
+    public func replaceCollection(_ id: String, with themes: [ThemeDefinition], expected: [ThemeDefinition]? = nil) throws -> [ThemeDefinition] {
+        guard !themes.isEmpty else { throw ThemePalette.FileError(message: "A theme collection cannot be empty.") }
+        guard themes.allSatisfy({ $0.collection?.id == id }), Set(themes.map(\.id)).count == themes.count else {
+            throw ThemePalette.FileError(message: "That theme collection is invalid.")
+        }
+        if let expected, collection(id) != expected {
+            throw ThemePalette.FileError(message: "Your installed themes changed while this package was downloading. Try again.")
+        }
+        let stored = storedThemes
+        func inCollection(_ v: Any) -> Bool { ((v as? [String: Any])?["collection"] as? [String: Any])?["id"] as? String == id }
+        var occupied = Set(ThemeDefinition.pickerBuiltIns.map(\.id))
+        for v in stored where !inCollection(v) { if let i = Self.id(of: v) { occupied.insert(i) } }
+        if let clash = themes.first(where: { ThemePalette.reservedIds.contains($0.id) || occupied.contains($0.id) }) {
+            throw ThemePalette.FileError(message: "A theme named \"\(clash.label)\" is already installed.")
+        }
+        var next: [Any] = [], inserted = false
+        for v in stored {
+            if !inCollection(v) { next.append(v) } else if !inserted { next += themes.map(ThemePalette.storedObject); inserted = true }
+        }
+        if !inserted { next += themes.map(ThemePalette.storedObject) }
+        save(next)
+        return customThemes.filter { $0.collection?.id == id }
+    }
+
     /// `removeCustomThemes` (1333-1348).
     public func remove(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
