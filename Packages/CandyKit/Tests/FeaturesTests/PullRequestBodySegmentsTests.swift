@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Features
 
@@ -119,5 +120,82 @@ struct PullRequestBodySegmentsTests {
     @Test(arguments: [("image/png", PullRequestBodySegments.Media?.some(.image)), (" Video/MP4 ", .video), ("text/html", nil), (nil, nil)])
     func contentKind(type: String?, kind: PullRequestBodySegments.Media?) {
         #expect(PullRequestHostMediaView.kind(contentType: type) == kind)
+    }
+}
+
+/// Media tables (6360 pullRequestMarkdown.test.ts:387-466, #25988).
+struct PullRequestBodyTableTests {
+    typealias S = PullRequestBodySegments.Segment
+    typealias C = PullRequestBodySegments.Cell
+    static let before = "https://github.com/user-attachments/assets/c69c7c1c-ef2f-47dd-97e8-fe42e40712eb"
+    static let after = "https://github.com/user-attachments/assets/1867b6ec-4f88-4248-b2df-6b0f9808105b"
+    static let video = "https://example.com/a.mp4"
+
+    @Test func beforeAfterTableStaysTogether() {
+        let body = "Intro\n\n<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr>\n<td>\n\n\(Self.before)\n\n</td>\n<td>\n\n\(Self.after)\n\n</td>\n</tr>\n</table>\n\nOutro"
+        #expect(PullRequestBodySegments.split(body) == [
+            .markdown("Intro"),
+            .table([
+                [C(header: true, segments: [.markdown("Before")]), C(header: true, segments: [.markdown("After")])],
+                [C(header: false, segments: [.attachment(url: Self.before, media: .unknown, label: nil)]),
+                 C(header: false, segments: [.attachment(url: Self.after, media: .unknown, label: nil)])],
+            ]),
+            .markdown("Outro"),
+        ])
+    }
+
+    @Test func quotedGreaterThanStaysOutOfTheCell() {
+        let s = PullRequestBodySegments.split("<table>\n<tr><td title=\"Before > after\">Caption</td><td>\n\n\(Self.video)\n\n</td></tr>\n</table>")
+        guard case .table(let rows) = s.first else { Issue.record("expected a table"); return }
+        #expect(rows[0][0].segments == [.markdown("Caption")])
+    }
+
+    @Test func tableWithoutMediaStaysMarkdown() {
+        let body = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>"
+        #expect(PullRequestBodySegments.split(body) == [.markdown(body)])
+    }
+
+    /// Anything but rows and cells: the table splits line by line, as before.
+    static let unusable: [(String, String)] = [
+        ("<table>\n<caption>Before upgrading</caption>\n<tr><td>", "</td></tr>\n</table>"),
+        ("<table>\nBefore upgrading\n<tr><td>", "</td></tr>\n</table>"),
+        ("<table>\n<tr>Before upgrading<td>", "</td></tr>\n</table>"),
+        ("<table>\n<tr><td>\n<table>\n<tr><td>", "</td></tr>\n</table>\n</td></tr>\n</table>"),
+        ("<table>\n<tr><td>", ""),
+        ("<table>\n<tr><td colspan=\"2\">", "</td></tr>\n</table>"),
+        ("<table>\n  <tr>\n    <th>\n      Before\n    </th>\n  </tr>\n  <tr><td>", "</td></tr>\n</table>"),
+        ("<table>\n<tr><td>\n \tBefore\n</td><td>", "</td></tr>\n</table>"),
+    ]
+
+    @Test(arguments: unusable)
+    func unusableTableSplitsLineByLine(open: String, close: String) {
+        let expected: [S] = [.markdown(open), .attachment(url: Self.video, media: .video, label: nil)] + (close.isEmpty ? [] : [.markdown(close)])
+        #expect(PullRequestBodySegments.split("\(open)\n\n\(Self.video)\n\n\(close)") == expected)
+    }
+
+    /// CRLF cells, as GitHub's web editor saves them (pullRequestMarkdown.test.ts:58-75).
+    @Test func crlfTableCells() {
+        let body = "- [x] After\n\r\n<table>\r\n<tr><td>\r\n\r\n- [ ] In a cell\r\n\r\n</td><td>\r\n\r\nhttps://example.com/b.mp4\r\n\r\n</td></tr>\r\n</table>\r\n- [ ] Last\n"
+        #expect(PullRequestBodySegments.split(body) == [
+            .markdown("- [x] After"),
+            .table([[C(header: false, segments: [.markdown("- [ ] In a cell")]),
+                     C(header: false, segments: [.attachment(url: "https://example.com/b.mp4", media: .video, label: nil)])]]),
+            .markdown("- [ ] Last"),
+        ])
+    }
+
+    /// The body's definitions reach prose inside a cell.
+    @Test func definitionsReachCells() {
+        let body = "<table>\n<tr><td>See [docs][1]</td><td>\n\n\(Self.video)\n\n</td></tr>\n</table>\n\n[1]: https://example.com/docs"
+        guard case .table(let rows) = PullRequestBodySegments.split(body).first else { Issue.record("expected a table"); return }
+        #expect(rows[0][0].segments == [.markdown("[1]: https://example.com/docs\n\nSee [docs][1]")])
+    }
+
+    /// Many tables and lines stay linear: each line is read for a table once.
+    @Test func manyUnclosedTablesStayFast() {
+        let body = String(repeating: "<table>\n<tr><td>\n", count: 20_000)
+        let start = Date()
+        #expect(PullRequestBodySegments.split(body).count == 1)
+        #expect(Date().timeIntervalSince(start) < 5)
     }
 }

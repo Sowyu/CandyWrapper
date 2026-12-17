@@ -2,22 +2,31 @@ import Foundation
 
 /// A pull request body split around the media it embeds (`splitPullRequestBody`, 6360
 /// client-runtime pullRequestMarkdown.ts:398-622): prose runs stay Markdown, and a line that is only a link to a
-/// video, an image or a host upload, or a `<video>` tag, becomes its own attachment.
-/// ponytail: no media `<table>` grids and no CommonMark flow parse for list-nested fences or code spans opened on
-/// an earlier line; such bodies keep those lines as prose. Port `mediaTableAt` and `markdownFlowLineLookup` if
-/// before/after tables show up as text.
+/// video, an image or a host upload, or a `<video>` tag, becomes its own attachment. A `<table>` of only rows and
+/// cells with media in a cell stays one table, each cell split on its own (`mediaTableAt`, #25988).
+/// ponytail: no CommonMark flow parse for list-nested fences or code spans opened on an earlier line; such bodies
+/// keep those lines as prose. Port `markdownFlowLineLookup` if media inside a code span gets lifted.
 public enum PullRequestBodySegments {
     public enum Media: String, Sendable { case video, image, unknown }
+
+    public struct Cell: Equatable, Sendable {
+        public let header: Bool
+        public let segments: [Segment]
+    }
 
     public enum Segment: Equatable, Sendable {
         case markdown(String)
         case attachment(url: String, media: Media, label: String?)
+        /// Rows of cells. Cells never hold a table, so this nests one level at most.
+        case table([[Cell]])
     }
 
     /// More lifted media than this and the rest stay links, so one body cannot start hundreds of reads.
     static let maxAttachments = 64
     /// `VIDEO_TAG_MAX_LINES`.
     static let videoTagMaxLines = 8
+    /// `TABLE_MAX_LINES`: room for a before/after table with several rows.
+    static let tableMaxLines = 64
 
     private static func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
         try! NSRegularExpression(pattern: p, options: o)
@@ -41,6 +50,16 @@ public enum PullRequestBodySegments {
     /// `[label](url)` filling the line, with no character references in the destination.
     private static let markdownLink = re(#"^\[((?:[^\[\]\\]|\\.)*)\]\(<?(https?://[^\s)<>]+)>?\)$"#)
     private static let definition = re(#"^ {0,3}\[[^\]]+\]:[ \t]*\S.*$"#, .anchorsMatchLines)
+    private static let tableStart = re(#"^\s*<table\b"#, .caseInsensitive)
+    private static let tableEnd = re(#"</table>\s*$"#, .caseInsensitive)
+    private static let tableOpen = re(#"<table\b"#, .caseInsensitive)
+    private static let tableClose = re(#"</table\s*>"#, .caseInsensitive)
+    /// Quoted values may hold `>`. The alternatives start on disjoint characters and an unquoted run stops at the next
+    /// `<`, so a run of unterminated tags stays linear.
+    private static let tableTag = re(#"<(/?)(table|thead|tbody|tfoot|tr|td|th)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>"#,
+                                     .caseInsensitive)
+    /// Rows are laid out on their own, so a spanning cell would shift the cells after it.
+    private static let cellSpan = re(#"\b(?:col|row)span\b"#, .caseInsensitive)
 
     private static func match(_ r: NSRegularExpression, _ s: String) -> NSTextCheckingResult? {
         r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s))
@@ -101,9 +120,16 @@ public enum PullRequestBodySegments {
     static let videoTagMaxUTF16 = 8 * 1024
 
     public static func split(_ body: String) -> [Segment] {
+        var attachments = 0
+        return withDefinitions(split(body, attachments: &attachments, inCell: false), body: body)
+    }
+
+    /// `splitBodyAt`. `attachments` counts across the table cells too; a cell never looks for a table, which is the
+    /// depth limit, and matches T3, whose `tableRows` gives up on any table tag inside a cell.
+    private static func split(_ body: String, attachments: inout Int, inCell: Bool) -> [Segment] {
         var segments: [Segment] = []
         var markdown: [String] = []
-        var attachments = 0
+        var tableScannedThrough = -1
         struct Fence { let char: unichar; let length: Int; let flushLeft: Bool; let itemIndent: Int }
         var openFence: Fence?
         var openComment = false
@@ -158,6 +184,16 @@ public enum PullRequestBodySegments {
             if test(commentStart, line) { openComment = !line.contains("-->"); markdown.append(line); continue }
             let bare = index == 0 && line.hasPrefix("\u{FEFF}") ? String(line.dropFirst()) : line
             if test(preStart, bare) { openPre = !test(preEnd, line); markdown.append(line); continue }
+            if !inCell, index > tableScannedThrough, test(tableStart, line) {
+                let table = mediaTable(lines, at: index, attachments: &attachments)
+                // Never read again, so a table inside an unusable one is not tried on its own.
+                tableScannedThrough = table.end
+                if let rows = table.rows {
+                    flush(); segments.append(.table(rows))
+                    index = table.end
+                    continue
+                }
+            }
             guard attachments < maxAttachments else { markdown.append(line); continue }
             if let a = attachment(line) {
                 flush(); segments.append(a); attachments += 1
@@ -175,22 +211,104 @@ public enum PullRequestBodySegments {
             }
         }
         flush()
-        return withDefinitions(segments, body: body)
+        return segments
+    }
+
+    /// `mediaTableAt`: the table opening at `start`, through its matching close. `end` is the last line looked at even
+    /// when the table is not usable. Lifting attachments out of a table's cells would tear it apart, so `rows` is set
+    /// only when a cell holds media.
+    private static func mediaTable(_ lines: [String], at start: Int, attachments: inout Int) -> (end: Int, rows: [[Cell]]?) {
+        let last = min(start + tableMaxLines, lines.count) - 1
+        var depth = 0
+        var end = start
+        while true {
+            let l = lines[end], r = NSRange(l.startIndex..., in: l)
+            depth += tableOpen.numberOfMatches(in: l, range: r) - tableClose.numberOfMatches(in: l, range: r)
+            if depth <= 0 || end == last { break }
+            end += 1
+        }
+        guard depth == 0, test(tableEnd, lines[end]) else { return (end, nil) }
+        let before = attachments
+        guard let rows = tableRows(lines[start...end].joined(separator: "\n"), attachments: &attachments),
+              rows.contains(where: { $0.contains { $0.segments.contains { if case .attachment = $0 { true } else { false } } } })
+        else { attachments = before; return (end, nil) }
+        return (end, rows)
+    }
+
+    /// `tableRows`: cells of a table made only of rows and cells, or nil when anything else is in it, like a caption,
+    /// text between cells or a nested table.
+    private static func tableRows(_ html: String, attachments: inout Int) -> [[Cell]]? {
+        let ns = html as NSString
+        func blank(_ r: NSRange) -> Bool { ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var rows: [[Cell]] = []
+        var row: [Cell]?
+        var cell: (tag: String, contentStart: Int)?
+        var opened = false, closed = false
+        var cursor = 0
+        for m in tableTag.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            let closing = m.range(at: 1).length > 0
+            let tag = ns.substring(with: m.range(at: 2)).lowercased()
+            if let open = cell {
+                guard closing, tag == open.tag else { return nil }
+                let content = ns.substring(with: NSRange(location: open.contentStart, length: m.range.location - open.contentStart))
+                // Indented HTML would turn into a code block once the cell is Markdown on its own.
+                if content.components(separatedBy: "\n").contains(where: {
+                    test(indentedCode, $0) && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }) { return nil }
+                row?.append(Cell(header: tag == "th", segments: split(content, attachments: &attachments, inCell: true)))
+                cell = nil
+            } else {
+                guard blank(NSRange(location: cursor, length: m.range.location - cursor)) else { return nil }
+                let inTable = opened && !closed
+                switch tag {
+                case "table":
+                    if closing ? (!inTable || row != nil) : opened { return nil }
+                    opened = true
+                    closed = closing
+                case "tr":
+                    guard inTable, closing != (row == nil) else { return nil }
+                    if closing, let r = row { rows.append(r) }
+                    row = closing ? nil : []
+                case "td", "th":
+                    guard !closing, row != nil, !test(cellSpan, ns.substring(with: m.range(at: 3))) else { return nil }
+                    cell = (tag, m.range.location + m.range.length)
+                default:
+                    guard inTable, row == nil else { return nil }
+                }
+            }
+            cursor = m.range.location + m.range.length
+        }
+        guard closed, blank(NSRange(location: cursor, length: ns.length - cursor)) else { return nil }
+        return rows.filter { !$0.isEmpty }
     }
 
     /// Reference definitions lead each prose run that may use them (`withDefinitions`), so `[x][1]` still resolves
     /// once media splits the body. Past 256 KiB added the body stays one document.
     private static func withDefinitions(_ segments: [Segment], body: String) -> [Segment] {
-        guard segments.count > 1, body.contains("]:") else { return segments }
+        let whole = segments.count == 1 && { if case .markdown = segments[0] { true } else { false } }()
+        guard !whole, !segments.isEmpty, body.contains("]:") else { return segments }
         let defs = definition.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { group($0, 0, body) }
         guard !defs.isEmpty else { return segments }
         let leading = defs.joined(separator: "\n") + "\n\n"
-        let users = segments.filter { if case .markdown(let t) = $0 { t.contains("[") } else { false } }.count
-        if leading.utf8.count * users > 256 * 1024 { return [.markdown(body.trimmingCharacters(in: .whitespacesAndNewlines))] }
-        return segments.map { s in
-            if case .markdown(let t) = s, t.contains("[") { return .markdown(leading + t) }
-            return s
+        // Tables hold cells of plain segments only, so both walks below go one level deep.
+        func users(_ s: [Segment]) -> Int {
+            s.reduce(0) { n, s in
+                switch s {
+                case .markdown(let t): n + (t.contains("[") ? 1 : 0)
+                case .table(let rows): n + rows.joined().reduce(0) { $0 + users($1.segments) }
+                case .attachment: n
+                }
+            }
         }
+        if leading.utf8.count * users(segments) > 256 * 1024 { return [.markdown(body.trimmingCharacters(in: .whitespacesAndNewlines))] }
+        func lead(_ s: Segment) -> Segment {
+            switch s {
+            case .markdown(let t) where t.contains("["): .markdown(leading + t)
+            case .table(let rows): .table(rows.map { $0.map { Cell(header: $0.header, segments: $0.segments.map(lead)) } })
+            default: s
+            }
+        }
+        return segments.map(lead)
     }
 }
 

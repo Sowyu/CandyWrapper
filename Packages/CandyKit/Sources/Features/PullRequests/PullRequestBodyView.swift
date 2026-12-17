@@ -4,24 +4,40 @@ import DesignSystem
 /// `PullRequestMarkdown` (6360 PullRequestMarkdown.tsx:263-306): the body's segments `space-y-3`, prose through
 /// the chat renderer and each lifted attachment as a player, an image or a link to the host.
 final class PullRequestBodyView: DSView {
-    var cwd: String? { didSet { for m in markdowns { m.cwd = cwd } } }
-    var changeRequestURL: String? { didSet { for m in markdowns { m.changeRequestURL = changeRequestURL } } }
+    var cwd: String? { didSet { for m in markdowns { m.cwd = cwd }; for c in cells { c.cwd = cwd } } }
+    var changeRequestURL: String? {
+        didSet { for m in markdowns { m.changeRequestURL = changeRequestURL }; for c in cells { c.changeRequestURL = changeRequestURL } }
+    }
     /// Signs a `github-media` fetch URL (`assets.createUrl`), so the server reads it with the host's credential.
     var signMedia: ((_ fetchURL: String) async -> URL?)?
     var onHeightChange: (() -> Void)?
+    /// A table's header cell: `font-medium`.
+    fileprivate var medium = false
     private var parts: [NSView] = []
     private var markdowns: [MarkdownView] { parts.compactMap { $0 as? MarkdownView } }
+    private var cells: [PullRequestBodyView] { parts.flatMap { ($0 as? PullRequestBodyTableView)?.cells.flatMap { $0 } ?? [] } }
     private var key: (String, Bool)?
 
     func setMarkdown(_ text: String, preservesLineBreaks: Bool) {
         guard key?.0 != text || key?.1 != preservesLineBreaks else { return }
         key = (text, preservesLineBreaks)
-        let segments = PullRequestBodySegments.split(text)
+        show(PullRequestBodySegments.split(text), preservesLineBreaks)
+    }
+
+    fileprivate func show(_ segments: [PullRequestBodySegments.Segment], _ preservesLineBreaks: Bool) {
         parts.forEach { $0.removeFromSuperview() }
         parts = segments.map { segment -> NSView in
             switch segment {
             case .markdown(let t):
                 return markdownPart(t, preservesLineBreaks)
+            case .table(let rows):
+                return PullRequestBodyTableView(rows.map { $0.map { cell in
+                    let v = PullRequestBodyView()
+                    v.cwd = cwd; v.changeRequestURL = changeRequestURL; v.signMedia = signMedia; v.medium = cell.header
+                    v.onHeightChange = { [weak self] in self?.needsLayout = true; self?.onHeightChange?() }
+                    v.show(cell.segments, preservesLineBreaks)
+                    return v
+                } })
             case .attachment(let url, let media, let label):
                 let host = GitHubMedia.url(url)
                 // An image the path names renders as Markdown; an upload is checked first (#44042).
@@ -48,6 +64,7 @@ final class PullRequestBodyView: DSView {
         let m = MarkdownView()
         m.cwd = cwd
         m.changeRequestURL = changeRequestURL
+        if medium { m.body.medium = true }
         m.setMarkdown(text, preservesLineBreaks: lineBreaks)
         m.onHeightChange = { [weak self] in self?.needsLayout = true; self?.onHeightChange?() }
         return m
@@ -57,6 +74,7 @@ final class PullRequestBodyView: DSView {
         switch v {
         case let m as MarkdownView: m.height(forWidth: width)
         case let h as PullRequestHostMediaView: h.height(forWidth: width)
+        case let t as PullRequestBodyTableView: t.height(forWidth: width)
         default: 38
         }
     }
@@ -72,6 +90,45 @@ final class PullRequestBodyView: DSView {
         for v in parts {
             let h = partHeight(v, bounds.width)
             v.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+            y += h + 12
+        }
+    }
+}
+
+/// A media table (6360 PullRequestMarkdown.tsx:117-148): rows `space-y-3`, each a grid of equal columns with
+/// `gap-3`, and each cell its own segments `space-y-3`.
+final class PullRequestBodyTableView: DSView {
+    let cells: [[PullRequestBodyView]]
+
+    init(_ cells: [[PullRequestBodyView]]) {
+        self.cells = cells
+        super.init(frame: .zero)
+        cells.joined().forEach(addSubview)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private static func cellWidth(_ count: Int, _ width: CGFloat) -> CGFloat {
+        max(0, (width - CGFloat(count - 1) * 12) / CGFloat(count))
+    }
+
+    private func rowHeight(_ row: [PullRequestBodyView], _ width: CGFloat) -> CGFloat {
+        let w = Self.cellWidth(row.count, width)
+        return row.map { $0.height(forWidth: w) }.max() ?? 0
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard !cells.isEmpty else { return 0 }
+        return cells.map { rowHeight($0, width) }.reduce(0, +) + CGFloat(cells.count - 1) * 12
+    }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        for row in cells {
+            let w = Self.cellWidth(row.count, bounds.width), h = rowHeight(row, bounds.width)
+            for (i, cell) in row.enumerated() {
+                cell.frame = NSRect(x: CGFloat(i) * (w + 12), y: y, width: w, height: cell.height(forWidth: w))
+            }
             y += h + 12
         }
     }
