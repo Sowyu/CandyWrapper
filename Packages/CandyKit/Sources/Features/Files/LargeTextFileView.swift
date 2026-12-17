@@ -89,6 +89,15 @@ public final class LargeTextFileView: DSView {
             if index.count == 0 { showFailure("This file is empty.", muted: true) }
             let lines = index.count == 1 ? "1 line" : "\(index.count.formatted()) lines"
             status.text = "\(lines) · \(index.size == 0 ? "0 bytes" : ComposerFileRow.formatSize(index.size))"
+            if let origin = restoreOrigin {
+                restoreOrigin = nil
+                needsLayout = true
+                layoutSubtreeIfNeeded()
+                let clip = scroll.contentView
+                let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+                clip.scroll(to: NSPoint(x: 0, y: min(max(0, origin.y), maxY)))
+                scroll.reflectScrolledClipView(clip)
+            }
         case .failure(let error):
             if error is CancellationError { return }
             showFailure((error as? LargeTextIndex.Failure ?? .unreadable).message, muted: false)
@@ -169,6 +178,11 @@ public final class LargeTextFileView: DSView {
         }
         return .success(text)
     }
+
+    /// The scroll position once indexed, for the surface's reading positions (#44517).
+    var origin: CGPoint? { index == nil ? nil : scroll.contentView.bounds.origin }
+    /// A saved position, applied once the index gives the rows their height.
+    var restoreOrigin: CGPoint?
 
     private func notText() {
         guard failure == nil else { return }

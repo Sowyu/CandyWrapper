@@ -286,7 +286,9 @@ public final class FileSurfaceView: DSView {
         body?.removeFromSuperview()
         code = nil
         notice.isHidden = true
+        pendingScroll = nil
         let view = LargeTextFileView(file: file, sizeBytes: sizeBytes, preview: preview)
+        if let key = bodyKey, case .origin(let origin)? = PreviewPositions.get("large", key) { view.restoreOrigin = origin }
         addSubview(view)
         body = view
         updateActions()
@@ -363,6 +365,7 @@ public final class FileSurfaceView: DSView {
 
     private func rebuildBody() {
         loadTask?.cancel()
+        savePosition()
         // Sent comments stay on their lines when the same file reloads (T3 keeps `lineAnnotations` across an
         // external change, FilePreviewPanel.tsx:710-718).
         let keptComments = commentsPath == path ? code?.comments ?? [] : []
@@ -441,6 +444,42 @@ public final class FileSurfaceView: DSView {
         if let line = pendingReveal, let code, case .text(let text, _, _, _) = content {
             code.reveal(line: clampFileLine(text, line))
             pendingReveal = nil
+        } else {
+            restorePosition()
+        }
+    }
+
+    // MARK: Reading positions
+
+    /// Names the shown file per environment and thread (`previewPositionKey`), so its viewer keeps its place across
+    /// files and threads (#44374, #43254, #44517). Set before `show(path:)`; nil keeps no place.
+    public var positionKey: String?
+    /// The key of the file `body` shows; nil while it shows no file.
+    private var bodyKey: String?
+    private var pendingScroll: PendingScroll?
+
+    private func savePosition() {
+        guard let key = bodyKey, let body else { return }
+        if let markdown = body as? ChunkedMarkdownFileView {
+            if let place = markdown.readingPlace { PreviewPositions.set("markdown", key, .piece(place.piece, place.offset)) }
+        } else if let large = body as? LargeTextFileView {
+            if let origin = large.origin { PreviewPositions.set("large", key, .origin(origin)) }
+        } else if let scroll = Self.firstScrollView(body) {
+            PreviewPositions.set("\(type(of: body))", key, .origin(scroll.contentView.bounds.origin))
+        }
+    }
+
+    private func restorePosition() {
+        pendingScroll = nil
+        switch content {
+        case .text, .asset: bodyKey = positionKey
+        default: bodyKey = nil
+        }
+        guard let key = bodyKey, let body else { return }
+        if let markdown = body as? ChunkedMarkdownFileView {
+            if case .piece(let piece, let offset)? = PreviewPositions.get("markdown", key) { markdown.restore(piece: piece, offset: offset) }
+        } else if let scroll = Self.firstScrollView(body), case .origin(let origin)? = PreviewPositions.get("\(type(of: body))", key) {
+            pendingScroll = PendingScroll(scroll, to: origin)
         }
     }
 
@@ -911,4 +950,63 @@ final class HTMLFileView: NSView {
 
 final class FlippedFileView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// `createPositionMemory` (previewPosition.ts at 6347): reading positions outlive the viewer, which goes when the
+/// file or thread changes. Each kind of viewer keeps the last 100 files' places; no view is kept.
+@MainActor enum PreviewPositions {
+    enum Place: Equatable {
+        case origin(CGPoint)
+        /// A piece of a long Markdown file and the distance into it, since pieces above may not be measured yet.
+        case piece(Int, CGFloat)
+    }
+    static let limit = 100
+    private static var places: [String: [String: Place]] = [:]
+    private static var order: [String: [String]] = [:]
+
+    static func get(_ viewer: String, _ key: String) -> Place? { places[viewer]?[key] }
+
+    static func set(_ viewer: String, _ key: String, _ place: Place) {
+        var keys = order[viewer] ?? []
+        keys.removeAll { $0 == key }
+        keys.append(key)
+        places[viewer, default: [:]][key] = place
+        if keys.count > limit { places[viewer]?[keys.removeFirst()] = nil }
+        order[viewer] = keys
+    }
+}
+
+/// Scrolls `scroll` to `origin` once its document is tall enough, for a viewer that fills in after it shows (a
+/// notebook parses off the main thread). It watches only until then, or until it is dropped.
+@MainActor final class PendingScroll {
+    private weak var scroll: NSScrollView?
+    private let origin: CGPoint
+    private var observer: NSObjectProtocol?
+
+    init(_ scroll: NSScrollView, to origin: CGPoint) {
+        self.scroll = scroll
+        self.origin = origin
+        guard !apply(), let document = scroll.documentView else { return }
+        document.postsFrameChangedNotifications = true
+        observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.apply() == true { self?.stop() } }
+        }
+    }
+    isolated deinit { stop() }
+
+    private func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    /// Scrolls as far toward `origin` as the document allows; true once it got there.
+    @discardableResult private func apply() -> Bool {
+        guard let scroll, let document = scroll.documentView else { return true }
+        let clip = scroll.contentView
+        let maxY = max(0, document.frame.height - clip.bounds.height), maxX = max(0, document.frame.width - clip.bounds.width)
+        let target = NSPoint(x: min(origin.x, maxX), y: min(origin.y, maxY))
+        clip.scroll(to: target)
+        scroll.reflectScrolledClipView(clip)
+        return target == origin
+    }
 }

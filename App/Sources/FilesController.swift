@@ -653,6 +653,7 @@ final class FilesController {
         surface.attachment = .init(name: attachment.name, sizeBytes: attachment.sizeBytes, inline: true,
                                    onSave: { [weak self] in self?.onSaveAttachment?(attachment) },
                                    onAttach: { [weak self] in await self?.addAttachmentToDraft(attachment, environmentId: ws.environmentId) })
+        surface.positionKey = "attachment\u{0}" + attachment.id
         surface.show(path: path, revealLine: nil)
         shownFile = nil
         guard fresh || force else { return }
@@ -705,6 +706,8 @@ final class FilesController {
         let k = key(path, in: ws)
         // The same relative path in another workspace or environment is another file.
         let sameFile = surface.path == path && shownFile == k
+        // Each file keeps its place per environment and thread (`previewPositionKey`, previewPosition.ts at 6347).
+        surface.positionKey = [ws.environmentId, ws.threadId.localId.rawValue, ws.cwd, path].joined(separator: "\u{0}")
         surface.show(path: path, revealLine: line)
         panel.filesPanel.treeView.selectedPath = path.hasPrefix("/") ? nil : path
         if sameFile, !force { return }

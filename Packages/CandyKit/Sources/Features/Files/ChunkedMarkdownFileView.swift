@@ -115,6 +115,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
         }
         spinner.frame = NSRect(x: (bounds.width - 20) / 2, y: (bounds.height - 20) / 2, width: 20, height: 20)
         tile()
+        if let place = pendingPlace, !chunks.isEmpty, bounds.width > 0 { pendingPlace = nil; restore(piece: place.piece, offset: place.offset) }
     }
 
     /// `mx-auto max-w-4xl px-6`.
@@ -227,6 +228,37 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
         clip.scroll(to: NSPoint(x: 0, y: max(0, min(top(of: i), document.frame.height - clip.bounds.height))))
         scroll.reflectScrolledClipView(clip)
         tile()
+    }
+
+    // MARK: Reading position
+
+    /// The piece at the viewport's top and how far into it, for the surface's reading positions (#43254).
+    var readingPlace: (piece: Int, offset: CGFloat)? {
+        guard !chunks.isEmpty else { return nil }
+        let y = scroll.contentView.bounds.minY
+        var top = Self.gap
+        for i in chunks.indices {
+            if top + heights[i] + Self.gap > y { return (i, y - top) }
+            top += heights[i] + Self.gap
+        }
+        return (chunks.count - 1, 0)
+    }
+
+    private var pendingPlace: (piece: Int, offset: CGFloat)?
+
+    /// Scrolls back to a place `readingPlace` gave; a long file that is still splitting takes it once its pieces are in.
+    func restore(piece: Int, offset: CGFloat) {
+        guard !chunks.isEmpty, bounds.width > 0 else { pendingPlace = (piece, offset); return }
+        // The file may have got shorter since.
+        let piece = min(max(0, piece), chunks.count - 1)
+        let clip = scroll.contentView
+        for pass in 0..<2 {
+            let y = max(0, min(top(of: piece) + offset, document.frame.height - clip.bounds.height))
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            // The first pass measures the pieces it reaches, which moves the place; the second lands on it.
+            if pass == 0 { tile() }
+        }
     }
 
     // MARK: Heading links
