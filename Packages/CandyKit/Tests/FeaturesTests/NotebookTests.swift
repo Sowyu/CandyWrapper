@@ -177,6 +177,20 @@ struct NotebookTests {
         #expect(lines == Array(repeating: ["b", "c"], count: 200).flatMap { $0 })
     }
 
+    /// notebookOutput.test.ts at 6360 (#58163): CSI b repeats the glyph before the cursor, within a budget.
+    @Test(arguments: [
+        ("FAIL\rPAS\u{1B}[1b", "PASS"),
+        ("=\u{1B}[79b\r\u{1B}[2C\u{1B}[KPASS", "==PASS"),
+        ("ABCDE\r\u{1B}[X\u{1B}[C\u{1B}[b", "  CDE"),
+    ])
+    func repeatsTheLastGlyph(input: String, expected: String) {
+        #expect(Notebook.streamText(input) == expected)
+    }
+
+    @Test func repeatsStayBounded() {
+        #expect(Notebook.streamText("=\u{1B}[999999999b").count == 257)
+    }
+
     @Test func truncatedEscapesNeverTrap() {
         for s in ["\u{1B}", "\u{1B}[", "\u{1B}[12", "a\u{9B}", "\u{1B}\u{0}", "x\u{1B}]title", "\r\u{1B}[99999@"] {
             _ = Notebook.streamText(s)

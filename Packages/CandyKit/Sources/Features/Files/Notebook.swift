@@ -176,8 +176,8 @@ public struct Notebook: Equatable, Sendable {
         return escapes.stringByReplacingMatches(in: noOSC, range: NSRange(noOSC.startIndex..., in: noOSC), withTemplate: "")
     }
 
-    // `LINE_EDIT` (notebookOutput.ts at 6347): a stream with one of these replays its lines' edits.
-    private static let lineEdit = try! NSRegularExpression(pattern: "(?:\\x{1B}\\x{0}*\\[|\\x{9B})(?:[\\d;\\x{0}]*[@CDGKXZ`a]|\\x{0}*[su])|\\x{1B}\\x{0}*[78]|\\x{8}")
+    // `LINE_EDIT` (notebookOutput.ts at 6360): a stream with one of these replays its lines' edits.
+    private static let lineEdit = try! NSRegularExpression(pattern: "(?:\\x{1B}\\x{0}*\\[|\\x{9B})(?:[\\d;\\x{0}]*[@CDGKXZ`ab]|\\x{0}*[su])|\\x{1B}\\x{0}*[78]|\\x{8}")
 
     /// `notebookStreamText` (notebookOutput.ts at 6347): a stream whose lines move the cursor, erase or insert
     /// replays those edits per line (#45184, #57949, #57436); then each carriage-return redraw keeps what the last
@@ -220,6 +220,16 @@ public struct Notebook: Equatable, Sendable {
                 cells[i] = .blank
             }
         }
+        func write(_ c: Character) {
+            let w = max(1, Notebook.cells(c))
+            if cells.count < col + w { cells += Array(repeating: .blank, count: col + w - cells.count) }
+            blank(col..<(col + w))
+            cells[col] = .glyph(c)
+            if w == 2 { cells[col + 1] = .wide }
+            col += w
+        }
+        // A short REP can draw a full-width rule, so repeats get their own budget (#58163).
+        var repeatBudget = max(256, 4 * chars.count)
         var i = 0
         while i < chars.count {
             let c = chars[i]
@@ -287,6 +297,19 @@ public struct Notebook: Equatable, Sendable {
                 case "Z": for _ in 0..<min(n, limit) { col = col == 0 ? 0 : ((col - 1) / 8) * 8 }
                 case "s": saved = col
                 case "u": if let saved { col = saved }
+                case "b":
+                    // REP repeats the glyph before the cursor; an erased cell or a split wide glyph repeats a space.
+                    let wide = col > 0 && col - 1 < cells.count && cells[col - 1] == .wide
+                    let at = col - (wide ? 2 : 1)
+                    guard at >= 0, at < cells.count else { break }
+                    let split = col < cells.count && cells[col] == .wide
+                    var repeated: Character = " "
+                    if !split, case .glyph(let g) = cells[at] { repeated = g }
+                    let cost = max(1, Notebook.cells(repeated))
+                    let copies = min(n, repeatBudget / cost)
+                    repeatBudget -= copies * cost
+                    budget += copies * cost
+                    for _ in 0..<copies { write(repeated) }
                 default: break
                 }
             case "\u{8}": col = max(0, col - 1)
@@ -294,12 +317,7 @@ public struct Notebook: Equatable, Sendable {
             case "\t": col = min(limit, (col / 8 + 1) * 8)
             default:
                 if let a = c.asciiValue, a < 0x20 || a == 0x7F { break }
-                let w = max(1, Notebook.cells(c))
-                if cells.count < col + w { cells += Array(repeating: .blank, count: col + w - cells.count) }
-                blank(col..<(col + w))
-                cells[col] = .glyph(c)
-                if w == 2 { cells[col + 1] = .wide }
-                col += w
+                write(c)
             }
         }
         var out = ""
