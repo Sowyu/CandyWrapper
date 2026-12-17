@@ -54,6 +54,11 @@ final class PlatformSignals: @unchecked Sendable {
             (app, app.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak supervisor] _ in
                 Task { await supervisor?.applicationResignedActive() }
             }),
+            // `visibilitychange` for the activity lease: every window hidden, minimized or covered.
+            (app, app.addObserver(forName: NSApplication.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak supervisor] _ in
+                let visible = MainActor.assumeIsolated { NSApp.occlusionState.contains(.visible) }
+                Task { await supervisor?.activityVisibilityChanged(visible) }
+            }),
         ]
     }
 

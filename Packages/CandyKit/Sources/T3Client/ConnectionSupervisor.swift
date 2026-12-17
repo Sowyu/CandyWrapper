@@ -300,7 +300,7 @@ public actor ConnectionSupervisor {
     /// (client-runtime rpc/protocol.ts:10-12), and this finds the same socket on the user's next input, without a timer.
     public static let inputQuietThreshold: Duration = .seconds(15)
 
-    private let deps: Dependencies
+    let deps: Dependencies
     private let keepalive: KeepalivePolicy
     private(set) public var state = ConnectionState() { didSet { if state != oldValue { publish() } } }
     private var desired = false
@@ -315,7 +315,9 @@ public actor ConnectionSupervisor {
     /// Bumped on app activation; durable subscriptions that opt in subscribe again on the same session.
     private var resubscribeEpoch = 0
     private var resubscribeWaiters: [UUID: (after: Int, continuation: CheckedContinuation<Void, Never>)] = [:]
-    private var appActive = true
+    var appActive = true
+    /// `server.reportClientActivity` state, in ClientActivity.swift.
+    var activity = ClientActivityState()
     private var expectingTraffic = false
     /// Orders `applyWatch` calls, which reach the connection through separate tasks.
     private var watchGeneration = 0
@@ -324,7 +326,7 @@ public actor ConnectionSupervisor {
     private var backoffFailures = 0
     private var approvalWaits = 0
     private var skipNextDelay = false
-    private var connection: RPCConnection?
+    private(set) var connection: RPCConnection?
     private var connectedAt: ContinuousClock.Instant?
     private var attemptID = 0
     private var attemptTask: Task<Void, Never>?
@@ -452,7 +454,7 @@ public actor ConnectionSupervisor {
     }
 
     public func wakeup(_ reason: ConnectionWakeup) {
-        if reason == .applicationActive { appActive = true; applyWatch() }
+        if reason == .applicationActive { appActive = true; applyWatch(); activityChanged() }
         failures = 0; backoffFailures = 0; approvalWaits = 0
         if connection != nil {
             probe(reason == .systemWake ? .retry : .foreground)
@@ -512,6 +514,7 @@ public actor ConnectionSupervisor {
         pingTask?.cancel()
         pingTask = nil
         applyWatch()
+        activityChanged()
     }
 
     /// The user isn't looking while the app is inactive, and activation probes anyway.
@@ -911,6 +914,8 @@ public actor ConnectionSupervisor {
 
     private func setPhase(_ phase: ConnectionState.Phase) {
         state.phase = phase
+        // A new session reports at once; a lost one stops renewing.
+        if phase == .connected { activityChanged() } else { updateRenewal() }
         guard Self.stopsTrying(phase) else { return }
         for (id, waiter) in connectionWaiters where waiter.untilIdle {
             connectionWaiters[id] = nil
@@ -986,7 +991,9 @@ extension ConnectionSupervisor {
         handler: @escaping @Sendable (SubscriptionEvent) async throws -> Void
     ) -> Task<Void, Never> {
         let retrySleep = self.retrySleep
+        let held = ActivityScopeHold()
         return Task {
+            defer { if let scope = held.scope { Task { await self.releaseActivityScope(scope) } } }
             var generation = 0
             var retryDelay: Duration = .milliseconds(250)
             var serverFailures = 0
@@ -1005,6 +1012,10 @@ extension ConnectionSupervisor {
                     let input = await payload()
                     // Cancelled while the payload waited, as when the user leaves a thread during its cold open.
                     if Task.isCancelled { return }
+                    if held.scope == nil, let scope = ClientActivityState.scope(forSubscription: tag, payload: input) {
+                        held.scope = scope
+                        await self.retainActivityScope(scope)
+                    }
                     let stream = await connection.stream(tag, payload: input, snapshotFirst: snapshotFirst)
                     // True when activation asked for a new subscription; false when the stream ended.
                     let resubscribe = try await withThrowingTaskGroup(of: Bool.self) { group in
@@ -1062,6 +1073,11 @@ extension ConnectionSupervisor {
             }
         }
     }
+}
+
+/// The activity scope a subscription holds (`observeBackgroundActivitySubscription`). Only its own task touches it.
+private final class ActivityScopeHold: @unchecked Sendable {
+    var scope: JSONValue?
 }
 
 /// Set by a subscription's stream task, read by its loop once that task has finished.

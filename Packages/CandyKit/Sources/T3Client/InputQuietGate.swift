@@ -43,8 +43,21 @@ public final class InputQuietGate {
 
     /// One user input at `uptime` (`NSEvent.timestamp`).
     public func noteInput(at uptime: TimeInterval) {
+        if uptime >= nextInteractionNote { noteInteraction(at: uptime) }
         guard uptime >= nextCheck else { return }
         startCheck(at: uptime)
+    }
+
+    /// When the activity lease next hears of input. Every 15 s at most, so `recentlyInteracted` runs up to 15 s early
+    /// against T3's per-event timestamp, which the 120 s window absorbs.
+    private var nextInteractionNote: TimeInterval = 0
+
+    private func noteInteraction(at uptime: TimeInterval) {
+        nextInteractionNote = uptime + 15
+        supervisors = supervisors.filter { $0.value.supervisor != nil }
+        for supervisor in supervisors.values.compactMap(\.supervisor) {
+            Task { await supervisor.activityInteraction() }
+        }
     }
 
     /// The slow path, at most once per quiet stretch per socket.
