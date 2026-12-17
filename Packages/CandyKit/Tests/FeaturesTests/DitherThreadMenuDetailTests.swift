@@ -23,4 +23,15 @@ import T3Store
         let plain = DitherThreadMenu.items([ThreadMenuItem("archive", "Archive")], presets: [], openInNewTab: false) { _ in }
         #expect(plain.items.first?.subtitle == nil)
     }
+
+    /// The header menu's key bindings go in the shortcut column, after Redesign's own in-menu key, never under the label.
+    @Test func keyBindingsSitInTheShortcutColumn() {
+        var s = ThreadActionMenu.State()
+        s.shortcutLabels = ["thread.pin": "⇧⌘P", "thread.settle": "⇧⌘S"]
+        let built = DitherThreadMenu.items(ThreadActionMenu.items(s), presets: [], openInNewTab: false) { _ in }
+        let pin = built.items.first { $0.title == "Pin" }
+        let settle = built.items.first { $0.title == "Settle" }
+        #expect(pin?.shortcut == "⇧⌘P" && pin?.subtitle == nil && pin?.tooltip == nil)
+        #expect(settle?.shortcut == "S" && settle?.subtitle == nil)
+    }
 }
