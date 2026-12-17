@@ -21,12 +21,11 @@ struct Settings6347Tests {
     /// KeybindingsUpdateToast.logic.test.ts at 6347 (#47263): a snapshot warns once per distinct problem.
     @Test func invalidKeybindingsAtStartupWarnOnce() {
         var n = KeybindingsUpdateNotice()
-        #expect(n.snapshotWarns(nil, snapshot: true) == false)
-        #expect(n.snapshotWarns("bad", snapshot: true))
-        #expect(n.snapshotWarns("bad", snapshot: true) == false)
-        #expect(n.snapshotWarns("worse", snapshot: true))
-        _ = n.snapshotWarns(nil, snapshot: false)
-        #expect(n.snapshotWarns("worse", snapshot: true))
+        var warned: [Bool] = []
+        for (problem, snapshot) in [(nil, true), ("bad", true), ("bad", true), ("worse", true), (nil, false), ("worse", true)] as [(String?, Bool)] {
+            warned.append(n.snapshotWarns(problem, snapshot: snapshot))
+        }
+        #expect(warned == [false, true, false, true, false, true])
     }
 
     /// projectScriptKeybindings.test.ts at 6347 (#51646): the editor shows the last unconditional rule.
