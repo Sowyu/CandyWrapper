@@ -630,7 +630,8 @@ final class CommentsItem: DSView, StackItem {
                                collapsed: collapsed, open: openIds.contains(c.id), reply: reply,
                                replyCount: replyCount, replies: replies, moreReplies: more,
                                addsToChat: onAddToChat != nil && !reply && PullRequestDetailLogic.chatSubject(c, d),
-                               lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github")
+                               lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github",
+                               clipKey: "\(d.url):\(c.id)")
         card.onAddToChat = { [weak self] in self?.onAddToChat?(c.id) }
         card.linkAuthor(PullRequestDetailLogic.authorProfileURL(c.author, provider: d.provider, repositoryURL: d.url)) { [weak self] url in
             self?.onOpenURL?(url)
@@ -867,11 +868,48 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
     private let moreReplies: PullRequestMoreRepliesLine?
     var onResize: (() -> Void)?
 
+    // MARK: Long bodies (`PullRequestCommentBody`, 6360 PullRequestCommentBody.tsx, #47284)
+
+    /// A body taller than this clips behind "Show full comment".
+    static let clipHeight: CGFloat = 240
+    /// Expanded bodies by `clipKey`, newest last: panel tabs rebuild their cards, and the reader's choice outlives them.
+    // ponytail: a 256-key list scanned on each change, like T3's LRUCache(256); a dictionary if it ever grows
+    private static var expandedKeys: [String] = []
+    /// Where the expansion is remembered; nil leaves the body unclipped.
+    private let clipKey: String?
+    private var expanded: Bool { clipKey.map(Self.expandedKeys.contains) ?? true }
+    private var moreButton: ButtonView?
+    private let fade = CAGradientLayer()
+
+    private func setExpanded(_ open: Bool) {
+        guard let clipKey else { return }
+        Self.expandedKeys.removeAll { $0 == clipKey }
+        if open { Self.expandedKeys.append(clipKey) }
+        if Self.expandedKeys.count > 256 { Self.expandedKeys.removeFirst(Self.expandedKeys.count - 256) }
+        moreButton?.title = open ? "Show less" : "Show full comment"
+        moreButton?.setAccessibilityExpanded(open)
+        needsLayout = true
+        onResize?()
+    }
+
+    /// The body's shown height and whether it overflows the clip.
+    private func bodyHeight(forWidth w: CGFloat) -> (shown: CGFloat, overflows: Bool) {
+        let full = body.height(forWidth: w)
+        guard clipKey != nil, full > Self.clipHeight else { return (full, false) }
+        return (expanded ? full : Self.clipHeight, true)
+    }
+
+    /// The button under a clipped body: `mt-2`, `size="xs"`.
+    private func moreButtonHeight(_ overflows: Bool) -> CGFloat { overflows ? 8 + 24 : 0 }
+
     /// `reply`: a review thread's answer, which names no file (the finding above it does).
+    /// `clipKey`: clip a long body, remembering its expansion under this key (the Summary tab and the issue panel).
     init(_ c: PullRequestComment, nowMs: Int64, cwd: String, canEdit: Bool = false, canReact: Bool = false, editing: Bool = false,
          collapsed: PullRequestDetailLogic.Collapsed? = nil, open: Bool = false, reply: Bool = false,
          replyCount count: Int = 0, replies: PullRequestReplyList? = nil, moreReplies: PullRequestMoreRepliesLine? = nil,
-         addsToChat: Bool = false, chatIconOnly: Bool = false, lineBreaks: Bool = false, emoji: Bool = false, headingLevel: Int = 2) {
+         addsToChat: Bool = false, chatIconOnly: Bool = false, lineBreaks: Bool = false, emoji: Bool = false, headingLevel: Int = 2,
+         clipKey: String? = nil) {
+        self.clipKey = collapsed == nil ? clipKey : nil
         heading = AccessibilityHeadingView(level: headingLevel)
         self.replies = replies
         self.moreReplies = moreReplies
@@ -936,6 +974,23 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         // Comments break lines where the host does, as the description does (PullRequestDetailPanel.tsx:302).
         if hasBody { body.setMarkdown(emoji ? GitHubEmoji.expandMarkdown(c.body) : c.body, preservesLineBreaks: lineBreaks) }
         addSubview(body)
+        if self.clipKey != nil, hasBody {
+            body.clipsToBounds = true
+            // `h-10 bg-gradient-to-t from-background to-transparent` over the clipped bottom.
+            fade.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
+            fade.isHidden = true
+            fade.zPosition = 1
+            layer?.addSublayer(fade)
+            let b = ButtonView(expanded ? "Show less" : "Show full comment", variant: .ghostMuted, size: .xs)
+            b.setAccessibilityExpanded(expanded)
+            b.action = { [weak self] in
+                guard let self else { return }
+                self.setExpanded(!self.expanded)
+            }
+            b.isHidden = true
+            addSubview(b)
+            moreButton = b
+        }
         if let collapsed {
             headFill.isHidden = true
             state.isHidden = true
@@ -1002,7 +1057,9 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
             return collapsedHead + (collapsedShowsBody ? 8 + words : 0) + replyBlock + 12 + moreRepliesHeight + 2
         }
         if let editor { return 36 + 24 + editor.height(forWidth: w - 24) + 2 }
-        return 36 + (hasBody ? 24 + body.height(forWidth: w - 24 - (editButton.isHidden ? 0 : 28)) : 0) + 2
+        guard hasBody else { return 36 + 2 }
+        let shown = bodyHeight(forWidth: w - 24 - (editButton.isHidden ? 0 : 28))
+        return 36 + 24 + shown.shown + moreButtonHeight(shown.overflows) + 2
     }
 
     override func layout() {
@@ -1032,7 +1089,19 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         heading.frame = NSRect(x: 12, y: 11, width: max(0, (state.text.isEmpty ? time.frame.maxX : state.frame.maxX) - 12), height: 16)
         body.isHidden = !hasBody || editor != nil
         let ew: CGFloat = editButton.isHidden ? 0 : 28
-        if hasBody { body.frame = NSRect(x: 12, y: 37 + 12, width: bounds.width - 24 - ew, height: body.height(forWidth: bounds.width - 24 - ew)) }
+        var overflows = false
+        if hasBody {
+            let shown = bodyHeight(forWidth: bounds.width - 24 - ew)
+            overflows = shown.overflows && editor == nil
+            body.frame = NSRect(x: 12, y: 37 + 12, width: bounds.width - 24 - ew, height: shown.shown)
+        }
+        moreButton?.isHidden = !overflows
+        fade.isHidden = !overflows || expanded
+        if overflows, let moreButton {
+            let size = moreButton.intrinsicContentSize
+            moreButton.frame = NSRect(x: 12, y: body.frame.maxY + 8, width: ceil(size.width), height: 24)
+            fade.frame = CGRect(x: body.frame.minX, y: body.frame.maxY - 40, width: body.frame.width, height: 40)
+        }
         editButton.frame = NSRect(x: bounds.width - 12 - 24, y: 37 + 8, width: 24, height: 24)
         if let editor { editor.frame = NSRect(x: 12, y: 37 + 12, width: bounds.width - 24, height: editor.height(forWidth: bounds.width - 24)) }
     }
@@ -1105,6 +1174,10 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         outdated.color = Themed.color(\.mutedForeground)
         layer?.backgroundColor = Themed.color(internalNote ? \.warningSurface : \.background).cgColor(in: self)
         headFill.backgroundColor = Themed.color(\.muted, 0.25).cgColor(in: self)
+        if moreButton != nil {
+            let fill = Themed.color(internalNote ? \.warningSurface : \.background)
+            fade.colors = [fill.cgColor(in: self).copy(alpha: 0) ?? CGColor.clear, fill.cgColor(in: self)]
+        }
         login.color = Themed.color(\.foreground)
         time.color = Themed.color(\.mutedForeground)
         state.color = Themed.color(\.mutedForeground)

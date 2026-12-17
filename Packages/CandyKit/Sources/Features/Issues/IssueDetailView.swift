@@ -776,7 +776,8 @@ final class IssueActivityItem: DSView, StackItem {
             case .comment(let c):
                 let pr = PullRequestComment(id: c.id, kind: "issue-comment", author: c.author, body: c.body, createdAt: c.createdAt,
                                             url: c.url, reactions: c.reactions)
-                let card = CommentCard(pr, nowMs: m.nowMs, cwd: m.cwd ?? "", canReact: m.access.react, headingLevel: 3)
+                let card = CommentCard(pr, nowMs: m.nowMs, cwd: m.cwd ?? "", canReact: m.access.react, headingLevel: 3,
+                                       clipKey: "\(m.detail.url):\(c.id)")
                 card.reactionBar.isHidden = c.reactions == nil
                 card.internalNote = c.internal == true
                 card.reactionBar.onToggle = { [weak self, weak card] content, reacted in
