@@ -548,12 +548,14 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
             let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd, drivePaths = windowsDrivePaths, home = homeDirectory,
-                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark
+                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark,
+                imageRoot = imageBaseDir, imageBase = changeRequestURL
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
                                wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: drivePaths, home: home,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
-                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark)
+                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark,
+                               imageRoot: imageRoot, imageBase: imageBase)
             }
             return standIn(width)
         }
@@ -562,7 +564,7 @@ public final class MarkdownView: DSView {
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: windowsDrivePaths, home: homeDirectory, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
                                   streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails,
-                                  isDark: effectiveAppearance.isDark)
+                                  isDark: effectiveAppearance.isDark, imageRoot: imageBaseDir, imageBase: changeRequestURL)
         if reuse != nil { reusable = nil }
         store(made, width)
         lastLayout = made
@@ -798,6 +800,25 @@ public final class MarkdownView: DSView {
         return frame
     }
 
+    /// A picture moves with its table's content, and a mask cuts what scrolled out, so it keeps its shape.
+    private func placePicture(_ view: NSView, at frame: CGRect) {
+        guard let table = codeScrollers.first(where: { $0.index < 0 && $0.contentWidth > $0.viewport.width && frame.midY >= $0.viewport.minY && frame.midY < $0.viewport.maxY }) else {
+            view.frame = frame
+            view.layer?.mask = nil
+            return
+        }
+        let moved = frame.offsetBy(dx: -codeOffset(table.index, table.viewport, table.contentWidth), dy: 0)
+        view.frame = moved
+        guard moved.minX < table.viewport.minX || moved.maxX > table.viewport.maxX else { view.layer?.mask = nil; return }
+        let mask = view.layer?.mask ?? CALayer()
+        mask.backgroundColor = .black
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = CGRect(x: table.viewport.minX - moved.minX, y: 0, width: table.viewport.width, height: moved.height)
+        if view.layer?.mask !== mask { view.layer?.mask = mask }
+        CATransaction.commit()
+    }
+
     /// One transparent view per file chip: pointer cursor, hover, tooltip, click and context menu.
     private func layoutChips() {
         let chips = bounds.width > 0 ? layout(forWidth: bounds.width).fileChips : []
@@ -987,13 +1008,17 @@ public final class MarkdownView: DSView {
                 // A failed source keeps its slot and says so (ChatMarkdown.tsx:1455-1475).
                 guard let self, let view, view.image == nil, let key = view.key, self.imageKeys.contains(key), !key.hasPrefix("diagram-") else { return }
                 MarkdownImages.failed.insert(key)
-                self.needsLayout = true
+                // In running text the layout swaps the picture for its label.
+                self.invalidate()
             }
-            addSubview(view); imageViews.append(view)
+            // Under the link areas, so a linked picture opens its link.
+            addSubview(view, positioned: .below, relativeTo: nil); imageViews.append(view)
         }
         for (index, view) in imageViews.enumerated() {
             let item = imageItems[index], place = placed[index]
-            view.frame = place.frame
+            // Nothing is on screen at this size yet, so one decode at the largest box replaces a tiny one and a second.
+            view.requestedSide = place.frame.width <= 1 ? Int(MarkdownStyle.imageMaxWidth * (window?.backingScaleFactor ?? 2)) : nil
+            placePicture(view, at: place.frame)
             view.layer?.cornerRadius = place.radius
             // Host files of the open environment carry their revision in the disk cache, which drops their pixels when
             // the file changes (`MarkdownImages.didChange`), so their decodes can live in memory too.

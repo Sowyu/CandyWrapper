@@ -125,6 +125,27 @@ public enum MarkdownImages {
         return CGSize(width: natural.width * scale + 2 * border, height: natural.height * scale + 2 * border)
     }
 
+    /// The box T3 gives an image: at most 30rem each way and `maxWidth` wide, and no larger than the size written on it
+    /// (`authoredImageSizeStyle`, ChatMarkdownMedia.tsx:108-128). Nil until its own size is known, unless both sides are written.
+    nonisolated static func boxSize(natural: CGSize?, authored: (width: CGFloat?, height: CGFloat?), maxWidth: CGFloat, border: CGFloat) -> CGSize? {
+        let cap = MarkdownStyle.imageMaxWidth
+        if let w = authored.width, let h = authored.height {
+            let width = min(w, maxWidth, cap, cap * w / h)
+            return CGSize(width: width, height: width * h / w)
+        }
+        return natural.map {
+            displaySize(natural: $0, maxWidth: min(maxWidth, authored.width ?? .infinity), border: border, maxHeight: min(cap, authored.height ?? .infinity))
+        }
+    }
+
+    /// What a picture alone in its block holds while it loads or once it failed: the written size, else 16:9 within
+    /// whichever side is written (`CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME`).
+    nonisolated static func slotSize(authored: (width: CGFloat?, height: CGFloat?), maxWidth: CGFloat) -> CGSize {
+        if let size = boxSize(natural: nil, authored: authored, maxWidth: maxWidth, border: 0) { return size }
+        let w = min(maxWidth, MarkdownStyle.imageMaxWidth, authored.width ?? .infinity)
+        return CGSize(width: w, height: min(w * 9 / 16, authored.height ?? .infinity))
+    }
+
     /// The open thread's environment: the disk cache's scope for host files. Set by the app.
     public static var cacheScope: String?
     /// Kept copies checked against the server this session, by cache key.
@@ -451,7 +472,7 @@ public enum MarkdownImages {
     /// The failed slot's label (`ChatMarkdownMediaUnavailableLabel`, ChatMarkdown.tsx:1345-1357).
     // ponytail: no TriangleAlert icon before the label; add it when the slot draws its own label
     /// With the reason when it is known, like a connection without `filesystem:read` (T3 3105 4cf8243f8).
-    static func unavailableLabel(_ alt: String, detail: String? = nil) -> String {
+    nonisolated static func unavailableLabel(_ alt: String, detail: String? = nil) -> String {
         (["Image unavailable", alt, detail ?? ""] as [String]).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

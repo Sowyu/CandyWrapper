@@ -37,7 +37,9 @@ public struct MarkdownDocument: Sendable, Equatable {
         let keepsNumbers = sent && mayHaveOrderedList(markdown)
         // A table delimiter with a colon in it may say `:---`, which only the source line tells apart from `---`.
         let alignedTable = markdown.contains(":-") && markdown.contains("|")
-        let positions = keepsNumbers || alignedTable || mayHaveLooseList(markdown)
+        // Apple's parser keeps only the alt text of a picture inside a link, so the link's own source is read again.
+        let linkedPictures = markdown.contains("![")
+        let positions = keepsNumbers || alignedTable || linkedPictures || mayHaveLooseList(markdown)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true, interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible,
             appliesSourcePositionAttributes: positions)
@@ -45,8 +47,16 @@ public struct MarkdownDocument: Sendable, Equatable {
             return markdown.isEmpty ? [] : [.paragraph([InlineRun(text: String(hidden == nil ? markdown : source))])]
         }
         var builder = TreeBuilder(math: hidden?.placeholders)
+        let sourceLines = linkedPictures ? markdown.split(separator: "\n", omittingEmptySubsequences: false) : []
         for run in parsed.runs {
-            builder.append(text: String(parsed[run.range].characters), run: run, preservesLineBreaks: preservesLineBreaks)
+            let text = String(parsed[run.range].characters)
+            if linkedPictures, run.link != nil, run.imageURL == nil, let label = linkLabel(run, text: text, lines: sourceLines) {
+                for part in label.runs {
+                    builder.append(text: String(label[part.range].characters), run: part, in: run, preservesLineBreaks: preservesLineBreaks)
+                }
+                continue
+            }
+            builder.append(text: text, run: run, preservesLineBreaks: preservesLineBreaks)
         }
         if positions {
             // Source lines that hold only whitespace, 1-based like the parser's source positions.
@@ -71,6 +81,32 @@ public struct MarkdownDocument: Sendable, Equatable {
         // Words parses GFM footnotes in replies and sent messages alike.
         if footnotes { blocks = MarkdownFootnotes.apply(blocks) }
         return blocks
+    }
+
+    /// A link's label parsed on its own, when it holds a picture the whole parse dropped (`[![build](badge.svg)](url)`).
+    /// Nil when it holds none or reads differently alone.
+    private static func linkLabel(_ run: AttributedString.Runs.Run, text: String, lines: [Substring]) -> AttributedString? {
+        guard let p = run.markdownSourcePosition, p.startLine >= 1, p.endLine >= p.startLine, p.endLine <= lines.count,
+              lines[(p.startLine - 1)..<p.endLine].contains(where: { $0.contains("![") }) else { return nil }
+        // 1-based UTF-8 columns, the last one included.
+        var bytes: [UInt8] = []
+        for n in p.startLine...p.endLine {
+            let line = Array(lines[n - 1].utf8)
+            let from = n == p.startLine ? min(line.count, max(0, p.startColumn - 1)) : 0
+            let to = n == p.endLine ? min(line.count, max(0, p.endColumn)) : line.count
+            if n > p.startLine { bytes.append(10) }
+            if from < to { bytes += line[from..<to] }
+        }
+        var label = String(decoding: bytes, as: UTF8.self)
+        guard label.contains("![") else { return nil }
+        // `![build][badge]` needs the definitions, which usually end the document.
+        if !label.contains("](") {
+            label += "\n\n" + lines.filter { $0.contains("]:") && $0.drop { $0 == " " }.first == "[" }.joined(separator: "\n")
+        }
+        let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: true, interpretedSyntax: .full)
+        guard let parsed = try? AttributedString(markdown: label, options: options), parsed.runs.contains(where: { $0.imageURL != nil }) else { return nil }
+        func words(_ s: some StringProtocol) -> String { String(s.filter { !$0.isWhitespace }) }
+        return words(String(parsed.characters)) == words(text) ? parsed : nil
     }
 
     // MARK: Raw HTML
@@ -1340,7 +1376,8 @@ public struct MarkdownDocument: Sendable, Equatable {
 
     private static func standaloneImage(_ runs: [InlineRun]) -> MarkdownBlock? {
         let content = runs.filter { !$0.text.allSatisfy(\.isWhitespace) || $0.image != nil }
-        guard content.count == 1, let image = content[0].image else { return nil }
+        // A linked picture stays in the line, which keeps its link.
+        guard content.count == 1, content[0].link == nil, let image = content[0].image else { return nil }
         return .image(alt: content[0].text, url: image)
     }
 
@@ -1575,10 +1612,11 @@ private struct TreeBuilder {
         return Array(path[..<kept] + path[containers...])
     }
 
-    mutating func append(text: String, run: AttributedString.Runs.Run, preservesLineBreaks: Bool) {
-        let path = Self.capped((run.presentationIntent?.components ?? []).reversed().map { (Node.kind($0.kind, math: math), $0.identity) })
+    /// `link`: the run of the link whose label `run` was parsed from; it has the place in the document and the address.
+    mutating func append(text: String, run: AttributedString.Runs.Run, in link: AttributedString.Runs.Run? = nil, preservesLineBreaks: Bool) {
+        let path = Self.capped(((link ?? run).presentationIntent?.components ?? []).reversed().map { (Node.kind($0.kind, math: math), $0.identity) })
         var inline = InlineRun(text: text)
-        let lines = run.markdownSourcePosition.map { $0.startLine...max($0.startLine, $0.endLine) }
+        let lines = (link ?? run).markdownSourcePosition.map { $0.startLine...max($0.startLine, $0.endLine) }
         if let i = run.inlinePresentationIntent {
             inline.bold = i.contains(.stronglyEmphasized)
             inline.italic = i.contains(.emphasized)
@@ -1588,7 +1626,7 @@ private struct TreeBuilder {
             if i.contains(.softBreak) { inline.text = preservesLineBreaks ? "\n" : " "; inline.isBreak = true }
             if i.contains(.inlineHTML) || i.contains(.blockHTML) { inline.html = true; sawHTML = true }
         }
-        inline.link = run.link
+        inline.link = (link ?? run).link
         inline.image = run.imageURL
         if let pieces = math?.pieces(of: text) {
             // An inline formula keeps no style of the text around it.

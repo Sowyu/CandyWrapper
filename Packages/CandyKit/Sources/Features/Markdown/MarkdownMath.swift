@@ -46,7 +46,7 @@ enum MarkdownMathStyle {
         inline.formulas.map { f in
             let e = Self.inline(f.layout, parent: parent, lineHeight: lineHeight)
             return (f.range.location, e.above, e.below)
-        }
+        } + inline.images.map { ($0.range.location, $0.above, $0.below) }
     }
 
     /// Each formula's draw item. A formula wider than the column scrolls sideways inside its placeholder

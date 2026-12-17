@@ -17,6 +17,8 @@ extension NSAttributedString.Key {
     static let markdownCopyStyle = NSAttributedString.Key("CandyMarkdownCopyStyle")
     /// The run's link, for a copied selection.
     static let markdownCopyLink = NSAttributedString.Key("CandyMarkdownCopyLink")
+    /// The space a picture in running text stands on, with its height, so a text box is never reused at another height.
+    static let markdownImage = NSAttributedString.Key("CandyMarkdownImage")
 }
 
 /// Runs the few main-actor lookups a layout needs (chips, image sizes, diagrams) from any thread. A layout off the main
@@ -118,6 +120,84 @@ enum MarkdownStyle {
         var favicons: [(range: NSRange, host: String)] = []
         /// Inline formulas: a kerned no-break space as wide as the formula, drawn by a `.math` item.
         var formulas: [(range: NSRange, layout: MathLayout)] = []
+        /// Pictures in running text: a kerned object character as wide as the picture, drawn by `MarkdownLayout.images`.
+        var images: [InlineImage] = []
+    }
+
+    /// Where the pictures of running text come from: `root` starts relative paths, `base` is the pull request's address,
+    /// and `isDark` picks a `picture`'s source.
+    struct ImageSources {
+        var root: String?
+        var base: String?
+        var isDark = false
+        var maxWidth: CGFloat = .greatestFiniteMagnitude
+
+        func source(_ url: URL) -> MarkdownImageSource {
+            MarkdownImageSource.classify(MarkdownImageSource.changeRequestMedia(url.absoluteString, base: base), workspaceRoot: root)
+        }
+    }
+
+    struct InlineImage {
+        var range = NSRange()
+        let url: URL
+        let alt: String
+        let link: URL?
+        let size: CGSize
+        var framed = false
+        /// It holds the loading slot, alone in its cell or link (`dataStandalone`, markdownHast.ts:84-108).
+        var slot = false
+        /// The picture can't load: its label on a small chip (`ChatMarkdownImageFallback`).
+        var unavailable: NSAttributedString?
+        /// How far it reaches from the baseline: a picture stands on it, the chip's text shares it.
+        var above: CGFloat
+        var below: CGFloat = 0
+
+        /// Nil for audio, video and other files, which keep their alt text.
+        init?(_ run: InlineRun, in sources: ImageSources, alone: Bool) {
+            guard var url = run.image else { return nil }
+            let extras = run.extras
+            if let themed = sources.isDark ? extras?.darkImage : extras?.lightImage { url = themed }
+            let source = sources.source(url)
+            let kind = FilePreviewKind.of(url.path)
+            if kind == .audio || kind == .video { return nil }
+            if case .workspaceFile = source, kind != .image { return nil }
+            self.url = url
+            alt = run.text
+            link = run.link
+            let key = source.key
+            let (natural, failed, detail) = onMain {
+                (MarkdownImages.sizes[key], source == .blocked || MarkdownImages.failed.contains(key),
+                 MarkdownImages.missingFileAccess.contains(key) ? MarkdownImages.missingFileAccessMessage : nil)
+            }
+            let authored = (width: extras?.imageWidth.map { CGFloat($0) }, height: extras?.imageHeight.map { CGFloat($0) })
+            if alone, failed || natural == nil {
+                slot = true
+                size = MarkdownImages.slotSize(authored: authored, maxWidth: sources.maxWidth)
+                above = size.height
+                return
+            }
+            if failed {
+                // `rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs`, a 14px icon and a 6px gap.
+                var label = String(MarkdownImages.unavailableLabel(run.text, detail: detail).prefix(200))
+                func line() -> NSAttributedString {
+                    NSAttributedString(string: label, attributes: [.font: DSFont.ui(12), .foregroundColor: Themed.color(\.mutedForeground)])
+                }
+                var text = TextLine(line())
+                while text.width + 38 > sources.maxWidth, label.count > 1 {
+                    label = String(label.dropLast(label.hasSuffix("…") ? 2 : 1)) + "…"
+                    text = TextLine(line())
+                }
+                unavailable = line()
+                size = CGSize(width: text.width + 38, height: 26)
+                above = text.baseline(top: 5, lineHeight: 16)
+                below = 26 - above
+                return
+            }
+            framed = source.framed && natural != nil
+            // Nothing shows before the size is known, as in T3, but a view needs a point to load into.
+            size = MarkdownImages.boxSize(natural: natural, authored: authored, maxWidth: sources.maxWidth, border: framed ? 1 : 0) ?? CGSize(width: 1, height: 1)
+            above = size.height
+        }
     }
 
     /// Inline runs as an attributed string. Inline code reserves its padding and border with kerning
@@ -126,8 +206,10 @@ enum MarkdownStyle {
     static func inline(_ runs: [InlineRun], size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                        alignment: NSTextAlignment = .natural, headIndent: CGFloat = 0, firstLineIndent: CGFloat? = nil,
                        files: FileChipResolver? = nil, contexts: MarkdownContextChips? = nil,
+                       images: ImageSources? = nil,
                        maxChipWidth: CGFloat = .greatestFiniteMagnitude, findable: Bool = true) -> Inline {
         let out = NSMutableAttributedString()
+        var pictures: [InlineImage] = []
         var contextChips: [(range: NSRange, chip: MarkdownContextChip)] = []
         var favicons: [(range: NSRange, host: String)] = []
         var formulas: [(range: NSRange, layout: MathLayout)] = []
@@ -260,13 +342,27 @@ enum MarkdownStyle {
             if run.isBreak, run.text == "\n" { findText = "\u{0}" }
             let start = out.length
             if let url = run.link, findText == nil, index == 0 || runs[index - 1].link != url, let host = MarkdownFavicons.host(url),
-               runs[index...].prefix(while: { $0.link == url }).contains(where: { !$0.text.allSatisfy(\.isWhitespace) }) {
+               runs[index...].prefix(while: { $0.link == url }).contains(where: { $0.image == nil && !$0.text.allSatisfy(\.isWhitespace) }) {
                 // `MarkdownLinkFavicon`: `ms-[0.25em] me-[0.2em] size-[14px]` before the link's first character, which it never
                 // wraps away from (`whitespace-nowrap`, ChatMarkdown.tsx:1880-1930). A kerned no-break space reserves it.
                 let linkFont = run.code ? DSFont.mono(chipFontSize) : font(size, weight: run.bold ? bolder(weight) : weight, italic: run.italic)
                 let space = noBreakSpaceWidth(linkFont)
                 out.append(NSAttributedString(string: "\u{00A0}", attributes: [.font: linkFont, .kern: 0.45 * size + 14 - space, .markdownFindText: "", .markdownCopyText: ""]))
                 favicons.append((NSRange(location: start, length: 1), host))
+            }
+            if let images, var picture = InlineImage(run, in: images, alone: runs.allSatisfy { $0.image == run.image || $0.image == nil && $0.math == nil && $0.text.allSatisfy(\.isWhitespace) }) {
+                // An alt with markup arrives as several runs of one picture.
+                while i < runs.count, runs[i].image == run.image, !runs[i].isBreak { i += 1 }
+                // An inline-block: lines break before and after the object character, unlike a no-break space.
+                let object = TextLine(NSAttributedString(string: "\u{FFFC}", attributes: [.font: parent])).width
+                picture.range = NSRange(location: out.length, length: 1)
+                var attributes: [NSAttributedString.Key: Any] = [
+                    .font: parent, .foregroundColor: color, .kern: picture.size.width - object, .markdownImage: picture.size.height,
+                    .markdownFindText: "", .markdownCopyText: MarkdownSelectionCopy.image(run.text, run.image!)]
+                if let url = run.link { attributes[.markdownCopyLink] = url }
+                out.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+                pictures.append(picture)
+                continue
             }
             let previousCharacter = out.length > 0 ? out.mutableString.character(at: out.length - 1) : nil
             if run.code, ThreadDesign.uses3814 {
@@ -318,7 +414,6 @@ enum MarkdownStyle {
                 }
             }
             if let findText { attributes[.markdownFindText] = findText }
-            // An image inside running text shows its alt text, like a broken inline image.
             if run.isBreak, run.text == "\n" { run.text = "\u{2028}" }
             out.append(NSAttributedString(string: run.text, attributes: attributes))
             if let url = run.link, out.length > start {
@@ -350,7 +445,7 @@ enum MarkdownStyle {
         paragraph.headIndent = headIndent
         out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
         if !findable { out.addAttribute(.markdownFindText, value: "", range: NSRange(location: 0, length: out.length)) }
-        return Inline(string: out, code: chips, files: fileChips, links: webLinks, contexts: contextChips, favicons: favicons, formulas: formulas)
+        return Inline(string: out, code: chips, files: fileChips, links: webLinks, contexts: contextChips, favicons: favicons, formulas: formulas, images: pictures)
     }
 }
 
@@ -574,11 +669,15 @@ public final class MarkdownLayout: @unchecked Sendable {
 
     /// Whether a raw `picture` with a dark or light source is anywhere in `blocks`.
     static func hasThemedImage(_ blocks: [MarkdownBlock]) -> Bool {
-        blocks.contains { block in
+        func themed(_ runs: [InlineRun]) -> Bool { runs.contains { $0.extras?.darkImage != nil || $0.extras?.lightImage != nil } }
+        return blocks.contains { block in
             switch block {
             case .container(let c):
                 if case .image(_, _, let dark, let light) = c.kind, dark != nil || light != nil { return true }
+                if case .details(let summary, _) = c.kind, themed(summary) { return true }
                 return hasThemedImage(c.blocks)
+            case .paragraph(let runs), .heading(_, let runs): return themed(runs)
+            case .table(let t): return t.header.contains(where: themed) || t.rows.contains { $0.contains(where: themed) }
             case .blockquote(let c), .alert(_, let c): return hasThemedImage(c)
             case .list(let l): return l.items.contains { hasThemedImage($0.blocks) }
             default: return false
@@ -614,7 +713,8 @@ public final class MarkdownLayout: @unchecked Sendable {
     public init(document: MarkdownDocument, width: CGFloat, wrapsCode: Bool = true, unwrappedCode: Set<Int> = [], bodyColor: NSColor? = nil, cwd: String? = nil, windowsDrivePaths: Bool? = nil,
                 home: String? = nil, diagrams: Diagrams? = nil, contexts: MarkdownContextChips? = nil, runsShell: Bool = false,
                 streaming: Bool = false, reusing previous: MarkdownLayout? = nil, parallel: Bool = false,
-                body: MarkdownBody = .chat, toggledDetails: Set<Int> = [], isDark: Bool = false) {
+                body: MarkdownBody = .chat, toggledDetails: Set<Int> = [], isDark: Bool = false,
+                imageRoot: String? = nil, imageBase: String? = nil) {
         self.width = width
         if streaming, case .code = document.blocks.last { plainRoot = document.blocks.count - 1 }
         let files = FileChipResolver(document: document, cwd: cwd, windowsDrivePaths: windowsDrivePaths, home: home)
@@ -622,7 +722,7 @@ public final class MarkdownLayout: @unchecked Sendable {
                               boxes: TextBoxCache(previous: previous?.width == width ? previous?.textBoxes : nil, records: previous != nil))
         builder.contexts = contexts
         builder.diagrams = diagrams
-        builder.cwd = cwd
+        builder.images = .init(root: imageRoot ?? cwd, base: imageBase, isDark: isDark)
         builder.runsShell = runsShell
         builder.plainRoot = plainRoot
         builder.body = body
@@ -744,7 +844,7 @@ private struct Builder {
     var reusedBlocks = 0
     var diagrams: MarkdownLayout.Diagrams?
     var contexts: MarkdownContextChips?
-    var cwd: String?
+    var images = MarkdownStyle.ImageSources()
     var runsShell = false
     var plainRoot: Int?
     /// The code block being laid out is `plainRoot`.
@@ -1010,7 +1110,7 @@ private struct Builder {
                         authored: (width: CGFloat?, height: CGFloat?) = (nil, nil)) -> Box {
         let strut = TextLine(NSAttributedString(string: " ", attributes: [.font: MarkdownStyle.font(body.size)]))
         let below = body.lineHeight - strut.baseline(top: 0, lineHeight: body.lineHeight)
-        let source = MarkdownImageSource.classify(url.absoluteString, workspaceRoot: cwd)
+        let source = images.source(url)
         if InlineAudioSource.isAudio(name: url.absoluteString) {
             return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: 76 + below,
                        items: [.remoteImage(url, alt, CGRect(x: 0, y: 0, width: min(576, width), height: 76))])
@@ -1029,29 +1129,17 @@ private struct Builder {
         }
         let key = source.key
         let natural = onMain({ MarkdownImages.failed.contains(key) ? nil : MarkdownImages.sizes[key] })
-        if authored.width != nil || authored.height != nil {
-            let ratio = natural.map { $0.height / max(1, $0.width) } ?? 9.0 / 16
-            var w = authored.width ?? authored.height.map { $0 / ratio } ?? width
-            var h = authored.height ?? w * ratio
-            if w > width { h *= width / w; w = width }
-            let rect = CGRect(x: x(w), y: 0, width: w, height: h)
-            var items: [MarkdownLayout.Item] = []
-            if natural == nil { items.append(.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10)) }
-            items.append(.remoteImage(url, alt, rect))
-            return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: h + below, items: items)
-        }
-        if let natural {
-            let border: CGFloat = source.framed ? 1 : 0
-            let size = MarkdownImages.displaySize(natural: natural, maxWidth: width, border: border)
+        let border: CGFloat = source.framed ? 1 : 0
+        if natural != nil, let size = MarkdownImages.boxSize(natural: natural, authored: authored, maxWidth: width, border: border) {
             let rect = CGRect(origin: CGPoint(x: x(size.width), y: 0), size: size)
             var items: [MarkdownLayout.Item] = []
             if source.framed { items.append(.box(rect, fill: nil, border: Themed.color(\.border, 0.4), radius: 10)) }
             items.append(.remoteImage(url, alt, rect.insetBy(dx: border, dy: border)))
             return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: size.height + below, items: items)
         }
-        let w = min(width, MarkdownStyle.imageMaxWidth), h = w * 9 / 16
-        let rect = CGRect(x: x(w), y: 0, width: w, height: h)
-        return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: h + below,
+        let slot = MarkdownImages.slotSize(authored: authored, maxWidth: width)
+        let rect = CGRect(origin: CGPoint(x: x(slot.width), y: 0), size: slot)
+        return Box(top: MarkdownStyle.blockMargin, bottom: MarkdownStyle.blockMargin, height: slot.height + below,
                    items: [.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10), .remoteImage(url, alt, rect)])
     }
 
@@ -1204,9 +1292,11 @@ private struct Builder {
     func text(_ runs: [InlineRun], width: CGFloat, size: CGFloat, weight: NSFont.Weight = .regular, lineHeight: CGFloat,
               color: NSColor, alignment: NSTextAlignment = .natural, headIndent: CGFloat = 0, firstLineIndent: CGFloat? = nil,
               findable: Bool = true, cardCopy: String? = nil) -> Box {
+        var images = images
+        images.maxWidth = width
         let inline = MarkdownStyle.inline(runs, size: size, weight: weight, color: color, alignment: alignment,
                                           headIndent: headIndent, firstLineIndent: firstLineIndent, files: files, contexts: contexts,
-                                          maxChipWidth: width, findable: findable)
+                                          images: images, maxChipWidth: width, findable: findable)
         let parent = MarkdownStyle.font(size, weight: weight)
         var string = inline.string
         if let cardCopy {
@@ -1219,6 +1309,7 @@ private struct Builder {
                                  inlineBoxes: MarkdownMathStyle.inlineBoxes(inline, parent: parent, lineHeight: lineHeight))
         var box = Box(height: textBox.height, baseline: textBox.firstBaseline)
         box.items += MarkdownMathStyle.items(inline, in: textBox, parent: parent, color: color)
+        box.items += Self.images(inline, in: textBox)
         for chip in textBox.chips {
             box.items.append(.box(chip, fill: ThreadDesign.inlineCodeFill, border: nil, radius: MarkdownStyle.chipRadius))
         }
@@ -1229,9 +1320,29 @@ private struct Builder {
         return box
     }
 
+    /// Each picture of running text on its line's baseline, with its link over it.
+    static func images(_ inline: MarkdownStyle.Inline, in textBox: MarkdownTextBox) -> [MarkdownLayout.Item] {
+        inline.images.flatMap { image -> [MarkdownLayout.Item] in
+            guard let span = textBox.spans(image.range).first else { return [] }
+            let rect = CGRect(origin: CGPoint(x: span.x0, y: span.baseline - image.above), size: image.size)
+            var items: [MarkdownLayout.Item] = []
+            if let label = image.unavailable {
+                items = [.box(rect, fill: Themed.color(\.muted, 0.4), border: Themed.color(\.border, 0.4), radius: 8),
+                         .icon(.triangleAlert, CGRect(x: rect.minX + 9, y: rect.minY + 6, width: 14, height: 14), Themed.color(\.mutedForeground)),
+                         .glyphs(label, baselineRight: CGPoint(x: rect.maxX - 9, y: span.baseline))]
+            } else {
+                if image.slot { items.append(.box(rect, fill: Themed.color(\.muted, 0.6), border: Themed.color(\.border, 0.4), radius: 10)) }
+                if image.framed { items.append(.box(rect, fill: nil, border: Themed.color(\.border, 0.4), radius: 10)) }
+                items.append(.remoteImage(image.url, image.alt, image.framed ? rect.insetBy(dx: 1, dy: 1) : rect))
+            }
+            if let link = image.link { items.append(.link(rect, link)) }
+            return items
+        }
+    }
+
     /// Each favicon in its reserved space: `ms-[0.25em]`, 14px square, `vertical-align: -0.125em`.
-    static func favicons(_ inline: MarkdownStyle.Inline, in textBox: MarkdownTextBox, size: CGFloat) -> [MarkdownLayout.Item] {
-        inline.favicons.compactMap { favicon in
+    static func favicons(_ favicons: [(range: NSRange, host: String)], in textBox: MarkdownTextBox, size: CGFloat) -> [MarkdownLayout.Item] {
+        favicons.compactMap { favicon in
             guard let span = textBox.spans(favicon.range).first else { return nil }
             return .favicon(favicon.host, CGRect(x: span.x0 + 0.25 * size, y: span.baseline + 0.125 * size - 14, width: 14, height: 14))
         }
@@ -1239,7 +1350,9 @@ private struct Builder {
 
     /// Link areas, and the favicon at the start of each external link from the same spans (spans cost a CTLine per line).
     static func links(_ inline: MarkdownStyle.Inline, in textBox: MarkdownTextBox, lineHeight: CGFloat, size: CGFloat) -> [MarkdownLayout.Item] {
-        inline.links.flatMap { link in
+        // A favicon whose link opens with a picture stands apart from the link's text.
+        let alone = inline.favicons.filter { f in !inline.links.contains { $0.range.location == f.range.location } }
+        return favicons(alone, in: textBox, size: size) + inline.links.flatMap { link in
             let spans = textBox.spans(link.range)
             var items = spans.map { span in
                 MarkdownLayout.Item.link(CGRect(x: span.x0, y: span.baseline - lineHeight * 0.75, width: span.x1 - span.x0, height: lineHeight), link.url)
@@ -2016,13 +2129,15 @@ private struct Builder {
         tableIndex += 1
         let columns = table.alignments.count
         let size = MarkdownStyle.tableFontSize, line = MarkdownStyle.tableLineHeight
+        // Columns size themselves around the pictures' own widths first, then each picture fits its column.
+        var images = images
         func cellString(_ runs: [InlineRun], header: Bool, column: Int) -> MarkdownStyle.Inline {
             let alignment: NSTextAlignment = switch table.alignments[column] {
             case .center: .center
             case .right: .right
             default: .left
             }
-            return MarkdownStyle.inline(runs, size: size, weight: header ? .semibold : .regular, color: context.color, alignment: alignment, files: files, contexts: contexts)
+            return MarkdownStyle.inline(runs, size: size, weight: header ? .semibold : .regular, color: context.color, alignment: alignment, files: files, contexts: contexts, images: images)
         }
         func natural(_ s: NSAttributedString) -> CGFloat {
             boxes.natural(s, lineHeight: line, strut: MarkdownStyle.font(size))
@@ -2043,11 +2158,12 @@ private struct Builder {
             var cells: [(Box, CGFloat)] = []
             for c in 0..<columns {
                 let runs = c < row.count ? row[c] : []
+                var padding = MarkdownLayout.tableCellPadding(c, of: columns)
+                if r == 0, c == columns - 1 { padding.total += MarkdownLayout.tableCopyReserve }
+                images.maxWidth = max(1, widths[c] - padding.total)
                 let inline = cellString(runs, header: r == 0, column: c)
                 let s = inline.string, chips = inline.code
                 let displayed = s
-                var padding = MarkdownLayout.tableCellPadding(c, of: columns)
-                if r == 0, c == columns - 1 { padding.total += MarkdownLayout.tableCopyReserve }
                 let cellFont = MarkdownStyle.font(size, weight: r == 0 ? .semibold : .regular)
                 let textBox = boxes.make(displayed, width: widths[c] - padding.total, lineHeight: line, strut: MarkdownStyle.font(size),
                                          chipRanges: chips, chipFont: DSFont.mono(MarkdownStyle.chipFontSize),
@@ -2055,12 +2171,13 @@ private struct Builder {
                 textBox.copyCell = .init(source: copySource, row: r, column: c)
                 var cell = Box(height: textBox.height)
                 cell.items += MarkdownMathStyle.items(inline, in: textBox, parent: cellFont, color: context.color)
+                cell.items += Self.images(inline, in: textBox)
                 for chip in textBox.chips {
                     cell.items.append(.box(chip, fill: ThreadDesign.inlineCodeFill, border: nil, radius: MarkdownStyle.chipRadius))
                 }
                 cell.items += Self.fileChips(inline, in: textBox, size: size, weight: r == 0 ? .semibold : .regular)
                 cell.items += Self.contextChips(inline, in: textBox, size: size, weight: r == 0 ? .semibold : .regular)
-                cell.items += Self.favicons(inline, in: textBox, size: size)
+                cell.items += Self.links(inline, in: textBox, lineHeight: line, size: size)
                 cell.items.append(.text(textBox, .zero))
                 rowHeight = max(rowHeight, textBox.height)
                 cells.append((cell, x + padding.lead))
@@ -2246,7 +2363,8 @@ extension MarkdownLayout {
     /// headers wrap and the table shrinks to the lane, each column giving up its room above its longest word in
     /// proportion, as Chromium's auto table layout does. The table only overflows when the longest words don't fit.
     /// A no-break space never breaks, so it belongs to the word: inline code's leading padding is a kerned one.
-    private static let unbroken = try! NSRegularExpression(pattern: "(?:\\S|\\u00A0)+")
+    /// A picture's object character is a word of its own.
+    private static let unbroken = try! NSRegularExpression(pattern: "\\uFFFC|(?:[^\\s\\uFFFC]|\\u00A0)+")
 
     /// A cell's `0.75rem` side padding, without the first column's leading or the last column's trailing
     /// side (`:is(th, td):first-child` and `:last-child`, index.css:2146-2152).
@@ -2283,6 +2401,8 @@ extension MarkdownLayout {
                 let longest = Self.unbroken.matches(in: cell.string, range: NSRange(location: 0, length: cell.length))
                     .map { match -> CGFloat in
                         let word = cell.attributedSubstring(from: match.range)
+                        // `max-width: min(100%, …)` lets a picture shrink with its column, so it asks for no minimum.
+                        if word.attribute(.markdownImage, at: 0, effectiveRange: nil) != nil { return 0 }
                         if word.length > 16, word.attribute(.markdownExternalLink, at: 0, effectiveRange: nil) != nil {
                             return word.string.indices.map { index in
                                 let end = word.string.index(after: index)
@@ -2313,7 +2433,9 @@ extension MarkdownLayout {
             let room = max(0, width - minSum), spread = maxSum - minSum
             widths = zip(mins, maxs).map { lo, hi in spread > 0 ? lo + room * (hi - lo) / spread : lo }
         }
-        return (widths, max(width, widths.reduce(0, +)))
+        let sum = widths.reduce(0, +)
+        // Columns shrunk to fit add up to the width but for rounding, which must not make the table scroll.
+        return (widths, sum - width < 0.01 ? width : sum)
     }
     /// The code of the cached colored blocks, oldest first (tests).
     static var coloredCodeKeys: [String] { Builder.coloredCodeLock.withLock { Builder.coloredCodeOrder.map(\.code) } }
