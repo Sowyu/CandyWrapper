@@ -277,14 +277,14 @@ enum ComposerListContinuation {
         }
     }
 
-    enum Kind: Equatable { case ordered(number: String, delimiter: String), task, bullet(String) }
+    enum Kind: Equatable { case ordered(number: String, delimiter: String), task(String), bullet(String) }
     struct Marker: Equatable { var kind: Kind; var indent: String; var space: String }
     struct Parsed { var marker: Marker; var markerEnd: Int; var contentColumn: Int }
 
     private static func regex(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
     nonisolated(unsafe) private static let indentPattern = regex(#"^[ \t]*"#)
     nonisolated(unsafe) private static let orderedPattern = regex(#"^(\d+)([.)])((?:[ \t]+)|\s*$)"#)
-    nonisolated(unsafe) private static let taskPattern = regex(#"^-(\s)\[[ xX]\]((?:[ \t]+)|\s*$)"#)
+    nonisolated(unsafe) private static let taskPattern = regex(#"^([-*+])([ \t]{1,4})\[[ xX]\]((?:[ \t]+)|\s*$)"#)
     nonisolated(unsafe) private static let bulletPattern = regex(#"^([-*+])((?:[ \t]+)|\s*$)"#)
 
     /// `parseListMarker`.
@@ -303,10 +303,11 @@ enum ComposerListContinuation {
                           markerEnd: indentLength + m.range.length,
                           contentColumn: contentColumn(indent, markerWidth: number.utf16.count + 1, padding: space))
         }
-        // The checkbox is item content, so a task's content starts after "- ".
-        if let m = taskPattern.firstMatch(in: rest, range: full) {
-            return Parsed(marker: Marker(kind: .task, indent: indent, space: group(m, 2)), markerEnd: indentLength + m.range.length,
-                          contentColumn: contentColumn(indent, markerWidth: 1, padding: group(m, 1)))
+        // The checkbox is item content, so a task's content starts after its bullet. Padding past four columns makes
+        // the checkbox indented code (composer-list-continuation.ts at 6347, #57322).
+        if let m = taskPattern.firstMatch(in: rest, range: full), indentWidth(group(m, 2), from: indentWidth(indent) + 1) <= 4 {
+            return Parsed(marker: Marker(kind: .task(group(m, 1)), indent: indent, space: group(m, 3)), markerEnd: indentLength + m.range.length,
+                          contentColumn: contentColumn(indent, markerWidth: 1, padding: group(m, 2)))
         }
         if let m = bulletPattern.firstMatch(in: rest, range: full) {
             let space = group(m, 2)
@@ -336,7 +337,7 @@ enum ComposerListContinuation {
     private static func nextMarkerText(_ marker: Marker) -> String {
         switch marker.kind {
         case .ordered(let number, let delimiter): marker.indent + nextOrderedMarker(number + delimiter) + " "
-        case .task: marker.indent + "- [ ] "
+        case .task(let bullet): marker.indent + bullet + " [ ] "
         case .bullet(let bullet): marker.indent + bullet + " "
         }
     }

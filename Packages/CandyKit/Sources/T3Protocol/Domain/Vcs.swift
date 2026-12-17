@@ -321,6 +321,16 @@ public enum VcsRPC {
         return .object(o)
     }
 
+    /// One page of the search for a ref named exactly `name`, remotes included. Only the first page refreshes, which
+    /// confirms a ref made outside the app since the last listing (`readWorktreeBase`, useDraftEnvironmentRouting.ts
+    /// at 6347, #47714). `refresh` is in the contract since #4727.
+    public static func findRefInput(cwd: String, name: String, cursor: Int?) -> JSONValue {
+        var o: [String: JSONValue] = ["cwd": .string(cwd), "query": .string(String(name.prefix(256))),
+                                      "includeMatchingRemoteRefs": .bool(true), "refresh": .bool(cursor == nil)]
+        if let cursor { o["cursor"] = .number(Double(cursor)) }
+        return .object(o)
+    }
+
     /// The diff panel's comparison targets: one kind of ref with the matching remotes (DiffPanel.tsx:416-449).
     public static func baseRefsInput(cwd: String, remote: Bool) -> JSONValue {
         .object(["cwd": .string(cwd), "includeMatchingRemoteRefs": .bool(true), "refKind": .string(remote ? "remote" : "local"),

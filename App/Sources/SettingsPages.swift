@@ -753,7 +753,8 @@ extension SettingsController {
             let slash = flags.isDisjoint(with: [.command, .control, .option]) && keys.contains("/")
                 && (event.charactersIgnoringModifiers == "/" || !flags.contains(.shift))
                 && !Shortcuts.editableFocused(in: self.window)
-            guard find || slash else { return false }
+            // An open menu or context menu keeps both keys (SettingsSidebarNav.tsx at 6347, #46597).
+            guard find || slash, !PopupHost.hasOpenLayer(in: self.window) else { return false }
             if self.window?.firstResponder is ShortcutCaptureResponder { return false }
             self.nav.focusSearch()
             return true

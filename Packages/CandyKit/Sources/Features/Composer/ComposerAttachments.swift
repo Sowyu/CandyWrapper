@@ -90,12 +90,33 @@ public enum ComposerAttachmentRules {
         return mimeType.isEmpty ? "application/octet-stream" : mimeType
     }
 
-    /// `classifyComposerAttachmentFile`. An empty or generic type falls back to the extension.
+    /// `fileNameForMimeType` (imageCompression.ts at 6347, #48694): a re-encoded image's name within the contracts'
+    /// 255 characters (UTF-16 units), cut between whole scalars.
+    public static func compressedName(_ base: String, extension ext: String) -> String {
+        var budget = 255 - ext.utf16.count
+        var kept = String.UnicodeScalarView()
+        for scalar in base.unicodeScalars {
+            budget -= UTF16.width(scalar)
+            if budget < 0 { break }
+            kept.append(scalar)
+        }
+        return String(kept) + ext
+    }
+
+    /// `composerImageMimeTypeOverride` (composerAttachmentFiles.ts at 6347, #57317): the type an image goes up with
+    /// when its own is empty, generic or the legacy `image/jpg`; nil keeps the file's type.
+    public static func imageMimeTypeOverride(name: String, mimeType: String) -> String? {
+        let mime = mimeType.split(separator: ";", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        guard mime.isEmpty || mime == "application/octet-stream" || mime == "image/jpg" else { return nil }
+        return inferImageMimeType(name: name)
+    }
+
+    /// `classifyComposerAttachmentFile`. An empty, generic or legacy type falls back to the extension.
     public static func classify(name: String, mimeType: String) -> Kind {
         let mime = mimeType.lowercased()
         if isSvg(name: name, mimeType: mime) || isDng(name: name, mimeType: mime) { return .file }
         if isHeic(name: name, mimeType: mime) { return .image }
-        if (mime.isEmpty || mime == "application/octet-stream"), inferImageMimeType(name: name) != nil { return .image }
+        if imageMimeTypeOverride(name: name, mimeType: mime) != nil { return .image }
         guard mime.hasPrefix("image/") else { return .file }
         return supportedImageTypes.contains(mime) ? .image : .unsupportedImage
     }
@@ -417,6 +438,25 @@ public enum ComposerImageIO {
     /// within the limit pass through byte for byte. Returns the file to upload, its name and type.
     /// `resize` false is Settings > Chat's Resize image attachments turned off (6316 imageCompression.ts:403-436, :545-560,
     /// #52130): nothing is fitted to the edge, and only an image over `maxBytes` shrinks, first from its own size.
+    /// ImageIO decodes a cut-off PNG, JPEG or GIF without complaint, filling the missing rows, where a browser's
+    /// decoder fails. These formats end on a fixed marker, so a file without it near its end was cut off. The
+    /// marker may sit a little before the end, since some writers pad or append a short trailer.
+    static func endsCleanly(_ url: URL, type: String?) -> Bool {
+        let marker: [UInt8]
+        switch type {
+        case "public.png": marker = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82] // IEND and its CRC
+        case "public.jpeg": marker = [0xFF, 0xD9]
+        case "com.compuserve.gif": marker = [0x3B]
+        default: return true
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end >= UInt64(marker.count) else { return false }
+        try? handle.seek(toOffset: end - min(end, 64))
+        guard let tail = try? handle.readToEnd() else { return false }
+        return Array(tail).indices.contains { i in tail.dropFirst(i).starts(with: marker) }
+    }
+
     public static func prepare(_ url: URL, name: String, mimeType: String, maxBytes: Int, workDir: URL, resize: Bool = true) async throws
         -> (url: URL, name: String, mimeType: String, sizeBytes: Int)
     {
@@ -427,10 +467,19 @@ public enum ComposerImageIO {
             let pixels = pixelSize(url)
             let longSide = pixels.map { max($0.width, $0.height) }
             let oversized = resize && fitType != nil && (longSide ?? 0) > maxDimension
-            if !heic, !oversized, size <= maxBytes { return (url, name, mimeType, size) }
+            if !heic, !oversized, size <= maxBytes {
+                // A readable header is not proof: a truncated file, or one that only claims to be an image, fails to
+                // decode (`isDecodableImage`, imageCompression.ts at 6347, #53677, #53877).
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+                      CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil,
+                      endsCleanly(url, type: CGImageSourceGetType(source) as String?)
+                else { throw PrepareFailure.unreadable }
+                return (url, name, mimeType, size)
+            }
             if size > ComposerAttachmentRules.maxCompressibleSourceBytes { throw PrepareFailure.tooLarge }
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let longSide else { throw PrepareFailure.unreadable }
             let base = (name as NSString).deletingPathExtension.isEmpty ? "image" : (name as NSString).deletingPathExtension
+            let jpegName = ComposerAttachmentRules.compressedName(base, extension: ".jpg")
             func image(side: CGFloat) throws -> CGImage {
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -448,11 +497,11 @@ public enum ComposerImageIO {
                     let ext = fitType == .png ? "png" : "jpg"
                     let out = workDir.appendingPathComponent(UUID().uuidString + "." + ext)
                     try data.write(to: out)
-                    return (out, heic ? base + ".jpg" : name, fitType.preferredMIMEType ?? mimeType, data.count)
+                    return (out, heic ? jpegName : name, fitType.preferredMIMEType ?? mimeType, data.count)
                 }
             }
             // ponytail: re-encodes to JPEG (T3 prefers WebP, which ImageIO cannot write); transparency is lost on oversized PNGs
-            let outName = base + ".jpg"
+            let outName = jpegName
             let out = workDir.appendingPathComponent(UUID().uuidString + ".jpg")
             for side in fallbackSides(longSide: longSide, resize: resize) {
                 let scaled = try image(side: side)

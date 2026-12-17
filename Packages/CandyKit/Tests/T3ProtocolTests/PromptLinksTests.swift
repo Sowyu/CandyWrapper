@@ -8,6 +8,9 @@ struct PromptLinksTests {
         let tagged = "rate me" + String(String.UnicodeScalarView([Unicode.Scalar(0xE0041)!, Unicode.Scalar(0xE0042)!]))
         #expect(PromptLinks.sanitize("a\u{200B}b\u{202E}c\u{FEFF}\(tagged)") == .init(text: "abcrate me", hiddenCharacters: 5))
         #expect(PromptLinks.sanitize("a\u{2028}b\u{2029}c") == .init(text: "a\nb\nc", hiddenCharacters: 0))
+        // promptLinks.test.ts at 6347 (#50019): a multiline prompt keeps its first line's indentation.
+        #expect(PromptLinks.sanitize("\n    if ready:\n        print(\"go\")\n") == .init(text: "    if ready:\n        print(\"go\")", hiddenCharacters: 0))
+        #expect(PromptLinks.sanitize("  Rate me  ").text == "Rate me")
     }
 
     @Test func keepsEmojiSequences() {

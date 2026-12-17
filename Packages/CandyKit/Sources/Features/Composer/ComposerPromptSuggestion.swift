@@ -21,12 +21,15 @@ public enum ComposerPromptSuggestion {
     /// `offeredPromptSuggestion` (usePromptSuggestion.ts:28-49 at 4928) over `announcedRun` and `latestExecutedRun`
     /// (threadActivityAnnouncement.ts:91-98, orchestrationV2ThreadError.ts:55-96). A message promoted to Steer leaves
     /// its queued run cancelled before it started, so the comparison skips to the last run that ran, once the runs
-    /// include that cancelled run.
+    /// include that cancelled run. Edit from here leaves rolled-back runs as latest; those skip to the last kept run
+    /// that ran (threadActivityAnnouncement.ts at 6347, #57123).
     public static func offered(_ suggestion: Suggestion?, latestRunId: RunId?, runs: [Run]) -> Suggestion? {
         guard let suggestion, let latestRunId else { return nil }
         let latest = runs.first { $0.id == latestRunId }
         let neverStarted = latest.map { $0.status.rawValue == "cancelled" && $0.startedAt == nil } ?? false
-        let announced: Run? = neverStarted ? latestExecuted(runs) : latest
+        let rolledBack = latest?.status.rawValue == "rolled_back"
+        let announced: Run? = rolledBack ? latestExecuted(runs.filter { $0.status.rawValue != "rolled_back" })
+            : neverStarted ? latestExecuted(runs) : latest
         // The shell can name a newer run than the projection holds yet: no suggestion until it lands.
         guard latest != nil, let announced, announced.id == suggestion.runId, announced.status.rawValue == "completed" else { return nil }
         return suggestion

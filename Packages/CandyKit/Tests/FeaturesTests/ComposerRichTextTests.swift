@@ -18,6 +18,13 @@ struct ComposerRichTextTests {
         for (input, expected) in cases {
             #expect(ComposerRichText.serialize(ComposerRichText.parse(input)) == expected, "\(input)")
         }
+        // composer-rich-text-doc.test.ts at 6347 (#57908): typed delimiters beside spaces stay literal.
+        for input in ["re: *.ts and *.tsx x", "2 * 3 * 4", "**kwargs and **opts", "x ~~ y ~~ z", "*a *b"] {
+            #expect(ComposerRichText.parse(input, typing: true).allSatisfy { $0.marks.isEmpty }, "\(input)")
+        }
+        for (input, mark, text) in [("a *b* c", ComposerRichText.Mark.italic, "b"), ("**two words**", .bold, "two words"), ("~~gone~~", .strike, "gone")] {
+            #expect(ComposerRichText.parse(input, typing: true).filter { $0.marks.contains(mark) }.map(\.text) == [text], "\(input)")
+        }
     }
     /// Typed plain text already looks rendered, so a keystroke doesn't replace the whole document
     /// and run the text change handlers a second time.
@@ -48,6 +55,10 @@ struct ComposerRichTextTests {
         #expect(enter("- ", 2) == "")
         #expect(enter("1)\t", 3) == "")
         #expect(enter("- [ ] ", 6) == "")
+        // composer-list-continuation.test.ts at 6347 (#57322): a checkbox after a padded bullet.
+        for (line, expected) in [("-  [x] done", "-  [x] done\n- [ ] "), ("-  [ ] ", ""), ("*\t\t[ ] ", "*\t\t[ ] \n* ")] {
+            #expect(enter(line, (line as NSString).length) == expected, "\(line)")
+        }
         var value = "1. parent\n   1. child\n      1. "
         for expected in ["1. parent\n   1. child\n   2. ", "1. parent\n   1. child\n2. ", "1. parent\n   1. child\n"] {
             value = enter(value, (value as NSString).length) ?? ""

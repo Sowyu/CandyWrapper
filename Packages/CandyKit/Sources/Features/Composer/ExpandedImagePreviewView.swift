@@ -124,6 +124,12 @@ public final class ExpandedImagePreviewView: DSView {
                 self.naturalSize = MarkdownImages.sizes[self.items[self.index].key]
                     ?? CGSize(width: cg.width, height: cg.height)
             }
+            // An image that fails to load can't be drawn on, and a drawing in progress ends (ExpandedImageDialog.tsx
+            // at 6347, #53795).
+            if self.image.failed {
+                if self.editing { self.exitEdit() }
+                self.syncEditButton()
+            }
             self.needsLayout = true
         }
         setAccessibilityRole(.group)
@@ -196,7 +202,7 @@ public final class ExpandedImagePreviewView: DSView {
 
     private func syncEditButton() {
         editButton.isHidden = items[index].edit == nil || editing
-        editButton.isEnabled = !showingDetails
+        editButton.isEnabled = !showingDetails && !image.failed
     }
 
     func startDrawing() {

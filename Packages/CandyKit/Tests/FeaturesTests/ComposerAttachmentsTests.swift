@@ -224,6 +224,21 @@ struct ComposerAttachmentsTests {
         let size = try png.resourceValues(forKeys: [.fileSizeKey]).fileSize!
         let same = try await ComposerImageIO.prepare(png, name: "noise.png", mimeType: "image/png", maxBytes: size, workDir: dir)
         #expect(same.url == png)
+        // imageCompression tests at 6347 (#53677, #53877): a truncated image or text that claims to be one is refused.
+        let truncated = dir.appendingPathComponent("cut.png"), fake = dir.appendingPathComponent("fake.png")
+        try Data(try Data(contentsOf: png).prefix(size / 2)).write(to: truncated)
+        try Data("not an image".utf8).write(to: fake)
+        for url in [truncated, fake] {
+            await #expect(throws: ComposerImageIO.PrepareFailure.unreadable) {
+                try await ComposerImageIO.prepare(url, name: url.lastPathComponent, mimeType: "image/png", maxBytes: size, workDir: dir)
+            }
+        }
+        // imageCompression.browser.test.ts at 6347 (#48694): a re-encoded name stays within 255 UTF-16 units, whole scalars.
+        #expect(ComposerAttachmentRules.compressedName(String(repeating: "a", count: 300), extension: ".jpg").utf16.count == 255)
+        #expect(ComposerAttachmentRules.compressedName(String(repeating: "a", count: 250) + "😀😀", extension: ".jpg") == String(repeating: "a", count: 250) + ".jpg")
+        // fddc7a1017 (#57317): `image/jpg` is a JPEG.
+        #expect(ComposerAttachmentRules.classify(name: "photo.jpg", mimeType: "image/jpg") == .image)
+        #expect(ComposerAttachmentRules.imageMimeTypeOverride(name: "photo.jpg", mimeType: "image/jpg") == "image/jpeg")
         let small = try await ComposerImageIO.prepare(png, name: "noise.png", mimeType: "image/png", maxBytes: size / 4, workDir: dir)
         #expect(small.mimeType == "image/jpeg")
         #expect(small.name == "noise.jpg")
@@ -251,5 +266,11 @@ struct ComposerAttachmentsTests {
         // 2000 px on the long edge already fits and passes through untouched.
         let edge = try await ComposerImageIO.prepare(fitted.url, name: "wide.png", mimeType: "image/png", maxBytes: 10 << 20, workDir: dir)
         #expect(edge.url == fitted.url)
+    }
+
+    /// uploadProgress.test.ts at 6347 (#47441): exact ratios are not floored one under.
+    @Test func wholeUploadPercent() {
+        let shown = [475136.0 / 1638400, 57.0 / 100, 475135.0 / 1638400, 0.2899999999999999, .nan, 2].map(ComposerFileRow.formatProgress)
+        #expect(shown == ["29%", "57%", "28%", "28%", "0%", "100%"])
     }
 }

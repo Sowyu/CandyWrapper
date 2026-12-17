@@ -13,10 +13,14 @@ struct ComposerEffort: Equatable {
     var special: Bool
 
     static func resolve(_ descriptor: ProviderOptionDescriptor, current: String?) -> Self? {
-        let special = Set((descriptor.promptInjectedValues ?? []) + ["ultracode", "max", "default", "ultra"])
-        let levels = descriptor.options.filter { !special.contains($0.id) }
+        // OpenCode's Default variant and "persistent" keep their names too (EffortGlyph.tsx at 6347, #57559).
+        let special = Set((descriptor.promptInjectedValues ?? [])
+            + ["ultracode", "max", "default", ModelTraits.defaultVariantChoiceId, "ultra", "persistent"])
+        let listed = descriptor.options.filter { !special.contains($0.id) }
         // More than 7 bars no longer fit the glyph's height in whole pixels.
-        guard levels.count >= 2, levels.count <= 7, let current else { return nil }
+        guard listed.count >= 2, listed.count <= 7, let current else { return nil }
+        // ACP agents may list levels high to low; an off level last marks that order (#43511).
+        let levels = ["off", "none"].contains(listed[listed.count - 1].id) ? Array(listed.reversed()) : listed
         let off = ["off", "none"].contains(levels[0].id)
         let count = levels.count - (off ? 1 : 0)
         if special.contains(current) {

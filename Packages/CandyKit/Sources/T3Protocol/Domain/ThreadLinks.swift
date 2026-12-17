@@ -4,6 +4,8 @@ import Foundation
 public struct ThreadLink: Sendable, Equatable {
     public var environmentId: String?
     public var threadId: String
+    /// A hosted link's ids were already decoded once, so they never decode again (threadLinks.ts at 6347, #44661).
+    public var hosted = false
 
     /// `DEFAULT_HOSTED_APP_URL` (4928 packages/shared/src/connectAuth.ts:10) plus `/threads/`.
     public static let hostedPrefix = "https://app.t3.codes/threads/"
@@ -13,12 +15,15 @@ public struct ThreadLink: Sendable, Equatable {
             // `parseHostedThreadLink` (4928 shared/src/threadLinks.ts:57-68): `<env>/<thread>`, each escaped
             // by the link itself, so these ids are percent-decoded.
             let segments = href.dropFirst(Self.hostedPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_%-")
-            guard segments.count == 2, segments.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) }),
+            // `HOSTED_SEGMENT` (threadLinks.ts at 6347, #44858): dots may sit inside an id, never at either end.
+            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_%-.")
+            guard segments.count == 2, segments.allSatisfy({ $0.first != "." && $0.last != "." && !$0.isEmpty
+                                                              && $0.unicodeScalars.allSatisfy(allowed.contains) }),
                   let env = segments[0].removingPercentEncoding, let thread = segments[1].removingPercentEncoding,
                   !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             environmentId = env
             threadId = thread
+            hosted = true
         } else if href.hasPrefix("t3-thread://v1/") {
             environmentId = nil
             threadId = String(href.dropFirst("t3-thread://v1/".count))
@@ -38,7 +43,7 @@ public struct ThreadLink: Sendable, Equatable {
     }
     public var lookupKey: String { environmentId == nil ? threadId : href }
     public var percentDecoded: Self? {
-        guard let decoded = threadId.removingPercentEncoding, decoded != threadId,
+        guard !hosted, let decoded = threadId.removingPercentEncoding, decoded != threadId,
               !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var result = self
         result.threadId = decoded

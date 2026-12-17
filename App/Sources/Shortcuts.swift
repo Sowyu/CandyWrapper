@@ -42,6 +42,10 @@ final class Shortcuts {
     /// `sideChatPaneCommands` then reach the window's chat. App commands, like the palette's, still run.
     var nested: (() -> Shortcuts?)?
     static let sideChatPaneCommands: Set<String> = ["rightPanel.toggle", "rightPanel.close", "rightPanel.toggleMaximized"]
+    /// useChatShortcuts.ts `isBlockedByOpenLayer`, useThreadLifecycle.tsx, IssuesPage.tsx and PullRequestsPage.tsx
+    /// at 6347 (#46781, #46993, #47026, #47079).
+    static let blockedByOpenLayer: Set<String> = ["rightPanel.close", "rightPanel.toggle", "terminal.toggle",
+                                                  "thread.settle", "thread.pin", "thread.regenerateTitle"]
     /// The commands and key handlers the thread view registered (`registerChat`), which a side chat holds back.
     private var chatCommands: Set<String> = []
     private var chatKeyHandlers: Range<Int> = 0..<0
@@ -233,6 +237,9 @@ final class Shortcuts {
             if !Self.commandsWhilePaletteOpen.contains(command) { return paletteCommand?(invocation) ?? false }
         }
         if command == "thread.pin", !paletteOpen, ProjectPickerPinShortcut.run() { return true }
+        // These do nothing behind an open menu or dialog, and the key stops here so Mod+W never reaches the window.
+        if Self.blockedByOpenLayer.contains(command), PopupHost.hasOpenLayer(in: window) || ModalHost.isPresented(in: window)
+            || AppRouteModalView.isPresented(in: window) { return true }
         if !paletteOpen, let nested = nested?() {
             if let handler = nested.handlers[command], handler(invocation) { return true }
             if chatCommands.contains(command), !Self.sideChatPaneCommands.contains(command) { return false }

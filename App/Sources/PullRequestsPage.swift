@@ -186,7 +186,9 @@ final class PullRequestsPageController {
         // Mod+F belongs to the page's search (`PullRequestsColumn`).
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.visible, self.page.window?.isKeyWindow == true,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f" else { return event }
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f",
+                  // Not over an open menu or dialog (PullRequestsColumn.tsx at 6347, #46691).
+                  !PopupHost.hasOpenLayer(in: self.page.window), !ModalHost.isPresented(in: self.page.window) else { return event }
             self.page.focusSearch()
             return nil
         }

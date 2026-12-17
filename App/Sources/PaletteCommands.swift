@@ -86,7 +86,13 @@ final class PaletteCommands {
         // the `_chat` layout, ignore them; Pull Requests (`_chat.pull-requests`) keeps them.
         shortcuts.on(["chat.new", "chat.newLocal"]) { [weak self] call in
             guard let self, self.onChatRoute, self.sidebar?.snapshot?.projects.isEmpty == false else { return false }
-            if call.command == "chat.new", self.projectGroups().count > 1 { self.open(newThreadIn: true) } else { self.newThreadFromContext() }
+            // A sidebar filtered to one project starts there, as its New button does (chatRouteCommands.ts at 6347, #51778).
+            if call.command == "chat.new",
+               let project = SidebarModel.scopedNewThreadProject(shift: false, scopedGroups: self.sidebar?.newThreadScopedGroups ?? [],
+                                                                 viewedProjectId: self.threads.composer.activeProjectId,
+                                                                 projects: self.snapshot?.projects ?? []) {
+                self.newThread(in: project)
+            } else if call.command == "chat.new", self.projectGroups().count > 1 { self.open(newThreadIn: true) } else { self.newThreadFromContext() }
             return true
         }
         // `chat.newWithoutProject`: a draft in the scratch project of the machine in use (_chat.tsx:116-125).
@@ -143,6 +149,8 @@ final class PaletteCommands {
         threads.ports?.onChange = { [weak self] in self?.controller?.refresh() }
         threads.ports?.probeAll(retrying: true)
         if newThreadIn, let page = newThreadInPage() { controller.push(page) }
+        // A dialog opened from the keyboard closes the popups under it (`closeOpenPopups`, ui/command.tsx:86 at 6347, #46712).
+        PopupHost.host(for: window).closeAll()
         overlay.present(in: window)
         if let query { controller.replaceQuery(query) }
     }

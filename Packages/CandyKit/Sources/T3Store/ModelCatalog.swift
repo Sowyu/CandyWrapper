@@ -177,15 +177,14 @@ public enum ModelPickerSearch {
         if tokens.isEmpty { return 0 }
         let exactQuery = tokens.joined(separator: " ")
         if [m.name, m.shortName ?? ""].contains(where: { normalize($0).split(whereSeparator: \.isWhitespace).joined(separator: " ") == exactQuery }) { return -1000 }
-        let fields = [normalize(m.name)] + [m.shortName, m.subProvider].compactMap { $0.map(normalize) }
-            + [normalize(e.driver), normalize(e.displayName), searchText(m, e)]
-            // The ID finds a model whose name reads differently (modelSearch.ts:24 at 5258, #42041).
-            + (m.slug.isEmpty ? [] : [normalize(m.slug)])
+        // Each field keeps its slot's weight when an earlier optional one is missing (modelSearch.ts at 6347, #50617).
+        // The ID finds a model whose name reads differently (modelSearch.ts:24 at 5258, #42041).
+        let fields = [m.name, m.shortName, m.subProvider, e.driver, e.displayName, searchText(m, e), m.slug].enumerated()
+            .compactMap { i, value in value.flatMap { $0.isEmpty ? nil : (normalize($0), i * 10) } }
         var score = 0
         for token in tokens {
             var best: Int?
-            for (i, field) in fields.enumerated() {
-                let base = i * 10
+            for (field, base) in fields {
                 if let s = queryMatch(field, token, exact: base, prefix: base + 2, boundary: base + 4, includes: base + 6,
                                       fuzzy: token.count >= 3 ? base + 100 : nil) {
                     best = min(best ?? .max, s)
