@@ -10,9 +10,9 @@ struct ThreadHandoffStoreTests {
         ThreadHandoff(state: .departed, handoffId: "h1", environmentId: env, label: "Mini", threadId: ThreadId(id))
     }
 
-    /// The copy hides while the merge lists the thread it continues as on the other environment, and stays
-    /// when the continuation is missing or archived.
-    @Test func departedCopyHidesOnlyWhileItsContinuationIsListed() {
+    /// The copy hides while the merge holds the thread it continues as on the other environment, archived or not,
+    /// and stays when the continuation is missing.
+    @Test func departedCopyHidesWhileTheShellHoldsItsContinuation() {
         var shells = MergedShell()
         let copy = thread("t1") { $0.handoff = Self.departed(to: "b", as: "thread:import:t1") }
         shells.set(ShellSnapshot(schemaVersion: 1, snapshotSequence: 1, threads: [copy]), environmentId: "a")
@@ -25,8 +25,12 @@ struct ThreadHandoffStoreTests {
         #expect(merged.threads.map(\.id) == ["a:t1", "b:thread:import:t1"])
         #expect(!merged.threads[0].lineage.isListed && merged.threads[1].lineage.isListed)
 
+        // 4ce65c3f72: archiving the continuation keeps the copy hidden.
         shells.set(ShellSnapshot(schemaVersion: 1, snapshotSequence: 2, threads: [thread("thread:import:t1") { $0.archivedAt = T3Timestamp("2026-12-16T10:00:00Z") }]),
                    environmentId: "b")
+        #expect(!shells.merged(order: ["a", "b"])!.threads[0].lineage.isListed)
+
+        shells.set(ShellSnapshot(schemaVersion: 1, snapshotSequence: 3, threads: []), environmentId: "b")
         #expect(shells.merged(order: ["a", "b"])!.threads[0].lineage.isListed)
     }
 
