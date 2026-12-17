@@ -1132,6 +1132,11 @@ final class ThreadController {
             card.unreadable = unreadable
             return card
         }
+        ComposerChipLook.mentionSize = { [weak self] env, path in
+            guard let reply = try? await self?.environments.request(env, ComposerMentionMetadata.method, ComposerMentionMetadata.input(path))
+            else { return nil }
+            return ComposerMentionMetadata.sizeSuffix(reply)
+        }
         panel.model.onOpenScheduledTask = { [weak self] taskId in
             guard let self, let env = self.openThreadId?.environmentId else { return }
             self.automations.openSettings?(env, taskId)

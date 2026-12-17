@@ -53,6 +53,18 @@ public struct ComposerChipLook: Equatable, Sendable {
     /// record and whether this machine's agent can't read the thread, nil for a thread it cannot describe.
     @MainActor public static var threadHoverCard: ((_ record: JSONValue, _ unreadable: Bool) -> SidebarThreadHoverCardModel?)?
 
+    /// A file mention's host path to stat and its environment (`ComposerMentionMetadata.target`), for the tooltip's size.
+    public var statTarget: (environmentId: String, path: String)?
+    /// Answers `filesystem.getMetadata` for a mention's tooltip: ` · 12 KB`, or nil.
+    @MainActor public static var mentionSize: ((_ environmentId: String, _ path: String) async -> String?)?
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.kind == b.kind && a.label == b.label && a.detail == b.detail && a.accentOverride == b.accentOverride
+            && a.previewSource == b.previewSource && a.foregroundOverride == b.foregroundOverride && a.state == b.state
+            && a.project == b.project && a.threadRecord == b.threadRecord
+            && a.statTarget?.environmentId == b.statTarget?.environmentId && a.statTarget?.path == b.statTarget?.path
+    }
+
     public init(kind: Kind, label: String, detail: String? = nil, accentOverride: NSColor? = nil, foregroundOverride: NSColor? = nil,
                 state: State? = nil, project: ProjectIconSource? = nil, previewSource: URL? = nil) {
         self.kind = kind; self.label = label; self.detail = detail; self.accentOverride = accentOverride; self.foregroundOverride = foregroundOverride
@@ -479,6 +491,22 @@ private final class ChipView: NSView {
             tip.content = { () -> NSView & PopupContent in
                 if let model = card(record, unreadable) { return SidebarThreadHoverCardView(model) }
                 return TooltipView(label)
+            }
+        }
+        if case .mention(let path) = look.kind {
+            // `WorkspaceEntryTooltip`: the path as written, then the size once the server answers for that exact file.
+            let tip = TooltipController.attach(to: self, text: path)
+            if let target = look.statTarget, let size = ComposerChipLook.mentionSize {
+                var asked = false
+                tip.textProvider = { [weak tip] in
+                    if !asked {
+                        asked = true
+                        Task { @MainActor [weak tip] in
+                            if let suffix = await size(target.environmentId, target.path) { tip?.text = path + suffix }
+                        }
+                    }
+                    return tip?.text ?? path
+                }
             }
         }
         // A fractional chip width must crop, never stretch the backing bitmap (that resample made the chip soft).
