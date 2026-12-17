@@ -171,25 +171,46 @@ public enum Speech {
     public enum AudioChoice: Equatable, Sendable {
         case unset, off
         case environment(String)
-        /// A destination this app can't send to yet (Apple Speech, a cloud provider), which T3 desktop may have written.
+        /// A cloud provider the environment forwards audio to (`kind: "cloud"`, contracts settings.ts:415-431). OpenRouter
+        /// names its model, since it has no default.
+        case cloud(environmentId: String, provider: String, model: String?)
+        /// A destination this app can't send to yet (Apple Speech), which T3 desktop may have written.
         case unsupported
 
         public init(_ client: ClientSettings) {
             let raw = client["voiceAudioGrant"]
+            let destination = raw["destination"]
+            let id = destination?["environmentId"]?.stringValue
             if raw == .null { self = .unset }
             else if raw.stringValue == "off" { self = .off }
-            else if raw["destination"]?["kind"]?.stringValue == "environment", let id = raw["destination"]?["environmentId"]?.stringValue { self = .environment(id) }
+            else if destination?["kind"]?.stringValue == "environment", let id { self = .environment(id) }
+            else if destination?["kind"]?.stringValue == "cloud", let id, let provider = destination?["provider"]?.stringValue,
+                    Speech.cloudProviders.contains(provider), provider != "openrouter" || destination?["model"]?.stringValue != nil {
+                self = .cloud(environmentId: id, provider: provider, model: provider == "openrouter" ? destination?["model"]?.stringValue : nil)
+            }
             else { self = .unsupported }
         }
 
         /// The client patch that records this choice.
         public var patch: [String: JSONValue] {
+            let grantId = JSONValue.string(UUID().uuidString.lowercased())
             switch self {
-            case .unset, .unsupported: ["voiceAudioGrant": .null]
-            case .off: ["voiceAudioGrant": .string("off")]
+            case .unset, .unsupported: return ["voiceAudioGrant": .null]
+            case .off: return ["voiceAudioGrant": .string("off")]
             case .environment(let id):
-                ["voiceAudioGrant": .object(["id": .string(UUID().uuidString.lowercased()),
-                                             "destination": .object(["kind": .string("environment"), "environmentId": .string(id)])])]
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(["kind": .string("environment"), "environmentId": .string(id)])])]
+            case .cloud(let id, let provider, let model):
+                var d: [String: JSONValue] = ["kind": .string("cloud"), "environmentId": .string(id), "provider": .string(provider)]
+                if provider == "openrouter" { d["model"] = .string(model ?? Speech.defaultOpenRouterModel) }
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(d)])]
+            }
+        }
+
+        /// The environment the audio goes to, for an environment or a cloud choice.
+        public var environmentId: String? {
+            switch self {
+            case .environment(let id), .cloud(let id, _, _): id
+            default: nil
             }
         }
     }
@@ -198,7 +219,7 @@ public enum Speech {
     /// Mac and transcribes (`localDefaultEnvironmentId`, useEnvironmentSpeechInput.ts:150-200). A first press grants it.
     public static func destination(_ choice: AudioChoice, primaryId: String?, primaryTranscribesHere: Bool) -> (environmentId: String?, firstUse: Bool) {
         switch choice {
-        case .environment(let id): (id, false)
+        case .environment(let id), .cloud(let id, _, _): (id, false)
         case .unset: primaryTranscribesHere ? (primaryId, true) : (nil, false)
         case .off, .unsupported: (nil, false)
         }

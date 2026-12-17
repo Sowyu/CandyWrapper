@@ -38,8 +38,51 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     private var describedEnvironment: (id: String?, firstUse: Bool) {
         let primary = context.scope.primaryId
         let local = primary.map { id in transcribers.contains { $0.id == id } && (context.isClientHost?(id) ?? false) } ?? false
+        // A cloud provider transcribes, not the environment's model, so no local model is described.
+        if case .cloud = choice { return (nil, false) }
         let d = Speech.destination(choice, primaryId: primary, primaryTranscribesHere: local)
         return (d.environmentId, d.firstUse)
+    }
+
+    /// Environments that forward audio to cloud providers (`cloudVoiceTranscription`).
+    private var cloudForwarders: [SettingsScopeEnvironment] {
+        context.scope.environments.filter { $0.connected && $0.capabilities.contains("cloudVoiceTranscription") }
+    }
+
+    private var cloudModal: ModalHost?
+
+    /// `CloudVoiceConfiguration` for `provider` through `environment`.
+    private func openCloud(_ provider: String, environmentId: String) {
+        guard cloudModal == nil, let env = context.scope.environments.first(where: { $0.id == environmentId }) else { return }
+        var active = false
+        if case .cloud(environmentId, provider, _) = choice { active = true }
+        let dialog = CloudVoiceDialog(context: context, environmentId: environmentId, label: env.label, provider: provider, active: active,
+                                      connected: env.connected && context.voiceRequest != nil, canManage: env.canWrite)
+        guard let host = context.presentDialog?(dialog) else { return }
+        cloudModal = host
+        dialog.close = { [weak host] in host?.close() }
+        let previous = host.onDismiss
+        host.onDismiss = { [weak self, weak dialog] in
+            dialog?.keyField.text = ""
+            self?.cloudModal = nil
+            previous?()
+            self?.refresh()
+        }
+    }
+
+    /// The OpenRouter models the environment lists, loaded once per environment while OpenRouter is chosen.
+    private var openRouterModels: (environmentId: String, models: [(id: String, name: String)]?, failed: Bool)?
+
+    private func loadOpenRouterModels(_ environmentId: String, force: Bool = false) {
+        guard force || openRouterModels?.environmentId != environmentId, let request = context.voiceRequest else { return }
+        openRouterModels = (environmentId, nil, false)
+        Task { @MainActor [weak self] in
+            let reply = try? await request(environmentId, "GET", Speech.openRouterModelsPath, nil)
+            guard let self, self.openRouterModels?.environmentId == environmentId else { return }
+            let models = reply?["models"]?.arrayValue?.compactMap { m in m["id"]?.stringValue.map { ($0, m["name"]?.stringValue ?? $0) } }
+            self.openRouterModels = (environmentId, models, models == nil)
+            self.refresh()
+        }
     }
 
     public override func didShow() {
@@ -190,9 +233,34 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     private func transcriptionSection() -> SettingsSectionView {
         let destinationSelect = settingsSelect([], width: nil, hideIndicator: false)
         destinationSelect.setAccessibilityLabel("Transcribe with")
-        var destinationIconIsOff: Bool?
-        let destination = row("voice-transcription-destination", title: "Transcribe with", detail: "Where your speech is turned into text.", control: destinationSelect)
+        var destinationIcon: String?
+        // The key button beside the select while a cloud provider is chosen (VoiceSettingsPanel.tsx:1693-1716).
+        let manageKey = ButtonView(nil, icon: .keyRound, variant: .ghost, size: .iconSm)
+        manageKey.setAccessibilityLabel("Manage key")
+        manageKey.setTooltip("Manage key")
+        manageKey.action = { [weak self] in
+            guard let self, case .cloud(let env, let provider, _) = self.choice else { return }
+            self.openCloud(provider, environmentId: env)
+        }
+        let destinationGroup = SettingsControlGroup([destinationSelect, manageKey])
+        let destination = row("voice-transcription-destination", title: "Transcribe with", detail: "Where your speech is turned into text.", control: destinationGroup)
         var values: [Speech.AudioChoice] = []
+
+        // OpenRouter has no default model, so the grant names one (VoiceSettingsPanel.tsx:1730-1744).
+        let openRouterSelect = settingsSelect([], width: 256, hideIndicator: false)
+        openRouterSelect.setAccessibilityLabel("OpenRouter model")
+        let openRouterRetry = ButtonView("Retry loading models", variant: .outline, size: .sm)
+        var openRouterIds: [String] = []
+        let openRouterModel = row(nil, title: "Model", detail: "The OpenRouter model that transcribes your dictation.", control: openRouterSelect)
+        openRouterSelect.onChange = { [weak self] i in
+            guard let self, openRouterIds.indices.contains(i), case .cloud(let env, "openrouter", let current) = self.choice,
+                  openRouterIds[i] != current else { return }
+            self.context.writeClient?(Speech.AudioChoice.cloud(environmentId: env, provider: "openrouter", model: openRouterIds[i]).patch)
+        }
+        openRouterRetry.action = { [weak self] in
+            guard let self, case .cloud(let env, "openrouter", _) = self.choice else { return }
+            self.loadOpenRouterModels(env, force: true)
+        }
 
         let modelButton = ButtonView("Download", icon: .download, variant: .outline, size: .sm)
         let model = row(nil, title: "Model", detail: "", control: modelButton)
@@ -230,6 +298,11 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
         destinationSelect.onChange = { [weak self] i in
             guard let self, values.indices.contains(i) else { return }
+            // A cloud provider needs its key first; the dialog turns it on (`setPendingCloud`).
+            if case .cloud(let env, let provider, _) = values[i] {
+                self.refresh()
+                return self.openCloud(provider, environmentId: env)
+            }
             self.context.writeClient?(values[i].patch)
             self.loadStatus()
         }
@@ -248,11 +321,49 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                 glyphs.append(IconName.monitor.definition)
                 values.append(.environment(env.id))
             }
+            var groups: [Int: String] = envs.isEmpty ? [:] : [1: "On an environment"]
+            // "Cloud via <environment>" for each environment that forwards, only on servers that announce it.
+            for env in self.cloudForwarders {
+                groups[labels.count] = "Cloud via \(env.label)"
+                for provider in Speech.cloudProviders {
+                    labels.append(Speech.cloudLabel(provider))
+                    glyphs.append(CloudVoiceIcons.definition(provider))
+                    values.append(.cloud(environmentId: env.id, provider: provider, model: nil))
+                }
+            }
             destinationSelect.options = labels
             destinationSelect.optionGlyphs = glyphs
-            destinationSelect.groupLabels = envs.isEmpty ? [:] : [1: "On an environment"]
+            destinationSelect.groupLabels = groups
             let chosenLabel: String
+            manageKey.isHidden = true
+            openRouterModel.isHidden = true
             switch choice {
+            case .cloud(let id, let provider, let model):
+                destinationSelect.selectedIndex = values.firstIndex { if case .cloud(id, provider, _) = $0 { true } else { false } }
+                let via = self.context.scope.environments.first { $0.id == id }
+                chosenLabel = "\(Speech.cloudLabel(provider)) via \(via?.label ?? "unavailable environment")"
+                manageKey.isHidden = via == nil || via?.canWrite != true
+                if provider == "openrouter" {
+                    openRouterModel.isHidden = false
+                    self.loadOpenRouterModels(id)
+                    let current = model ?? Speech.defaultOpenRouterModel
+                    let loaded = self.openRouterModels?.environmentId == id ? self.openRouterModels : nil
+                    if let models = loaded?.models {
+                        openRouterIds = models.map(\.id)
+                        openRouterModel.control = openRouterSelect
+                        openRouterSelect.options = models.map(\.name)
+                        openRouterSelect.selectedIndex = openRouterIds.firstIndex(of: current)
+                        openRouterSelect.placeholder = current
+                        // A grant whose model OpenRouter no longer lists keeps dictation off until another is chosen.
+                        openRouterModel.detail = openRouterIds.contains(current) ? "The OpenRouter model that transcribes your dictation."
+                            : "OpenRouter no longer lists \(current). Dictation stays off until you choose another model."
+                    } else if loaded?.failed == true {
+                        openRouterModel.control = openRouterRetry
+                    } else {
+                        openRouterModel.control = nil
+                        openRouterModel.detail = "Loading transcription models…"
+                    }
+                }
             case .environment(let id):
                 destinationSelect.selectedIndex = values.firstIndex(of: .environment(id))
                 chosenLabel = self.context.scope.environments.first { $0.id == id }?.label ?? "Chosen environment (unavailable)"
@@ -265,12 +376,16 @@ public final class VoiceSettingsView: ScopedSettingsPage {
             }
             destinationSelect.placeholder = chosenLabel
             destinationSelect.valueLabels = labels.indices.map { i in i == destinationSelect.selectedIndex ? chosenLabel : labels[i] }
-            let off = described.id == nil
-            if off != destinationIconIsOff {
-                destinationIconIsOff = off
-                destinationSelect.leading = IconView(definition: off ? DictationIcons.micOff : IconName.monitor.definition, size: 16,
-                                                     color: Themed.color(\.foreground))
+            let icon: String = if case .cloud(_, let p, _) = choice { p } else { described.id == nil ? "off" : "environment" }
+            if icon != destinationIcon {
+                destinationIcon = icon
+                destinationSelect.leading = switch icon {
+                case "off": IconView(definition: DictationIcons.micOff, size: 16, color: Themed.color(\.foreground))
+                case "environment": IconView(definition: IconName.monitor.definition, size: 16, color: Themed.color(\.foreground))
+                default: CloudVoiceIcons.view(icon)
+                }
             }
+            destinationGroup.invalidateIntrinsicContentSize()
             let chosen: SettingsScopeEnvironment? = if case .environment(let id) = choice { self.context.scope.environments.first { $0.id == id } } else { nil }
             if let chosen, !chosen.capabilities.contains("voiceTranscription") {
                 destination.detail = "\(chosen.label) can’t transcribe audio locally. Choose another destination."
@@ -317,18 +432,24 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                     }
                 }
             }
-            language.isHidden = described.id == nil || (status != nil && status?.supported != true)
-            if loadingStatus {
+            let isCloud: Bool = if case .cloud = choice { true } else { false }
+            language.isHidden = !isCloud && (described.id == nil || (status != nil && status?.supported != true))
+            // The languages the select offers: the model's, or every cloud API's shared hints (`cloudSpeechLanguages`).
+            let offered: (languages: [String], detects: Bool, detail: String)? = isCloud
+                ? (Speech.cloudLanguages, true, "The provider detects your language automatically.")
+                : status.flatMap { s in s.supported ? (s.languages, s.supportsLanguageDetection,
+                                                       s.supportsLanguageDetection ? "\(s.model) detects the language automatically." : "\(s.model) uses one fixed language.") : nil }
+            if loadingStatus, !isCloud {
                 language.detail = "Checking which languages the model supports…"
                 languageSelect.isEnabled = false
                 languageSelect.options = [""]
                 languageSelect.selectedIndex = nil
-            } else if let status, status.supported {
+            } else if let offered {
                 languageSelect.isEnabled = true
                 let intent = self.client.string("speechLanguage")
-                let resolved = Speech.effectiveLanguage(languages: status.languages, detects: status.supportsLanguageDetection, intent: intent)
-                language.detail = status.supportsLanguageDetection ? "\(status.model) detects the language automatically." : "\(status.model) uses one fixed language."
-                languageCodes = status.languages.sorted { Self.languageName($0).localizedCompare(Self.languageName($1)) == .orderedAscending }
+                let resolved = Speech.effectiveLanguage(languages: offered.languages, detects: offered.detects, intent: intent)
+                language.detail = offered.detail
+                languageCodes = offered.languages.sorted { Self.languageName($0).localizedCompare(Self.languageName($1)) == .orderedAscending }
                 languageSelect.options = ["Auto"] + languageCodes.map(Self.languageName)
                 languageSelect.selectedIndex = intent == "auto" ? 0 : languageCodes.firstIndex(of: intent).map { $0 + 1 }
                 // `SpeechLanguageSelect`'s value: "Auto (English)" when auto resolves to one language.
@@ -345,7 +466,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
             if advanced.isOpen { advanced.needsLayout = true; advanced.needsDisplay = true; self.onHeightChange?() }
             self.loadStatus()
         }
-        return section("voice-transcription", "Transcription", [destination, model, language, dictionary, cleanup, raw, advanced])
+        return section("voice-transcription", "Transcription", [destination, openRouterModel, model, language, dictionary, cleanup, raw, advanced])
     }
 
     /// The groups under Advanced (VoiceSettingsPanel.tsx:1825-2058): Microphone, Recognition and, with cleanup on, Cleanup.
