@@ -865,8 +865,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onKey { event in
             guard event.charactersIgnoringModifiers?.lowercased() == "f", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
                   let responder = event.window?.firstResponder as? NSView,
-                  let code = sequence(first: responder, next: { $0.superview }).first(where: { $0 is CodeFileView }) as? CodeFileView else { return false }
-            code.showFind()
+                  let view = sequence(first: responder, next: { $0.superview })
+                    .first(where: { $0 is CodeFileView || $0 is PDFFileView || ($0 as? FileSurfaceView)?.pdfView != nil }) else { return false }
+            // A PDF's own Find in PDF (PdfViewer.tsx `preview.find` at 6347), also when its surface holds the keys.
+            if let pdf = view as? PDFFileView ?? (view as? FileSurfaceView)?.pdfView { pdf.showFind() } else { (view as? CodeFileView)?.showFind() }
             return true
         }
         // Cmd+F in a terminal opens "Find in terminal" over it; again, it refocuses the field
