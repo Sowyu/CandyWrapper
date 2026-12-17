@@ -164,12 +164,16 @@ public final class PullRequestSummaryView: DSView {
     private var commentFilter = PullRequestDetailLogic.CommentFilter.load()
     private var newestFirst = true
     private var detail: PullRequestDetail?
+    /// Sections set from `Memory` on arrival, which is not a reader's toggle to record.
+    private var restoring = false
 
     /// What a pull request's Summary looked like when it was left, for this session only
     /// (`summaryViewByScopeKey`, 5258 PullRequestSummaryTab.tsx:478-487, and
     /// `summaryCondensedByScopeKey`, PullRequestDetailPanel.tsx:342, #42179). Keyed by the pull
     /// request's URL, which names its host and repository.
-    struct Memory: Equatable { var newestFirst = true; var scrollTop: CGFloat = 0; var condensed = false }
+    /// `open` keeps each section's open state across tab switches (`openSections`, PullRequestSummaryTab.tsx at
+    /// 6347, #47985).
+    struct Memory: Equatable { var newestFirst = true; var scrollTop: CGFloat = 0; var condensed = false; var open: [String: Bool] = [:] }
     static var memory: [String: Memory] = [:]
     private func remember(_ change: (inout Memory) -> Void) {
         guard let url = detail?.url else { return }
@@ -223,7 +227,13 @@ public final class PullRequestSummaryView: DSView {
             self.remember { $0.newestFirst = order }
             self.stack.reload()
         }
-        for s in [descriptionSection, checks, comments] { s.onToggle = { [weak self] in self?.stack.reload() } }
+        for (name, s) in [("description", descriptionSection), ("checks", checks), ("comments", comments)] {
+            s.onToggle = { [weak self, weak s] in
+                guard let self, let s else { return }
+                if !self.restoring { self.remember { $0.open[name] = s.isOpen } }
+                self.stack.reload()
+            }
+        }
         checkRows.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         commentList.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         stack.document.items = [meta, workflowRuns, descriptionSection, checks, comments]
@@ -244,7 +254,15 @@ public final class PullRequestSummaryView: DSView {
         let arriving = detail?.url != d.url
         let saved = Self.memory[d.url] ?? Memory()
         detail = d
-        if arriving { applyOrder(newestFirst: saved.newestFirst) }
+        if arriving {
+            applyOrder(newestFirst: saved.newestFirst)
+            restoring = true
+            for (name, s, open) in [("description", descriptionSection, true), ("checks", checks, false), ("comments", comments, true)] {
+                let next = saved.open[name] ?? open
+                if s.isOpen != next { s.isOpen = next }
+            }
+            restoring = false
+        }
         meta.set(d)
         markdown.set(d)
         checkRows.checks = d.checks
@@ -558,8 +576,11 @@ final class CommentsItem: DSView, StackItem {
     private var detail: PullRequestDetail?
     /// The conversations the filter lets through.
     private var items: [PullRequestDetailLogic.ConversationItem] = []
-    /// Collapsed cards the reader opened.
-    private var openIds: Set<String> = []
+    /// Collapsed cards the reader opened, kept per pull request across tab switches (`openConversations`,
+    /// PullRequestSummaryTab.tsx at 6347, #47384).
+    private var openIds: Set<String> = [] { didSet { if let url = detail?.url { Self.openByURL[url] = openIds } } }
+    // ponytail: one small set per pull request opened this session, cap it like T3's 256-entry LRU if that grows
+    private static var openByURL: [String: Set<String>] = [:]
     private var nowMs: Int64 = 0
     var editingId: String? { didSet { if editingId != oldValue { rebuildCards() } } }
     var saving = false { didSet { cards.forEach { $0.editor?.saving = saving } } }
@@ -588,7 +609,7 @@ final class CommentsItem: DSView, StackItem {
 
     /// The filter changed, or the detail did: rebuild the cards from the conversations it lets through.
     func refilter(_ d: PullRequestDetail, filter: PullRequestDetailLogic.CommentFilter) {
-        if detail?.url != d.url { openIds = [] }
+        if detail?.url != d.url { detail = d; openIds = Self.openByURL[d.url] ?? [] }
         detail = d
         let (shown, hidden) = PullRequestDetailLogic.filterComments(d, filter)
         items = shown
@@ -1136,11 +1157,28 @@ public final class PullRequestTimelineView: DSView {
     }
 
     func set(_ d: PullRequestDetail, pending: Bool, error: String?, nowMs: Int64) {
-        if d.url != detail?.url { openGroups = [] }
+        if d.url != detail?.url {
+            // Another pull request comes back with the groups it had open and where it was left, once its
+            // activity is in (PullRequestTimelineTab.tsx at 6347, #50688).
+            openGroups = Self.memory[d.url]?.open ?? []
+            restoreTop = Self.memory[d.url]?.top
+        }
         detail = d; self.pending = pending; self.error = error; self.nowMs = nowMs
         rebuild()
         // Activity that arrives after the link holds the comment it named.
-        if scrollPending, !pending, let linkedRow { scrollPending = false; stack.scroll(to: linkedRow) }
+        if scrollPending, !pending, let linkedRow { scrollPending = false; restoreTop = nil; stack.scroll(to: linkedRow) }
+        if !pending, let top = restoreTop { restoreTop = nil; stack.scroll(toTop: top) }
+    }
+    private var restoreTop: CGFloat?
+    // ponytail: one entry per pull request opened this session, cap it like T3's LRU if sessions open thousands
+    private static var memory: [String: (open: Set<String>, top: CGFloat)] = [:]
+    func rememberScroll(_ top: CGFloat) {
+        guard let url = detail?.url, !pending, restoreTop == nil else { return }
+        Self.memory[url, default: ([], 0)].top = top
+    }
+    private func rememberOpen() {
+        guard let url = detail?.url else { return }
+        Self.memory[url, default: ([], 0)].open = openGroups
     }
     private var scrollPending = false
 
@@ -1169,6 +1207,7 @@ public final class PullRequestTimelineView: DSView {
                     if openGroups.contains(oldest) { r.restoreOpen() }
                     r.onToggle = { [weak self] open in
                         if open { self?.openGroups.insert(oldest) } else { self?.openGroups.remove(oldest) }
+                        self?.rememberOpen()
                     }
                 }
                 return r

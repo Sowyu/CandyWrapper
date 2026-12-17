@@ -92,7 +92,14 @@ public final class IssueDetailView: DSView {
         descriptionSection.body = descriptionItem
         linkedSection.body = linkedList
         activitySection.body = activity
-        for s in [descriptionSection, linkedSection, activitySection] { s.onToggle = { [weak self] in self?.stack.reload() } }
+        for (name, s) in sections {
+            s.onToggle = { [weak self, weak s] in
+                guard let self, let s else { return }
+                self.remember { $0.open[name] = s.isOpen }
+                self.stack.reload()
+            }
+        }
+        stack.watcher.onScroll = { [weak self] top in self?.remember { $0.top = top } }
         // Labels and assignees follow the description (IssueDetailPanel.tsx at 6347, #53312).
         stack.document.items = [header, descriptionSection, IssueMetaRowsItem(header.labelsRow, header.assigneesRow), linkedSection, activitySection]
         descriptionItem.onResize = { [weak self] in self?.stack.reload() }
@@ -167,6 +174,24 @@ public final class IssueDetailView: DSView {
         stack.document.insets = NSEdgeInsets(top: 0, left: 0, bottom: m.detail.capabilities.comment ? 128 : 16, right: 0)
         stack.reload()
         needsLayout = true
+        if issueChanged {
+            let saved = Self.memory[m.detail.url]
+            restoring = true
+            for (name, s) in sections where s.isOpen != (saved?.open[name] ?? true) { s.isOpen = saved?.open[name] ?? true }
+            restoring = false
+            stack.scroll(toTop: saved?.top ?? 0)
+        }
+    }
+
+    /// Each issue's scroll offset and section open state, kept across tab switches for this session
+    /// (`issueScrollPositions` and `openSections`, IssueDetailPanel.tsx at 6347, #43928 #47985).
+    // ponytail: one entry per issue opened this session, cap it like T3's 128-entry LRU if sessions open thousands
+    private static var memory: [String: (top: CGFloat, open: [String: Bool])] = [:]
+    private var restoring = false
+    private var sections: [(String, SectionItem)] { [("description", descriptionSection), ("linked", linkedSection), ("activity", activitySection)] }
+    private func remember(_ change: (inout (top: CGFloat, open: [String: Bool])) -> Void) {
+        guard !restoring, phase == .loaded, let url = model?.detail.url else { return }
+        change(&Self.memory[url, default: (0, [:])])
     }
 
     /// The comment posted: the box empties (IssueCommentComposer.tsx:57).

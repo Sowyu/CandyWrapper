@@ -1188,6 +1188,7 @@ public final class PullRequestDetailView: DSView {
                                                               condensedRowHeight: Self.condensedRowHeight)
         condensedByTab[tab] = next
         if tab == .summary { summary.rememberScroll(top); summary.rememberCondensed(next) }
+        if tab == .timeline { timeline.rememberScroll(top) }
         guard next != condensed else { return }
         let oldRule = tabRule.frame.minY
         condensed = next
