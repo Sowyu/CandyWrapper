@@ -486,6 +486,8 @@ public final class FileSurfaceView: DSView {
             return html
         case .archive:
             return ArchiveFileView(url: url, name: path)
+        case .sqlite:
+            return SQLiteFileView(url: url)
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
