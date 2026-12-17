@@ -358,6 +358,15 @@ public enum ComposerMenus {
     public static let pullRequestDebounce: TimeInterval = 0.18
     static let threadResultLimit = 5
 
+    /// The `@` file rows for `key`: its own answer, or while that loads the last answer from the same
+    /// `source` (machine and folder), so typing on never blanks the list (3fcd749fec, queries.ts:353-377 at 6360).
+    public static func shownPathEntries<Entry>(key: String?, source: String?, last: (key: String, entries: [Entry])) -> [Entry] {
+        guard let key else { return [] }
+        if last.key == key { return last.entries }
+        guard let source, last.key.hasPrefix(source) else { return [] }
+        return last.entries
+    }
+
     /// The built-in slash commands (useComposerMenuItems.ts:254-262 at 4928): `/model`. #33131 removed `/plan` and
     /// `/default` with plan mode.
     public static func builtInCommands() -> [ComposerMenuItem] {

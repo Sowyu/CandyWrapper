@@ -4562,7 +4562,9 @@ extension ComposerController {
                 return .init(items: threads, emptyText: "No threads found.")
             }
             let key = pathKey(trigger.query)
-            let entries = menuState.paths.flatMap { $0.key == key ? $0.entries : nil } ?? []
+            // A new query keeps the last entries from the same folder until its answer arrives (3fcd749fec,
+            // queries.ts:353-377 at 6360).
+            let entries = menuState.paths.map { ComposerMenus.shownPathEntries(key: key, source: pathKey(""), last: $0) } ?? []
             let loading = key != nil && menuState.paths?.key != key
             let machines = composerOffersLinks ? ComposerMenus.environmentItems(query: trigger.query,
                 environments: environments.environmentIds.compactMap { id in

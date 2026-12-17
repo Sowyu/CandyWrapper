@@ -14,6 +14,16 @@ struct ComposerMenusTests {
         #expect(ProviderSkills.displayName(name: "ask-matt", displayName: " Ask Matt ") == "Ask Matt")
     }
 
+    /// 3fcd749fec: a longer query shows the last answer from the same folder until its own arrives.
+    @Test func pathRowsStayWhileALongerQueryLoads() {
+        let last = (key: "env|/repo|ap", entries: ["app.swift"])
+        #expect(ComposerMenus.shownPathEntries(key: "env|/repo|app", source: "env|/repo|", last: last) == ["app.swift"])
+        #expect(ComposerMenus.shownPathEntries(key: "env|/repo|ap", source: "env|/repo|", last: last) == ["app.swift"])
+        #expect(ComposerMenus.shownPathEntries(key: "env|/other|app", source: "env|/other|", last: last).isEmpty)
+        #expect(ComposerMenus.shownPathEntries(key: "env2|/repo|app", source: "env2|/repo|", last: last).isEmpty)
+        #expect(ComposerMenus.shownPathEntries(key: nil, source: nil, last: last).isEmpty)
+    }
+
     @Test func machineMentionsNeedAQueryAndKeepIdentityAcrossDraftClipboardAndQueue() throws {
         let envs: [ComposerMenus.EnvironmentCandidate] = [
             .init(id: "here", label: "Laptop", machine: "laptop"),
