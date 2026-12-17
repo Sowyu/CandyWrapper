@@ -84,12 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Pop-outs are not restored after a relaunch (ThreadPopoutHost.tsx); closing them saves their drafts.
         threads?.popouts.closeAll()
         notifications?.willTerminate(); desktopManaged?.shutdown()
-        // T3 quits once every SSH host has stopped the server it launched. The windows go first, so the wait doesn't show.
-        // ponytail: 5 s at most, so an unreachable host can't hold up quitting; its server then runs on.
-        guard let ssh = environments?.ssh, ssh.isStopping else { return }
-        NSApp.windows.forEach { $0.orderOut(nil) }
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while ssh.isStopping, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
     }
 
     /// T3 holds a single-instance lock (DesktopClerk.ts:122-131): a second launch focuses the first window

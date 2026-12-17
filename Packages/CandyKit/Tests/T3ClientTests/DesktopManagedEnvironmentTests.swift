@@ -155,7 +155,8 @@ struct DesktopManagedEnvironmentTests {
             my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 5, ReuseAddr => 1) or exit 1;
             while (my $c = $s->accept) { sysread($c, my $b, 4096); print $c "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"; close $c }
         }
-        while (<STDIN>) {}
+        my $in = join('', <STDIN>);
+        if ($in =~ /"stopped":true/) { select(undef, undef, undef, 0.3); open(my $l, '>>', "$dir/log"); print $l "server stopped\n"; close $l }
         print "{\n  \"remotePort\": 3773,\n  \"credential\": \"pair\"\n}\n";
         """#
         try Data(script.utf8).write(to: ssh)
@@ -180,6 +181,12 @@ struct DesktopManagedEnvironmentTests {
         for _ in 0..<100 where lines("-O cancel").isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         try await Task.sleep(for: .milliseconds(300))
         #expect(lines("-O cancel").map(forward) == opened.map(forward))
+
+        // Quitting returns once the host has stopped its server, without any main-actor task running meanwhile.
+        for _ in 0..<100 where lines("server stopped").isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        _ = try await launcher.ensure(target)
+        launcher.shutdown()
+        #expect(lines("server stopped").count == 2)
     }
 
     @Test func preferredLocalPortIsReusedWhileFree() throws {

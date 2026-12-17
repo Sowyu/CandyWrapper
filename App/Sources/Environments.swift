@@ -1036,8 +1036,10 @@ final class Environments {
 
     /// Ends every session (quit).
     func stopAll() {
-        ssh.shutdown()
         for id in order { entries[id]?.session?.stop() }
+        // Waits until each SSH host has stopped its server. The windows go first, so the wait doesn't show.
+        if ssh.hasTunnels { NSApp.windows.forEach { $0.orderOut(nil) }; CATransaction.flush() }
+        ssh.shutdown()
     }
 
     /// Searches every connected environment at once and scopes the matches (`orchestration.searchThreads`).

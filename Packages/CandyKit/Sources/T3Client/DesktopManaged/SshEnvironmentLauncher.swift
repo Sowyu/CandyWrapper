@@ -283,13 +283,39 @@ public final class SshEnvironmentLauncher {
         }
     }
 
-    /// A host is still being told to stop its server. Quitting waits for this (`closeAllTunnels`, tunnel.ts:2026-2033).
-    public var isStopping: Bool { !cleanups.isEmpty }
+    /// Whether `shutdown` has hosts to wait for.
+    public var hasTunnels: Bool { !tunnels.isEmpty }
 
-    public func shutdown() {
+    /// Quit: closes every tunnel and waits until each host has stopped the server it launched (`closeAllTunnels`,
+    /// tunnel.ts:2026-2033). It blocks instead of awaiting, since a quit can start inside a main-queue block and no
+    /// main-actor task runs until that returns.
+    // ponytail: `timeout` at most, so an unreachable host can't hold up quitting; its server then runs on.
+    public func shutdown(timeout: Double = 5) {
         operations.values.forEach { $0.cancel() }; operations.removeAll()
-        for entry in Array(tunnels.values) { disconnect(entry.target) }
+        let entries = tunnels
+        tunnels.removeAll()
+        var stops: [(process: Process, helper: URL?)] = []
+        for (key, entry) in entries {
+            cancelMasterForward(entry.process)
+            if entry.process.isRunning { entry.process.terminate() }
+            let password = authSecrets[key]
+            guard let scripts = try? SshEnvironmentCommand.scripts(version: version, stateKey: key, launcherId: launcherId),
+                  let helper = try? Self.makeHelper(password: password) as URL?? else { continue }
+            let stop = Process(), input = Pipe()
+            stop.executableURL = ssh
+            stop.arguments = SshEnvironmentCommand.stop(entry.target, interactive: password != nil)
+            stop.environment = SshEnvironmentCommand.childEnvironment(base: ProcessInfo.processInfo.environment, helper: helper?.path, password: password)
+            stop.standardInput = input; stop.standardOutput = FileHandle.nullDevice; stop.standardError = FileHandle.nullDevice
+            guard (try? stop.run()) != nil else { Self.removeHelper(helper); continue }
+            // The script is far below the 64 KB a pipe holds, so this can't block.
+            try? input.fileHandleForWriting.write(contentsOf: Data(scripts.stop.utf8))
+            try? input.fileHandleForWriting.close()
+            stops.append((stop, helper))
+        }
         authSecrets.removeAll()
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while stops.contains(where: { $0.process.isRunning }), Date() < deadline { usleep(20_000) }
+        stops.forEach { Self.removeHelper($0.helper) }
     }
 
     // MARK: Processes
