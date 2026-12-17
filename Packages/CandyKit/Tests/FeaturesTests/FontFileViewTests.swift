@@ -18,9 +18,9 @@ struct FontFileViewTests {
         let url = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Andale Mono.ttf")
         guard let data = try? Data(contentsOf: url) else { return }
         let view = FontFileView(url: URL(fileURLWithPath: "/dev/null"))
-        view.opened(data)
+        view.opened(FontFileView.descriptor(data))
         #expect(view.descriptor != nil && view.failure == nil)
-        view.opened(Data("not a font".utf8))
+        view.opened(FontFileView.descriptor(Data("not a font".utf8)))
         #expect(view.failure == "The font is damaged or unsupported.")
     }
 }

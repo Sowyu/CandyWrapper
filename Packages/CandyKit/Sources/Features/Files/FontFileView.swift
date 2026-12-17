@@ -50,7 +50,11 @@ final class FontFileView: DSView {
             switch result {
             case .failure(.tooLarge): self.fail("Font previews are limited to 10 MB.")
             case .failure(.unreadable): self.fail("The font could not be loaded.")
-            case .success(let data): self.opened(data)
+            case .success(let data):
+                // Decoding a WOFF2 decompresses it, so it runs off the main thread.
+                let decoded = await Task.detached(priority: .userInitiated) { Decoded(descriptor: Self.descriptor(data)) }.value
+                guard !Task.isCancelled else { return }
+                self.opened(decoded.descriptor)
             }
         }
         timeout = Task { [weak self] in
@@ -62,11 +66,14 @@ final class FontFileView: DSView {
     }
 
     /// The bytes as a font, or T3's message for bytes that aren't one.
-    func opened(_ data: Data) {
-        guard let descriptor = Self.descriptor(data) else { return fail("The font is damaged or unsupported.") }
+    func opened(_ descriptor: CTFontDescriptor?) {
+        guard let descriptor else { return fail("The font is damaged or unsupported.") }
         self.descriptor = descriptor
         show()
     }
+
+    /// CoreText descriptors are immutable and safe to pass between threads, but the SDK doesn't mark them Sendable.
+    private struct Decoded: @unchecked Sendable { let descriptor: CTFontDescriptor? }
 
     nonisolated static func descriptor(_ data: Data) -> CTFontDescriptor? {
         guard !data.isEmpty, data.count <= maxBytes else { return nil }
