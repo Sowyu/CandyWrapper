@@ -46,6 +46,25 @@ struct PullRequestBodySegmentsTests {
         #expect(PullRequestBodySegments.split(body) == expected)
     }
 
+    /// A combining mark after a list item's fence once made the marker's column unreadable and crashed.
+    @Test func combiningMarkAfterAFenceStaysText() {
+        let body = "- ```\u{301}\n  https://example.com/demo.mp4\n  ```\n\nhttps://example.com/after.mp4"
+        let s = PullRequestBodySegments.split(body)
+        #expect(s.last == .attachment(url: "https://example.com/after.mp4", media: .video, label: nil))
+        #expect(s.count == 2)
+    }
+
+    /// `<video "` repeated over a 64 KB line, and a 1 MB run of spaces, split in one quick pass.
+    @Test func longLinesSplitQuickly() {
+        let video = "<video " + String(repeating: "<video \"", count: 8 * 1024) + "></video>"
+        let spaces = "a" + String(repeating: " ", count: 1_000_000) + "b"
+        let clock = ContinuousClock()
+        for body in [video, spaces, String(video.prefix(8 * 1024 - 16)) + "></video>"] {
+            let took = clock.measure { #expect(PullRequestBodySegments.split(body) == [.markdown(body)]) }
+            #expect(took < .seconds(1), "took \(took)")
+        }
+    }
+
     /// Reference definitions lead each prose run once media splits the body.
     @Test func definitionsFollowEachRun() {
         let body = "See [docs][1].\n\n\(Self.upload)\n\nAnd [again][1].\n\n[1]: https://example.com/docs"

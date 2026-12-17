@@ -76,6 +76,7 @@ public enum PullRequestBodySegments {
 
     /// `videoTagSource`: the first `src` of the `<video>` or a live `<source>`.
     static func videoSource(_ html: String) -> String? {
+        guard html.utf16.count <= videoTagMaxUTF16 else { return nil }
         for tag in videoSourceTag.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
             guard let attrs = group(tag, 1, html) else { continue }
             for a in htmlAttribute.matches(in: attrs, range: NSRange(attrs.startIndex..., in: attrs)) {
@@ -88,24 +89,29 @@ public enum PullRequestBodySegments {
         return nil
     }
 
+    /// Spaces and tabs by scalar, so a combining mark on the first space does not hide the indent.
     private static func indentColumns(_ line: String) -> Int {
         var column = 0
-        for c in line { if c == " " { column += 1 } else if c == "\t" { column += 4 - column % 4 } else { break } }
+        for c in line.unicodeScalars { if c == " " { column += 1 } else if c == "\t" { column += 4 - column % 4 } else { break } }
         return column
     }
+    private static let backtick = unichar(UInt8(ascii: "`"))
+    /// A `<video>` block longer than this stays prose: quoted values may hold `<video`, so the tag pattern can
+    /// rescan to the end from every start, and real embeds are a few hundred bytes.
+    static let videoTagMaxUTF16 = 8 * 1024
 
     public static func split(_ body: String) -> [Segment] {
         var segments: [Segment] = []
         var markdown: [String] = []
         var attachments = 0
-        struct Fence { let marker: String; let flushLeft: Bool; let itemIndent: Int }
+        struct Fence { let char: unichar; let length: Int; let flushLeft: Bool; let itemIndent: Int }
         var openFence: Fence?
         var openComment = false
         var openPre = false
         func flush() {
             let text = markdown.joined(separator: "\n")
             markdown.removeAll()
-            let trimmed = String(text.drop { $0 == "\n" || $0 == "\r" })
+            let trimmed = String(text.drop { $0.isNewline })
             guard !trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             var end = trimmed.endIndex
             while end > trimmed.startIndex, trimmed[trimmed.index(before: end)].isWhitespace { end = trimmed.index(before: end) }
@@ -122,22 +128,24 @@ public enum PullRequestBodySegments {
             if let f = openFence, f.itemIndent > 0, !line.trimmingCharacters(in: .whitespaces).isEmpty, indentColumns(line) < f.itemIndent {
                 openFence = nil
             }
+            // Marker positions and lengths are UTF-16 offsets from the match, as T3's `indexOf` and `length` are, so a
+            // combining mark after the backticks can never put them out of step with the line.
             let fm = match(fence, line)
-            let marker = fm.flatMap { group($0, 1, line) }
+            let markerRange = fm?.range(at: 1)
+            let markerChar = markerRange.map { (line as NSString).character(at: $0.location) }
             let info = fm.flatMap { group($0, 2, line) } ?? ""
             // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text.
-            let isText = openFence == nil && marker?.first == "`" && info.contains("`")
-            if let marker, !isText {
+            let isText = openFence == nil && markerChar == Self.backtick && info.contains("`")
+            if let markerRange, let markerChar, !isText {
                 if let f = openFence {
-                    let closes = marker.first == f.marker.first && marker.count >= f.marker.count
+                    let closes = markerChar == f.char && markerRange.length >= f.length
                         && info.trimmingCharacters(in: .whitespaces).isEmpty && !test(listItem, line)
                         && !(test(indentedCode, line) && f.flushLeft)
                         && !(f.itemIndent > 0 && indentColumns(line) > f.itemIndent + 3)
                     if closes { openFence = nil }
                 } else if !test(indentedCode, line) {
-                    let item = test(listItem, line)
-                    openFence = Fence(marker: marker, flushLeft: line.hasPrefix(marker),
-                                      itemIndent: item ? line.distance(from: line.startIndex, to: line.range(of: marker)!.lowerBound) : 0)
+                    openFence = Fence(char: markerChar, length: markerRange.length, flushLeft: markerRange.location == 0,
+                                      itemIndent: test(listItem, line) ? markerRange.location : 0)
                 }
                 markdown.append(line)
                 continue
