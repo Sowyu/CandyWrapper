@@ -30,6 +30,31 @@ struct Nightly4928OutputTests {
         #expect(output.text == "a")
     }
 
+    /// 6347 shared/src/terminalOutput.test.ts: ICH, IL, DL, REP, VPR, RIS, NEL and IND
+    /// (#57301, #57828, #57831, #57808, #57832, #57804, #57806).
+    static let escapes6347: [(String, String)] = [
+        ("task: ready\r\u{1b}[6C\u{1b}[2@✓ ", "task: ✓ ready"),
+        ("abcd\r\u{1b}[2C\u{1b}[@X", "abXcd"),
+        ("a\nb\u{1b}[A\r\u{1b}[Lx\n", "x\na\nb"),
+        ("a\nb\nc\u{1b}[A\u{1b}[M\n", "a\nc\n"),
+        ("a\nb\nc\u{1b}[A\u{1b}[M\u{1b}[BZ", "a\nc\nZ"),
+        ("=\u{1b}[9b|进\u{1b}[2b", "==========|进进进"),
+        ("e\u{301}\u{1b}[2b|ab\u{1b}[C\u{1b}[2b", "e\u{301}e\u{301}e\u{301}|ab"),
+        ("old output\nmore\u{1b}[31m\u{1b}cfresh\n", "fresh\n"),
+        ("one\u{1b}Etwo\u{1b}Dthree", "one\ntwo\n   three"),
+        ("abcdef\r\u{1b}[4`X", "abcXef"),
+        ("abcdef\r\u{1b}[2aX", "abXdef"),
+        ("a\nb\nc\u{1b}[2A\u{1b}[1eX", "a\nbX\nc"),
+        ("a\nb\nc\u{1b}[2A\u{1b}[J", "a"),
+        ("a\nb\u{1b}[2Jc", "c"),
+    ]
+    @Test(arguments: escapes6347)
+    func escapesLike6347(_ input: String, _ expected: String) throws {
+        var output = CommandOutputBuffer()
+        try output.apply(frame("replace", input))
+        #expect(output.text == expected)
+    }
+
     /// #38946: Windows launchers unwrap like `sh -c`.
     @Test func windowsLaunchersUnwrap() {
         #expect(commandDisplayText("pwsh.exe -NoProfile -Command Get-ChildItem") == "Get-ChildItem")
