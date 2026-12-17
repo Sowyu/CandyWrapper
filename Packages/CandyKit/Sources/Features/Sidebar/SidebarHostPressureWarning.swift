@@ -213,7 +213,7 @@ final class HostPressureInlineButton: ControlView {
     override func resetCursorRects() { if state.enabled { addCursorRect(bounds, cursor: .pointingHand) } }
 }
 
-/// The popover's body, 296pt wide (`width="md"` less `px-3`): the explanations, each machine's agents, then the
+/// The popover's body, 294pt wide (`width="md"` less its border and `px-3`): the explanations, each machine's agents, then the
 /// "Dismiss notice" group.
 final class HostPressurePopoverView: DSView {
     var onHide: ((HostPressureDismissal.Hide) -> Void)?
@@ -222,26 +222,26 @@ final class HostPressurePopoverView: DSView {
     /// Each agent row's Force stop, by thread, for tests.
     private(set) var forceStops: [String: HostPressureInlineButton] = [:]
     private var rows: [(NSView, CGFloat)] = []
-    private let width: CGFloat = 320 - 24
+    private let width: CGFloat = 320 - 2 - 24
 
     init(_ strained: [HostPressureWarning.Strained], canHideUntilClear: Bool, threads: HostPressureWarning.Threads = .init()) {
         super.init(frame: .zero)
         let bytes = DiagnosticsFormat.bytes
         let fg = Themed.color(\.popoverForeground)
         let muted = Themed.color(\.mutedForeground)
-        /// `title` is `PopoverTitle`'s `font-semibold`; the text block holds Redesign's chrome at 500.
-        func text(_ s: String, size: CGFloat, medium: Bool = false, title: Bool = false, color: NSColor, line: CGFloat, gap: CGFloat) {
+        /// `title` is `PopoverTitle`'s `font-semibold leading-none`, explanations are `max-w-64`; the text block holds Redesign's chrome at 500.
+        func text(_ s: String, size: CGFloat, medium: Bool = false, title: Bool = false, color: NSColor, line: CGFloat, gap: CGFloat, width: CGFloat? = nil) {
             let t = TextBlockView(s, font: DSFont.ui(size, weight: title ? .semibold : medium ? .medium : .regular), lineHeight: line, color: color)
-            add(t, height: t.height(forWidth: width), gap: gap)
+            add(t, height: t.height(forWidth: width ?? self.width), gap: gap, width: width)
             texts.append(s)
         }
         func explain(_ kinds: [HostPressure.Kind], _ pressure: HostPressure?, _ name: String?) {
             for (i, kind) in kinds.enumerated() {
                 let first = i == 0
                 if first || HostPressureWarning.titleGroup(kinds[i - 1]) != HostPressureWarning.titleGroup(kind) {
-                    text(HostPressureWarning.kindTitle(kind, name), size: 14, title: true, color: fg, line: 20, gap: first ? 0 : 12)
+                    text(HostPressureWarning.kindTitle(kind, name), size: 14, title: true, color: fg, line: 14, gap: first ? 0 : 12)
                 }
-                text(HostPressureWarning.explanation(kind, pressure, bytes: bytes), size: 11, color: muted, line: 16, gap: 4)
+                text(HostPressureWarning.explanation(kind, pressure, bytes: bytes), size: 11, color: muted, line: 16, gap: 4, width: 256)
             }
         }
         func agents(_ entry: HostPressureWarning.Strained) {
@@ -307,7 +307,7 @@ final class HostPressurePopoverView: DSView {
             let kinds = HostPressure.Kind.allCases.filter { kind in strained.contains { $0.kinds.contains(kind) } }
             explain(kinds, nil, nil)
             for entry in strained {
-                add(SeparatorView(), height: 1, gap: 12)
+                divider()
                 text(entry.label, size: 12, medium: true, color: fg, line: 16, gap: 8)
                 if kinds.count > 1 {
                     var seen: [String] = []
@@ -321,7 +321,7 @@ final class HostPressurePopoverView: DSView {
             }
         }
         // `mt-3 border-t pt-2`, "Dismiss notice", then `-mx-2 mt-1` ghost compact buttons.
-        add(SeparatorView(), height: 1, gap: 12)
+        divider()
         text("Dismiss notice", size: 12, color: muted, line: 16, gap: 8)
         var choices: [(HostPressureDismissal.Hide, IconName, String)] = []
         if canHideUntilClear { choices.append((.untilClear, .circleCheck, "Until it clears")) }
@@ -335,9 +335,16 @@ final class HostPressurePopoverView: DSView {
         }
     }
 
-    private func add(_ view: NSView, height: CGFloat, gap: CGFloat, inset: CGFloat = 0) {
+    /// `mt-3 border-t border-border/60`.
+    private func divider() {
+        let line = SeparatorView()
+        line.alphaValue = 0.6
+        add(line, height: 1, gap: 12)
+    }
+
+    private func add(_ view: NSView, height: CGFloat, gap: CGFloat, inset: CGFloat = 0, width: CGFloat? = nil) {
         let y = (rows.last.map { $0.0.frame.maxY } ?? 0) + (rows.isEmpty ? 0 : gap)
-        view.frame = NSRect(x: inset, y: y, width: width - 2 * inset, height: height)
+        view.frame = NSRect(x: inset, y: y, width: (width ?? self.width) - 2 * inset, height: height)
         addSubview(view)
         rows.append((view, height))
     }

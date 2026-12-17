@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+@testable import DesignSystem
 import T3Protocol
 import T3Store
 @testable import Features
@@ -51,6 +52,23 @@ struct SidebarHostPressureTests {
         #expect(!HostPressurePopoverView([studio], canHideUntilClear: false).texts.contains("Until it clears"))
         let cpu = HostPressure.Agent(threadId: nil, agent: "codex", memoryBytes: 1, cpuCores: 1.5)
         #expect(HostPressureWarning.usage(cpu, rankedByMemory: false, bytes: DiagnosticsFormat.bytes) == "1.5 cores")
+    }
+
+    /// T3's popover measured in the official app: the title's line is 14 (`leading-none`), the explanation wraps at
+    /// 256 (`max-w-64`) after "so", and the body ends at 175.
+    @Test func overloadNoticeMatchesT3sMeasures() throws {
+        let mini = HostPressureWarning.Strained(environmentId: "a", label: "sandbox-mac", pressure: HostPressure(cpu: .severe), kinds: [.cpu])
+        let body = HostPressurePopoverView([mini], canHideUntilClear: true)
+        #expect(body.subviews[0].frame.height == 14)
+        #expect(body.subviews[1].frame == NSRect(x: 0, y: 18, width: 256, height: 32))
+        #expect(body.intrinsicContentSize.height == 175)
+        try Leftovers6316Tests.render("sidebar-host-pressure", size: NSSize(width: 344, height: 220)) {
+            let host = DSView(frame: NSRect(x: 0, y: 0, width: 344, height: 220))
+            let popover = PopoverView(content: HostPressurePopoverView([mini], canHideUntilClear: true), padding: .compact, width: .md)
+            popover.frame = NSRect(origin: NSPoint(x: 11, y: 10), size: popover.intrinsicContentSize)
+            host.addSubview(popover)
+            return host
+        }
     }
 
     @Test func buttonHidesWithoutStrainedMachines() {
