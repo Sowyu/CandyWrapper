@@ -31,8 +31,23 @@ public enum Speech {
         public var supportsTranslation: Bool
         /// "unloaded", "loaded" or "busy" (`modelLoadState`, newer servers).
         public var modelLoadState: String?
+        /// The model transcribes while audio arrives over `/ws/voice`.
+        public var supportsStreaming: Bool
+        /// The environment buffers a `/ws/voice` stream for a model that can't stream, so the upload overlaps the recording.
+        public var supportsBufferedStreaming: Bool
+        /// The socket reads `audioEncoding: "pcm16"`.
+        public var supportsStreamPcm16: Bool
+
+        /// Whether a recording streams (browserVoiceInput.ts:134-141): the model streams and Streaming is on in
+        /// Advanced, or the environment buffers for a model that doesn't.
+        public func streams(enabled: Bool) -> Bool {
+            supportsStreaming ? enabled : supportsBufferedStreaming
+        }
 
         public init(_ json: JSONValue) {
+            supportsStreaming = json["supportsStreaming"]?.boolValue ?? false
+            supportsBufferedStreaming = json["supportsBufferedStreaming"]?.boolValue ?? false
+            supportsStreamPcm16 = json["supportsStreamPcm16"]?.boolValue ?? false
             supported = json["supported"]?.boolValue ?? false
             reason = json["reason"]?.stringValue
             state = json["state"]?.stringValue ?? "missing-model"
@@ -142,6 +157,46 @@ public enum Speech {
         ]
         if !hints.isEmpty { o["speechHints"] = .array(hints.prefix(8).map { .string(String($0.prefix(50))) }) }
         return .object(o)
+    }
+
+    /// The longest recording one upload carries. T3's client sets no length limit and keeps every chunk in memory
+    /// until Stop (browserPcmCapture.ts:101-112); the environment refuses a body over 1 GiB
+    /// (`MAX_TRANSCRIBE_BODY_BYTES`, apps/server/src/speech/http.ts:45-56). Recording stops at that size, about
+    /// 4.6 hours of Float32, so the upload never fails for length. `SPEECH_MAX_OPTIONS_BYTES` is the options' ceiling.
+    public static let maxRecordingSamples = ((1 << 30) - 4 - 300_000) / 4
+
+    /// The draft the cleanup sees: at most 1,024 UTF-16 units either side of the selection and of the selection itself
+    /// (`cleanupContext`, voiceInputSession.ts:111-121).
+    public static func cleanupContext(text: String, selection: NSRange) -> (text: String, selection: NSRange) {
+        let ns = text as NSString, limit = 1_024
+        let start = min(max(0, selection.location), ns.length)
+        let end = max(start, min(NSMaxRange(selection), ns.length))
+        let before = ns.substring(with: NSRange(location: max(0, start - limit), length: start - max(0, start - limit)))
+        let selected = ns.substring(with: NSRange(location: start, length: min(end, start + limit) - start))
+        let after = ns.substring(with: NSRange(location: end, length: min(ns.length, end + limit) - end))
+        let b = (before as NSString).length
+        return (before + selected + after, NSRange(location: b, length: (selected as NSString).length))
+    }
+
+    /// `encodeSpeechWav` (shared/speech.ts:203-241): a 44-byte RIFF header and 16 kHz mono PCM16, what Raw audio attaches.
+    public static func wav(samples: [Float]) -> Data {
+        var data = Data(capacity: 44 + samples.count * 2)
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + samples.count * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(1); u32(16_000); u32(32_000); u16(2); u16(16)
+        data.append(contentsOf: Array("data".utf8)); u32(UInt32(samples.count * 2))
+        let pcm = samples.map { sample -> Int16 in
+            let s = max(-1, min(1, sample))
+            return Int16((s < 0 ? s * 32768 : s * 32767).rounded()).littleEndian
+        }
+        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+
+    /// `recordingFile` (components/files/voiceWaveform.ts:7-13): the name T3 gives a Raw audio attachment.
+    public static func recordingName(at date: Date = Date()) -> String {
+        "recording-\(Int64((date.timeIntervalSince1970 * 1000).rounded(.down))).wav"
     }
 
     /// `encodeSpeechPcmRequest` (shared/speech.ts:279-294): a four-byte little-endian JSON length, the UTF-8 options,

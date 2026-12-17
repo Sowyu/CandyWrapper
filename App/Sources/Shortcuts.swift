@@ -65,6 +65,7 @@ final class Shortcuts {
                 if let capture = self.capture, event.window === self.window, capture(event) { return true }
                 if self.handleSnapShot(event) { return true }
                 if self.quitHoldKey(event) { return true }
+                if event.type != .keyDown, event.window === self.window { self.releaseHandlers.forEach { $0(event) } }
                 return event.type == .keyDown && self.handle(event)
             }
             return used ? nil : event
@@ -76,6 +77,7 @@ final class Shortcuts {
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         handlers = [:]
         keyHandlers = []
+        releaseHandlers = []
     }
 
     private var snapShotMonitor: Any?
@@ -152,6 +154,9 @@ final class Shortcuts {
     func on(_ commands: [String], _ handler: @escaping (Invocation) -> Bool) { for c in commands { handlers[c] = handler } }
 
     func onKey(_ handler: @escaping (NSEvent) -> Bool) { keyHandlers.append(handler) }
+    /// Every key-up and modifier change in the window, never consumed (dictation's Hold and Auto release).
+    func onRelease(_ handler: @escaping (NSEvent) -> Void) { releaseHandlers.append(handler) }
+    private var releaseHandlers: [(NSEvent) -> Void] = []
 
     /// Commands named at run time (`script.<id>.run`): the handler sees every command with the prefix.
     func on(prefix: String, _ handler: @escaping (Invocation) -> Bool) { prefixHandlers.append((prefix, handler)) }

@@ -130,16 +130,19 @@ public struct ServerProviderModel: Decodable, Hashable, Sendable {
     public var isDefault: Bool?
     public var isLegacy: Bool?
     public var optionDescriptors: [ProviderOptionDescriptor]
+    /// The model takes recorded audio, so Raw audio attaches a recording instead of a transcript (server.ts:104).
+    public var supportsAudioInput: Bool
 
     public init(slug: String, name: String, shortName: String? = nil, subProvider: String? = nil, aliases: [String]? = nil,
                 badge: String? = nil, isCustom: Bool = false, isDefault: Bool? = nil, isLegacy: Bool? = nil,
-                optionDescriptors: [ProviderOptionDescriptor] = []) {
+                optionDescriptors: [ProviderOptionDescriptor] = [], supportsAudioInput: Bool = false) {
+        self.supportsAudioInput = supportsAudioInput
         self.slug = slug; self.name = name; self.shortName = shortName; self.subProvider = subProvider; self.aliases = aliases
         self.badge = badge; self.isCustom = isCustom; self.isDefault = isDefault; self.isLegacy = isLegacy
         self.optionDescriptors = optionDescriptors
     }
 
-    private enum CodingKeys: String, CodingKey { case slug, name, shortName, subProvider, aliases, badge, isCustom, isDefault, isLegacy, capabilities }
+    private enum CodingKeys: String, CodingKey { case slug, name, shortName, subProvider, aliases, badge, isCustom, isDefault, isLegacy, capabilities, supportsAudioInput }
     private enum CapabilityKeys: String, CodingKey { case optionDescriptors }
 
     public init(from decoder: Decoder) throws {
@@ -153,6 +156,7 @@ public struct ServerProviderModel: Decodable, Hashable, Sendable {
         isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault)
         isLegacy = try c.decodeIfPresent(Bool.self, forKey: .isLegacy)
+        supportsAudioInput = (try? c.decodeIfPresent(Bool.self, forKey: .supportsAudioInput)) == true
         if (try? c.decodeNil(forKey: .capabilities)) == false, c.contains(.capabilities) {
             let caps = try c.nestedContainer(keyedBy: CapabilityKeys.self, forKey: .capabilities)
             optionDescriptors = try caps.decodeIfPresent([ProviderOptionDescriptor].self, forKey: .optionDescriptors) ?? []

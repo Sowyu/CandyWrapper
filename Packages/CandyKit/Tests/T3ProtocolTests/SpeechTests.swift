@@ -80,4 +80,35 @@ struct SpeechTests {
         #expect(Speech.downloadPercent(999, 1000) == 99)
         #expect(Speech.downloadPercent(1000, 1000) == 99)
     }
+
+    /// Raw audio's attachment is `encodeSpeechWav`: a 44-byte header, then clamped little-endian PCM16.
+    @Test func wavHasT3sHeaderAndPcm16() {
+        let wav = Speech.wav(samples: [0, 1, -1, 2])
+        #expect(wav.count == 44 + 8)
+        #expect(String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+        #expect(String(decoding: wav[8..<16], as: UTF8.self) == "WAVEfmt ")
+        let u32 = { (at: Int) in wav[at..<at + 4].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian }
+        #expect(u32(4) == UInt32(wav.count - 8))
+        #expect(u32(24) == 16_000 && u32(28) == 32_000 && u32(40) == 8)
+        let pcm = wav[44...].withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        #expect(pcm == [0, 32767, -32768, 32767])
+        #expect(Speech.recordingName(at: Date(timeIntervalSince1970: 1_765_000_000.123)) == "recording-1765000000123.wav")
+    }
+
+    /// Cleanup sees 1,024 units either side of the caret (`cleanupContext`), and a recording stops at the body limit.
+    @Test func cleanupContextAndRecordingLimit() {
+        let text = String(repeating: "a", count: 2_000) + "|" + String(repeating: "b", count: 2_000)
+        let context = Speech.cleanupContext(text: text, selection: NSRange(location: 2_000, length: 1))
+        #expect(context.text.count == 1_024 + 1 + 1_024)
+        #expect(context.selection == NSRange(location: 1_024, length: 1))
+        #expect(Speech.cleanupContext(text: "hi", selection: NSRange(location: 9, length: 0)).selection == NSRange(location: 2, length: 0))
+        #expect(4 + 300_000 + Speech.maxRecordingSamples * 4 <= 1 << 30)
+    }
+
+    @Test func modelDecodesAudioInput() throws {
+        let json = #"{"slug":"m","name":"M","isCustom":false,"capabilities":null,"supportsAudioInput":true}"#
+        #expect(try JSONDecoder().decode(ServerProviderModel.self, from: Data(json.utf8)).supportsAudioInput)
+        let plain = #"{"slug":"m","name":"M","isCustom":false,"capabilities":null}"#
+        #expect(try !JSONDecoder().decode(ServerProviderModel.self, from: Data(plain.utf8)).supportsAudioInput)
+    }
 }
