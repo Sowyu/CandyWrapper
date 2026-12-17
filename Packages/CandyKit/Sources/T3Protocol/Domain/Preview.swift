@@ -232,6 +232,18 @@ public enum PreviewRPC {
         if let colorScheme { p["colorScheme"] = .string(colorScheme) }
         return .object(p)
     }
+
+    /// A tab's Duplicate (addBrowserSurface.ts:18-31 at 6360): its page, profile, viewport, zoom and appearance
+    /// (ea8e968024). T3 falls back to the desktop runtime, which only its desktop app hosts, so this falls back to server.
+    public static func duplicatePayload(threadId: String, source: PreviewSessionSnapshot) -> JSONValue {
+        var p: [String: JSONValue] = ["threadId": .string(threadId), "runtime": .string(source.runtime ?? "server")]
+        if let url = source.navStatus.url { p["url"] = .string(url) }
+        if let profileId = source.profileId { p["profileId"] = .string(profileId) }
+        if let viewport = source.viewport { p["viewport"] = viewport }
+        if let zoom = source.zoomFactor { p["zoomFactor"] = .number(zoom) }
+        if let colorScheme = source.colorScheme { p["colorScheme"] = .string(colorScheme) }
+        return .object(p)
+    }
 }
 
 // MARK: - Address bar

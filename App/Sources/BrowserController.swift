@@ -117,6 +117,7 @@ final class BrowserController {
             self.miniTab[key] = nil
             self.render()
         }
+        panel.onDuplicateBrowser = { [weak self] tabId in self?.duplicateTab(tabId) }
         panel.miniPlayer.onResize = { [weak self] size in self?.panel.miniPlayerSize = size }
         panel.miniPlayer.onMove = { [weak self] origin in self?.panel.miniPlayerOrigin = origin }
         occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -849,6 +850,33 @@ final class BrowserController {
                 self.render()
             } catch {
                 self?.panel.toasts.show(ToastView(title: failureTitle, message: "\(error)", kind: .error))
+            }
+        }
+    }
+
+    /// A tab's Duplicate (`duplicateBrowserSurface`, useRightPanelActions.ts:163-167, addBrowserSurface.ts:36-48 at
+    /// 6360): a new tab like it, placed right after it.
+    private func duplicateTab(_ tabId: String) {
+        guard let id = threadId, let key = threadKey, let source = states[key]?.sessions[tabId],
+              let shell = environments.session(id.environmentId ?? "") else { return }
+        Task { [weak self] in
+            do {
+                let reply = try await shell.supervisor.request(PreviewRPC.open, payload: PreviewRPC.duplicatePayload(threadId: id.localId.rawValue, source: source))
+                let snapshot = try JSONValueDecoder().decode(PreviewSessionSnapshot.self, from: reply)
+                guard let self else { return }
+                self.mutateState(id) { $0.applyOpened(snapshot) }
+                if self.threadId == id {
+                    self.panel.mutatePanel { panel in
+                        panel.openBrowser(snapshot.tabId)
+                        if let from = panel.surfaces.firstIndex(where: { $0.browserTabId == tabId }) {
+                            panel.move(RightPanelSurface.browser(tabId: snapshot.tabId).id, to: from + 1)
+                        }
+                        return []
+                    }
+                }
+                self.render()
+            } catch {
+                self?.panel.toasts.show(ToastView(title: "Unable to open browser", message: "\(error)", kind: .error))
             }
         }
     }
