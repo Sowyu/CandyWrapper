@@ -4,9 +4,12 @@ import Foundation
 /// page keeps its links. The clipboard's HTML names each link's destination, and the plain text owns the
 /// characters, line breaks and spacing; a link is written into the plain text only when both describe the same
 /// visible characters in order. The HTML is untrusted: Foundation's HTML parser reads it into a tree that is only
-/// walked, never rendered, and HTML over `maxHTMLBytes` pastes as plain text.
+/// walked, never rendered, and HTML over `maxHTMLBytes` or `maxTags` pastes as plain text.
 public enum PastedMarkdownLinks {
     static let maxHTMLBytes = 4_000_000
+    /// The parser recurses per level and overflows the stack somewhere past 20,000 nested tags.
+    // ponytail: counts every tag, nested or not; measure the nesting if long pages lose their links.
+    static let maxTags = 10_000
 
     /// One run of visible text in document order: an anchor's whole text with its destination, or a text node.
     private struct Run {
@@ -19,9 +22,10 @@ public enum PastedMarkdownLinks {
     public static func restore(plain: String, html: String) -> String {
         guard !plain.isEmpty, html.utf8.count <= maxHTMLBytes,
               html.range(of: "<a[\\s>]", options: [.regularExpression, .caseInsensitive]) != nil,
-              let root = (try? XMLDocument(xmlString: html, options: [.documentTidyHTML]))?.rootElement() else { return plain }
+              html.utf8.lazy.filter({ $0 == 0x3C }).count <= maxTags,
+              let root = (try? XMLDocument(xmlString: html, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]))?.rootElement() else { return plain }
         var runs: [Run] = []
-        collect(root, hidden: false, item: nil, inCode: false, into: &runs)
+        collect(root, depth: 0, hidden: false, item: nil, inCode: false, into: &runs)
         guard runs.contains(where: { $0.href != nil }) else { return plain }
         return restore(plain: plain, runs: runs) ?? plain
     }
@@ -42,7 +46,9 @@ public enum PastedMarkdownLinks {
 
     /// Walks visible text: scripts, styles, `[hidden]` and `display: none` drop out, and `visibility` inherits
     /// unless a descendant sets it back to `visible`.
-    private static func collect(_ node: XMLNode, hidden: Bool, item: ObjectIdentifier?, inCode: Bool, into runs: inout [Run]) {
+    private static func collect(_ node: XMLNode, depth: Int, hidden: Bool, item: ObjectIdentifier?, inCode: Bool, into runs: inout [Run]) {
+        // Text this deep goes missing, so the match fails and the plain text pastes.
+        guard depth < 500 else { return }
         switch node.kind {
         case .text:
             if !hidden, let text = node.stringValue, !text.isEmpty { runs.append(Run(text: text, item: item)) }
@@ -61,14 +67,14 @@ public enum PastedMarkdownLinks {
             // Linked identifiers in code samples stay literal code.
             if name == "a", !code, let href = destination(element.attribute(forName: "href")?.stringValue) {
                 var inner: [Run] = []
-                for child in element.children ?? [] { collect(child, hidden: hidden, item: item, inCode: code, into: &inner) }
+                for child in element.children ?? [] { collect(child, depth: depth + 1, hidden: hidden, item: item, inCode: code, into: &inner) }
                 runs.append(Run(text: inner.map(\.text).joined(), href: href, item: item))
                 return
             }
             let item = name == "li" ? ObjectIdentifier(element) : item
-            for child in element.children ?? [] { collect(child, hidden: hidden, item: item, inCode: code, into: &runs) }
+            for child in element.children ?? [] { collect(child, depth: depth + 1, hidden: hidden, item: item, inCode: code, into: &runs) }
         default:
-            for child in node.children ?? [] { collect(child, hidden: hidden, item: item, inCode: inCode, into: &runs) }
+            for child in node.children ?? [] { collect(child, depth: depth + 1, hidden: hidden, item: item, inCode: inCode, into: &runs) }
         }
     }
 
@@ -158,7 +164,9 @@ public enum PastedMarkdownLinks {
             }
             guard let href = run.href, let start else { continue }
             let label = slice(start, end)
-            if autolinksBare(label, href: href, following: slice(end, p.count)) { continue }
+            // `autolinksBare` reads up to the next space, `<` or `/`.
+            let stop = p[end...].firstIndex { [0x20, 0x09, 0x0A, 0x0D, 0x3C, 0x2F].contains($0) }.map { $0 + 1 } ?? p.count
+            if autolinksBare(label, href: href, following: slice(end, stop)) { continue }
             parts.append(escapeTrailingBang(slice(resultEnd, start)))
             parts.append(label.replacing(#/\S(?:[^\n]*\S)?/#) { MarkdownSelectionCopy.anchor(MarkdownSelectionCopy.escapeProse(String($0.output)), href: href) })
             resultEnd = end
@@ -197,12 +205,14 @@ public enum PastedMarkdownLinks {
     /// entity reference fall outside.
     static func gfmAutolinkEnd(_ chars: [Character]) -> Int {
         var end = chars.count
+        var unclosed = chars.reduce(0) { $0 + ($1 == ")" ? 1 : $1 == "(" ? -1 : 0) }
         while end > 0 {
             let c = chars[end - 1]
             if "?!.,:*_~'\"".contains(c) {
                 end -= 1
-            } else if c == ")", chars[..<end].filter({ $0 == ")" }).count > chars[..<end].filter({ $0 == "(" }).count {
+            } else if c == ")", unclosed > 0 {
                 end -= 1
+                unclosed -= 1
             } else if c == ";", let amp = chars[..<(end - 1)].lastIndex(of: "&"), amp < end - 2,
                       chars[(amp + 1)..<(end - 1)].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
                 end = amp

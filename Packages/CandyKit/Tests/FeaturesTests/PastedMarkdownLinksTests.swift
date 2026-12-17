@@ -37,4 +37,16 @@ struct PastedMarkdownLinksTests {
     func restore(plain: String, html: String, expected: String) {
         #expect(PastedMarkdownLinks.restore(plain: plain, html: html) == expected)
     }
+
+    /// A page decides what its HTML holds: nesting that would overflow the stack pastes as plain text.
+    @MainActor @Test(arguments: [600, 9_000, 400_000]) func deepNestingPastesPlain(levels: Int) {
+        let html = #"<a href="https://e.com">x</a>"# + String(repeating: "<div>", count: levels) + "deep"
+        #expect(PastedMarkdownLinks.restore(plain: "x deep", html: html) == "x deep")
+    }
+
+    @Test func autolinkEndDropsUnbalancedParens() {
+        for (text, end) in [("https://e.com/a(b)", 18), ("https://e.com/a(b)).", 18), ("https://e.com/a))", 15)] {
+            #expect(PastedMarkdownLinks.gfmAutolinkEnd(Array(text)) == end, "\(text)")
+        }
+    }
 }
