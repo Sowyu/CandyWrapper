@@ -895,6 +895,7 @@ final class AssistantMessageRowView: TimelineRowView {
         markdown.previewsMarkdownFences = !m.streaming
         // A streaming answer has no Run buttons (ChatMarkdown.tsx:3368-3372).
         markdown.onRunShellCommand = m.streaming ? nil : context.model?.runShellCommand
+        markdown.onUseArtifactTemplate = context.model?.onUseArtifactTemplate
         markdown.citationSourceID = m.id.rawValue
         // `MarkdownThreadLink` (ChatMarkdown.tsx:1067-1074): `t3-thread://` links draw as thread chips.
         let model = context.model
@@ -1012,7 +1013,8 @@ final class AssistantMetaContent: DSView, ReadAloudListener {
         addSubview(time)
         copyButton.action = { [weak self] in
             guard let self else { return }
-            Features.copy(self.text, from: self.copyButton)
+            // `resolveAssistantMessageCopyState` (6360 MessagesTimeline.logic.ts:805-819): Codex directives as they show.
+            Features.copy(CodexDirectives.forCopy(self.text), from: self.copyButton)
         }
     }
 

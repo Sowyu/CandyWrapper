@@ -407,13 +407,15 @@ public final class MarkdownLayout: @unchecked Sendable {
     static func monospaceWidth(_ text: String) -> Int { Builder.monospaceWidth(text) }
 
     struct Control {
-        enum Action { case copy(String), copyTable(MarkdownTable), toggleWrap(Int), toggleDiagram(Int), toggleMarkdown(Int), retryDiagram(String), runShell(String) }
+        enum Action { case copy(String), copyTable(MarkdownTable), toggleWrap(Int), toggleDiagram(Int), toggleMarkdown(Int), retryDiagram(String), runShell(String)
+            case useTemplate(CodexDirectives.Template) }
         var frame: CGRect
         var icon: IconName?
         var variant: ButtonView.Variant
         var action: Action
         /// A text button (Retry) in place of an icon.
         var title: String? = nil
+        var size: ButtonView.Size = .iconXs
     }
 
     /// Mermaid fences (ChatMarkdown.tsx:1013-1080): drawn as diagrams once the response settles (`enabled`),
@@ -912,6 +914,9 @@ private struct Builder {
             // `flex flex-col gap-2.5` around the body and each card (TimelineUserMessageRow.tsx:1444-1455).
             box.top = 10; box.bottom = 10
             return box
+        case .paragraph(let runs) where runs.first?.link?.scheme == CodexDirectives.templateScheme && runs.allSatisfy({ $0.link == runs[0].link })
+                                        && CodexDirectives.template(runs[0].link) != nil:
+            return artifactTemplateCard(CodexDirectives.template(runs[0].link)!, width: width)
         case .paragraph(let runs) where runs.contains(where: { $0.link?.scheme == "t3-citation" || replyRecord($0.link) != nil }):
             var box = citationParagraph(runs, width: width, context: context)
             let m = tight ? 0 : MarkdownStyle.blockMargin
@@ -1718,6 +1723,45 @@ private struct Builder {
             box.items[0] = .contextChip(placed)
         }
         box.baseline = padY + (TextLine(title).ascent)
+        return box
+    }
+
+    /// `CodexArtifactTemplateCard` (6360 ChatMarkdown.tsx:329-373): `my-[0.65rem] flex items-center gap-3 rounded-xl border
+    /// border-border/70 bg-card/60 px-3 py-2.5`, a `size-9 rounded-lg border bg-background` tile with the kind's 20pt icon,
+    /// the name (`text-sm font-medium`, truncated) over the kind (`text-xs text-muted-foreground`), then an outline `sm`
+    /// "Use template" button. Copying it writes its name and kind. Redesign draws its own card.
+    mutating func artifactTemplateCard(_ template: CodexDirectives.Template, width: CGFloat) -> Box {
+        let redesign = ThreadDesign.redesign
+        let height: CGFloat = 1 + 10 + 36 + 10 + 1
+        var box = Box(top: 10.4, bottom: 10.4, height: height)
+        box.items.append(.box(CGRect(x: 0, y: 0, width: width, height: height),
+                              fill: redesign ? RedesignTokens.Card.fill : Themed.color(\.card, 0.6),
+                              border: redesign ? RedesignTokens.Card.border : Themed.color(\.border, 0.7),
+                              radius: redesign ? RedesignTokens.Card.radius : 12))
+        let tile = CGRect(x: 13, y: 11, width: 36, height: 36)
+        box.items.append(.box(tile, fill: Themed.color(\.background), border: Themed.color(\.border, 0.7), radius: 8))
+        let icon: IconName = switch template.kind {
+        case "presentation", "google-slides": .presentation
+        case "spreadsheet", "google-sheets": .fileSpreadsheet
+        case "site": .globe
+        case "image": .image
+        case "email": .mail
+        case "slack": .messageSquare
+        default: .fileText
+        }
+        box.items.append(.icon(icon, tile.insetBy(dx: 8, dy: 8), Themed.color(\.mutedForeground)))
+        let buttonFont = MarkdownStyle.font(14, weight: .medium)
+        let buttonWidth = ceil(TextLine(NSAttributedString(string: "Use template", attributes: [.font: buttonFont])).width) + 18
+        box.controls.append(.init(frame: CGRect(x: width - 13 - buttonWidth, y: (height - 28) / 2, width: buttonWidth, height: 28), icon: nil,
+                                  variant: .outline, action: .useTemplate(template), title: "Use template", size: .sm))
+        let textX = tile.maxX + 12, textWidth = max(1, width - 13 - buttonWidth - 12 - textX)
+        let copy: [NSAttributedString.Key: Any] = [.markdownCopyText: template.copyText + "\n\n", .markdownCopyCard: true]
+        let titleFont = MarkdownStyle.font(14, weight: .medium), kindFont = MarkdownStyle.font(12)
+        let title = FileQuote.truncated(NSAttributedString(string: template.displayName, attributes: copy.merging([.font: titleFont, .foregroundColor: Themed.color(\.foreground)]) { $1 }), width: textWidth)
+        let kind = NSAttributedString(string: template.presentationLabel, attributes: copy.merging([.font: kindFont, .foregroundColor: Themed.color(\.mutedForeground), .markdownCopyText: ""]) { $1 })
+        box.items.append(.text(boxes.make(title, width: textWidth + 20, lineHeight: 20, strut: titleFont, wraps: false), CGPoint(x: textX, y: 11)))
+        box.items.append(.text(boxes.make(kind, width: textWidth + 20, lineHeight: 16, strut: kindFont, wraps: false), CGPoint(x: textX, y: 31)))
+        box.baseline = 11 + TextLine(title).ascent
         return box
     }
 

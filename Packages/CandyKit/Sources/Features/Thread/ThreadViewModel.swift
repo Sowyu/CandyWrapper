@@ -93,6 +93,8 @@ public final class ThreadViewModel {
     public var openFile: ((FileLinkMeta, _ inEditor: Bool) -> Void)?
     /// "Run in terminal" on shell code blocks in finished assistant answers (ChatView.tsx:5105-5116, 11385).
     public var runShellCommand: ((String) -> Void)?
+    /// "Use template" on a Codex artifact template card: its prompt at the end of the draft (ChatView.tsx:2306-2321).
+    public var onUseArtifactTemplate: ((CodexDirectives.Template) -> Void)?
     /// A sent image at a pixel side (`assets.createUrl` for the attachment, decoded at that size).
     public var onOpenAttachment: ((JSONValue, _ download: Bool) -> Void)?
     public let audioPlayback = InlineAudioPlayback()

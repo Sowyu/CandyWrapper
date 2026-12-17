@@ -19,6 +19,8 @@ public struct MarkdownDocument: Sendable, Equatable {
     }
 
     private static func parseBlocks(_ source: Substring, preservesLineBreaks: Bool, math: Bool) -> [MarkdownBlock] {
+        // `remarkCodexDirectives` (6360 markdownPipeline.ts) runs in the parser, before math reads the text.
+        let source = CodexDirectives.rendering(source)
         // Formulas leave the text before the Windows path pass, which then never touches their TeX: T3's
         // `remarkKeepWindowsPaths` rewrites character escapes only, and a formula holds none.
         let hidden = math ? MarkdownMathScanner.hiding(source) : nil

@@ -26,6 +26,11 @@ public final class MarkdownView: DSView {
     public var onRunShellCommand: ((String) -> Void)? {
         didSet { if (oldValue == nil) != (onRunShellCommand == nil) { invalidate() } }
     }
+    /// "Use template" on a Codex artifact template card (`onUseArtifactTemplate`, ChatView.tsx:2306-2321). Without it the
+    /// card shows no button.
+    public var onUseArtifactTemplate: ((CodexDirectives.Template) -> Void)? {
+        didSet { if (oldValue == nil) != (onUseArtifactTemplate == nil) { needsLayout = true } }
+    }
 
     /// The owner changes this before recycling the view for a different message.
     public var messageID: String? {
@@ -681,6 +686,7 @@ public final class MarkdownView: DSView {
             let icon = copiedResets[i] == nil ? control.icon : .check
             if button.icon != icon { button.icon = icon }
             if button.variant != control.variant { button.variant = control.variant }
+            if button.size != control.size { button.size = control.size }
             button.setTooltip(nil)
             switch control.action {
             case .copy(let text):
@@ -708,6 +714,10 @@ public final class MarkdownView: DSView {
                 button.setAccessibilityLabel(label)
                 button.setTooltip(label)
                 button.action = { [weak self] in self?.toggleRenderedMarkdown(index) }
+            case .useTemplate(let template):
+                button.setAccessibilityLabel("Use template")
+                button.isHidden = onUseArtifactTemplate == nil
+                button.action = { [weak self] in self?.onUseArtifactTemplate?(template) }
             case .retryDiagram(let code):
                 button.setAccessibilityLabel("Retry")
                 button.action = { [weak self] in
