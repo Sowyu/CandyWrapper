@@ -1527,25 +1527,58 @@ public final class MarkdownView: DSView {
     /// The selection as ⌘C copies it, as Markdown (`chatMarkdownClipboardPayload`): inside one box its inline Markdown,
     /// or a code block's text as written; across boxes each block with its marker, a blank line between blocks and one
     /// line break between list items. A heading stays one line and a quote marks every line.
-    func copiedMarkdown(_ range: NSRange) -> String {
-        var pieces: [(text: String, box: MarkdownTextBox)] = []
+    /// The selection as copied: Markdown, and HTML when it lies in one table's cells.
+    func copiedPayload(_ range: NSRange) -> (markdown: String, html: String?) {
+        let markdown = copiedMarkdown(range)
+        var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
         for (box, _, offset) in selectionBoxes {
-            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: (box.text as NSString).length))
+            let length = (box.text as NSString).length
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: length))
             guard overlap.length > 0 else { continue }
-            pieces.append((box.copyMarkdown(NSRange(location: overlap.location - offset, length: overlap.length)), box))
+            guard let cell = box.copyCell, cell.source === (cells.first?.cell.source ?? cell.source) else { return (markdown, nil) }
+            cells.append((cell, (box.text as NSString).substring(with: NSRange(location: overlap.location - offset, length: overlap.length)), overlap.length == length))
         }
+        return (markdown, MarkdownSelectionCopy.table(cells).map(MarkdownLayout.tableHTML))
+    }
+
+    func copiedMarkdown(_ range: NSRange) -> String {
+        // A nil box is a table cut from the selected cells, copied as it is.
+        var pieces: [(text: String, box: MarkdownTextBox?)] = []
+        var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
+        // Cells selected in one table, two or more, copy as a table of those cells.
+        func flushCells() {
+            if let table = MarkdownSelectionCopy.table(cells) {
+                pieces.removeLast(cells.count)
+                pieces.append((MarkdownLayout.tableMarkdown(table), nil))
+            }
+            cells = []
+        }
+        for (box, _, offset) in selectionBoxes {
+            let length = (box.text as NSString).length
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: length))
+            guard overlap.length > 0 else { continue }
+            let local = NSRange(location: overlap.location - offset, length: overlap.length)
+            if let cell = box.copyCell {
+                if let previous = cells.first?.cell.source, previous !== cell.source { flushCells() }
+                cells.append((cell, (box.text as NSString).substring(with: local), overlap.length == length))
+            } else {
+                flushCells()
+            }
+            pieces.append((box.copyMarkdown(local), box))
+        }
+        flushCells()
         guard pieces.count > 1 else {
             guard let only = pieces.first else { return "" }
-            return only.box.copyFence == nil ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+            return only.box.map { $0.copyFence == nil } ?? false ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
         }
         var out = ""
         var previousQuote: String?
         var previousList = false
         for (index, (text, box)) in pieces.enumerated() {
-            let marker = box.copyMarker ?? ""
+            let marker = box?.copyMarker ?? ""
             let quote = String(marker.prefix { $0 == ">" || $0 == " " })
             let block: String
-            if box.copyFence != nil {
+            if box == nil || box?.copyFence != nil {
                 // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
                 block = text
             } else if marker.hasPrefix("#") {
@@ -1557,14 +1590,14 @@ public final class MarkdownView: DSView {
                 block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
             }
             if index > 0 {
-                if previousList, box.copyListItem { out += "\n" }
+                if previousList, box?.copyListItem == true { out += "\n" }
                 else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
                     out += "\n" + String(quote.reversed().drop { $0 == " " }.reversed()) + "\n"
                 } else { out += "\n\n" }
             }
             out += block
             previousQuote = quote
-            previousList = box.copyListItem
+            previousList = box?.copyListItem ?? false
         }
         return out
     }
@@ -1746,7 +1779,9 @@ public final class MarkdownView: DSView {
         if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c", let range = assistantRange {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(copiedMarkdown(range), forType: .string)
+            let payload = copiedPayload(range)
+            NSPasteboard.general.setString(payload.markdown, forType: .string)
+            if let html = payload.html { NSPasteboard.general.setString(html, forType: .html) }
             return
         }
         super.keyDown(with: event)

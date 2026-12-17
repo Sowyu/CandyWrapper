@@ -2000,6 +2000,7 @@ private struct Builder {
         var y: CGFloat = 0
         let rule = Themed.color(\.contrastBorder, 0.6)
         var headerHeight = line
+        let copySource = MarkdownSelectionCopy.TableSource(table)
         for (r, row) in ([table.header] + table.rows).enumerated() {
             let padY: CGFloat = r == 0 ? 8.8 : 7.2
             var x: CGFloat = 0
@@ -2016,6 +2017,7 @@ private struct Builder {
                 let textBox = boxes.make(displayed, width: widths[c] - padding.total, lineHeight: line, strut: MarkdownStyle.font(size),
                                          chipRanges: chips, chipFont: DSFont.mono(MarkdownStyle.chipFontSize),
                                          inlineBoxes: MarkdownMathStyle.inlineBoxes(inline, parent: cellFont, lineHeight: line))
+                textBox.copyCell = .init(source: copySource, row: r, column: c)
                 var cell = Box(height: textBox.height)
                 cell.items += MarkdownMathStyle.items(inline, in: textBox, parent: cellFont, color: context.color)
                 for chip in textBox.chips {
@@ -2178,11 +2180,8 @@ private struct Builder {
             "| " + cells.map { runs in
                 runs.map { run in
                     if let math = run.math { return math.copySource.replacingOccurrences(of: "\n", with: " ") }
-                    var text = run.text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|")
-                    if run.code {
-                        let fence = text.contains("`") ? "``" : "`"
-                        text = fence + text + fence
-                    }
+                    let flat = run.text.replacingOccurrences(of: "\n", with: " ")
+                    var text = run.code ? MarkdownSelectionCopy.tableCode(flat) : flat.replacingOccurrences(of: "|", with: "\\|")
                     if run.bold { text = "**" + text + "**" }
                     if run.italic { text = "_" + text + "_" }
                     if run.strikethrough { text = "~~" + text + "~~" }
