@@ -39,6 +39,7 @@ extension WebFrameSuites {
             server.pages["/second.html"] = tall + Self.pageScript
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
             let frame = F(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            frame.budgeted = false
             window.contentView?.addSubview(frame)
             defer { frame.release() }
             var reports: [CGPoint] = []

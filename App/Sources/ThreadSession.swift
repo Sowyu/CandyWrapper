@@ -1870,6 +1870,7 @@ final class ThreadController {
         // panel just as early, and a side chat or subagent tab in it waits for the thread it belongs to.
         automations.sync()
         sideChats.sync()
+        pullRequests.sync()
         syncVisit()
         terminal.show(id)
         scripts.show(id)
