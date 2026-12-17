@@ -222,6 +222,8 @@ public struct PullRequestCommit: Codable, Hashable, Sendable {
 public struct PullRequestCapabilities: Codable, Hashable, Sendable {
     public struct Review: Codable, Hashable, Sendable {
         public var inlineComment: Bool
+        /// A comment can cover a range of lines (6360 pullRequest.ts:259-263); absent means one line.
+        public var rangeComment: Bool? = nil
         public var reply: Bool
         public var resolve: Bool
         public var verdicts: [String]
@@ -681,6 +683,18 @@ public enum PullRequestPayloads {
     }
 
     /// `PullRequestDiffInput` (pullRequest.ts:950), the body of `POST /api/pull-requests/diff`.
+    /// `PullRequestDiffFileContentsInput` (6360 pullRequest.ts:784-797), RPC `pullRequests.diffFileContents`: both sides of
+    /// one file at the scope's revisions, for expanding context. The answer is `ReviewDiffFileContents`'s shape.
+    public static let diffFileContentsMethod = "pullRequests.diffFileContents"
+    public static func diffFileContents(_ ref: PullRequestRef, commit: String?, changeType: String, oldPath: String, newPath: String) -> JSONValue {
+        var o = ref.json
+        if let commit { o["commit"] = .string(commit) }
+        o["changeType"] = .string(changeType)
+        o["oldPath"] = .string(oldPath)
+        o["newPath"] = .string(newPath)
+        return .object(o)
+    }
+
     public static func diff(_ ref: PullRequestRef, cursor: String? = nil, commit: String? = nil, path: String? = nil) -> JSONValue {
         var o = ref.json
         if let cursor { o["cursor"] = .string(cursor) }

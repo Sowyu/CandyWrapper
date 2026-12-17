@@ -86,6 +86,8 @@ public final class IssuesPageView: DSView {
     public var onHiddenProjects: (([String]) -> Void)?
     public var onLabels: (([String]) -> Void)?
     public var onAssignee: ((String?) -> Void)?
+    /// `issues.candidates` with a query on the scopes that search people past the listed ones (#50581).
+    public var assigneeSearch: ((String) async throws -> [PullRequestActor])?
     /// The Filters menu is opening: read the scopes' candidates.
     public var onFiltersOpen: (() -> Void)?
     public var onRefresh: (() -> Void)?
@@ -370,14 +372,19 @@ public final class IssuesPageView: DSView {
         labels.submenuSearch = MenuSearch(placeholder: "Search labels", filter: labelItems)
         labels.trailingDetail = chosen.isEmpty ? "Any" : chosen.count == 1 ? chosen[0] : "\(chosen.count) labels"
         items.append(labels)
+        // A tracker that lists only some people searches the rest, by name or email, as you type (#50581).
+        let search = assigneeSearch
+        let peopleSearch = HostedFilterSearch(kind: "assignees", maxLength: 320) { _, query in
+            guard !query.isEmpty, let search else { return PullRequestFilterOptions() }
+            return PullRequestFilterOptions(authors: try await search(query))
+        }
         let assigneeItems: @MainActor (String) -> [MenuItem] = { [weak self] query in
             let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
             var anyone = MenuItem.radio("Anyone", checked: m.assignee == nil) { [weak self] _ in self?.onAssignee?(nil) }
             anyone.icon = .layers
             anyone.closesOnClick = true
-            let found = m.assigneeCandidates.filter { matches(needle, [$0.login, $0.name]) }
-            var people = found.map { ($0.login, $0.name) }
-            if let a = m.assignee, !found.contains(where: { $0.login == a }) { people.insert((a, nil), at: 0) }
+            let people = IssuesPageView.assigneeChoices(m.assigneeCandidates, selected: m.assignee, query: needle,
+                                                        searched: needle.isEmpty ? [] : peopleSearch.answer(for: query).authors)
             var items = [anyone] + people.prefix(30).map { login, name in
                 var item = MenuItem.radio(login, checked: m.assignee == login) { [weak self] _ in self?.onAssignee?(login) }
                 item.trailingDetail = name
@@ -390,7 +397,7 @@ public final class IssuesPageView: DSView {
             return items
         }
         var assignee = MenuItem.submenu("Assignee", icon: .userRound, assigneeItems(""))
-        assignee.submenuSearch = MenuSearch(placeholder: "Search people", filter: assigneeItems)
+        assignee.submenuSearch = MenuSearch(placeholder: "Search people", reload: peopleSearch.reload, filter: assigneeItems)
         assignee.trailingDetail = m.assignee ?? "Anyone"
         items.append(assignee)
         MenuPopupView.show(items, from: filtersButton, placement: PopupPlacement(side: .bottom, align: .end, sideOffset: 4, fallbackAxisSide: .none))
@@ -473,6 +480,22 @@ public final class IssuesPageView: DSView {
         }
         y += 48
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(viewportHeight, y))
+    }
+
+    /// `issueFilterAssigneeChoices` (6360 IssueListFilterPickers.logic.ts:45-66): the chosen person first when no list
+    /// names them, the listed people, then those only the tracker's search found, which show whatever the query
+    /// matched, like an email. At most 30.
+    static func assigneeChoices(_ known: [PullRequestActor], selected: String?, query needle: String,
+                                searched: [PullRequestActor]) -> [(login: String, name: String?)] {
+        let found = Set(searched.map(\.login)), listed = Set(known.map(\.login))
+        var combined: [(login: String, name: String?)] = []
+        if let selected, !listed.contains(selected), !found.contains(selected) { combined.append((selected, nil)) }
+        combined += known.map { ($0.login, $0.name) }
+        combined += searched.filter { !listed.contains($0.login) }.map { ($0.login, $0.name) }
+        let matched = combined.filter { p in
+            needle.isEmpty || found.contains(p.login) || SearchFold.contains(p.login, needle) || SearchFold.contains(p.name ?? "", needle)
+        }
+        return Array(matched.prefix(30))
     }
 }
 

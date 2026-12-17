@@ -31,9 +31,13 @@ extension UnifiedDiff {
                   newLower(hunk) + hunk.newCount <= new.count else { throw ContextError.changed }
             for i in hunk.lines {
                 let line = self.lines[i], text = text(line)
-                if line.kind != .addition {
+                // A context line is checked on its new side only: with whitespace changes hidden it carries the new
+                // text over an old line that may differ in whitespace (`hidingWhitespaceChanges`).
+                if line.kind == .deletion {
                     guard line.oldNumber > 0, Int(line.oldNumber) <= old.count,
                           old[Int(line.oldNumber) - 1] == text else { throw ContextError.changed }
+                } else if line.kind == .context {
+                    guard line.oldNumber > 0, Int(line.oldNumber) <= old.count else { throw ContextError.changed }
                 }
                 if line.kind != .deletion {
                     guard line.newNumber > 0, Int(line.newNumber) <= new.count,

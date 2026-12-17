@@ -111,9 +111,15 @@ public final class DiffListView: DSView {
                 self.contextTasks[file] = nil
                 self.relayoutKeepingAnchor(previousDiff: previous)
                 self.onContextExpanded?()
+                if let p = self.pendingLineReveal {
+                    self.pendingLineReveal = nil
+                    _ = self.reveal(path: p.path, line: p.line, side: p.side, expands: false)
+                }
             } catch {
                 guard !Task.isCancelled, let self, self.contextGeneration == generation else { return }
                 self.contextTasks[file] = nil
+                // A failed load still leaves the reader at the file (#47643).
+                self.pendingLineReveal = nil
                 // Keep the control available for retry, as Pierre does on a failed load.
                 for case let row as DiffSeparatorView in self.visible.values where row.file == file {
                     row.setTooltip(error.localizedDescription)
@@ -284,10 +290,32 @@ public final class DiffListView: DSView {
         scrollTo(NSPoint(x: 0, y: min(y, max(0, frame.height - viewportHeight))))
     }
 
+    /// The collapsed gap holding `line`, nil when a hunk shows it. A removed line is always in a hunk (#45258), so
+    /// only a line on the new side, or an unchanged one named from the old side, opens anything: the old number
+    /// moves by the offset of the next hunk (`additionLine`).
+    static func gap(revealing line: Int, side: String, in file: UnifiedDiff.File) -> Int? {
+        let hunks = file.hunks
+        // A linked line comes from a URL like `#L9223372036854775807`; diff lines are Int32, so past that it is in no gap.
+        guard !hunks.isEmpty, line > 0, line <= Int(Int32.max) else { return nil }
+        var newLine = line
+        if side == "left" {
+            if hunks.contains(where: { line >= $0.oldStart && line < $0.oldStart + $0.oldCount }) { return nil }
+            if let next = hunks.first(where: { line < $0.oldStart + $0.oldCount }) { newLine = line + next.newStart - next.oldStart }
+            else if let last = hunks.last { newLine = line + last.newStart + last.newCount - last.oldStart - last.oldCount }
+        }
+        if hunks.contains(where: { newLine >= $0.newStart && newLine < $0.newStart + $0.newCount }) { return nil }
+        return hunks.firstIndex { newLine < $0.newStart } ?? hunks.count
+    }
+
+    /// A line asked of `reveal(path:line:side:)` while its file's contents load.
+    private var pendingLineReveal: (path: String, line: Int, side: String)?
+
     /// Opens `path` and scrolls `line` on `side` (`left` is the old file) under the header, as a
     /// linked diff line does (useCodeViewFileReveal.ts, #33989). False when the file or line is not here.
     @discardableResult
-    public func reveal(path: String, line: Int, side: String) -> Bool {
+    public func reveal(path: String, line: Int, side: String) -> Bool { reveal(path: path, line: line, side: side, expands: true) }
+
+    private func reveal(path: String, line: Int, side: String, expands: Bool) -> Bool {
         guard let file = diff.files.firstIndex(where: { $0.path == path }) else { return false }
         if collapsed.contains(file) { collapsed.remove(file); relayout(); onCollapsedChange?() }
         layoutSubtreeIfNeeded()
@@ -297,6 +325,13 @@ public final class DiffListView: DSView {
             return side == "left" ? lines[Int(i)].oldNumber : lines[Int(i)].newNumber
         }
         guard let row = rowLayout.rows.first(where: { $0.file == Int32(file) && $0.kind == .line && (number($0.left) == line || number($0.right) == line) }) else {
+            // A line outside every hunk: load the file and open its gap, then come back (useCodeViewFileReveal.ts at 6360).
+            if expands, let gap = Self.gap(revealing: line, side: side, in: diff.files[file]), expandsContext {
+                pendingLineReveal = (path, line, side)
+                expandContext(file: file, gap: gap, direction: .up, all: true)
+                if contextTasks[file] != nil { reveal(path: path, expand: true); return true }
+                pendingLineReveal = nil
+            }
             reveal(path: path)
             return false
         }

@@ -100,14 +100,15 @@ struct ThreadViewFidelityTests {
                     let row = ThreadDetailsPrRowView()
                     row.open.icons = [IconName.gitPullRequestArrow.definition]
                     row.open.iconColor = PullRequestStyle.color(.open)
-                    row.open.text = "Add login redirect"
+                    row.title = "Add login redirect"
                     row.numberText = "#42"
                     let (icon, color) = PullRequestStyle.checksState("passing")
                     row.checks.icon = icon.definition
                     row.checks.iconColor = color
+                    row.checks.text = "All checks passed"
                     row.action.text = "Merge"
                     row.action.tone = .primary
-                    row.frame = NSRect(x: 8, y: 8, width: 246, height: ThreadDetailsPrRowView.height)
+                    row.frame = NSRect(x: 8, y: 8, width: 246, height: row.preferredHeight(forWidth: 246))
                     row.layoutSubtreeIfNeeded()
                     canvas.addSubview(row)
                 } else if native["kind"] == "card" {

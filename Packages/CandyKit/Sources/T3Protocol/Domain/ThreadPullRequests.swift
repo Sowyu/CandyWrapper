@@ -370,6 +370,14 @@ public enum ThreadPullRequests {
         }
     }
 
+    /// `openFirstPullRequestListLines` (6360 client-runtime threadPullRequests.ts:161-169): chains with an open
+    /// layer (or one the host hasn't answered for) first, each group in `lines` order.
+    public static func openFirstLines(_ links: [ThreadPullRequestLink]) -> [Line] {
+        let all = lines(links)
+        let open = Set(all.filter { $0.link.snapshot == nil || $0.link.snapshot?.state == .open }.map(\.chain))
+        return all.filter { open.contains($0.chain) } + all.filter { !open.contains($0.chain) }
+    }
+
     /// `LINKED_PULL_REQUEST_SORTS` (6316 client-runtime threadPullRequests.ts:61, #56038).
     public enum Sort: String, CaseIterable, Sendable {
         case ready, blocked, updated, number
