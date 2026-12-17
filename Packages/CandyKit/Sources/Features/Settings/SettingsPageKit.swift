@@ -127,6 +127,9 @@ public final class SettingsPageContext {
     public var dictationSource: (() -> DictationAudioSource)?
     /// The environment runs on this Mac (`useIsClientHostEnvironment`), so dictation audio stays here.
     public var isClientHost: ((String) -> Bool)?
+    /// Apple Speech runs on this Mac (macOS 26 and later), and the locales it transcribes.
+    public var appleSpeechAvailable: (() -> Bool)?
+    public var appleSpeechLocales: (() async -> [String])?
     /// `desktopBridge.receiveProviderAuthCallback` (apps/desktop/src/ipc/methods/providerAuth.ts:16-38): opens
     /// ChatGPT's sign-in page, catches its loopback callback on this computer and returns the callback URL.
     public var receiveProviderAuthCallback: ((String) async throws -> String)?

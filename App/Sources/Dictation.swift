@@ -44,6 +44,9 @@ final class DictationSession {
     private var environmentId: String?
     /// A cloud destination: the environment forwards the recording to this provider with its stored key.
     private var cloud: (provider: String, model: String?)?
+    /// Apple Speech on this Mac: the locale it prepared, so the recording never leaves the Mac.
+    private var device = false
+    private var appleLocale: Locale?
     private var attach: ((URL) -> Void)?
     private var stream: SpeechStream?
     private var locale = "auto"
@@ -121,7 +124,7 @@ final class DictationSession {
     /// (`attachRecording`, useEnvironmentSpeechInput.ts:410-422).
     /// `inline`: the environment runs on this Mac, so a missing model downloads beside the mic instead of in a dialog.
     func start(owner: String, composer: ComposerView, environmentId: String?, grantFirstUse: Bool, inline: Bool = false,
-               cloud: (provider: String, model: String?)? = nil, attach: ((URL) -> Void)? = nil) {
+               cloud: (provider: String, model: String?)? = nil, device: Bool = false, attach: ((URL) -> Void)? = nil) {
         // A failed transcription keeps its audio: the next press sends it again (ComposerSpeechButton.tsx:107-110).
         if case .error(let code, _, _) = phase, code == "transcription-failed", ownerKey == owner, !samples.isEmpty, attach == nil {
             return transcribe()
@@ -137,12 +140,30 @@ final class DictationSession {
         self.composer = composer
         self.environmentId = environmentId
         self.cloud = attach == nil ? cloud : nil
+        self.device = attach == nil && device
+        self.appleLocale = nil
         self.attach = attach
         if grantFirstUse, let environmentId { ClientSettingsStore.shared.update(Speech.AudioChoice.environment(environmentId).patch) }
         set(.starting)
         work = Task { [weak self] in
             guard let self else { return }
-            if attach == nil, cloud != nil {
+            if attach == nil, device {
+                // Apple Speech prepares its locale first, downloading it on first use (browserVoiceInput.ts:189-211).
+                let language = ClientSettingsStore.shared.current["speechLanguage"].stringValue ?? "auto"
+                guard #available(macOS 26, *) else {
+                    return self.set(.error(code: "unavailable", message: AppleSpeech.Failure.unavailable.message, settings: true))
+                }
+                do {
+                    let prepared = try await AppleSpeech.prepare(language)
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    self.appleLocale = prepared
+                    self.locale = prepared.language.languageCode?.identifier ?? "auto"
+                } catch {
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    let failure = error as? AppleSpeech.Failure ?? .unavailable
+                    return self.set(.error(code: "unavailable", message: failure.message, settings: true))
+                }
+            } else if attach == nil, cloud != nil {
                 // Cloud recordings skip the model check and the stream: the key is checked when the upload lands
                 // (useEnvironmentSpeechInput.ts:629-632 at 6347).
                 let intent = ClientSettingsStore.shared.current["speechLanguage"].stringValue ?? "auto"
@@ -494,6 +515,8 @@ final class DictationSession {
     private func transcribe() {
         let owner = ownerKey
         let cloud = cloud
+        let appleLocale = device ? appleLocale : nil
+        let recorded = samples
         set(.transcribing)
         // Kept in `self.stream` too, so Escape while it transcribes closes the socket.
         let stream = self.stream
@@ -503,7 +526,10 @@ final class DictationSession {
             do {
                 // A stream that broke along the way falls back to the upload, which has the same samples.
                 var text: String
-                if let streamed = try? await stream?.finish() { text = streamed } else {
+                if let appleLocale {
+                    guard #available(macOS 26, *) else { throw AppleSpeech.Failure.unavailable }
+                    text = try await AppleSpeech.transcribe(wav: Speech.wav(samples: recorded), locale: appleLocale)
+                } else if let streamed = try? await stream?.finish() { text = streamed } else {
                     let path = cloud.map { Speech.cloudTranscribePath($0.provider, model: $0.model) } ?? Speech.transcribePath
                     text = try await self.request("POST", path, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
                 }
@@ -520,6 +546,9 @@ final class DictationSession {
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
                 let reason: String? = if case EnvironmentHTTPError.status(_, let body?) = error { body.reason ?? body.tag } else { nil }
                 let code = reason == "speech_busy" ? "still-transcribing" : "transcription-failed"
+                if appleLocale != nil {
+                    return self.set(.error(code: code, message: "Apple Speech could not transcribe.", settings: false))
+                }
                 if let cloud {
                     // Key and model problems are fixed in Settings › Voice; the rest can be retried with the same audio.
                     let fix = ["missing-key", "unreadable-key", "rejected-key", "model-unavailable"].contains(reason ?? "")
@@ -591,11 +620,11 @@ final class DictationSession {
             openVoiceSettings?()
         } else if code == "transcription-failed", !samples.isEmpty {
             transcribe()
-        } else if let owner = ownerKey, let composer, environmentId != nil || attach != nil {
-            let env = environmentId, attach = attach, cloud = cloud
+        } else if let owner = ownerKey, let composer, environmentId != nil || attach != nil || device {
+            let env = environmentId, attach = attach, cloud = cloud, device = device
             reset()
             set(.idle)
-            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false, cloud: cloud, attach: attach)
+            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false, cloud: cloud, device: device, attach: attach)
         }
     }
 
@@ -645,6 +674,11 @@ extension ComposerController {
         return provider.models.contains { $0.slug == selection.model && $0.supportsAudioInput }
     }
 
+    /// Apple Speech is chosen and this Mac has it (`onDevice`, useEnvironmentSpeechInput.ts:185 at 6347).
+    var dictationOnDevice: Bool {
+        Speech.AudioChoice(ClientSettingsStore.shared.current) == .device && AppleSpeech.isAvailable
+    }
+
     /// Raw audio is on and the model takes it: the mic records an attachment instead of a transcript.
     var dictationRawAudio: Bool {
         ClientSettingsStore.shared.current["voiceRawAudio"].boolValue == true && dictationAcceptsAudio
@@ -657,7 +691,7 @@ extension ComposerController {
         let owns = owner != nil && session.ownerKey == owner && session.phase != .idle
         // A recording can't outlive its draft (ownerChanged): switching drafts drops it.
         if !owns, session.phase != .idle, session.ownerKey != nil, session.isComposer(composer) { session.cancel() }
-        composer.showsDictation = owns || dictationRawAudio || dictationDestination != nil
+        composer.showsDictation = owns || dictationRawAudio || dictationDestination != nil || dictationOnDevice
         composer.dictation.phase = owns ? session.phase : .idle
         composer.dictation.isDisabled = !owns && session.phase != .idle
         composer.dictation.shortcutLabel = ActiveKeymap.label(for: "composer.dictation")
@@ -680,6 +714,7 @@ extension ComposerController {
             return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false,
                                  attach: { [weak self] url in self?.attachDroppedFiles([url]) })
         }
+        if dictationOnDevice { return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false, device: true) }
         guard let destination = dictationDestination else { return }
         // The first press with a model that takes audio records the choice as off and says where to turn it on
         // (useEnvironmentSpeechInput.ts:615-626).

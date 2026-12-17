@@ -115,6 +115,8 @@ extension SettingsController {
             return try await http.send("POST", path, body: body, contentType: "application/octet-stream", token: session.token)
         }
         c.dictationSource = { DictationSession.shared.makeSource() }
+        c.appleSpeechAvailable = { AppleSpeech.isAvailable }
+        c.appleSpeechLocales = { await AppleSpeech.supportedLocales() }
         c.isClientHost = { [weak self] env in
             ["127.0.0.1", "localhost", "::1"].contains(self?.environments.routeInUse(env)?.host ?? "")
         }

@@ -85,6 +85,7 @@
 		D97D87BA1FC8BBAB38BFE647 /* OpenInController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71BA027EC2BDC6A0154A676E /* OpenInController.swift */; };
 		DA045A39A44D87162AAD179E /* DesktopManagedController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6328A5E8DA411428DDB1363 /* DesktopManagedController.swift */; };
 		E1C507709202FD4039E66D29 /* CodexAuthCallbackReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08F7F6C5F7484632BD71DBDD /* CodexAuthCallbackReceiver.swift */; };
+		E5C05E7D5FB6AD65646685E8 /* AppleSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75407A324460913A58D2A041 /* AppleSpeech.swift */; };
 		EB553409D963038ED3B83B0E /* PullRequestCheckoutHandoffs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D08BDA122BC29AD958A671 /* PullRequestCheckoutHandoffs.swift */; };
 		EB723A0D9B32B7084AAF2531 /* RepositorySectionsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C44D4B891B34FB813E9AD6F /* RepositorySectionsController.swift */; };
 		EB86443F1218E9073AE558A0 /* T3ConnectController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B1A20A927434B822A78FBE /* T3ConnectController.swift */; };
@@ -136,6 +137,7 @@
 		71BA027EC2BDC6A0154A676E /* OpenInController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenInController.swift; sourceTree = "<group>"; };
 		723E79B2CB5A86C35793AE37 /* ProjectCloneController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCloneController.swift; sourceTree = "<group>"; };
 		7464DFC6714D57582751B667 /* ThreadNotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadNotificationCoordinator.swift; sourceTree = "<group>"; };
+		75407A324460913A58D2A041 /* AppleSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSpeech.swift; sourceTree = "<group>"; };
 		7934A17F7A7127FBCCE768B7 /* WorkspaceFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFocus.swift; sourceTree = "<group>"; };
 		7D6B2CDA8C1F9CE6535E0281 /* PaletteCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteCommands.swift; sourceTree = "<group>"; };
 		7FBAA6B0719E3E582513EAF9 /* TerminalController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalController.swift; sourceTree = "<group>"; };
@@ -228,6 +230,7 @@
 			children = (
 				94B3C485C72229F33DBF2C8C /* AddProjectToMachineController.swift */,
 				A0ACDB71C0AB4AD9E24120A0 /* AppDelegate.swift */,
+				75407A324460913A58D2A041 /* AppleSpeech.swift */,
 				B45A4AF73DCE28967A5B7B5E /* BrowserController.swift */,
 				08F7F6C5F7484632BD71DBDD /* CodexAuthCallbackReceiver.swift */,
 				56396DA448A1952FDC05BF3E /* ComposerController.swift */,
@@ -445,6 +448,7 @@
 			files = (
 				465C7E33430B6D30F8D83E09 /* AddProjectToMachineController.swift in Sources */,
 				D04967BBAD49F7F1B64DD6CC /* AppDelegate.swift in Sources */,
+				E5C05E7D5FB6AD65646685E8 /* AppleSpeech.swift in Sources */,
 				237342D7C8F16250C670D589 /* BrowserController.swift in Sources */,
 				E1C507709202FD4039E66D29 /* CodexAuthCallbackReceiver.swift in Sources */,
 				95C9CA154F0B56C69199D763 /* ComposerController.swift in Sources */,

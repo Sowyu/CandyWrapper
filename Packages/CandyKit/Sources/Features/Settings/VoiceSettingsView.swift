@@ -51,6 +51,19 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
     private var cloudModal: ModalHost?
 
+    /// The locales Apple Speech transcribes, read once Apple Speech is chosen.
+    private var appleSpeechLocales: [String]?
+
+    private func loadAppleSpeechLocales() {
+        guard appleSpeechLocales == nil, let load = context.appleSpeechLocales else { return }
+        appleSpeechLocales = []
+        Task { @MainActor [weak self] in
+            let locales = await load()
+            self?.appleSpeechLocales = locales
+            self?.refresh()
+        }
+    }
+
     /// The read-aloud catalog for `provider:environmentId`, and whether that environment holds the provider's key.
     var readAloudCatalog: (key: String, catalog: ReadAloudSynthesis.Catalog?, failed: Bool, hasKey: Bool?)?
 
@@ -333,12 +346,21 @@ public final class VoiceSettingsView: ScopedSettingsPage {
             // environment stands in, or "Not set".
             var labels = ["Off"], glyphs: [IconDefinition?] = [DictationIcons.micOff]
             values = [.off]
+            var groups: [Int: String] = [:]
+            // "On this Mac": Apple Speech where macOS 26 offers it, or kept visible while chosen (VoiceSettingsPanel.tsx:1634-1647).
+            let appleSpeech = self.context.appleSpeechAvailable?() == true
+            if appleSpeech || choice == .device {
+                groups[labels.count] = "On this Mac"
+                labels.append(appleSpeech ? "Apple Speech" : "Apple Speech (unavailable)")
+                glyphs.append(IconName.laptop.definition)
+                values.append(.device)
+            }
+            if !envs.isEmpty { groups[labels.count] = "On an environment" }
             for env in envs {
                 labels.append(env.label)
                 glyphs.append(IconName.monitor.definition)
                 values.append(.environment(env.id))
             }
-            var groups: [Int: String] = envs.isEmpty ? [:] : [1: "On an environment"]
             // "Cloud via <environment>" for each environment that forwards, only on servers that announce it.
             for env in self.cloudForwarders {
                 groups[labels.count] = "Cloud via \(env.label)"
@@ -387,17 +409,22 @@ public final class VoiceSettingsView: ScopedSettingsPage {
             case .unset:
                 destinationSelect.selectedIndex = nil
                 chosenLabel = described.id.flatMap { id in envs.first { $0.id == id }?.label } ?? "Not set"
+            case .device:
+                destinationSelect.selectedIndex = values.firstIndex(of: .device)
+                chosenLabel = appleSpeech ? "Apple Speech" : "Apple Speech (unavailable)"
             case .off, .unsupported:
                 destinationSelect.selectedIndex = 0
                 chosenLabel = "Off"
             }
             destinationSelect.placeholder = chosenLabel
             destinationSelect.valueLabels = labels.indices.map { i in i == destinationSelect.selectedIndex ? chosenLabel : labels[i] }
-            let icon: String = if case .cloud(_, let p, _) = choice { p } else { described.id == nil ? "off" : "environment" }
+            let icon: String = if case .cloud(_, let p, _) = choice { p } else if choice == .device { "device" }
+                else { described.id == nil ? "off" : "environment" }
             if icon != destinationIcon {
                 destinationIcon = icon
                 destinationSelect.leading = switch icon {
                 case "off": IconView(definition: DictationIcons.micOff, size: 16, color: Themed.color(\.foreground))
+                case "device": IconView(definition: IconName.laptop.definition, size: 16, color: Themed.color(\.foreground))
                 case "environment": IconView(definition: IconName.monitor.definition, size: 16, color: Themed.color(\.foreground))
                 default: CloudVoiceIcons.view(icon)
                 }
@@ -450,13 +477,18 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                 }
             }
             let isCloud: Bool = if case .cloud = choice { true } else { false }
-            language.isHidden = !isCloud && (described.id == nil || (status != nil && status?.supported != true))
-            // The languages the select offers: the model's, or every cloud API's shared hints (`cloudSpeechLanguages`).
-            let offered: (languages: [String], detects: Bool, detail: String)? = isCloud
+            let isDevice = choice == .device
+            if isDevice { self.loadAppleSpeechLocales() }
+            language.isHidden = !isCloud && !isDevice && (described.id == nil || (status != nil && status?.supported != true))
+            // The languages the select offers: the model's, every cloud API's shared hints (`cloudSpeechLanguages`), or
+            // the locales Apple Speech knows.
+            let offered: (languages: [String], detects: Bool, detail: String)? = isDevice
+                ? (self.appleSpeechLocales ?? [], true, "Automatic uses your Mac’s language. The first use of a language downloads it.")
+                : isCloud
                 ? (Speech.cloudLanguages, true, "The provider detects your language automatically.")
                 : status.flatMap { s in s.supported ? (s.languages, s.supportsLanguageDetection,
                                                        s.supportsLanguageDetection ? "\(s.model) detects the language automatically." : "\(s.model) uses one fixed language.") : nil }
-            if loadingStatus, !isCloud {
+            if loadingStatus, !isCloud, !isDevice {
                 language.detail = "Checking which languages the model supports…"
                 languageSelect.isEnabled = false
                 languageSelect.options = [""]

@@ -174,7 +174,9 @@ public enum Speech {
         /// A cloud provider the environment forwards audio to (`kind: "cloud"`, contracts settings.ts:415-431). OpenRouter
         /// names its model, since it has no default.
         case cloud(environmentId: String, provider: String, model: String?)
-        /// A destination this app can't send to yet (Apple Speech), which T3 desktop may have written.
+        /// Apple Speech on this Mac (`kind: "device"`, voiceConsent.ts:21-25 at 6347): the audio never leaves it.
+        case device
+        /// A destination this app doesn't know, from a newer T3.
         case unsupported
 
         public init(_ client: ClientSettings) {
@@ -184,6 +186,7 @@ public enum Speech {
             if raw == .null { self = .unset }
             else if raw.stringValue == "off" { self = .off }
             else if destination?["kind"]?.stringValue == "environment", let id { self = .environment(id) }
+            else if destination?["kind"]?.stringValue == "device" { self = .device }
             else if destination?["kind"]?.stringValue == "cloud", let id, let provider = destination?["provider"]?.stringValue,
                     Speech.cloudProviders.contains(provider), provider != "openrouter" || destination?["model"]?.stringValue != nil {
                 self = .cloud(environmentId: id, provider: provider, model: provider == "openrouter" ? destination?["model"]?.stringValue : nil)
@@ -197,6 +200,8 @@ public enum Speech {
             switch self {
             case .unset, .unsupported: return ["voiceAudioGrant": .null]
             case .off: return ["voiceAudioGrant": .string("off")]
+            case .device:
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(["kind": .string("device")])])]
             case .environment(let id):
                 return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(["kind": .string("environment"), "environmentId": .string(id)])])]
             case .cloud(let id, let provider, let model):
@@ -221,7 +226,7 @@ public enum Speech {
         switch choice {
         case .environment(let id), .cloud(let id, _, _): (id, false)
         case .unset: primaryTranscribesHere ? (primaryId, true) : (nil, false)
-        case .off, .unsupported: (nil, false)
+        case .off, .device, .unsupported: (nil, false)
         }
     }
 

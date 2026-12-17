@@ -20,6 +20,14 @@ struct SpeechCloudTests {
         #expect(Speech.destination(routed, primaryId: "p", primaryTranscribesHere: true) == ("e", false))
     }
 
+    /// Apple Speech's grant stays on this device (voiceConsent.ts:21-25) and transcribes on no environment.
+    @Test func deviceGrantRoundTrips() {
+        #expect(choice(["kind": .string("device")]) == .device)
+        #expect(Speech.AudioChoice(ClientSettings(decoding: .object(Speech.AudioChoice.device.patch))) == .device)
+        #expect(Speech.destination(.device, primaryId: "p", primaryTranscribesHere: true) == (nil, false))
+        #expect(Speech.AudioChoice.device.environmentId == nil)
+    }
+
     @Test func keysAndPaths() {
         #expect(Speech.isApiKey("  sk-abc_123  "))
         #expect(!Speech.isApiKey(""))

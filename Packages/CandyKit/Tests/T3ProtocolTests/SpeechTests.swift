@@ -112,7 +112,7 @@ struct SpeechTests {
         client.apply(Speech.AudioChoice.off.patch)
         #expect(Speech.AudioChoice(client) == .off)
         client.apply(["voiceAudioGrant": .object(["id": .string("x"), "destination": .object(["kind": .string("device")])])])
-        #expect(Speech.AudioChoice(client) == .unsupported)
+        #expect(Speech.AudioChoice(client) == .device)
     }
 
     @Test func firstUseFallsBackToTheEnvironmentOnThisMac() {
