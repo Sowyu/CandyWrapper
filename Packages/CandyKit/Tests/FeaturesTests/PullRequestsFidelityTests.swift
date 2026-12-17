@@ -61,6 +61,8 @@ struct PullRequestsFidelityTests {
         case "detail-header":
             var d = try PullRequestFixtures.detail()
             d.state = "open"; d.mergedAt = nil; d.closedAt = nil
+            // Another test may have scrolled this pull request, and the Summary reopens where it was left.
+            PullRequestSummaryView.memory[d.url] = nil
             // Tall enough that the floating composer button falls below the captured header.
             let view = PullRequestDetailView(frame: NSRect(x: 8, y: 8, width: size.width, height: 600))
             view.nowMs = nowMs
