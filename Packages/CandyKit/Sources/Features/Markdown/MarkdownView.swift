@@ -74,6 +74,7 @@ public final class MarkdownView: DSView {
     /// A link that stays in the message: a `details` summary (`candy-details:`) toggles its block. True when handled.
     func followInternalLink(_ url: URL) -> Bool {
         if url.scheme == nil, url.absoluteString.hasPrefix("#") {
+            if let onFragment { onFragment(url.absoluteString); return true }
             // T3 never follows the fragment itself; it scrolls the target to the top (`handleMarkdownFragmentClick`,
             // markdownFragments.ts:55-72), and a link to nothing does nothing.
             if let y = fragmentTop(url.absoluteString), let clip = enclosingScrollView?.contentView {
@@ -88,6 +89,8 @@ public final class MarkdownView: DSView {
         onHeightChange?()
         return true
     }
+    /// A `#fragment` link, for a host that shows this view as one piece of a longer document.
+    var onFragment: ((String) -> Void)?
     /// The y of the element `href` (`#…`) names in this message, in drawing order (`MarkdownFragments.target`).
     func fragmentTop(_ href: String) -> CGFloat? {
         guard bounds.width > 0 else { return nil }
@@ -1399,6 +1402,12 @@ public final class MarkdownView: DSView {
         return true
     }
 
+    /// Select All in a file preview: the whole text drawn as selected, with no toolbar.
+    func selectAllText() {
+        assistantRange = NSRange(location: 0, length: (selectionText as NSString).length)
+        needsDisplay = true
+    }
+
     public func clearAssistantSelection() {
         let hadSelection = assistantRange != nil
         selectionAnchor = nil; assistantRange = nil
@@ -1697,6 +1706,24 @@ public final class MarkdownView: DSView {
             }
         }
         return nil
+    }
+
+    /// The bottom of each find match's last line, in order; nil for a match in a diagram's hidden source, which has no
+    /// box on screen. Unlike `activeFindRect`, it switches no diagram to its source.
+    func findMatchBottoms() -> [CGFloat?] {
+        guard !threadFindQuery.isEmpty, bounds.width > 0 else { return [] }
+        var out: [CGFloat?] = []
+        for item in layout(forWidth: bounds.width).items {
+            switch item {
+            case .text(let box, let origin):
+                for range in box.findRanges(threadFindQuery) {
+                    out.append(box.spans(range).last.map { origin.y + box.lineTop(baseline: $0.baseline) + box.lineHeight(baseline: $0.baseline) })
+                }
+            case .hiddenText(let code, _): out += Array(repeating: nil, count: ThreadFindText.count(code, threadFindQuery))
+            default: break
+            }
+        }
+        return out
     }
 
     /// How many find matches this message shows (the plan card's preview decides whether to open).

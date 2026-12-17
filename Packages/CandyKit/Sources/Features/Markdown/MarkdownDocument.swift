@@ -12,9 +12,10 @@ public struct MarkdownDocument: Sendable, Equatable {
 
     /// `preservesLineBreaks`: soft breaks become line breaks, as T3 does for user messages (`remark-breaks`).
     /// `math`: read TeX formulas as T3 does with "Render math" on (`remark-math`, ChatMarkdown.tsx); off, they stay text.
-    public init(parsing markdown: String, preservesLineBreaks: Bool = false, math: Bool = false) {
+    /// `headingIDs` false leaves headings bare, for a piece of a long file whose ids count the whole file.
+    public init(parsing markdown: String, preservesLineBreaks: Bool = false, math: Bool = false, headingIDs: Bool = true) {
         blocks = Self.parseBlocks(Substring(markdown), preservesLineBreaks: preservesLineBreaks, math: math)
-        if MarkdownFragments.mayLinkFragments(markdown) { blocks = MarkdownFragments.applyHeadingIDs(blocks) }
+        if headingIDs, MarkdownFragments.mayLinkFragments(markdown) { blocks = MarkdownFragments.applyHeadingIDs(blocks) }
     }
 
     private static func parseBlocks(_ source: Substring, preservesLineBreaks: Bool, math: Bool) -> [MarkdownBlock] {

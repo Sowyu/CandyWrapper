@@ -295,6 +295,8 @@ public final class FileSurfaceView: DSView {
 
     /// The PDF shown, which takes Mod+F when the surface has the keys.
     public var pdfView: PDFFileView? { body as? PDFFileView }
+    /// Rendered Markdown, which takes Mod+F the same way (RenderedMarkdownFind.tsx `preview.find` at 6347).
+    public var markdownPreview: ChunkedMarkdownFileView? { body as? ChunkedMarkdownFileView }
 
     /// The text the editor holds now (unsaved edits included).
     public var currentText: String? { code?.text }
@@ -408,9 +410,8 @@ public final class FileSurfaceView: DSView {
                 view = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
             } else if kind == .markdown, rendered {
                 // Past the 1 MB read, T3 renders Markdown in pieces (LargeFilePreview.tsx:71-87 at 5258).
-                view = truncated || bytes > Self.largeFileBytes
-                    ? ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd))
-                    : MarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd))
+                view = ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd),
+                                               whole: !truncated && bytes <= Self.largeFileBytes)
             } else if case .table(let d) = kind, rendered {
                 let table = DelimitedTableView(text: text, delimiter: d)
                 if table.truncated, notice.isHidden {
@@ -813,34 +814,6 @@ extension FileSurfaceView {
         let folder = String(path[...i])
         guard let cwd else { return folder }
         return FileLinks.resolveAgainst(folder, cwd: cwd)
-    }
-}
-
-/// Rendered Markdown (FileMarkdownPreview.tsx): ChatMarkdown in `mx-auto max-w-4xl px-6 py-5`.
-final class MarkdownFileView: NSView {
-    let scroll = NSScrollView()
-    let markdown = MarkdownView()
-    let document = FlippedFileView()
-    init(markdown text: String, cwd: String?, imageBase: String? = nil) {
-        super.init(frame: .zero)
-        markdown.cwd = cwd
-        markdown.imageBaseDir = imageBase
-        markdown.setMarkdown(MarkdownFrontmatter.mask(text))
-        document.addSubview(markdown)
-        scroll.documentView = document
-        scroll.useT3Scrollbars(.overlay) // a ScrollArea (FilePreviewPanel.tsx:989)
-        scroll.drawsBackground = false
-        addSubview(scroll)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func layout() {
-        super.layout()
-        scroll.frame = bounds
-        let width = min(896, bounds.width)
-        let inner = max(0, width - 48)
-        let h = markdown.height(forWidth: inner)
-        markdown.frame = NSRect(x: (bounds.width - width) / 2 + 24, y: 20, width: inner, height: h)
-        document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, h + 40))
     }
 }
 

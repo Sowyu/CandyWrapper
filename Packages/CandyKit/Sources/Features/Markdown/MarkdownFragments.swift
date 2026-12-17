@@ -38,20 +38,41 @@ enum MarkdownFragments {
 
     /// Gives every heading without an id an empty anchor run carrying its generated id.
     static func applyHeadingIDs(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
-        var taken = Set<String>()
-        blocks.forEach { visitRuns($0) { runs in for run in runs { if let id = run.extras?.anchor { taken.insert(id) } } } }
+        var namer = HeadingNamer(taken: explicitIDs(blocks))
+        return assignHeadingIDs(blocks) { namer.id(for: $0) }
+    }
+
+    /// Every id raw HTML sets in `blocks`, in document order.
+    static func explicitIDs(_ blocks: [MarkdownBlock]) -> [String] {
+        var ids: [String] = []
+        blocks.forEach { visitRuns($0) { runs in for run in runs { if let id = run.extras?.anchor { ids.append(id) } } } }
+        return ids
+    }
+
+    /// `rehypeHeadingIds`' counter, kept across the pieces of a long file so a repeated heading in a later piece gets
+    /// the suffix it gets in the whole document (#52927), and an id raw HTML sets anywhere is taken (#53186).
+    struct HeadingNamer {
+        var taken: Set<String>
         var next: [String: Int] = [:]
+        init(taken: some Sequence<String>) { self.taken = Set(taken) }
+        mutating func id(for slug: String) -> String {
+            var count = next[slug] ?? 0
+            var id = MarkdownFragments.prefix + slug
+            while taken.contains(id) { count += 1; id = "\(MarkdownFragments.prefix)\(slug)-\(count)" }
+            next[slug] = count
+            taken.insert(id)
+            return id
+        }
+    }
+
+    /// Gives each heading without an id the id `name` returns for its slug, in document order; nil leaves it bare.
+    static func assignHeadingIDs(_ blocks: [MarkdownBlock], _ name: (String) -> String?) -> [MarkdownBlock] {
         func ids(_ block: MarkdownBlock) -> MarkdownBlock {
             switch block {
             case .heading(let level, var runs):
                 guard runs.first?.extras?.anchor == nil else { return block }
                 let slug = slug(runs.map { $0.isBreak ? " " : $0.text }.joined())
-                guard !slug.isEmpty else { return block }
-                var count = next[slug] ?? 0
-                var id = prefix + slug
-                while taken.contains(id) { count += 1; id = "\(prefix)\(slug)-\(count)" }
-                next[slug] = count
-                taken.insert(id)
+                guard !slug.isEmpty, let id = name(slug) else { return block }
                 var marker = InlineRun(text: "")
                 var e = InlineExtras(); e.anchor = id
                 marker.extras = e
