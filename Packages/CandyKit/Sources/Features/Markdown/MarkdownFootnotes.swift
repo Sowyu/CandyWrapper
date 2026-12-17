@@ -78,6 +78,35 @@ enum MarkdownFootnotes {
         return linked + [.container(section)]
     }
 
+    /// How a piece of a long file shows footnotes (`MarkdownExtensions.footnotes`, 6360 wordsHast.ts:57-63): `omit` drops
+    /// the piece's own section, `omitSeeded` also drops the leading paragraph of earlier calls that numbers this
+    /// piece's calls as the whole file does, and `only` keeps just the section, for the one at the file's end.
+    enum Mode: Sendable, Equatable { case omit, omitSeeded, only }
+
+    /// `applyFootnoteMode` (6360 wordsHast.ts:1540-1560).
+    static func applying(_ mode: Mode, to blocks: [MarkdownBlock]) -> [MarkdownBlock] {
+        func isSection(_ block: MarkdownBlock) -> Bool {
+            if case .container(let c) = block, c.kind == .footnotes { return true }
+            return false
+        }
+        if mode == .only { return blocks.filter(isSection) }
+        var droppedSeed = mode != .omitSeeded
+        return blocks.filter { block in
+            if isSection(block) { return false }
+            if !droppedSeed, case .paragraph(let runs) = block, isSeed(runs) { droppedSeed = true; return false }
+            return true
+        }
+    }
+
+    /// A paragraph of footnote calls and spaces only.
+    private static func isSeed(_ runs: [InlineRun]) -> Bool {
+        var hasCall = false
+        for run in runs {
+            if run.extras?.footnote == true { hasCall = true } else if !run.text.allSatisfy(\.isWhitespace) { return false }
+        }
+        return hasCall
+    }
+
     /// mdast-util-to-hast writes `↩<sup>2</sup>` for a second call.
     private static func superscript(_ n: Int) -> String {
         let digits = Array("⁰¹²³⁴⁵⁶⁷⁸⁹")

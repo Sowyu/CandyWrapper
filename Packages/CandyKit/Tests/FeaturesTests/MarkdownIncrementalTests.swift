@@ -192,6 +192,27 @@ struct MarkdownIncrementalTests {
         }
     }
 
+    /// 6360 markdownStreamBlocks.test.ts (e48d63b16a): code blocks in list items, closed at odd indents or by a tab,
+    /// keep the heading ids and blocks after them as the full parse has them.
+    @Test(arguments: [
+        "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
+        "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
+        "## Install\n\n[Plugin](#install-1)\n\n- item\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
+        "Intro.\n\nRead this.\n\n- Step 1\n\n    ```sh\n    bun install\n    ```\n\n- Step 2\n\n  ```\n\t<div>\n  ```",
+    ])
+    func listCodeBlocksStreamLikeTheFullParse(text: String) {
+        var previous: MarkdownDocument.Incremental?
+        var index = text.startIndex
+        while true {
+            let prefix = String(text[..<index])
+            previous = MarkdownDocument.parse(prefix, extending: previous)
+            #expect(previous?.document == MarkdownDocument(parsing: prefix), "\(prefix.debugDescription)")
+            if previous?.document != MarkdownDocument(parsing: prefix) { return }
+            if index == text.endIndex { break }
+            index = text.index(after: index)
+        }
+    }
+
     /// The settled message parses whole even when its text equals the last streamed text.
     @Test func settledTextParsesWhole() {
         let text = "Intro\n\n  ```\nfoo\n     ```\n\nText\n```\n"

@@ -170,4 +170,29 @@ struct ChunkedMarkdownFindTests {
         #expect(view.live[last] != nil)
         #expect(view.scroll.contentView.bounds.minY > 100_000)
     }
+
+    /// 6360 ChunkedMarkdown.tsx: footnotes number across the file and show once, in a section after the last piece,
+    /// and call and back links reach the piece that holds their target.
+    @Test func footnotesNumberAcrossPiecesAndLinkBetweenThem() async throws {
+        let text = "Intro[^a]\n\n" + longFile() + "\nEnd[^b] and again[^a]\n\n[^a]: Note A.\n[^b]: Note B.\n"
+        let view = ChunkedMarkdownFileView(markdown: text, cwd: "/repo")
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        await ready(view)
+        let index = try #require(view.index)
+        let pieces = view.chunks.count
+        #expect(pieces > 2 && view.rowCount == pieces + 1)
+        #expect(index.text[pieces].contains("Note A") && index.text[pieces].contains("Note B"))
+        #expect(!index.text[..<pieces].contains { $0.contains("Note A") })
+        #expect(index.text[0].hasPrefix("Intro1"))
+        // Without the seed of earlier calls the last piece would number b first.
+        #expect(index.text[pieces - 1].contains("End2 and again1"))
+        #expect(index.fragment("#user-content-fn-b")?.piece == pieces)
+        #expect(index.fragment("#user-content-fnref-a")?.piece == 0)
+        #expect(index.fragment("#user-content-fnref-a-2")?.piece == pieces - 1)
+        view.layoutSubtreeIfNeeded()
+        view.followFragment("#user-content-fn-a")
+        #expect(view.live[pieces] != nil)
+        view.followFragment("#user-content-fnref-a")
+        #expect(view.scroll.contentView.bounds.minY < 600)
+    }
 }
