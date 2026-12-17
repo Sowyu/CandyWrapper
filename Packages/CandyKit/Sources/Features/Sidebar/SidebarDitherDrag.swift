@@ -34,6 +34,9 @@ enum SidebarDitherDropPlanner {
         var header: Int
         var rows: [Int]
         var expanded: Bool
+        /// An Active thread group's section: its id and all its members, hidden ones included.
+        var group: String? = nil
+        var members: [ThreadId] = []
     }
 
     static func sections(_ items: [SidebarItem]) -> [Section] {
@@ -41,6 +44,9 @@ enum SidebarDitherDropPlanner {
         for (i, item) in items.enumerated() {
             switch item {
             case .projectHeader(let h): out.append(Section(key: h.key, isPinned: h.isPinned, header: i, rows: [], expanded: h.expanded))
+            // Each Active group is a section of its own; a pinned group's heading sits inside Pinned.
+            case .groupHeader(let h) where h.section == .active:
+                out.append(Section(key: h.key, isPinned: false, header: i, rows: [], expanded: !h.collapsed, group: h.groupId, members: h.memberIds))
             case .row(let r) where r.inProjectSection && !out.isEmpty: out[out.count - 1].rows.append(i)
             case .shelfHeader: return out // shelves end the sections
             default: break
@@ -55,9 +61,18 @@ enum SidebarDitherDropPlanner {
         if case .row(let r) = items[i] { r.id } else { nil }
     }
 
-    /// The rows shown in a section, by the list's own sections (what `planSortDrop` compares against).
+    /// The threads listed in a section, a collapsed group's hidden members included (what `planSortDrop` compares
+    /// against).
     static func shown(_ items: [SidebarItem], _ section: SidebarSection) -> [ThreadId] {
-        items.compactMap { if case .row(let r) = $0, r.section == section { r.id } else { nil } }
+        var order: [ThreadId] = [], seen = Set<ThreadId>()
+        for item in items {
+            switch item {
+            case .groupHeader(let h) where h.section == section: for m in h.memberIds where seen.insert(m).inserted { order.append(m) }
+            case .row(let r) where r.section == section: if seen.insert(r.id).inserted { order.append(r.id) }
+            default: break
+            }
+        }
+        return order
     }
 
     /// A thread dragged to `y`. `ownSection` is the group key of the thread's project.
@@ -71,28 +86,43 @@ enum SidebarDitherDropPlanner {
             guard model.section != .settled else { return nil }
             return SidebarDitherDrop(lineY: nil, action: .thread(SidebarDropTarget(section: .settled, pinnedOrder: pinned, activeOrder: active)))
         }
-        for s in sections(items) where s.isPinned || s.key == ownSection {
+        // A thread joins an Active group dropped in its section, even a collapsed one, and leaves it dropped in its
+        // project's (6316 Sidebar.logic.ts:297-460); in Pinned it keeps its group.
+        let ownGroup = model.groupOutline?.groupId
+        for s in sections(items) where s.isPinned || s.key == ownSection || s.group != nil {
             let rows = s.expanded ? s.rows : []
-            guard !rows.isEmpty || s.isPinned, y >= tops[s.header], y <= bottom(rows.last ?? s.header, items, tops) + SidebarListView.gap else { continue }
+            guard !rows.isEmpty || s.isPinned || s.group != nil, y >= tops[s.header],
+                  y <= bottom(rows.last ?? s.header, items, tops) + SidebarListView.gap else { continue }
             let others = rows.filter { id($0, items) != dragged }
             // The boundaries between the rows that stay: before each, and after the last.
             var slots: [(y: CGFloat, at: Int)] = others.enumerated().map { (tops[$1] - SidebarListView.gap / 2, $0) }
             slots.append(((others.last.map { bottom($0, items, tops) } ?? bottom(s.header, items, tops)) + SidebarListView.gap / 2, others.count))
             guard let slot = slots.min(by: { abs($0.y - y) < abs($1.y - y) }) else { return nil }
             let ids = others.compactMap { id($0, items) }
-            let target: SidebarDropTarget
+            var target: SidebarDropTarget
             if s.isPinned {
                 var order = pinned.filter { $0 != dragged }
                 order.insert(dragged, at: slot.at < ids.count ? order.firstIndex(of: ids[slot.at]) ?? order.count : order.count)
                 target = SidebarDropTarget(section: .pinned, pinnedOrder: order, activeOrder: active.filter { $0 != dragged })
+                target.group = ownGroup
                 if model.section == .pinned && order == pinned { return nil }
             } else {
-                guard !ids.isEmpty else { return nil }
                 var order = active.filter { $0 != dragged }
-                let at = slot.at < ids.count ? order.firstIndex(of: ids[slot.at]) : order.firstIndex(of: ids[ids.count - 1]).map { $0 + 1 }
+                let at: Int?
+                if slot.at < ids.count {
+                    at = order.firstIndex(of: ids[slot.at])
+                } else if let last = ids.last {
+                    at = order.firstIndex(of: last).map { $0 + 1 }
+                } else if let first = s.members.first(where: { $0 != dragged }) {
+                    // A collapsed group's rows are hidden: the thread lists first in it.
+                    at = order.firstIndex(of: first)
+                } else {
+                    return nil
+                }
                 order.insert(dragged, at: at ?? order.count)
                 target = SidebarDropTarget(section: .active, pinnedOrder: pinned.filter { $0 != dragged }, activeOrder: order)
-                if model.section == .active && order == active { return nil }
+                target.group = s.group
+                if model.section == .active && order == active && target.group == ownGroup { return nil }
             }
             return SidebarDitherDrop(lineY: slot.y, action: .thread(target))
         }

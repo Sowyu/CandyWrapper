@@ -776,9 +776,30 @@ final class Environments {
     /// reaches the command's sequence (`createOptimisticThreadLifecycle`).
     @discardableResult
     func dispatch(_ threadId: ThreadId, _ payload: JSONValue, optimistic update: OptimisticThreadUpdate? = nil) async throws -> JSONValue {
-        guard let env = threadId.environmentId else { throw CommandError.notConnected }
-        let token = update.map { optimistic.begin($0, threadId: threadId.localId, environmentId: env) }
-        if token != nil { reapplyOptimistic(env) }
+        try await dispatch(threadId, payload, begun: update.flatMap { beginOptimistic($0, threadId: threadId) })
+    }
+
+    /// Shows `update` now for a command sent later with `dispatch(_:_:begun:)`, as T3's drop shows a thread's new
+    /// group while the order keys go out first (Sidebar.tsx:2713-2723 at 6316).
+    func beginOptimistic(_ update: OptimisticThreadUpdate, threadId: ThreadId) -> Int? {
+        guard let env = threadId.environmentId else { return nil }
+        let token = optimistic.begin(update, threadId: threadId.localId, environmentId: env)
+        reapplyOptimistic(env)
+        return token
+    }
+
+    /// Takes back an update begun with `beginOptimistic` whose command was never sent.
+    func cancelOptimistic(_ token: Int, threadId: ThreadId) {
+        optimistic.cancel(token)
+        if let env = threadId.environmentId { reapplyOptimistic(env) }
+    }
+
+    @discardableResult
+    func dispatch(_ threadId: ThreadId, _ payload: JSONValue, begun token: Int?) async throws -> JSONValue {
+        guard let env = threadId.environmentId else {
+            if let token { optimistic.cancel(token) }
+            throw CommandError.notConnected
+        }
         do {
             let result = try await request(env, "orchestration.dispatchCommand", payload)
             if let token {
