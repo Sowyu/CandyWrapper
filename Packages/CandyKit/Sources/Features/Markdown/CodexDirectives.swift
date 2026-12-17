@@ -274,7 +274,8 @@ public enum CodexDirectives {
         if name == citationName { return citationMarkdown(attributes) }
         // A follow-up shows its label, which may hold citations of its own.
         guard let label, attributes["prompt"].map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) == true,
-              !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              // A label that shows nothing, like a lone HTML comment, keeps the directive as written (#43471).
+              !label.replacing(#/<!--[\s\S]*?-->/#, with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let shown = depth < 8 ? String(rewrite(Substring(label), labelEscapes: labelEscapes, depth: depth + 1, template: template)) : label
         return labelEscapes ? escapingBlockStart(shown) : shown
     }

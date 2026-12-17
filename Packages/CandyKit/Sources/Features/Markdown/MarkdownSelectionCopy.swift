@@ -3,7 +3,7 @@ import Foundation
 /// A selection in a reply copies as Markdown, as 6316's `chatMarkdownClipboardPayload` serializes the rendered
 /// fragment (markdown-clipboard.ts:1320-1372): inline markers, links, headings, quotes, list markers and footnotes,
 /// with blank lines between blocks, and code as shown.
-// ponytail: no text/html flavor outside tables, no alerts or details inside a selection, and no drive-path or `$` escapes; port
+// ponytail: no text/html flavor outside tables, no details inside a selection, and no drive-path escapes; port
 // those from markdown-clipboard.ts when a paste needs them
 enum MarkdownSelectionCopy {
     static let bold = 1, italic = 2, strike = 4, code = 8
@@ -45,20 +45,20 @@ enum MarkdownSelectionCopy {
     static func table(_ cells: [(cell: Cell, text: String, whole: Bool)]) -> MarkdownTable? {
         guard cells.count > 1, let source = cells.first?.cell.source else { return nil }
         let table = source.table
-        var rows: [(first: Int, cells: [[InlineRun]])] = []
+        // Every cell keeps its column, so a selection that starts mid-row leaves the cells before it empty (#45500).
+        let first = cells.map(\.cell.column).min() ?? 0
+        let width = (cells.map(\.cell.column).max() ?? 0) - first + 1
+        var rows: [[[InlineRun]]] = []
         var lastRow = -1
+        let all = [table.header] + table.rows
         for (cell, text, whole) in cells {
-            let all = [table.header] + table.rows
             let runs = whole && cell.row < all.count && cell.column < all[cell.row].count
                 ? all[cell.row][cell.column] : [InlineRun(text: text)]
-            if cell.row != lastRow { rows.append((cell.column, [])); lastRow = cell.row }
-            rows[rows.count - 1].cells.append(runs)
+            if cell.row != lastRow { rows.append(Array(repeating: [], count: width)); lastRow = cell.row }
+            rows[rows.count - 1][cell.column - first] = runs
         }
-        let width = rows.map(\.cells.count).max() ?? 0
-        let first = rows.first { $0.cells.count == width }?.first ?? 0
         let alignments = (0..<width).map { first + $0 < table.alignments.count ? table.alignments[first + $0] : .none }
-        let padded = rows.map { $0.cells + Array(repeating: [], count: width - $0.cells.count) }
-        return MarkdownTable(alignments: alignments, header: padded[0], rows: Array(padded.dropFirst()))
+        return MarkdownTable(alignments: alignments, header: rows[0], rows: Array(rows.dropFirst()))
     }
 
     static func style(_ run: InlineRun) -> Int {
@@ -66,6 +66,56 @@ enum MarkdownSelectionCopy {
     }
 
     /// One run of the same style and link, with its markers (`wrapInlineMarker`, `wrapInlineCode`, `serializeAnchor`).
+    /// Serializes runs, keeping a bare address bare only where GFM links the same address again with the text after
+    /// it (`autolinksBare`, 6360 markdown-clipboard.ts, #55623, #57108, #46780); elsewhere it gets a destination.
+    static func serialize(_ segments: [(text: String, style: Int, link: URL?)]) -> String {
+        let parts = segments.map { wrap($0.text, style: $0.style, link: $0.link) }
+        var out = ""
+        for (i, part) in parts.enumerated() {
+            // Text ending in an unescaped `!` would turn a following link into an image (#48642, #53285).
+            if part.hasPrefix("["), out.hasSuffix("!"), out.reversed().dropFirst().prefix(while: { $0 == "\\" }).count % 2 == 0 {
+                out.insert("\\", at: out.index(before: out.endIndex))
+            }
+            guard let link = segments[i].link, link.absoluteString.hasPrefix("http"), part == link.absoluteString else {
+                out += part
+                continue
+            }
+            // A character reference in the address would decode on paste.
+            // The label is the escaped prose the bare form unescaped.
+            if part.contains(#/&#?[A-Za-z0-9]+;/#) { out += anchor(segments[i].text, href: part); continue }
+            let after = parts[(i + 1)...].joined().prefix { !$0.isWhitespace && $0 != "<" }.prefix(256)
+            let runs = MarkdownDocument(parsing: part + after).blocks.first.flatMap { block -> [InlineRun]? in
+                if case .paragraph(let r) = block { r } else { nil }
+            }
+            let relinks = runs?.first.map { $0.link?.absoluteString == part && $0.text == part } ?? false
+            out += relinks ? part : anchor(segments[i].text, href: part)
+        }
+        return out
+    }
+
+    /// An inline image as `![alt](destination)`, its alt escaped as prose so it reads back literally (ChatMarkdownMedia.tsx
+    /// `markdownCopy`, #52502, #52639, #52666, #52721, #53230, #53258, #53346).
+    // ponytail: the image's title is not kept, since InlineRun holds none; carry it if a paste needs the caption
+    static func image(_ alt: String, _ url: URL) -> String {
+        var label = ""
+        var escaped = false
+        for c in escapeProse(alt.replacingOccurrences(of: "\n", with: " ")) {
+            if c == "]", !escaped { label += "\\" }
+            label.append(c)
+            escaped = c == "\\" && !escaped
+        }
+        let source = url.relativeString
+        let destination: String
+        if source.isEmpty {
+            destination = "<>"
+        } else if source.contains(where: { $0 == " " || $0 == "<" || $0 == ">" || $0 == "(" || $0 == ")" || $0 == "\\" }) {
+            destination = "<" + source.replacingOccurrences(of: "<", with: "\\<").replacingOccurrences(of: ">", with: "\\>") + ">"
+        } else {
+            destination = source.replacingOccurrences(of: "&", with: "&amp;")
+        }
+        return "![\(label)](\(destination))"
+    }
+
     static func wrap(_ text: String, style: Int, link: URL?) -> String {
         guard !text.isEmpty else { return "" }
         var t = text
@@ -86,7 +136,7 @@ enum MarkdownSelectionCopy {
         guard fragment || ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") else { return t }
         let label = t.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return t }
-        // A bare address goes out as shown, since GFM links it again.
+        // A bare address goes out as shown, since GFM links it again; `bareLinks` checks that against what follows.
         if !fragment, label == t, unescaped(label) == href, href.hasPrefix("http") { return unescaped(label) }
         return anchor(t, href: href)
     }
@@ -122,6 +172,9 @@ enum MarkdownSelectionCopy {
         out.reserveCapacity(text.utf8.count)
         var i = 0
         func isPunct(_ c: Character) -> Bool { c.isASCII && (c.isPunctuation || c.isSymbol) }
+        // Dollars that could pair into a formula when math rendering is on are escaped; a lone `$` stays bare (#53279).
+        // ponytail: any second `$` escapes them all, where T3 asks its math scanner; ask MarkdownMathScanner if the extra escapes show up
+        let dollars = chars.lazy.filter { $0 == "$" }.count > 1
         while i < chars.count {
             let c = chars[i]
             let before: Character? = i > 0 ? chars[i - 1] : nil
@@ -132,6 +185,9 @@ enum MarkdownSelectionCopy {
                 i += 1
             case "`", "[":
                 out += "\\" + String(c)
+                i += 1
+            case "$" where dollars:
+                out += "\\$"
                 i += 1
             case "<":
                 let after: Character? = i + 1 < chars.count ? chars[i + 1] : nil

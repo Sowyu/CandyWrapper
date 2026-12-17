@@ -294,6 +294,7 @@ enum MarkdownStyle {
             let copyStyle = MarkdownSelectionCopy.style(run)
             if copyStyle != 0 { attributes[.markdownCopyStyle] = copyStyle }
             if let url = run.link { attributes[.markdownCopyLink] = url }
+            if let image = run.image { attributes[.markdownCopyText] = MarkdownSelectionCopy.image(run.text, image) }
             if let extras = run.extras {
                 // A back link copies as nothing (`serializeAnchor`, markdown-clipboard.ts:440).
                 if extras.footnote, !extras.sup { attributes[.markdownCopyText] = "" }
@@ -925,7 +926,10 @@ private struct Builder {
         // `color-mix(in srgb, currentcolor 35%, transparent)` (index.css:1982-1990, 1df9c32943).
         let indent: CGFloat = 2 + 12.8
         let content = flow(children, width: width - indent, context: context)
-        for case .text(let t, _) in content.items { t.copyMarker = "> " + (t.copyMarker ?? "") }
+        for case .text(let t, _) in content.items {
+            t.copyMarker = "> " + (t.copyMarker ?? "")
+            t.copyCallout = t.copyCallout.map { "> " + $0 }
+        }
         var box = Box(top: max(MarkdownStyle.blockMargin, content.top), bottom: max(MarkdownStyle.blockMargin, content.bottom), height: content.height)
         box.items.append(.box(CGRect(x: 0, y: 0, width: 2, height: content.height), fill: OKLab.mix(context.color, 0.35, .clear), border: nil, radius: 0))
         box.add(content, at: CGPoint(x: indent, y: 0))
@@ -1317,15 +1321,21 @@ private struct Builder {
             }
             // A copy across items keeps each item's marker: `1. ` or `- `, then `[x] ` for a task, and nested items
             // indent after their parent's bullet (markdown-clipboard.ts:129-152, #39150).
-            let bullet = list.ordered ? "\(item.number ?? list.start + index). " : "- "
+            // CommonMark markers stop at nine digits and only the first sets the numbering, so items counted on
+            // from a valid marker stay at the limit instead of turning into paragraph text (#46625).
+            let counted = list.start + index
+            let shown = item.number ?? counted
+            let number = index > 0 && list.start <= 999_999_999 ? min(shown, 999_999_999) : shown
+            let bullet = list.ordered ? "\(number). " : "- "
             var first = true
             for case .text(let box, _) in content.items {
                 box.copyListItem = true
                 if first {
                     box.copyMarker = bullet + (item.task.map { $0 ? "[x] " : "[ ] " } ?? "")
                     first = false
-                } else if let nested = box.copyMarker {
-                    box.copyMarker = String(repeating: " ", count: bullet.count) + nested
+                } else {
+                    // A later block of the item indents under its text (#54109, #54831).
+                    box.copyMarker = String(repeating: " ", count: bullet.count) + (box.copyMarker ?? "")
                 }
             }
             out.add(content, at: CGPoint(x: gutter, y: y))
@@ -1431,6 +1441,16 @@ private struct Builder {
         title.bottom = MarkdownStyle.blockMargin
         var titleAndBody = Box()
         let body = flow(children, width: width - indent, context: context)
+        // A copy inside the callout keeps it: its quote, and `> [!NOTE]` before the first block (markdown-clipboard.ts, #56477).
+        // ponytail: an Insight copies as its quoted body; write its `★ Insight` rules if a paste needs them
+        let callout = kind == .insight ? nil : "> [!\(kind.rawValue.uppercased())]"
+        for case .text(let t, _) in title.items where callout != nil {
+            (t.copyMarker, t.copyCallout, t.copyCalloutTitle) = ("> ", callout, true)
+        }
+        for case .text(let t, _) in body.items {
+            t.copyMarker = "> " + (t.copyMarker ?? "")
+            t.copyCallout = t.copyCallout.map { "> " + $0 } ?? callout
+        }
         titleAndBody.add(title, at: .zero)
         let gap = children.isEmpty ? 0 : max(title.bottom, body.top)
         titleAndBody.add(body, at: CGPoint(x: 0, y: title.height + gap))
@@ -2085,7 +2105,8 @@ private struct Builder {
             row.map { runs in
                 // markdown-clipboard.ts csvCell at 6347 (#56738): prose whitespace collapses, inline code keeps its spaces,
                 // and a value with edge spaces is quoted so a CSV reader keeps them.
-                let joined = runs.map { $0.code ? $0.text.replacingOccurrences(of: " ", with: "\u{A0}") : $0.text }.joined()
+                // A checkbox copies as its marker, apart from an empty cell (#56407).
+                let joined = runs.map { $0.extras?.checkbox.map { $0 ? "[x]" : "[ ]" } ?? ($0.code ? $0.text.replacingOccurrences(of: " ", with: "\u{A0}") : $0.text) }.joined()
                 let text = joined.split(omittingEmptySubsequences: true) { $0.unicodeScalars.allSatisfy { [" ", "\t", "\n", "\r", "\u{0C}"].contains($0) } }.joined(separator: " ")
                     .replacingOccurrences(of: "\u{A0}", with: " ")
                 let quoted = text.contains(where: { ",\"\n\u{2028}\u{2029}".contains($0) }) || text != text.trimmingCharacters(in: .whitespaces)
@@ -2191,6 +2212,7 @@ private struct Builder {
         func row(_ cells: [[InlineRun]]) -> String {
             "| " + cells.map { runs in
                 runs.map { run in
+                    if let checked = run.extras?.checkbox { return checked ? "[x]" : "[ ]" }
                     if let math = run.math { return math.copySource.replacingOccurrences(of: "\n", with: " ") }
                     let flat = run.text.replacingOccurrences(of: "\n", with: " ")
                     var text = run.code ? MarkdownSelectionCopy.tableCode(flat) : flat.replacingOccurrences(of: "|", with: "\\|")
@@ -2204,6 +2226,7 @@ private struct Builder {
         }
         let rule = "| " + table.alignments.map { a -> String in
             switch a {
+            // ponytail: GFM's `---` parses as left here too, so an explicit `:---` copies as `---` (#53316); keep `none` apart in the parse to write it
             case .left: "---"
             case .center: ":---:"
             case .right: "---:"

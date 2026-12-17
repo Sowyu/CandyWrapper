@@ -80,25 +80,32 @@ final class MarkdownTextBox {
     var copyListItem = false
     /// A rendered table's cell: a selection across cells copies as a table of them.
     var copyCell: MarkdownSelectionCopy.Cell?
+    /// Inside a callout: the line that opens it, with the quotes around it, like `> [!NOTE]` (#56477).
+    var copyCallout: String?
+    /// A callout's title, which a copy writes as `copyCallout` instead of its label.
+    var copyCalloutTitle = false
 
     /// The selection as Markdown (`serializeNode`, markdown-clipboard.ts:526-640): styled runs keep their markers,
     /// links their destinations and footnote calls their labels, and prose escapes what would read as Markdown.
     func copyMarkdown(_ range: NSRange) -> String {
         guard copyFence == nil, let storage = storage.textStorage, range.upperBound <= storage.length else { return copyText(range) }
-        var out = "", group = "", style = 0
+        var segments: [(text: String, style: Int, link: URL?)] = []
+        var group = "", style = 0
         var link: URL?
         storage.enumerateAttributes(in: range) { attributes, r, _ in
             let copy = attributes[.markdownCopyText] as? String
-            let text = copy ?? storage.attributedSubstring(from: r).string
+            // A hard break copies as one line break (#44058).
+            let text = copy ?? storage.attributedSubstring(from: r).string.replacingOccurrences(of: "\u{2028}", with: "\n")
             guard !text.isEmpty else { return }
             let s = attributes[.markdownCopyStyle] as? Int ?? 0, l = attributes[.markdownCopyLink] as? URL
             if s != style || l != link {
-                out += MarkdownSelectionCopy.wrap(group, style: style, link: link)
+                if !group.isEmpty { segments.append((group, style, link)) }
                 group = ""; style = s; link = l
             }
             group += copy != nil || s & MarkdownSelectionCopy.code != 0 ? text : MarkdownSelectionCopy.escapeProse(text)
         }
-        return out + MarkdownSelectionCopy.wrap(group, style: style, link: link)
+        if !group.isEmpty { segments.append((group, style, link)) }
+        return MarkdownSelectionCopy.serialize(segments)
     }
 
     /// `range` of the text as copying puts it on the pasteboard: a formula's placeholder becomes its TeX.
