@@ -38,6 +38,8 @@ func onMain<T>(_ body: @MainActor () -> T) -> T {
 public struct MarkdownBody: Hashable, Sendable {
     public var size: CGFloat
     public var lineHeight: CGFloat
+    /// `font-medium` on paragraphs, as a pull request table's header cell sets it.
+    public var medium = false
     public init(size: CGFloat, lineHeight: CGFloat) { self.size = size; self.lineHeight = lineHeight }
     public static var chat: MarkdownBody { MarkdownBody(size: MarkdownStyle.fontSize, lineHeight: MarkdownStyle.lineHeight) }
     public static var xs: MarkdownBody { MarkdownBody(size: 12, lineHeight: 16 * FontRuntime.interfaceScale) }
@@ -949,7 +951,8 @@ private struct Builder {
             box.top = m; box.bottom = m
             return box
         case .paragraph(let runs):
-            var box = text(runs, width: width, size: body.size, lineHeight: body.lineHeight, color: context.color, alignment: context.alignment)
+            var box = text(runs, width: width, size: body.size, weight: body.medium ? .medium : .regular, lineHeight: body.lineHeight,
+                           color: context.color, alignment: context.alignment)
             // Tight list items hold their text inline, without a <p> and its margins.
             let m = tight ? 0 : MarkdownStyle.blockMargin
             box.top = m; box.bottom = m
