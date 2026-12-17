@@ -100,7 +100,8 @@ final class ArchiveFileView: DSView {
         let size = expected > 0 && expected <= Int64(Int.max) ? Int(expected) : nil
         guard expected <= Int64(limit) else { return .failure(.tooLarge(sizeBytes: size)) }
         var data = Data()
-        if let size { data.reserveCapacity(size) }
+        // Load anyway has no limit, and a size a server only claims must not reserve memory for it.
+        if let size { data.reserveCapacity(min(size, Archive.maxBytes)) }
         do {
             for try await byte in bytes {
                 data.append(byte)

@@ -166,13 +166,14 @@ public struct Epub: Sendable {
     static func rubyText(_ ruby: XMLElement) -> String {
         let children = ruby.children ?? []
         let parts = children.filter { !($0.kind == .text && ($0.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        let place = Dictionary(parts.enumerated().map { (ObjectIdentifier($1), $0) }, uniquingKeysWith: { a, _ in a })
         return children.map { child in
             let value = labelText(child)
             let name = (child as? XMLElement)?.name
             let rtc = name == "rtc"
             guard name == "rt" || rtc, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return value }
             if rtc, (child.children ?? []).contains(where: { ($0 as? XMLElement)?.name == "rp" }) { return value }
-            let at = parts.firstIndex { $0 === child } ?? 0
+            let at = place[ObjectIdentifier(child)] ?? 0
             let before = at > 0 && (parts[at - 1] as? XMLElement)?.name == "rp"
             let after = at + 1 < parts.count && (parts[at + 1] as? XMLElement)?.name == "rp"
             return (rtc ? before && after : before || after) ? value : "(\(value))"
