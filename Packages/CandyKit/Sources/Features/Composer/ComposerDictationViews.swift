@@ -179,8 +179,9 @@ public final class ComposerDictationPill: DSView {
         case .level?: return NSSize(width: Self.levelWidth + 28, height: Self.height)
         case .error(let label, _, let action)?:
             let text = (label as NSString).size(withAttributes: [.font: DSFont.ui(14, weight: .medium)]).width.rounded(.up)
-            let act = action == nil ? 6 : 6 + actionButton.intrinsicContentSize.width + 2
-            return NSSize(width: 2 + 24 + 6 + 14 + 6 + text + act, height: Self.height)
+            // The same sums as layout(): X at 4, icon, label, then the action 4pt from the end (or 8pt of air).
+            let act = action == nil ? 8 : 6 + actionButton.intrinsicContentSize.width + 4
+            return NSSize(width: 4 + 24 + 6 + 14 + 6 + text + 1 + act, height: Self.height)
         case nil: return .zero
         }
     }
@@ -263,8 +264,11 @@ public final class ComposerDictationPill: DSView {
         CATransaction.setDisableActions(true)
         let height = bars.bounds.height
         for (i, bar) in barLayers.enumerated() {
+            // A wider earlier layout can leave more layers than bars; those stay hidden and read no level.
             bar.isHidden = i >= count
-            let level = levels.count - count + i >= 0 ? levels[levels.count - count + i] : 0
+            guard i < count else { continue }
+            let index = levels.count - count + i
+            let level = levels.indices.contains(index) ? levels[index] : 0
             let barHeight = max(2, level * height)
             bar.frame = CGRect(x: CGFloat(i) * Self.barPitch, y: (height - barHeight) / 2, width: 2, height: barHeight)
             let position = count > 1 ? Double(i) / Double(count - 1) : 1

@@ -219,7 +219,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                     case "downloadable": "Not downloaded"
                     default: needsSelection ? nil : "Ready"
                     }
-                    model.detail = "\(name) · \(Self.formatSize(size))" + (stateLabel.map { " · \($0)" } ?? "")
+                    model.detail = "\(name) · \(StorageCleanupReport.formatBytes(size))" + (stateLabel.map { " · \($0)" } ?? "")
                     modelButton.isHidden = state != "downloadable" && !needsSelection
                     modelButton.title = needsSelection ? "Use model" : "Download"
                     modelButton.icon = needsSelection ? nil : .download
@@ -327,11 +327,6 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         return super.anchor(id)
     }
 
-    /// `formatSize`: "731 MB".
-    static func formatSize(_ bytes: Double) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .decimal)
-    }
-
     /// `languageLabel`: the language's English name.
     static func languageName(_ code: String) -> String {
         Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
@@ -368,7 +363,7 @@ final class SettingsAdvancedGroupHeader: DSView, SettingsGroupRow {
 /// saved terms as removable chips (`rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs`).
 final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
     private let input = InputView(placeholder: "Add words, separated by commas")
-    private let add = ButtonView("Add", icon: .plus, variant: .ghost, size: .sm)
+    private let add = ButtonView("Add", icon: .plus, variant: .outline, size: .default)
     private var chips: [Chip] = []
     var onChange: ((JSONValue) -> Void)?
     var words: JSONValue = .array([]) { didSet { if words != oldValue { rebuild() } } }
@@ -417,7 +412,8 @@ final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
     }
 
     private func chipFrames(width: CGFloat) -> [NSRect] {
-        var x: CGFloat = 0, y: CGFloat = 38
+        // mt-2.5 under the 32 pt field, gap-1.5 between chips.
+        var x: CGFloat = 0, y: CGFloat = 42
         return chips.map { chip in
             let w = min(width, chip.intrinsicContentSize.width)
             if x > 0, x + w > width { x = 0; y += 30 }
@@ -426,19 +422,17 @@ final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
         }
     }
 
+    /// The row's footer already sits at the text edge, so the field starts at x 0 (VoiceSettingsPanel.tsx:411).
     func height(forWidth width: CGFloat) -> CGFloat {
-        let inner = max(0, width - 32)
-        let last = chipFrames(width: inner).last
-        return 12 + 28 + (last.map { $0.maxY - 28 + 2 } ?? 0) + 8
+        (chipFrames(width: width).last?.maxY ?? 32) + 8
     }
 
     override func layout() {
         super.layout()
-        let inner = max(0, bounds.width - 32)
         let aw = add.intrinsicContentSize.width
-        input.frame = NSRect(x: 16, y: 12, width: max(0, inner - aw - 8), height: 28)
-        add.frame = NSRect(x: 16 + inner - aw, y: 12, width: aw, height: 28)
-        for (chip, frame) in zip(chips, chipFrames(width: inner)) { chip.frame = frame.offsetBy(dx: 16, dy: 12 - 28 + 2) }
+        input.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width - aw - 8), height: 32)
+        add.frame = NSRect(x: bounds.width - aw, y: 0, width: aw, height: 32)
+        for (chip, frame) in zip(chips, chipFrames(width: bounds.width)) { chip.frame = frame }
     }
 
     final class Chip: DSView {

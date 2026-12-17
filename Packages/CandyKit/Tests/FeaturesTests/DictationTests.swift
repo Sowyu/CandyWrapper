@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import Testing
 import T3Protocol
+import DesignSystem
 @testable import Features
 
 /// The composer's dictation: samples come from a generated sound file, never the microphone.
@@ -88,6 +89,26 @@ struct DictationTests {
         #expect(pill.intrinsicContentSize == NSSize(width: 188, height: 32))
         pill.content = .error(label: "No speech heard", message: "No speech was detected.", action: "Record again")
         #expect(pill.intrinsicContentSize.width > 120)
+
+        // The pill fits its label (max-w-fit), so "Voice input unavailable" with Settings shows in full.
+        pill.content = .error(label: "Voice input unavailable", message: "Download the model.", action: "Settings")
+        pill.frame = NSRect(origin: .zero, size: pill.intrinsicContentSize)
+        pill.layoutSubtreeIfNeeded()
+        let label = pill.subviews.compactMap { $0 as? LabelView }.first { $0.text == "Voice input unavailable" }
+        let needed = ("Voice input unavailable" as NSString).size(withAttributes: [.font: DSFont.ui(14, weight: .medium)]).width
+        #expect((label?.frame.width ?? 0) >= needed)
+    }
+
+    /// Going from a wide pill to a narrow one leaves spare bar layers; laying those out once trapped on an index.
+    @Test func pillShrinksWithoutReadingPastTheLevels() {
+        let pill = ComposerDictationPill(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
+        pill.content = .level(live: true)
+        for _ in 0..<10 { pill.push(level: 0.5) }
+        pill.layoutSubtreeIfNeeded()
+        pill.frame.size.width = 120
+        pill.needsLayout = true
+        pill.layoutSubtreeIfNeeded()
+        #expect(pill.frame.width == 120)
     }
 
     @Test func dictionaryAddsTrimmedUniqueWords() {

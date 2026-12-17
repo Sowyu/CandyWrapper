@@ -61,11 +61,11 @@ final class DictationSession {
         ][code] ?? "Voice input failed"
     }
 
-    /// Where samples come from. Debug builds read `CW_DICTATION_AUDIO_FILE` instead of the microphone, so a check on
+    /// Where samples come from. Debug builds read `CANDY_DICTATION_AUDIO_FILE` instead of the microphone, so a check on
     /// screen never records this Mac.
     private func makeSource() -> DictationAudioSource {
         #if DEBUG
-        if let path = ProcessInfo.processInfo.environment["CW_DICTATION_AUDIO_FILE"], !path.isEmpty {
+        if let path = ProcessInfo.processInfo.environment["CANDY_DICTATION_AUDIO_FILE"], !path.isEmpty {
             return FileDictationSource(url: URL(fileURLWithPath: path))
         }
         #endif
