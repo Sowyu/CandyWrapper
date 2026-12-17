@@ -7,8 +7,11 @@ public struct ComposerIncomingFile: Sendable {
     public var mimeType: String
     public init(url: URL, name: String? = nil, mimeType: String? = nil) {
         self.url = url
-        self.name = name ?? (url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent)
-        self.mimeType = ComposerAttachmentRules.fileMimeType(name: self.name, mimeType: mimeType ?? ComposerAttachmentRules.mimeType(for: url))
+        let given = mimeType ?? ComposerAttachmentRules.mimeType(for: url)
+        // A name of only spaces uploads as "file", or "image" for an image (useComposerAttachmentIntake.ts:229, 432 at 6360).
+        let raw = name ?? url.lastPathComponent
+        self.name = raw.contains { !$0.isWhitespace } ? raw : given.hasPrefix("image/") ? "image" : "file"
+        self.mimeType = ComposerAttachmentRules.fileMimeType(name: self.name, mimeType: given)
     }
 }
 

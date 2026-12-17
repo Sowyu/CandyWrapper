@@ -25,6 +25,16 @@ struct ComposerAttachmentsTests {
 
     /// composerDraftStore.ts:2224-2240, 2510-2546: images upload again, finished files are checked, unfinished
     /// files come back as attach-again markers that block the send until replaced.
+    /// #58012 (useComposerAttachmentIntake.ts:229, 432 at 6360): a name of only spaces uploads as "file" or "image".
+    @Test func blankFileNamesFallBack() {
+        let cases: [(name: String?, mime: String?, expected: String)] = [
+            ("   ", "text/plain", "file"), ("  ", "image/png", "image"), ("", nil, "file"), (" a.txt", "text/plain", " a.txt"),
+        ]
+        for c in cases {
+            #expect(ComposerIncomingFile(url: URL(fileURLWithPath: "/tmp/x"), name: c.name, mimeType: c.mime).name == c.expected, "\(String(describing: c.name))")
+        }
+    }
+
     @Test func draftAttachmentsSurviveARelaunchLikeT3() throws {
         let url = URL(fileURLWithPath: "/sandbox/a.png")
         let image = ComposerAttachment(id: "i", kind: .image, name: "a.png", mimeType: "image/png", sizeBytes: 3,

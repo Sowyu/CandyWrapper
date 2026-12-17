@@ -132,12 +132,21 @@ public final class ComposerDictationButton: DSView {
 }
 
 /// What floats above the composer while it dictates: the level meter while recording and transcribing
-/// (`ComposerDictationLevelPill`), or the error with its action (`VoiceInputErrorPill`). Default themes draw
-/// `rounded-full bg-popover shadow-lg` around `p-0.5 ring-1 ring-inset bg-muted/48 h-8`; Redesign uses its floating pill.
+/// (`ComposerDictationLevelPill`), or the error with its action (`VoiceInputErrorPill`). Default themes draw the
+/// error and cleanup notes as `rounded-full bg-popover shadow-lg` around `p-0.5 ring-1 ring-inset bg-muted/48 h-8`, and
+/// the level as the capsule `VOICE_LEVEL_PILL_SURFACE` (VoiceInputPill.tsx at 6360, #58154); Redesign uses its floating pill.
 public final class ComposerDictationPill: DSView {
     /// `cleaning` is the post-processing notice (ComposerSpeechButton.tsx:356-374): a spinner, "Cleaning up…" and Skip.
     public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?), cleaning }
-    public var content: Content? { didSet { if content != oldValue { apply() } } }
+    public var content: Content? {
+        didSet {
+            guard content != oldValue else { return }
+            let appears = isLevel && { if case .level? = oldValue { return false }; return true }()
+            apply()
+            if appears { riseIn() }
+        }
+    }
+    private var isLevel: Bool { if case .level? = content { return true }; return false }
     public var onAction: (() -> Void)?
     public var onDismiss: (() -> Void)?
     public var onSkip: (() -> Void)?
@@ -157,7 +166,10 @@ public final class ComposerDictationPill: DSView {
     private let cleaningLabel = LabelView("Cleaning up…", font: DSFont.ui(14), color: Themed.color(\.mutedForeground))
     /// `size="sm-pill"`: h-7, px-2.5, rounded-full.
     private let skip = ButtonView("Skip", variant: .ghost, size: .sm)
-    static let height: CGFloat = 32, levelWidth: CGFloat = 160, barPitch: CGFloat = 5
+    /// The capsule's meter: `w-48 h-[22px] mx-0.5` inside `px-0.75`, one bar per 4pt (VoiceLevelLine.tsx at 6360).
+    static let height: CGFloat = 32, levelWidth: CGFloat = 192, levelInset: CGFloat = 5, meterHeight: CGFloat = 22, barPitch: CGFloat = 4
+    /// `[mask-image:linear-gradient(90deg,transparent,#000_15%,#000_85%,transparent)]`: the bars fade just before the ends.
+    private let meterMask = CAGradientLayer()
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -166,6 +178,12 @@ public final class ComposerDictationPill: DSView {
         tint.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         layer?.addSublayer(tint)
         layer?.addSublayer(bars)
+        meterMask.startPoint = CGPoint(x: 0, y: 0.5)
+        meterMask.endPoint = CGPoint(x: 1, y: 0.5)
+        meterMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        meterMask.locations = [0, 0.15, 0.85, 1]
+        meterMask.actions = ["bounds": NSNull(), "position": NSNull()]
+        bars.mask = meterMask
         [dismiss, alertIcon, errorLabel, actionButton].forEach(addSubview)
         dismiss.setAccessibilityLabel("Dismiss voice input error")
         dismiss.setTooltip("Dismiss", shortcut: "Esc")
@@ -188,7 +206,7 @@ public final class ComposerDictationPill: DSView {
 
     public override var intrinsicContentSize: NSSize {
         switch content {
-        case .level?: return NSSize(width: Self.levelWidth + 28, height: Self.height)
+        case .level?: return NSSize(width: Self.levelWidth + 2 * Self.levelInset, height: Self.height)
         case .error(let label, _, let action)?:
             let text = (label as NSString).size(withAttributes: [.font: DSFont.ui(14, weight: .medium)]).width.rounded(.up)
             // The same sums as layout(): X at 4, icon, label, then the action 4pt from the end (or 8pt of air).
@@ -233,6 +251,17 @@ public final class ComposerDictationPill: DSView {
             layer.backgroundColor = nil
             layer.borderWidth = 0
             layer.shadowOpacity = 0
+        } else if isLevel {
+            // `VOICE_LEVEL_PILL_SURFACE`: 4.6% of the text color over the background, opaque, a 10% hairline and
+            // `0 2px 8px #0001`.
+            tint.isHidden = true
+            layer.backgroundColor = Themed.color(\.foreground).blended(over: Themed.color(\.background), alpha: 0.046).cgColor(in: self)
+            layer.borderWidth = 1
+            layer.borderColor = Themed.color(\.foreground, 0.1).cgColor(in: self)
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 1 / 15
+            layer.shadowRadius = 4
+            layer.shadowOffset = CGSize(width: 0, height: -2)
         } else {
             // `bg-popover` under `bg-muted/48` (or `bg-destructive/6`) with the inset ring, and `shadow-lg`.
             layer.backgroundColor = Themed.color(\.popover).cgColor(in: self)
@@ -263,7 +292,8 @@ public final class ComposerDictationPill: DSView {
         actionButton.frame = CGRect(x: bounds.width - 4 - aw, y: (h - 24) / 2, width: aw, height: 24)
         let labelX = alertIcon.frame.maxX + 6
         errorLabel.frame = CGRect(x: labelX, y: (h - 20) / 2, width: max(0, (actionButton.isHidden ? bounds.width - 8 : actionButton.frame.minX - 6) - labelX), height: 20)
-        bars.frame = CGRect(x: 14, y: (h - 20) / 2, width: max(0, bounds.width - 28), height: 20)
+        bars.frame = CGRect(x: Self.levelInset, y: (h - Self.meterHeight) / 2, width: max(0, bounds.width - 2 * Self.levelInset), height: Self.meterHeight)
+        meterMask.frame = bars.bounds
         let sw = skip.intrinsicContentSize.width
         skip.frame = CGRect(x: bounds.width - 2 - sw, y: (h - 28) / 2, width: sw, height: 28)
         cleaningSpinner.frame = CGRect(x: 12, y: (h - 16) / 2, width: 16, height: 16)
@@ -272,9 +302,17 @@ public final class ComposerDictationPill: DSView {
         layoutBars()
     }
 
-    /// `VoiceLevelLine`: 2pt bars every 5pt, at least 2pt tall, the newest at the right, fading toward both ends.
+    /// `VoiceLevelLine fadeEdges="symmetric"` (VoiceLevelLine.tsx:61-92 at 6360): an odd count of bars one per 4pt,
+    /// the newest at the right, shortening toward the capsule's round ends, each as opaque as its level. Under Reduce
+    /// Motion every bar holds 7pt and follows the newest level's opacity.
     private func layoutBars() {
-        let count = max(1, Int((bars.bounds.width + Self.barPitch - 2) / Self.barPitch))
+        let width = bars.bounds.width, height = bars.bounds.height
+        let count = 2 * Int(width / (2 * Self.barPitch)) + 1
+        let scale = window?.backingScaleFactor ?? 2
+        // Hairlines on a high density screen read thinner, so the bars widen a touch there.
+        let barWidth: CGFloat = scale < 2 ? 2 : 2.15
+        let still = Motion.reduced
+        let current = CGFloat(levels.last ?? 0)
         while barLayers.count < count {
             let bar = CALayer()
             bar.cornerRadius = 1
@@ -285,19 +323,47 @@ public final class ComposerDictationPill: DSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let height = bars.bounds.height
         for (i, bar) in barLayers.enumerated() {
             // A wider earlier layout can leave more layers than bars; those stay hidden and read no level.
             bar.isHidden = i >= count
             guard i < count else { continue }
             let index = levels.count - count + i
-            let level = levels.indices.contains(index) ? levels[index] : 0
-            let barHeight = max(2, level * height)
-            bar.frame = CGRect(x: CGFloat(i) * Self.barPitch, y: (height - barHeight) / 2, width: 2, height: barHeight)
-            let position = count > 1 ? Double(i) / Double(count - 1) : 1
-            bar.opacity = Float(0.35 * min(1, position / 0.35, (1 - position) / 0.12 + 0.2))
+            let level: CGFloat = still ? 0.4 : levels.indices.contains(index) ? CGFloat(levels[index]) : 0
+            let position = count > 1 ? CGFloat(i) / CGFloat(count - 1) : 1
+            // 0 at either end, 1 at the center.
+            let center = max(0, 1 - abs(2 * position - 1))
+            let barHeight = still ? 7 : 2 + (height - 3) * level * (0.33 + 0.67 * center.squareRoot())
+            // Bars sit on whole device pixels so they stay crisp.
+            let x = (position * (width - barWidth) * scale).rounded() / scale
+            bar.frame = CGRect(x: x, y: (height - barHeight) / 2, width: barWidth, height: barHeight)
+            bar.cornerRadius = barWidth / 2
+            bar.opacity = Float(0.28 + 0.72 * (still ? current : level))
         }
         CATransaction.commit()
+    }
+
+    /// The capsule rises 3pt into place from 94% (`origin-bottom`, 260ms ease-out) and its bars grow in from 20% of
+    /// their height (`voice-level-in`, 240ms ease-out). Both end on the resting frame; nothing runs afterwards.
+    private func riseIn() {
+        guard window != nil, !Motion.reduced, let layer else { return }
+        let ease = CAMediaTimingFunction(name: .easeOut)
+        func animate(_ target: CALayer, _ key: String, from: Any, duration: CFTimeInterval) {
+            let a = CABasicAnimation(keyPath: key)
+            a.fromValue = from
+            a.duration = duration
+            a.timingFunction = ease
+            target.add(a, forKey: "voice-in-\(key)")
+        }
+        // A layer-backed view's transform scales about its bottom-left; shift by half the shrink to keep the bottom
+        // center fixed (AppKit layers have y up, so the bottom edge is y = 0).
+        let w = bounds.width
+        var start = CATransform3DMakeTranslation(w * 0.03, -3, 0)
+        start = CATransform3DScale(start, 0.94, 0.94, 1)
+        animate(layer, "transform", from: NSValue(caTransform3D: start), duration: 0.26)
+        animate(layer, "opacity", from: 0, duration: 0.26)
+        // A plain sublayer scales about its center, as CSS `scale` does.
+        animate(bars, "transform", from: NSValue(caTransform3D: CATransform3DMakeScale(1, 0.2, 1)), duration: 0.24)
+        animate(bars, "opacity", from: 0, duration: 0.24)
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {

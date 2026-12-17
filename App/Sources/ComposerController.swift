@@ -4163,7 +4163,7 @@ extension ComposerController {
         var reserved = session.request.questions.reduce(0) { $0 + (questionFiles[Self.questionKey(threadId, requestId, $1.id)]?.count ?? 0) }
         var error: String?
         for url in urls {
-            let name = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
+            let name = url.lastPathComponent.contains { !$0.isWhitespace } ? url.lastPathComponent : "file"
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             if reserved >= Self.maxQuestionAttachments {
                 error = "You can attach up to \(Self.maxQuestionAttachments) files per message."
@@ -4697,9 +4697,12 @@ extension ComposerController {
     fileprivate func refreshWorkspaceSnapshot() {
         guard let shell, let env = targetEnvironmentId, let cwd = menuCwd, let provider = menuProvider else { return }
         let key = "\(env)|\(provider.instanceId.rawValue)|\(cwd)"
-        let ttl: TimeInterval = 5 * 60
+        // A fallback snapshot lists another directory's skills because this cwd's folder was missing. Nothing announces
+        // the folder's return, so it asks again after the 10s retry cooldown (providerSkills.ts:272-281 at 6360, #58233).
+        let fallback = provider.workspaceSnapshot(cwd)?.fallbackCwd != nil
+        let ttl: TimeInterval = fallback ? 10 : 5 * 60
         if let last = menuState.workspaceRefresh[key], Date().timeIntervalSince(last) < ttl { return }
-        if let snapshot = provider.workspaceSnapshot(cwd), !snapshot.isPending,
+        if !fallback, let snapshot = provider.workspaceSnapshot(cwd), !snapshot.isPending,
            let checked = T3Timestamp(snapshot.checkedAt).date, Date().timeIntervalSince(checked) < ttl { return }
         menuState.workspaceRefresh[key] = Date()
         menuState.workspaceScanning.insert(key)
