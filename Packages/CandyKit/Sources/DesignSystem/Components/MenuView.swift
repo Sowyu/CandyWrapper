@@ -489,7 +489,9 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
                 choose(i)
             }
         case .submenu:
-            openSubmenu(at: i, highlightFirst: byKeyboard)
+            // A submenu row with its own action runs it on a click and opens the submenu from the keyboard or on
+            // hover (the + menu's Browser row, RightPanelTabs.tsx:1860-1876).
+            if !byKeyboard, items[i].action != nil { choose(i) } else { openSubmenu(at: i, highlightFirst: byKeyboard) }
         case .item:
             if items[i].runsInPlace { items[i].action?() } else if !items[i].keepsOpen { choose(i) }
         case .label, .separator, .note:

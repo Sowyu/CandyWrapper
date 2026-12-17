@@ -122,7 +122,15 @@ final class SideChatController {
             }
         }
         let disabledReason = SideChats.disabledReason(facts)
-        panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered, disabledReason: disabledReason)
+        // `subagentsSurfaceAvailable` (ChatView.tsx:2415-2421 at 6316), the rule "Show subagents" uses in the palette.
+        var subagentsSurface: Bool?
+        if facts.isServerThread, let parent = parentId() {
+            let shell = shell(parent)
+            subagentsSurface = subagents()?.rows.isEmpty == false || (shell?.runningSubagentCount ?? 0) > 0
+                || shell?.backgroundTasks.contains { $0.kind == .subagent } == true
+        }
+        panel.setSideChatTabs(titles: titles, states: states, subagents: subagentTabs, offered: facts.offered, disabledReason: disabledReason,
+                              subagentsSurface: subagentsSurface)
         panel.model.sideChatAvailable = disabledReason == nil
         if let requested, shown?.id.localId != requested { show(requested) }
         syncPane()

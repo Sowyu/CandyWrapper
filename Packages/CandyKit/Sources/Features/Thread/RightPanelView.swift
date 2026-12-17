@@ -93,6 +93,8 @@ final class RightPanelView: DSView {
     /// `sideChatsOffered` and why one can't start now (ChatView.tsx:2847-2885): the + menu's Side chat row.
     public var sideChatOffered = false { didSet { syncLauncherSideChat() } }
     public var sideChatDisabledReason: String? { didSet { syncLauncherSideChat() } }
+    /// The + menu's and launcher's Subagents row: nil off a server thread, false until the thread has subagents.
+    public var subagentsSurface: Bool? { didSet { if subagentsSurface != oldValue { lazyLauncher.set(\.subagents, subagentsSurface) } } }
     /// The launcher lists Side chat where the + menu does (RightPanelTabs.tsx:410-422, passed at :1635-1654).
     private func syncLauncherSideChat() { lazyLauncher.set(\.sideChat, sideChatOffered ? sideChatDisabledReason == nil : nil) }
     let add = ButtonView(nil, icon: .plus, variant: .ghostMuted, size: .iconXs).menuTrigger()
@@ -326,9 +328,15 @@ final class RightPanelView: DSView {
         let actions = SurfaceLauncherView.actions(filesAvailable: filesAvailable, diffAvailable: diffAvailable,
                                                   pullRequestAvailable: pullRequestAvailable, pullRequestsAvailable: pullRequestsAvailable,
                                                   browserAvailable: browserAvailable, terminalAvailable: terminalAvailable,
+                                                  subagents: subagentsSurface,
                                                   sideChat: sideChatOffered ? sideChatDisabledReason == nil : nil)
         let items = actions.map { action -> MenuItem in
-            var item = MenuItem(action.label, icon: action.icon, shortcut: action.shortcut, disabled: action.kind == nil)
+            // An available Browser row is a submenu of the profiles; a click on it opens the default (RightPanelTabs.tsx:1856-1895).
+            let profiles = action.kind == .browser ? browserProfiles.map { profile in
+                MenuItem(profile.name) { [weak self] in self?.onAddBrowserInProfile?(profile.id) }
+            } : []
+            var item = profiles.isEmpty ? MenuItem(action.label, icon: action.icon, shortcut: action.shortcut, disabled: action.kind == nil)
+                : MenuItem(action.label, icon: action.icon, shortcut: action.shortcut, kind: .submenu(profiles))
             if action.label == "Side chat", action.kind == nil { item.tooltip = sideChatDisabledReason ?? SurfaceLauncherView.sideChatHint }
             item.action = { [weak self] in if let kind = action.kind { self?.onAdd?(kind) } }
             return item
@@ -807,14 +815,16 @@ final class SurfaceLauncherView: DSView {
     }
 
     static func actions(filesAvailable: Bool, diffAvailable: Bool, pullRequestAvailable: Bool = false, pullRequestsAvailable: Bool = false,
-                        browserAvailable: Bool = false, terminalAvailable: Bool = false, sideChat: Bool? = nil) -> [Action] {
+                        browserAvailable: Bool = false, terminalAvailable: Bool = false, subagents: Bool? = nil, sideChat: Bool? = nil) -> [Action] {
         [Action(label: "Browser", icon: .globe2, shortcut: "B", kind: browserAvailable ? .browser : nil),
          Action(label: "Terminal", icon: .terminalSquare, shortcut: "T", kind: terminalAvailable ? .terminal : nil),
          Action(label: "Files", icon: .files, shortcut: "F", kind: filesAvailable ? .files : nil),
          Action(label: "Diff", icon: .fileDiff, shortcut: "D", kind: diffAvailable ? .diff : nil),
          Action(label: "Pull request", icon: .gitPullRequestArrow, shortcut: "P", kind: pullRequestAvailable ? .pullRequest : nil),
-         Action(label: "Linked pull requests", icon: .link, shortcut: "L", kind: pullRequestsAvailable ? .pullRequests : nil),
+         Action(label: "Linked items", icon: .link, shortcut: "L", kind: pullRequestsAvailable ? .pullRequests : nil),
          Action(label: "Device", icon: .smartphone, shortcut: "M", kind: .device)]
+        // Listed on server threads, enabled once the thread has subagents (RightPanelTabs.tsx:459-470, ChatView.tsx:2415-2421).
+        + (subagents.map { [Action(label: "Subagents", icon: .bot, shortcut: "A", kind: $0 ? .subagents : nil)] } ?? [])
         // Listed only where side chats are offered (RightPanelTabs.tsx:410-422); nil leaves it out.
         + (sideChat.map { [Action(label: "Side chat", icon: .messagesSquare, shortcut: "S", kind: $0 ? .sideChat : nil)] } ?? [])
     }
@@ -830,6 +840,8 @@ final class SurfaceLauncherView: DSView {
     var terminalAvailable = false { didSet { if terminalAvailable != oldValue { rebuild() } } }
     /// Nil where side chats are not offered; false while one can't start yet.
     var sideChat: Bool? { didSet { if sideChat != oldValue { rebuild() } } }
+    /// Nil off a server thread; false until the thread has subagents.
+    var subagents: Bool? { didSet { if subagents != oldValue { rebuild() } } }
     var browserProfiles: [(id: String, name: String)] = [] { didSet { rebuild() } }
     var onPick: ((RightPanelSurface.Kind) -> Void)?
     var onPickBrowserProfile: ((String) -> Void)?
@@ -849,7 +861,7 @@ final class SurfaceLauncherView: DSView {
         rows.forEach { $0.removeFromSuperview() }
         rows = Self.actions(filesAvailable: filesAvailable, diffAvailable: diffAvailable, pullRequestAvailable: pullRequestAvailable,
                             pullRequestsAvailable: pullRequestsAvailable, browserAvailable: browserAvailable,
-                            terminalAvailable: terminalAvailable, sideChat: sideChat).map { action in
+                            terminalAvailable: terminalAvailable, subagents: subagents, sideChat: sideChat).map { action in
             // The profile chooser beside the Browser row, once there is a choice (RightPanelTabs.tsx:526-555).
             let profiles = action.kind == .browser && browserProfiles.count > 1 ? browserProfiles : []
             let row = LauncherRow(action, profiles: profiles)
@@ -866,7 +878,7 @@ final class SurfaceLauncherView: DSView {
         guard !isHiddenOrHasHiddenAncestor, window != nil,
               let action = Self.actions(filesAvailable: filesAvailable, diffAvailable: diffAvailable, pullRequestAvailable: pullRequestAvailable,
                                         pullRequestsAvailable: pullRequestsAvailable, browserAvailable: browserAvailable,
-                            terminalAvailable: terminalAvailable, sideChat: sideChat)
+                            terminalAvailable: terminalAvailable, subagents: subagents, sideChat: sideChat)
                 .first(where: { $0.shortcut.lowercased() == characters.lowercased() }), let kind = action.kind else { return false }
         onPick?(kind)
         return true
