@@ -542,6 +542,7 @@ final class BrowserController {
         viewer.reset()
         viewer.accessDenied = false
         viewer.hostSetup = nil
+        viewer.unavailable = nil
         let scale = panel.window?.backingScaleFactor ?? 2
         // The frame cap in device px grows with the surface and never shrinks (`cap`).
         let size = mini ? CGSize(width: 1280, height: 800) : view.bounds.size
@@ -584,10 +585,11 @@ final class BrowserController {
         }
         events.onGone = { [weak self] in self?.stopStream(mini: mini) }
         events.onHostSetup = { setup in viewer.hostSetup = setup }
-        let client = PreviewStreamClient(url: {
+        events.onUnavailable = { reason in viewer.unavailable = reason }
+        let client = PreviewStreamClient(maxWidth: Int(cap.width), maxHeight: Int(cap.height), url: { maxWidth, maxHeight in
             let ticket = try await http.webSocketTicket(token: token)
             guard let url = PreviewStream.socketURL(base: http.baseURL, threadId: threadLocal, tabId: tabId,
-                                                    maxWidth: Int(cap.width), maxHeight: Int(cap.height), ticket: ticket.ticket) else {
+                                                    maxWidth: maxWidth, maxHeight: maxHeight, ticket: ticket.ticket) else {
                 throw URLError(.badURL)
             }
             return url
@@ -645,7 +647,7 @@ final class BrowserController {
             }
         case .pointer(let phase, let x, let y, let sequence):
             viewer.showPointer(phase: phase, x: x, y: y, sequence: sequence)
-        case .probe:
+        case .probe, .frameCapSupported, .unavailable:
             break
         }
     }
@@ -673,8 +675,10 @@ final class BrowserController {
             let need = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
             if need.width > s.cap.width || need.height > s.cap.height, let id = self.threadId, let env = id.environmentId,
                let shell = self.environments.session(env) {
-                // Outgrowing the cap reconnects with a bigger one.
+                // Outgrowing the cap raises it in place; a server without `frameCap` needs a reconnect, which drops
+                // control (#52822).
                 let cap = CGSize(width: max(need.width, s.cap.width), height: max(need.height, s.cap.height))
+                if s.client.setFrameCap(maxWidth: Int(cap.width), maxHeight: Int(cap.height)) { s.cap = cap; return }
                 self.startClient(key: s.key, tabId: s.tabId, mini: mini, shell: shell, threadLocal: id.localId.rawValue, cap: cap)
             }
         }
@@ -866,12 +870,14 @@ final class BrowserController {
         guard let id = threadId, let env = id.environmentId, let shell = environments.session(env) else { return }
         for tab in tabs {
             let snapshot = currentState?.sessions[tab]
-            mutateState(id) { $0.beginClose(tab) }
+            var fallback: String?
+            mutateState(id) { fallback = $0.beginClose(tab) }
+            let selected = fallback
             Task { [weak self] in
                 do {
                     _ = try await shell.supervisor.request(PreviewRPC.close, payload: .object(["threadId": .string(id.localId.rawValue), "tabId": .string(tab)]))
                 } catch {
-                    self?.mutateState(id) { $0.cancelClose(snapshot, tabId: tab) }
+                    self?.mutateState(id) { $0.cancelClose(snapshot, tabId: tab, fallback: selected) }
                 }
             }
         }

@@ -88,14 +88,21 @@ public struct ThreadPreviewState: Sendable, Equatable {
     }
 
     /// `beginPreviewSessionClose`: optimistic; a failed close calls `cancelClose`.
-    public mutating func beginClose(_ tabId: String) {
+    /// Returns the tab this close selected in its place, if it closed the active one.
+    @discardableResult
+    public mutating func beginClose(_ tabId: String) -> String? {
         suppressedTabIds.insert(tabId)
+        let wasActive = activeTabId == tabId
         remove(tabId)
+        return wasActive ? activeTabId : nil
     }
 
-    public mutating func cancelClose(_ snapshot: PreviewSessionSnapshot?, tabId: String) {
+    /// Undoes only the selection the close made: a tab picked meanwhile stays picked (#55253).
+    public mutating func cancelClose(_ snapshot: PreviewSessionSnapshot?, tabId: String, fallback: String? = nil) {
         suppressedTabIds.remove(tabId)
-        if let snapshot { sessions[tabId] = snapshot; activeTabId = tabId }
+        guard let snapshot else { return }
+        sessions[tabId] = snapshot
+        if activeTabId == fallback || activeTabId.flatMap({ sessions[$0] }) == nil { activeTabId = tabId }
     }
 
     /// `setActivePreviewTab`.

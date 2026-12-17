@@ -35,6 +35,8 @@ public final class ServerBrowserView: DSView {
     private var selectPopup: MenuPopupView?
     public var hostSetup: PreviewStream.HostSetup? { didSet { rebuildOverlays() } }
     public var accessDenied = false { didSet { if accessDenied != oldValue { rebuildOverlays() } } }
+    /// Why the server's browser cannot start (a 4500 close, ServerBrowserSurface.tsx `unavailable`, #50651).
+    public var unavailable: String? { didSet { if unavailable != oldValue { rebuildOverlays() } } }
     /// The page under an empty or unreachable state: the bar stays, the frame and input go.
     public var contentHidden = false { didSet { frameView.isHidden = contentHidden; cursor.isHidden = contentHidden || cursorHidden } }
     public private(set) var hasFrame = false
@@ -239,6 +241,13 @@ public final class ServerBrowserView: DSView {
             cover.command = hostSetup.command
             let retry = ButtonView("Try again", variant: .outline, size: .sm)
             retry.action = { [weak self] in self?.hostSetup = nil; self?.onRetryHostSetup?() }
+            cover.button = retry
+            overlays.append(cover)
+        } else if let unavailable {
+            let cover = CoverView()
+            cover.message = unavailable
+            let retry = ButtonView("Try again", variant: .outline, size: .sm)
+            retry.action = { [weak self] in self?.unavailable = nil; self?.onRetryHostSetup?() }
             cover.button = retry
             overlays.append(cover)
         } else if accessDenied {

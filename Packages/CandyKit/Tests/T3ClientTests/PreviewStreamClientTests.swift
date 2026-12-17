@@ -23,7 +23,7 @@ struct PreviewStreamClientTests {
         var events = PreviewStreamClient.Events()
         events.onMessage = { _ in owner.messages += 1 }
         events.onUnauthorized = { _ = owner }
-        owner.client = PreviewStreamClient(url: { urlCalls.bump(); throw URLError(.badURL) }, events: events)
+        owner.client = PreviewStreamClient(maxWidth: 800, maxHeight: 600, url: { _, _ in urlCalls.bump(); throw URLError(.badURL) }, events: events)
         return owner
     }
 
@@ -44,6 +44,16 @@ struct PreviewStreamClientTests {
         for _ in 0..<1500 where owner != nil || client != nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(owner == nil)
         #expect(client == nil)
+    }
+
+    /// serverBrowserStream.test.ts "changes the frame cap in place only on a server that supports it": without the
+    /// server's `frameCapSupported` the caller reconnects, and the next connection asks for the new cap.
+    @Test func frameCapNeedsServerSupport() {
+        let o = makeOwner()
+        #expect(o.client?.setFrameCap(maxWidth: 800, maxHeight: 600) == true)
+        #expect(o.client?.setFrameCap(maxWidth: 1200, maxHeight: 900) == false)
+        #expect(o.client?.maxWidth == 1200 && o.client?.maxHeight == 900)
+        o.client?.stop()
     }
 
     @Test func neverStartedClientIsReleasedAfterStop() {

@@ -57,6 +57,22 @@ struct PreviewStateTests {
         #expect(s.activeTabId == "a")
     }
 
+    /// previewStateStore.test.ts at 6347 (#55253): a failed close undoes only the selection it made.
+    @Test func failedCloseKeepsATabPickedMeanwhile() {
+        var s = ThreadPreviewState()
+        s.reconcile(PreviewListResult(sessions: [snap("a", "1"), snap("b", "2"), snap("c", "3")], serverEpoch: "e", revision: 1))
+        s.setActive("a")
+        let fallback = s.beginClose("a")
+        #expect(fallback != nil && s.activeTabId == fallback)
+        s.cancelClose(snap("a", "1"), tabId: "a", fallback: fallback)
+        #expect(s.activeTabId == "a")
+        let again = s.beginClose("a")
+        s.setActive(again == "b" ? "c" : "b")
+        let picked = s.activeTabId
+        s.cancelClose(snap("a", "1"), tabId: "a", fallback: again)
+        #expect(s.activeTabId == picked)
+    }
+
     @Test func updateKeepsActive() {
         var s = ThreadPreviewState()
         s.applyOpened(snap("a", "1"))
