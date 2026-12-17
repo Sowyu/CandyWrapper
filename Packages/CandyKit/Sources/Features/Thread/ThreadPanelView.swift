@@ -2917,13 +2917,21 @@ private final class ThreadNowFooterView: DSView {
     private var detailsHeight: CGFloat = 0
     func update(_ sources: [(String, ComposerNoticeBannerView)], details: BackgroundWorkDetailsBody? = nil, detailsHeight: CGFloat = 0) {
         if details !== self.details {
+            // A task changing rebuilds the open details, so only opening them fades.
+            let opens = self.details == nil
             self.details?.removeFromSuperview()
             self.details = details
             if let details {
                 addSubview(details)
-                // ponytail: fades in at full height, T3 also grows it (motion `height: auto`); animate the footer height if it reads as a jump.
-                details.alphaValue = 0
-                NSAnimationContext.runAnimationGroup { $0.duration = 0.15; details.animator().alphaValue = 1 }
+                // ponytail: fades in at full height, T3 also grows it (BackgroundWorkDetails.tsx:266 at 6360); animate the footer height if it reads as a jump.
+                if opens, !Motion.reduced {
+                    details.alphaValue = 0
+                    NSAnimationContext.runAnimationGroup {
+                        $0.duration = 0.2
+                        $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        details.animator().alphaValue = 1
+                    }
+                }
             }
         }
         self.detailsHeight = details == nil ? 0 : detailsHeight
