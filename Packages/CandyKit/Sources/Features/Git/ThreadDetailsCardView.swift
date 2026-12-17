@@ -1054,7 +1054,7 @@ public final class ThreadDetailsCardView: DSView {
             grip.frame = NSRect(x: 0, y: block.frame.minY + (block.section ? 8 : 0), width: 10, height: compact ? 24 : 32)
         }
         if blockTracking == nil {
-            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                       owner: self, userInfo: nil)
             content.addTrackingArea(area)
             blockTracking = area
@@ -1079,6 +1079,8 @@ public final class ThreadDetailsCardView: DSView {
         let p = content.convert(event.locationInWindow, from: nil)
         hoveredBlock = blockFrames.first { $0.frame.minY <= p.y && p.y < $0.frame.maxY }?.id
     }
+
+    public override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
 
     public override func mouseExited(with event: NSEvent) { hoveredBlock = nil }
 
@@ -1382,7 +1384,7 @@ final class ThreadDetailsGripView: DSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
     }
