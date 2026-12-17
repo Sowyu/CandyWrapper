@@ -135,28 +135,32 @@ final class PageEmptyTileView: BoxView {
         boxStyle = box
     }
 
+    /// `border p-3` in a border box: the content starts 13pt inside the tile's edge. Redesign keeps its 12.
+    private var inset: CGFloat { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 12 : 13 }
+
     func height(forWidth width: CGFloat) -> CGFloat {
-        12 + badgeHeight + 20 + 4 + detail.height(forWidth: width - 24) + buttonHeight + 12
+        inset + badgeHeight + 20 + 4 + detail.height(forWidth: width - 2 * inset) + buttonHeight + inset
     }
 
     override func layout() {
         super.layout()
+        let inner = bounds.width - 2 * inset
         if let badge {
             // `flex items-center justify-between`: the icon left, the badge right, on one 18pt line.
-            icon.frame = NSRect(x: 12, y: 12 + 2, width: 14, height: 14)
+            icon.frame = NSRect(x: inset, y: inset + 2, width: 14, height: 14)
             let bw = badge.intrinsicContentSize.width
-            badge.frame = NSRect(x: bounds.width - 12 - bw, y: 12, width: bw, height: 18)
-            title.frame = NSRect(x: 12, y: 12 + badgeHeight, width: bounds.width - 24, height: 20)
+            badge.frame = NSRect(x: bounds.width - inset - bw, y: inset, width: bw, height: 18)
+            title.frame = NSRect(x: inset, y: inset + badgeHeight, width: inner, height: 20)
         } else {
-            icon.frame = NSRect(x: 12, y: 12 + 3, width: 14, height: 14)
-            title.frame = NSRect(x: 12 + 14 + 8, y: 12, width: bounds.width - 24 - 22, height: 20)
+            icon.frame = NSRect(x: inset, y: inset + 3, width: 14, height: 14)
+            title.frame = NSRect(x: inset + 14 + 8, y: inset, width: inner - 22, height: 20)
         }
-        let dy = 12 + badgeHeight + 24
-        detail.frame = NSRect(x: 12, y: dy, width: bounds.width - 24, height: detail.height(forWidth: bounds.width - 24))
+        let dy = inset + badgeHeight + 24
+        detail.frame = NSRect(x: inset, y: dy, width: inner, height: detail.height(forWidth: inner))
         if let button {
             // `mt-auto -ml-2`: pinned to the foot, starting on the text edge less the button's own padding.
             let w = button.intrinsicContentSize.width
-            button.frame = NSRect(x: 12 - 8, y: bounds.height - 12 - 24, width: w, height: 24)
+            button.frame = NSRect(x: inset - 8, y: bounds.height - inset - 24, width: w, height: 24)
         }
     }
 }

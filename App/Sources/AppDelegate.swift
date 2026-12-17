@@ -463,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--chrome-check") { chromeCheck(window, toggle: sidebar.trigger) }
         let welcome = WelcomeOnboardingController(window: window, environments: environments, composer: threads.composer, settings: settings)
         welcomeOnboarding = welcome
+        settings.pageContext.openWelcome = { [weak settings, weak welcome] in settings?.close(); welcome?.show() }
         welcome.toasts = threads.panel.toasts
         // `openNewThread(projectRef)` once the wizard lands on an imported project (routes/welcome.tsx:48-56).
         welcome.openProject = { [weak threads, weak sidebar] env, local in

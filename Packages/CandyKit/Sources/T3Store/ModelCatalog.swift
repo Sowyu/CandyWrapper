@@ -532,6 +532,11 @@ public enum ModelTraits {
                 fastFallback = speed ?? "Normal"
                 continue
             }
+            // 6316 modelTraits.ts:131-137: Ultracode shows only while on, by its own label.
+            if d.id == "ultracode", d.type == .boolean {
+                if d.currentValue?.bool == true { labels.append(d.label) }
+                continue
+            }
             if provider == "codex", d.id == "serviceTier", d.type == .select {
                 let value = currentValue(d)?.string
                 let fast = d.options.first { $0.label == "Fast" }, ultrafast = d.options.first { $0.label == "Ultrafast" }

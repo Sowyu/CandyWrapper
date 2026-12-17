@@ -50,15 +50,17 @@ public final class GeneralSettingsView: SettingsPageBase {
             // `defaultModelSelectionsAreMixed` (modelSelection.ts:315-345, #28005): targets differ when what new threads
             // would start on differs, so automatic defaults on two machines can be mixed too.
             let scope = self.context.scope
-            let automatic = !scope.connected.isEmpty && scope.connected.allSatisfy { $0.settings?["defaultModelSelection"] == .null }
+            // A missing key decodes to T3's default, null (ProjectDefaultsSettings.tsx:96-98).
+            let automatic = !scope.connected.isEmpty && scope.connected.allSatisfy { ($0.settings?["defaultModelSelection"] ?? .null) == .null }
             let mixed = scope.isMixed(["defaultModelSelection"]) || self.effectiveDefaultsDiffer()
             model?.mixedLabel = mixed ? (automatic ? "Automatic (mixed)" : "Mixed") : nil
             model?.refresh()
             let overridden = scope.isProjectScope && scope.source(["defaultModelSelection"]) == .project
-            if !scope.isProjectScope {
-                modelRow?.detail = !overridden && automatic ? "Default model for new threads, selected automatically. Projects can override it."
-                    : "Default model for new threads. Projects can override it."
-            }
+            // ProjectDefaultsSettings.tsx:146-152; the project scope's own line lives here too, so no later binder
+            // overwrites the automatic one.
+            modelRow?.detail = scope.isProjectScope ? "Model for new threads in this project."
+                : !overridden && automatic ? "Default model for new threads, selected automatically. Projects can override it."
+                : "Default model for new threads. Projects can override it."
             modelRow?.status = !mixed ? nil : automatic
                 ? "Automatic defaults differ. Select one environment or choose a shared model to edit effort."
                 : "Defaults differ. Select one environment or choose a shared model to edit effort."
@@ -88,8 +90,10 @@ public final class GeneralSettingsView: SettingsPageBase {
             guard let self, let select = permissionSelect else { return }
             let mode = RuntimeMode(rawValue: self.server.string("defaultRuntimeMode"))
             let mixed = self.context.scope.isMixed(["defaultRuntimeMode"])
-            select.leading = mixed ? nil : IconView(name: (ComposerPickers.modes[mode] ?? ComposerPickers.modes[.fullAccess]!).icon, size: 14,
-                                                     strokeColor: Themed.color(\.mutedForeground))
+            // `runtimeModeConfig[...].icon` (ProjectDefaultsSettings.tsx:109,397): Full access is lucide's ShieldOff.
+            let current: RuntimeMode = ComposerPickers.modes[mode] == nil ? .fullAccess : mode
+            select.leading = mixed ? nil : IconView(definition: current == .fullAccess ? ComposerPickers.fullAccessIcon(dark: self.effectiveAppearance.isDark)
+                                                     : ComposerPickers.modes[current]!.icon.definition, size: 14, color: Themed.color(\.mutedForeground))
         }
 
         let (workspace, _) = serverSelect("new-threads", "Where new threads start. Projects and their t3.json can override it.",
@@ -105,8 +109,7 @@ public final class GeneralSettingsView: SettingsPageBase {
                                            current: { $0["worktreeSubmodules"].stringValue ?? "recursive" })
         resetToNull(submodules, key: "worktreeSubmodules", label: "worktree submodules")
         // ProjectDefaultsSettings.tsx: the same rows describe the project's own value at a project scope.
-        projectScopeDetails([(modelRow, "Model for new threads in this project.", "Default model for new threads. Projects can override it."),
-                             (permissions, "Permissions for new threads in this project.", "Default permissions for new threads. Projects can override them."),
+        projectScopeDetails([(permissions, "Permissions for new threads in this project.", "Default permissions for new threads. Projects can override them."),
                              (workspace, "Where new threads in this project start.", "Where new threads start. Projects and their t3.json can override it."),
                              (submodules, "How new worktrees in this project populate git submodules.",
                               "How new worktrees populate git submodules. Projects and their t3.json can override it.")])
@@ -418,8 +421,12 @@ public final class GeneralSettingsView: SettingsPageBase {
                                       "Show your last message at the top with the reply below it, instead of jumping to the end.",
                                       key: "openThreadsAtLastUserMessage", reset: "open threads at your last message",
                                       label: "Open threads at your last message")
+        // 6316 SettingsPanels.tsx:2550-2577; the server holds the sleep assertion (apps/server/src/background/KeepAwake.ts).
+        let keepAwake = serverSwitch("keep-awake-while-agents-work",
+                                     "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
+                                     key: "keepAwakeWhileAgentsWork", reset: "keep awake while agents work", label: "Keep awake while agents work")
         return section("behavior", "Behavior", [notifications, inApp, showUsed, language, time, streaming, whitespace, fileState, layout, proactive, skills, rich, resizeImages]
-                       + [send, followUp, sideThread, openAtLast, toolCalls, windowTitle, updates, continueRow, backgroundActivityRow(), menuBar, haptics, railTicks, tooltips])
+                       + [send, followUp, sideThread, openAtLast, toolCalls, windowTitle, updates, continueRow, backgroundActivityRow(), keepAwake, menuBar, haptics, railTicks, tooltips])
     }
 
     /// A select over a boolean client key.
@@ -510,7 +517,10 @@ public final class GeneralSettingsView: SettingsPageBase {
             input.text = mixed ? "" : self.server.string("addProjectBaseDirectory")
             input.placeholder = mixed ? "Mixed" : "~/"
         }
-        return section("projects-and-threads", "Projects & threads", [origin, base])
+        // 6316 SettingsPanels.tsx:2119-2140, under Add project starts in.
+        let ghq = serverSwitch("ghq-clone-layout", "Clones go to github.com/owner/repo under the folder above, like ghq.",
+                               key: "ghqCloneLayout", reset: "clone into host folders", label: "Clone into host folders")
+        return section("projects-and-threads", "Projects & threads", [origin, base, ghq])
     }
 
     private func confirmationsSection() -> SettingsSectionView {
@@ -706,12 +716,19 @@ public final class GeneralSettingsView: SettingsPageBase {
         let policy = ButtonView("View policy", variant: .outline, size: .sm)
         policy.action = { [weak self] in self?.context.openURL?(URL(string: "https://t3.codes/privacy")!) }
         let privacy = row("privacy-policy", detail: "How T3 handles your data. CandyWrapper sends none and starts its servers with telemetry off.", control: policy)
-        let mobile = row("nightly-mobile-beta", title: "Mobile app", detail: "Nightly needs the beta app. The App Store and Google Play versions cannot connect.", control: NightlyMobileBetaView())
+        let mobile = row("mobile-app", detail: "Connect to your server from your phone or tablet.", control: MobileAppSettingsView())
         // T3's Legal card holds the privacy policy and the licenses (SettingsPanels.tsx:2507-2537 at 4928).
         let lic = ButtonView("View licenses", variant: .outline, size: .sm)
         lic.action = { [weak self] in self?.context.openSection?(.licenses) }
         let licenses = row("open-source-licenses", detail: "Notices for dependencies, assets, and optional tools used by CandyWrapper and the T3 Code server.", control: lic)
-        return section("about", "About", [versionRow, runtimeRow, trackRow, mobile, privacy, licenses])
+        // 6316 adds Welcome page after Mobile app, only with a primary environment (SettingsPanels.tsx:2650-2666).
+        var rows = [versionRow, runtimeRow, trackRow, mobile]
+        if let openWelcome = context.openWelcome {
+            let open = ButtonView("Open", variant: .outline, size: .sm)
+            open.action = { openWelcome() }
+            rows.append(row("welcome-page", detail: "See your agents, import projects, and set up your phone.", control: open))
+        }
+        return section("about", "About", rows + [privacy, licenses])
     }
 
     private func diagnosticsSection() -> SettingsSectionView {
@@ -834,7 +851,8 @@ final class SettingsFoldedSectionView: DSView, SettingsGroupRow {
 /// `SETTINGS_PICKER_TRIGGER_CLASSNAME`): the composer's trigger look, opening the composer's model picker.
 final class SettingsModelPickerControl: DSView {
     let button = ComposerControlView()
-    private let traits = ComposerControlView(icon: IconView(name: .brain, size: 16)).menuTrigger()
+    /// `TraitsPicker` leads with `GaugeIcon` in 6316 (TraitsPicker.tsx:571-578).
+    private let traits = ComposerControlView(icon: IconView(name: .gauge, size: 16)).menuTrigger()
     private let context: SettingsPageContext
     private let key: String
     /// A key whose value shows while this one is unset, under the title "None" (the fallback model shows the default's).
@@ -855,6 +873,9 @@ final class SettingsModelPickerControl: DSView {
         self.clientDefault = clientDefault
         super.init(frame: .zero)
         button.tintsIcon = false
+        // `SETTINGS_PICKER_TRIGGER_CLASSNAME` on both triggers (ProjectDefaultsSettings.tsx:178,206).
+        button.settingsTrigger = true
+        traits.settingsTrigger = true
         button.action = { [weak self] in self?.open() }
         addSubview(button)
         addSubview(traits)
@@ -925,9 +946,10 @@ final class SettingsModelPickerControl: DSView {
             button.title = "Mixed"
             button.icon = nil
         } else if let (entry, slug) = selection {
-            // `triggerLabel: "None"` keeps the provider's logo (ProjectDefaultsSettings.tsx:298-302).
-            button.title = isUnset ? "None" : entry.models.first { $0.slug == slug }.map(ModelNames.trigger) ?? slug
-            button.icon = ProviderIcon.make(driver: entry.driver, displayName: entry.displayName, size: 16, color: Themed.color(\.contrastMutedForeground))
+            // `getTriggerDisplayModelName` (providerIconUtils.ts:38-44): the short name. A `triggerLabel` such as "None"
+            // drops the provider's logo (6316 ProviderModelPicker.tsx:441).
+            button.title = isUnset ? "None" : entry.models.first { $0.slug == slug }.map { ModelNames.trigger($0, driver: entry.driver) } ?? slug
+            button.icon = isUnset ? nil : ProviderIcon.make(driver: entry.driver, displayName: entry.displayName, size: 16, color: Themed.color(\.contrastMutedForeground))
         } else {
             button.title = "No providers available"
             button.icon = nil

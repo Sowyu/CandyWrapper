@@ -146,8 +146,9 @@ extension SettingsController {
         nav.selected = section
         page.header.section = section
         page.header.restore.isHidden = section != .general
-        // `WorkspacePageContainer` widths: Connections and Providers are "wide", Diagnostics "expanded".
-        page.containerWidth = [.connections, .providers].contains(section) ? 1024 : section == .diagnostics ? 1152 : 896
+        // `WorkspacePageContainer` widths: Diagnostics is "expanded", the rest "readable". 6316's ConnectionsSettings
+        // dropped `width="wide"` (ConnectionsSettings.tsx:1851-1853). Providers belongs to another 6316 pass.
+        page.containerWidth = section == .providers ? 1024 : section == .diagnostics ? 1152 : 896
         let view: (NSView & SettingsGroupRow)
         switch section {
         case .general: view = generalPage()

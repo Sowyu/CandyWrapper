@@ -154,13 +154,17 @@ public final class KeybindingsSettingsView: SettingsPageBase, RouteModalEscapeHa
             super.init(frame: .zero)
             [search, add, file].forEach(addSubview)
         }
-        func height(forWidth width: CGFloat) -> CGFloat { 12 + 32 + 12 }
+        /// The search group is the tallest item: `sm:**:[input]:h-8` inside the group's 1px border
+        /// (KeybindingsSettings.tsx:132), 34pt, with the 32pt buttons centered beside it. Redesign keeps its 28pt search.
+        private var dither: Bool { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
+        func height(forWidth width: CGFloat) -> CGFloat { dither ? 12 + 32 + 12 : 12 + 34 + 12 }
         override func layout() {
             super.layout()
-            let fw: CGFloat = 32, aw = add.intrinsicContentSize.width
-            file.frame = NSRect(x: bounds.width - 16 - fw, y: 12, width: fw, height: 32)
-            add.frame = NSRect(x: file.frame.minX - 8 - aw, y: 12, width: aw, height: 32)
-            search.frame = NSRect(x: 16, y: 14, width: max(0, add.frame.minX - 8 - 16), height: 28)
+            let fw: CGFloat = 32, aw = add.intrinsicContentSize.width, y: CGFloat = dither ? 12 : 13
+            file.frame = NSRect(x: bounds.width - 16 - fw, y: y, width: fw, height: 32)
+            add.frame = NSRect(x: file.frame.minX - 8 - aw, y: y, width: aw, height: 32)
+            search.frame = dither ? NSRect(x: 16, y: 14, width: max(0, add.frame.minX - 8 - 16), height: 28)
+                : NSRect(x: 16, y: 12, width: max(0, add.frame.minX - 8 - 16), height: 34)
         }
     }
 
@@ -383,7 +387,9 @@ final class WhenLineView: DSView {
     /// Redesign says the condition in words ("Outside the terminal") with the expression in the tooltip; the editor
     /// still edits the expression. One it can't say, such as a group, shows as typed.
     private func sync() {
-        let summary = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? KeybindingsLogic.whenSummary(expression) : nil
+        let dither = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        let summary = dither ? KeybindingsLogic.whenSummary(expression) : nil
+        trigger.trailingIconOpacity = dither ? 1 : 0.6  // `opacity-60` (KeybindingsSettings.tsx:985)
         trigger.title = summary ?? (expression.isEmpty ? "Always" : expression)
         trigger.monospaced = summary == nil
         trigger.variant = expression.isEmpty ? .ghostMuted : .ghost

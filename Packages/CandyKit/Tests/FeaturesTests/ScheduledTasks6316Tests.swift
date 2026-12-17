@@ -66,7 +66,8 @@ struct ScheduledTasks6316Tests {
         #expect(first.frame.minY == 36)
         #expect(first.frame.height == tiles.tiles[1].frame.height)
         let button = first.button!
-        #expect(button.frame.maxY == first.bounds.height - 12)
+        // `border p-3`: 13pt inside the tile's edge in the default themes.
+        #expect(button.frame.maxY == first.bounds.height - 13)
         button.action?()
         #expect(used)
     }

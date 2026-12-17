@@ -278,7 +278,8 @@ public enum KeybindingsLogic {
 
     /// `KEYBINDING_GROUPS`: a command joins the first group listing its prefix.
     static let groups: [(id: String, title: String, prefixes: [String])] = [
-        ("navigation", "Navigation", ["sidebar", "rightPanel", "commandPalette", "filePicker", "projectSearch", "editor"]),
+        // 6316 KeybindingsSettings.logic.ts:270-282 leads with `navigation`, so Back and Forward leave Other.
+        ("navigation", "Navigation", ["navigation", "sidebar", "rightPanel", "commandPalette", "filePicker", "projectSearch", "editor"]),
         ("threads", "Threads", ["thread", "chat", "pullRequest"]),
         ("composer", "Composer", ["composer", "modelPicker"]),
         ("terminal", "Terminal", ["terminal"]),
@@ -428,15 +429,10 @@ public enum KeybindingsLogic {
         var parts = rest.isEmpty ? [] : rest.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
         if plusKey { parts.append("+") }
         guard let key = parts.popLast() else { return [] }
-        let mods = parts.map { part in
-            switch part {
-            case "mod": "⌘"
-            case "shift": "⇧"
-            case "alt": "⌥"
-            case "ctrl": "⌃"
-            default: part
-            }
-        }
+        // `formatShortcutKeyParts` (keybindings.ts:369-385): ⌃ ⌥ ⇧ ⌘ whatever order the config file used.
+        let rank = ["ctrl": 0, "alt": 1, "shift": 2, "mod": 3]
+        let glyph = ["ctrl": "⌃", "alt": "⌥", "shift": "⇧", "mod": "⌘"]
+        let mods = parts.sorted { (rank[$0] ?? 4) < (rank[$1] ?? 4) }.map { glyph[$0] ?? $0 }
         return mods + [key.count == 1 ? key.uppercased() : key]
     }
 

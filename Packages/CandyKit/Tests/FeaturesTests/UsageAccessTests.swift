@@ -50,13 +50,23 @@ struct UsageAccessTests {
     }
 
     @Test func promptsNameTheAgentAndKeepOrder() {
-        var p = ServerProvider(instanceId: "claudeAgent", driver: "claudeAgent", displayName: "Claude at work")
-        p.usageLimits = ProviderUsageLimits(json: .object(["checkedAt": .string("x"), "windows": .array([]), "needsUsageAccess": .bool(true)]))
+        let p = ServerProvider(instanceId: "claudeAgent", driver: "claudeAgent", displayName: "Claude at work")
         let fromSummary = UsageAccessPrompts.fromSummaries([("env-a", "Mac", [UsageAccessRequest(instanceId: "claudeAgent", driver: "claudeAgent", provider: "claude"),
                                                                               UsageAccessRequest(instanceId: "codex", driver: "codex", provider: "codex")], [p])])
         #expect(fromSummary.map(\.label) == ["Claude at work", "Codex"])
-        let fromLimits = UsageAccessPrompts.fromLimits([("env-a", "Mac", [p, ServerProvider(instanceId: "codex", driver: "codex")])])
-        #expect(fromLimits.map(\.instanceId) == ["claudeAgent"])
+    }
+
+    /// unansweredUsageAccessRequests (usageAccess.ts:55-71): answered, disabled or removed agents drop out, and nothing
+    /// is asked without providers:manage or before settings load.
+    @Test func onlyUnansweredEnabledAgentsAreAsked() {
+        let requests = ["claudeAgent", "codex", "opencode", "gone"].map { UsageAccessRequest(instanceId: $0, driver: $0, provider: $0) }
+        let instances: JSONValue = .object(["codex": .object(["driver": .string("codex"), "usageAccess": .string("denied")])])
+        let enabled: Set<String> = ["claudeAgent", "codex"]
+        #expect(UsageAccess.unanswered(requests, canAnswer: true, providerInstances: instances, enabledInstances: enabled).map(\.instanceId) == ["claudeAgent"])
+        #expect(UsageAccess.unanswered(requests, canAnswer: false, providerInstances: instances, enabledInstances: enabled).isEmpty)
+        #expect(UsageAccess.unanswered(requests, canAnswer: true, providerInstances: instances, enabledInstances: nil).isEmpty)
+        #expect(UsageAccess.readsLabel(driver: "claudeAgent") == "Session history and sign-in")
+        #expect(UsageAccess.readsLabel(driver: "codex") == "Session history")
     }
 
     /// Every switch starts on; turning one off leaves it out of Allow, and Allow disables once none is left.

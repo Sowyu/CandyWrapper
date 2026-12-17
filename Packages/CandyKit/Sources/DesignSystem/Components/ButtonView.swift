@@ -48,6 +48,8 @@ public final class ButtonView: ControlView {
     /// A leading glyph outside the generated set (T3's inline SVG components), used when `icon` is nil.
     public var iconDefinition: IconDefinition? { didSet { updateIcons() } }
     public var trailingIcon: IconName? { didSet { updateIcons() } }
+    /// An `opacity-*` class on the trailing icon.
+    public var trailingIconOpacity: CGFloat = 1 { didSet { restyle() } }
     /// `justify-between`: the label at the start, the trailing icon at the end.
     public var justifiesBetween = false { didSet { needsLayout = true } }
     /// A width class such as `sm:w-44`, which beats the content width outside Redesign.
@@ -356,6 +358,7 @@ public final class ButtonView: ControlView {
             if fillsIcon { (iconView as? IconView)?.fillColor = iconColor ?? look.icon }
             (iconView as? SpinnerView)?.color = iconColor ?? look.icon
         }
+        trailingIconView?.alphaValue = trailingIconOpacity
         if variant == .link {
             // Redesign underlines a link at rest too, since it has no other mark that it acts.
             label.isUnderlined = state.hoverOrPressed || ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
