@@ -83,6 +83,9 @@ public struct MarkdownDocument: Sendable, Equatable {
                     MarkdownHTML.tokenize(run.text, rawText: &rawText, into: &tokens)
                     for token in tokens { tree.feed(token) }
                 case .run(let run):
+                    // A Markdown link renders as an anchor, so it closes a raw `<a>` left open before it
+                    // (markdownPipeline.ts:88-110 at 6360).
+                    if run.link != nil, rawText == nil { tree.feed(.end("a")) }
                     tree.feed(.text(run, raw: false))
                 case .blocks(let blocks):
                     for block in blocks { tree.feed(.block(block)) }
