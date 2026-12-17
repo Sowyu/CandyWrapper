@@ -169,6 +169,27 @@ struct DictationTests {
         #expect((label?.frame.width ?? 0) >= needed)
     }
 
+    /// Post-processing (ComposerSpeechButton.tsx:356-374): "Cleaning up…" fits, and Skip is the one thing to press.
+    @Test func cleaningPillOffersSkip() {
+        let button = ComposerDictationButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        button.phase = .cleaning
+        #expect(button.label == "Cleaning up…")
+        let pill = ComposerDictationPill(frame: .zero)
+        var skipped = 0
+        pill.onSkip = { skipped += 1 }
+        pill.content = .cleaning
+        pill.frame = NSRect(origin: .zero, size: pill.intrinsicContentSize)
+        pill.layoutSubtreeIfNeeded()
+        let label = pill.subviews.compactMap { $0 as? LabelView }.first { $0.text == "Cleaning up…" && !$0.isHidden }
+        #expect((label?.frame.width ?? 0) >= ("Cleaning up…" as NSString).size(withAttributes: [.font: DSFont.ui(14)]).width)
+        let skip = pill.subviews.compactMap { $0 as? ButtonView }.first { $0.title == "Skip" }
+        #expect(skip?.isHidden == false && (skip?.frame.maxX ?? 0) <= pill.bounds.width)
+        skip?.action?()
+        #expect(skipped == 1)
+        pill.content = .level(live: true)
+        #expect(skip?.isHidden == true)
+    }
+
     /// Going from a wide pill to a narrow one leaves spare bar layers; laying those out once trapped on an index.
     @Test func pillShrinksWithoutReadingPastTheLevels() {
         let pill = ComposerDictationPill(frame: NSRect(x: 0, y: 0, width: 320, height: 32))

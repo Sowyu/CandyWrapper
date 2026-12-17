@@ -44,6 +44,9 @@ final class DictationSession {
     private var environmentId: String?
     private var attach: ((URL) -> Void)?
     private var stream: SpeechStream?
+    private var locale = "auto"
+    /// The transcript as heard while the cleanup model works on it, for Skip.
+    private var rawTranscript: String?
     private var source: DictationAudioSource?
     private var samples: [Float] = []
     private var work: Task<Void, Never>?
@@ -68,6 +71,7 @@ final class DictationSession {
         switch next {
         case .recording: composer?.setDictationPill(.level(live: true))
         case .transcribing: composer?.setDictationPill(.level(live: false))
+        case .cleaning: composer?.setDictationPill(.cleaning)
         case .error(let code, let message, let settings):
             composer?.setDictationPill(.error(label: Self.shortLabel(code), message: message,
                                               action: settings ? "Settings" : code == "transcription-failed" ? "Retry" : "Record again"))
@@ -88,13 +92,25 @@ final class DictationSession {
 
     /// Where samples come from. Debug builds read `CANDY_DICTATION_AUDIO_FILE` instead of the microphone, so a check on
     /// screen never records this Mac.
-    private func makeSource() -> DictationAudioSource {
+    func makeSource() -> DictationAudioSource {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["CANDY_DICTATION_AUDIO_FILE"], !path.isEmpty {
             return FileDictationSource(url: URL(fileURLWithPath: path))
         }
         #endif
-        return MicrophoneDictationSource()
+        return MicrophoneDictationSource(deviceUID: Self.recordingMicrophone())
+    }
+
+    /// `chooseRecordingMicrophone` (browserMicrophones.ts:44-51): remembers microphones seen for the first time and
+    /// returns the first connected one in the saved order, nil for System default.
+    static func recordingMicrophone() -> String? {
+        let devices = DictationMicrophoneList.connected()
+        let store = ClientSettingsStore.shared
+        let saved = SpeechMicrophones.order(store.current)
+        let order = SpeechMicrophones.remember(saved, devices: devices)
+        if order != saved { store.update(SpeechMicrophones.patch(order)) }
+        if case .device(let id, _) = SpeechMicrophones.preferred(order, devices: devices) { return id }
+        return nil
     }
 
     // MARK: Start, stop, cancel
@@ -127,7 +143,9 @@ final class DictationSession {
                     return self.set(.error(code: "unavailable", message: "Download the speech model in Settings → Voice first.", settings: true))
                 }
                 let client = ClientSettingsStore.shared.current
-                if status.streams(enabled: client["speechStreaming"].boolValue != false) {
+                let streamingOn = client["speechStreaming"].boolValue != false
+                self.locale = Speech.locale(status, client: client, nativeStream: status.supportsStreaming && streamingOn)
+                if status.streams(enabled: streamingOn) {
                     self.stream = await self.openStream(options: Speech.options(client), pcm16: status.supportsStreamPcm16)
                     guard !Task.isCancelled, self.ownerKey == owner else { self.stream?.cancel(); self.stream = nil; return }
                 }
@@ -210,6 +228,7 @@ final class DictationSession {
         work?.cancel()
         work = nil
         attach = nil
+        rawTranscript = nil
         stream?.cancel()
         stream = nil
         source?.stop()
@@ -247,8 +266,13 @@ final class DictationSession {
                     text = try await self.request("POST", Speech.transcribePath, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
                 }
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
-                text = await self.cleanUp(text)
-                guard !Task.isCancelled, self.ownerKey == owner else { return }
+                if self.cleansUp(text) {
+                    self.rawTranscript = text
+                    self.set(.cleaning)
+                    text = await self.cleanUp(text)
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    self.rawTranscript = nil
+                }
                 self.finish(text)
             } catch {
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
@@ -261,10 +285,23 @@ final class DictationSession {
 
     /// Clean up transcripts (postProcessing.ts): the transcript and the draft around it, never audio. A failure keeps
     /// the raw transcript, as T3 does.
+    private func cleansUp(_ transcript: String) -> Bool {
+        ClientSettingsStore.shared.current["voiceCleanupGrant"] != .null && composer != nil
+            && !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Skip (`skipPostProcessing`, controller.ts:569-573): stop waiting for the cleanup and insert what was heard.
+    func skipCleanup() {
+        guard phase == .cleaning, let raw = rawTranscript else { return }
+        work?.cancel()
+        work = nil
+        rawTranscript = nil
+        finish(raw)
+    }
+
     private func cleanUp(_ transcript: String) async -> String {
         let client = ClientSettingsStore.shared.current
-        guard client["voiceCleanupGrant"] != .null, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let composer else { return transcript }
+        guard let composer else { return transcript }
         let context = Speech.cleanupContext(text: composer.text, selection: NSRange(location: composer.expandedCaret, length: 0))
         let payload: JSONValue = .object([
             "options": .object([
@@ -285,7 +322,7 @@ final class DictationSession {
         guard let composer, let mark else { return set(.idle) }
         self.mark = nil
         samples = []
-        if composer.insertTranscript(text, at: mark) {
+        if composer.insertTranscript(text, at: mark, locale: locale) {
             set(.idle)
             return
         }
@@ -325,7 +362,7 @@ final class DictationSession {
 }
 
 extension DictationPhase {
-    var isBusyPhase: Bool { self == .starting || self == .transcribing }
+    var isBusyPhase: Bool { isBusy }
 }
 
 // MARK: The composer's side
@@ -408,6 +445,7 @@ extension ComposerController {
         composer.dictation.onStop = { DictationSession.shared.stop() }
         composer.dictationPill.onAction = { DictationSession.shared.errorAction() }
         composer.dictationPill.onDismiss = { DictationSession.shared.cancel() }
+        composer.dictationPill.onSkip = { DictationSession.shared.skipCleanup() }
         session.observe(owner: self) { [weak self] in self?.syncDictation() }
     }
 

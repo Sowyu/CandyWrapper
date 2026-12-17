@@ -7,8 +7,7 @@ import T3Protocol
 /// Dictation goes to an environment that transcribes (`voiceTranscription`); its status and models load from
 /// `/api/voice/*` when the page opens.
 // ponytail: environment transcription only. Apple Speech ("On this Mac") and the cloud providers with their key
-// dialogs, the model browser, hardware and unload rows, the microphone test and the project dictionary come when
-// someone asks for them.
+// dialogs, the model browser, hardware and unload rows and the project dictionary come when someone asks for them.
 public final class VoiceSettingsView: ScopedSettingsPage {
     private var advanced: SettingsAdvancedRows?
     /// The status and models of the environment the page describes, by environment id.
@@ -254,6 +253,8 @@ public final class VoiceSettingsView: ScopedSettingsPage {
             cleanupSwitch.isOn = self.client["voiceCleanupGrant"] != .null
             rawSwitch.isOn = self.client["voiceRawAudio"].boolValue == true
             advancedRows.refresh()
+            // Translate and Cleanup come and go with the model and the grant, which changes the fold's height.
+            if advanced.isOpen { advanced.needsLayout = true; advanced.needsDisplay = true; self.onHeightChange?() }
             self.loadStatus()
         }
         return section("voice-transcription", "Transcription", [destination, model, language, dictionary, cleanup, raw, advanced])
@@ -262,8 +263,36 @@ public final class VoiceSettingsView: ScopedSettingsPage {
     /// The groups under Advanced (VoiceSettingsPanel.tsx:1825-2058): Microphone, Recognition and, with cleanup on, Cleanup.
     private func advancedRows(cleanupOn: @escaping () -> Bool) -> (rows: [any SettingsGroupRow], refresh: () -> Void) {
         let micHeader = SettingsAdvancedGroupHeader("Microphone")
-        let microphone = row("voice-microphone", title: "Microphone", detail: "Voice input uses the first connected microphone in this list.")
-        microphone.footer = SettingsGroupNote("System default", color: Themed.color(\.foreground))
+        // The list reads Core Audio's device list only, which opens no microphone and asks for nothing.
+        let micList = MicrophoneOrderListView()
+        micList.onChange = { [weak self] order in self?.context.writeClient?(SpeechMicrophones.patch(order)) }
+        let refreshMics = ButtonView(icon: .refreshCw, variant: .outline, size: .iconSm)
+        refreshMics.setAccessibilityLabel("Refresh microphones")
+        refreshMics.toolTip = "Refresh microphones"
+        refreshMics.action = { [weak self, weak micList] in
+            guard let self, let micList else { return }
+            let devices = DictationMicrophoneList.connected()
+            micList.devices = devices
+            let saved = SpeechMicrophones.order(self.client)
+            let next = SpeechMicrophones.remember(saved, devices: devices)
+            if next != saved { self.context.writeClient?(SpeechMicrophones.patch(next)) }
+            micList.order = next
+        }
+        let microphone = row("voice-microphone", title: "Microphone", detail: "Voice input uses the first connected microphone in this list.",
+                             control: refreshMics)
+        microphone.footer = micList
+        micList.devices = DictationMicrophoneList.connected()
+        let micTest = MicrophoneTestPanel()
+        micTest.makeSource = { [weak self] in self?.context.dictationSource?() ?? MicrophoneDictationSource() }
+        let testRow = row("microphone-test", title: "Test microphone",
+                          detail: "Record ten seconds and play it back. The audio stays on this device.", control: micTest.control)
+        // The panel joins the row only while it shows something, so an idle row keeps its plain height.
+        micTest.onHeightChange = { [weak self, weak testRow, weak micTest] in
+            guard let testRow, let micTest else { return }
+            let shows = micTest.phase != .idle || micTest.error != nil
+            if shows, testRow.footer == nil { testRow.footer = micTest } else if !shows, testRow.footer != nil { testRow.footer = nil }
+            self?.onHeightChange?()
+        }
         let modes: [(value: String, label: String, hint: String)] = [
             ("auto", "Auto", "Tap to toggle, hold to talk"), ("hold", "Hold", "Record while held"), ("toggle", "Toggle", "Tap to start, tap to stop"),
         ]
@@ -304,10 +333,11 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         }
         let correction = row("speech-correction-word", title: "Correction cue", detail: "The phrase you say to fix a mistake, like “scratch that”.", control: cue)
 
-        let rows: [any SettingsGroupRow] = [micHeader, microphone, shortcut, recognitionHeader, translate, silence, filler, cleanupHeader, instructions, correction]
+        let rows: [any SettingsGroupRow] = [micHeader, microphone, testRow, shortcut, recognitionHeader, translate, silence, filler, cleanupHeader, instructions, correction]
         let refresh = { [weak self] in
             guard let self else { return }
             let status = self.status?.value
+            micList.order = SpeechMicrophones.order(self.client)
             translate.isHidden = status?.supportsTranslation != true
             let on = cleanupOn()
             for r in [cleanupHeader, instructions, correction] as [NSView] { r.isHidden = !on }
@@ -322,7 +352,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
     /// Search targets under Advanced open it first (`advancedTargetIds`, VoiceSettingsPanel.tsx:1508-1523).
     public override func anchor(_ id: String) -> NSView? {
-        if ["voice-input", "voice-microphone", "dictation-shortcut-mode", "speech-silence-filtering", "remove-filler-words",
+        if ["voice-input", "voice-microphone", "microphone-test", "dictation-shortcut-mode", "speech-silence-filtering", "remove-filler-words",
             "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
         return super.anchor(id)
     }

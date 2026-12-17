@@ -6,15 +6,20 @@ import QuartzCore
 final class SettingsAdvancedRows: DSView, SettingsGroupRow {
     private let trigger = Trigger()
     private let rows: [any SettingsGroupRow]
+    /// Holds the rows, so the fold hides them without touching their own `isHidden`, which their page sets.
+    private let content = DSView()
     var onHeightChange: (() -> Void)?
     private(set) var isOpen = false
+    private var shown: [any SettingsGroupRow] { rows.filter { !$0.isHidden } }
 
     init(rows: [any SettingsGroupRow]) {
         self.rows = rows
         super.init(frame: .zero)
         addSubview(trigger)
         trigger.action = { [weak self] in guard let self else { return }; self.setOpen(!self.isOpen) }
-        rows.forEach { $0.isHidden = true; addSubview($0) }
+        content.isHidden = true
+        addSubview(content)
+        rows.forEach { content.addSubview($0) }
     }
 
     func setOpen(_ open: Bool) {
@@ -22,7 +27,7 @@ final class SettingsAdvancedRows: DSView, SettingsGroupRow {
         CollapseMotion.run(in: self) {
             isOpen = open
             trigger.open = open
-            rows.forEach { $0.isHidden = !open }
+            content.isHidden = !open
             needsLayout = true
             onHeightChange?()
             enclosingScrollView?.documentView?.needsLayout = true
@@ -31,13 +36,15 @@ final class SettingsAdvancedRows: DSView, SettingsGroupRow {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        40 + (isOpen ? rows.reduce(0) { $0 + 1 + $1.height(forWidth: width) } : 0)
+        40 + (isOpen ? shown.reduce(0) { $0 + 1 + $1.height(forWidth: width) } : 0)
     }
     override func layout() {
         super.layout()
         trigger.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 40)
-        var y: CGFloat = 40
-        for row in rows where isOpen {
+        // Below the trigger, so the container never takes the trigger's clicks; rows sit in its coordinates.
+        content.frame = NSRect(x: 0, y: 40, width: bounds.width, height: max(0, bounds.height - 40))
+        var y: CGFloat = 0
+        for row in shown where isOpen {
             y += 1
             let h = row.height(forWidth: bounds.width)
             row.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
@@ -48,7 +55,7 @@ final class SettingsAdvancedRows: DSView, SettingsGroupRow {
     override func draw(_ dirtyRect: NSRect) {
         guard isOpen else { return }
         Themed.color(\.border, 0.5).setFill()
-        for row in rows { NSRect(x: 0, y: row.frame.minY - 1, width: bounds.width, height: 1).fill() }
+        for row in shown { NSRect(x: 0, y: 40 + row.frame.minY - 1, width: bounds.width, height: 1).fill() }
     }
 
     private final class Trigger: ControlView {
@@ -76,10 +83,8 @@ final class SettingsAdvancedRows: DSView, SettingsGroupRow {
             super.layout()
             chevron.frame = NSRect(x: 16, y: 13, width: 14, height: 14)
             label.frame = NSRect(x: 36, y: 12, width: max(0, bounds.width - 52), height: 16)
-            let transform = CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1)
-            for shape in chevron.shapeLayers {
-                Motion.animate(shape, keyPath: "transform", to: NSValue(caTransform3D: transform), duration: 0.15)
-            }
+            // `group-data-panel-open:rotate-90 duration-150` (AdvancedSettings.tsx:40-42).
+            chevron.setRotation(open ? 90 : 0)
         }
     }
 }

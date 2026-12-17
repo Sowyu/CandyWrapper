@@ -69,6 +69,7 @@ extension SettingsSearch {
         .item(SettingsSearchItem(id: "remove-filler-words", title: "Remove filler words", to: .voice, searchTerms: ["voice speech transcription hesitation um uh cleanup"])),
         .item(SettingsSearchItem(id: "speech-post-processing", title: "Clean up transcripts", to: .voice, searchTerms: ["Cleanup", "speech transcription polish clean provider prompt post-processing"])),
         .item(SettingsSearchItem(id: "voice-raw-audio", title: "Raw audio", to: .voice, searchTerms: ["Attach a recording instead of transcribing it when the model supports audio."])),
+        .item(SettingsSearchItem(id: "microphone-test", title: "Test microphone", to: .voice, searchTerms: ["test mic audio playback loopback record input level"])),
         .item(SettingsSearchItem(id: "auto-settle-inactive-threads", title: "Auto-settle inactive threads", to: .threads, scope: .projectDefaults, searchTerms: ["sidebar inactivity days no activity automatically"], flags: [.requiresThreadAutoSettlement])),
         .item(SettingsSearchItem(id: "compact-idle-threads", title: "Compact idle threads", to: .providers, scope: .environmentDefaults, searchTerms: ["claude context compaction idle cache tokens usage summary resume"])),
         .item(SettingsSearchItem(id: "auto-settle-merged-threads", title: "Auto-settle merged threads", to: .threads, scope: .projectDefaults, searchTerms: ["pull request merge closed automatically sidebar"], flags: [.requiresThreadAutoSettlement])),

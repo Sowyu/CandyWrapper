@@ -116,6 +116,8 @@ public final class SettingsPageContext {
     public var httpBaseURL: ((String) -> URL?)?
     /// An environment's `/api/voice/*` route: method, path and JSON body (nil sends none).
     public var voiceRequest: ((_ environmentId: String, _ method: String, _ path: String, _ body: JSONValue?) async throws -> JSONValue)?
+    /// Where the microphone test records from: the preferred microphone in the app, a sound file in checks.
+    public var dictationSource: (() -> DictationAudioSource)?
     /// The environment runs on this Mac (`useIsClientHostEnvironment`), so dictation audio stays here.
     public var isClientHost: ((String) -> Bool)?
     /// `desktopBridge.receiveProviderAuthCallback` (apps/desktop/src/ipc/methods/providerAuth.ts:16-38): opens

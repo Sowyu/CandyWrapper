@@ -9,10 +9,12 @@ public enum DictationPhase: Equatable, Sendable {
     case starting
     case recording
     case transcribing
+    /// "Cleaning up…" (`post-processing`): the cleanup model rewrites the transcript; Skip inserts it as heard.
+    case cleaning
     /// `code` picks the pill's short label (VoiceInputErrorPill.tsx:11-25); `message` is its tooltip.
     case error(code: String, message: String, settings: Bool)
 
-    var isBusy: Bool { self == .starting || self == .transcribing }
+    public var isBusy: Bool { self == .starting || self == .transcribing || self == .cleaning }
 }
 
 /// lucide icons outside the generated set (lucide-static 0.564.0).
@@ -98,6 +100,7 @@ public final class ComposerDictationButton: DSView {
         case .recording: "Stop voice input"
         case .starting: "Starting…"
         case .transcribing: "Transcribing…"
+        case .cleaning: "Cleaning up…"
         }
     }
 
@@ -132,10 +135,12 @@ public final class ComposerDictationButton: DSView {
 /// (`ComposerDictationLevelPill`), or the error with its action (`VoiceInputErrorPill`). Default themes draw
 /// `rounded-full bg-popover shadow-lg` around `p-0.5 ring-1 ring-inset bg-muted/48 h-8`; Redesign uses its floating pill.
 public final class ComposerDictationPill: DSView {
-    public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?) }
+    /// `cleaning` is the post-processing notice (ComposerSpeechButton.tsx:356-374): a spinner, "Cleaning up…" and Skip.
+    public enum Content: Equatable { case level(live: Bool), error(label: String, message: String, action: String?), cleaning }
     public var content: Content? { didSet { if content != oldValue { apply() } } }
     public var onAction: (() -> Void)?
     public var onDismiss: (() -> Void)?
+    public var onSkip: (() -> Void)?
     var redesign = false { didSet { if redesign != oldValue { surface.isHidden = !redesign; needsDisplay = true; needsLayout = true } } }
 
     private let surface = DitherPillSurface()
@@ -148,6 +153,10 @@ public final class ComposerDictationPill: DSView {
     private let alertIcon = IconView(definition: DictationIcons.circleAlert, size: 14, color: Themed.color(\.destructive))
     private let errorLabel = LabelView("", font: DSFont.ui(14, weight: .medium), color: Themed.color(\.destructive))
     private let actionButton = ButtonView("Record again", variant: .outline, size: .xs)
+    private let cleaningSpinner = SpinnerView(size: .sm, tone: .muted)
+    private let cleaningLabel = LabelView("Cleaning up…", font: DSFont.ui(14), color: Themed.color(\.mutedForeground))
+    /// `size="sm-pill"`: h-7, px-2.5, rounded-full.
+    private let skip = ButtonView("Skip", variant: .ghost, size: .sm)
     static let height: CGFloat = 32, levelWidth: CGFloat = 160, barPitch: CGFloat = 5
 
     public override init(frame frameRect: NSRect) {
@@ -162,6 +171,9 @@ public final class ComposerDictationPill: DSView {
         dismiss.setTooltip("Dismiss", shortcut: "Esc")
         dismiss.action = { [weak self] in self?.onDismiss?() }
         actionButton.action = { [weak self] in self?.onAction?() }
+        [cleaningSpinner, cleaningLabel, skip].forEach(addSubview)
+        skip.cornerRadii = (14, 14, 14, 14)
+        skip.action = { [weak self] in self?.onSkip?() }
         apply()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -182,6 +194,10 @@ public final class ComposerDictationPill: DSView {
             // The same sums as layout(): X at 4, icon, label, then the action 4pt from the end (or 8pt of air).
             let act = action == nil ? 8 : 6 + actionButton.intrinsicContentSize.width + 4
             return NSSize(width: 4 + 24 + 6 + 14 + 6 + text + 1 + act, height: Self.height)
+        case .cleaning?:
+            // ps-3, the spinner, gap-2, the status, then Skip inside p-0.5.
+            return NSSize(width: 2 + 10 + 16 + 8 + cleaningLabel.intrinsicContentSize.width.rounded(.up) + skip.intrinsicContentSize.width + 2,
+                          height: Self.height)
         case nil: return .zero
         }
     }
@@ -190,7 +206,9 @@ public final class ComposerDictationPill: DSView {
         let error: (String, String, String?)? = if case .error(let l, let m, let a)? = content { (l, m, a) } else { nil }
         [dismiss, alertIcon, errorLabel].forEach { $0.isHidden = error == nil }
         actionButton.isHidden = error?.2 == nil
-        bars.isHidden = error != nil
+        let cleaning = content == .cleaning
+        [cleaningSpinner, cleaningLabel, skip].forEach { $0.isHidden = !cleaning }
+        bars.isHidden = error != nil || cleaning
         if let error {
             errorLabel.text = error.0
             errorLabel.setTooltip(error.1)
@@ -246,6 +264,11 @@ public final class ComposerDictationPill: DSView {
         let labelX = alertIcon.frame.maxX + 6
         errorLabel.frame = CGRect(x: labelX, y: (h - 20) / 2, width: max(0, (actionButton.isHidden ? bounds.width - 8 : actionButton.frame.minX - 6) - labelX), height: 20)
         bars.frame = CGRect(x: 14, y: (h - 20) / 2, width: max(0, bounds.width - 28), height: 20)
+        let sw = skip.intrinsicContentSize.width
+        skip.frame = CGRect(x: bounds.width - 2 - sw, y: (h - 28) / 2, width: sw, height: 28)
+        cleaningSpinner.frame = CGRect(x: 12, y: (h - 16) / 2, width: 16, height: 16)
+        cleaningLabel.frame = CGRect(x: cleaningSpinner.frame.maxX + 8, y: (h - 20) / 2,
+                                     width: max(0, skip.frame.minX - cleaningSpinner.frame.maxX - 8), height: 20)
         layoutBars()
     }
 
@@ -278,7 +301,9 @@ public final class ComposerDictationPill: DSView {
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        guard case .error? = content else { return nil }
-        return super.hitTest(point)
+        switch content {
+        case .error?, .cleaning?: return super.hitTest(point)
+        default: return nil
+        }
     }
 }

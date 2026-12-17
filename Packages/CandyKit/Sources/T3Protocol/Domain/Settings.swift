@@ -159,6 +159,7 @@ public struct ClientSettings: Equatable, Sendable {
         // Dictation (6316 contracts settings.ts:624-643).
         "voiceShortcutMode": SettingSpec(.literals(["auto", "hold", "toggle"]), .string("auto")),
         "voiceMicrophones": SettingSpec(.any, .array([])),
+        "voiceMicrophone": SettingSpec(.string(maxLength: 512), .string("")),  // legacy single choice, settings.ts:625
         "speechLanguage": SettingSpec(.string(maxLength: 16), .string("auto")),
         "speechTranslateToEnglish": SettingSpec(.bool, .bool(false)),
         "speechCustomWords": SettingSpec(.any, .array([])),
