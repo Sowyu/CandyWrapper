@@ -7,7 +7,7 @@ import T3Protocol
 /// Updates version-skewed servers the way T3 does (ServerUpdateAction.tsx, versionSkew.ts, client-runtime
 /// state/server.ts:684-912): one update per environment at a time, its stage for every surface (the
 /// composer notice, the Connections rows), and T3's toasts when it ends. A server is behind when it runs
-/// an older T3 than `ServerVersionSkewLogic.clientVersion`, read from its lifecycle `welcome`.
+/// an older T3 than the newest release on its track (`UpdateEverythingLogic.newestTarget`), read from its lifecycle `welcome`.
 /// Nothing runs while no update does.
 @MainActor
 final class ServerUpdates {
@@ -45,6 +45,66 @@ final class ServerUpdates {
     init(environments: Environments) {
         self.environments = environments
         environments.observe { [weak self] in self?.readOutdatedHosts() }
+    }
+
+    isolated deinit {
+        releaseStartup?.cancel()
+        if let activation { NotificationCenter.default.removeObserver(activation) }
+    }
+
+    // MARK: The newest releases
+
+    private var published: PublishedReleases?
+    private var releaseSchedule = ReleaseCheckSchedule(launchedAt: Date())
+    private var releaseCheck: Task<Bool, Never>?
+    private var releaseStartup: Task<Void, Never>?
+    private var activation: (any NSObjectProtocol)?
+
+    /// Looks up the newest T3 releases 15 seconds after launch, then at most hourly when the app comes forward or
+    /// something changes on a connected machine.
+    func startReleaseChecks() {
+        guard releaseStartup == nil, activation == nil else { return }
+        activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkReleasesIfDue() }
+        }
+        environments.observe { [weak self] in self?.checkReleasesIfDue() }
+        environments.observeShell { [weak self] in self?.checkReleasesIfDue() }
+        releaseStartup = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15.1))
+            if !Task.isCancelled { self?.checkReleasesIfDue() }
+        }
+    }
+
+    private func checkReleasesIfDue() {
+        guard releaseCheck == nil, releaseSchedule.isDue(Date()) else { return }
+        Task { await checkReleases() }
+    }
+
+    /// Asks npm now, or joins the lookup under way. False when it failed. CandyWrapper's own server has its own
+    /// release feed, so nothing is asked while no other server is here.
+    @discardableResult
+    func checkReleases() async -> Bool {
+        if let releaseCheck { return await releaseCheck.value }
+        guard environments.environmentIds.contains(where: { ownRuntimeState($0) == nil && !isOwnServer($0) }) else { return true }
+        let check = Task { [weak self] in
+            let found = try? await PublishedReleases.fetch()
+            guard let self else { return false }
+            releaseCheck = nil
+            releaseSchedule.finished(Date(), succeeded: found != nil)
+            if let found, found != published { published = found; changed() }
+            return found != nil
+        }
+        releaseCheck = check
+        return await check.value
+    }
+
+    /// The version this server should run. A server CandyWrapper starts over SSH runs the T3 version this app was built
+    /// for, as in T3 (`archiveVersion`, desktop main.ts:117), and can't update itself, so npm's newest doesn't count there.
+    func target(_ environmentId: String, serverVersion: String) -> String {
+        if capabilities(environmentId).selfUpdate == nil, environments.saved.contains(where: { $0.environmentId == environmentId && $0.sshTarget != nil }) {
+            return ServerVersionSkewLogic.clientVersion
+        }
+        return UpdateEverythingLogic.newestTarget(for: serverVersion, published: published)
     }
 
     @discardableResult
@@ -141,15 +201,16 @@ final class ServerUpdates {
         return (states[environmentId] ?? .idle).forServerVersion(descriptor(environmentId)?.serverVersion)
     }
 
-    /// `resolveVersionMismatch`: the server runs an older T3 than this client.
+    /// `resolveVersionMismatch`: the server's version and the one it should run, when it is behind that.
     func mismatch(_ environmentId: String) -> (server: String, client: String)? {
         if let runtime = ownRuntimeState(environmentId) {
             guard let target = runtime.availableVersion ?? runtime.downloadedVersion else { return nil }
             return (runtime.currentVersion, target)
         }
         if isOwnServer(environmentId) { return nil }
-        guard let server = descriptor(environmentId)?.serverVersion, ServerVersionSkewLogic.serverIsBehind(server) else { return nil }
-        return (server, ServerVersionSkewLogic.clientVersion)
+        guard let server = descriptor(environmentId)?.serverVersion else { return nil }
+        let target = target(environmentId, serverVersion: server)
+        return ServerVersionSkewLogic.serverIsBehind(server, client: target) ? (server, target) : nil
     }
 
     /// `canUpdateServer`: an authenticated session granted `environment:maintain`.
@@ -322,7 +383,9 @@ final class ServerUpdates {
         guard tasks[environmentId] == nil, let d = outdatedHost(environmentId), let shell = environments.session(environmentId),
               !shell.token.isEmpty else { return }
         let http = shell.http, token = shell.token, from = d.serverVersion
-        let target = ServerVersionSkewLogic.clientVersion
+        // This host can't connect at all, so it moves even when its own track has nothing newer.
+        let newest = UpdateEverythingLogic.newestTarget(for: from, published: published)
+        let target = ServerVersionSkewLogic.serverIsBehind(from, client: newest) ? newest : ServerVersionSkewLogic.clientVersion
         let identity = ClientIdentity(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
         states[environmentId] = .running(stage: .downloading, fromVersion: from, targetVersion: target)
         changed()
@@ -361,9 +424,10 @@ final class ServerUpdates {
 
     // MARK: Dismissals
 
-    /// `buildVersionMismatchDismissalKey`.
+    /// `buildVersionMismatchDismissalKey`. It names this app's T3 version, so a dismissed notice stays away when T3
+    /// publishes another release.
     func dismissalKey(_ environmentId: String) -> String? {
-        mismatch(environmentId).map { "\(environmentId):\($0.client):\($0.server)" }
+        mismatch(environmentId).map { "\(environmentId):\(ServerVersionSkewLogic.clientVersion):\($0.server)" }
     }
 
     private static let dismissalsKey = "t3code:version-mismatch-dismissals:v1"

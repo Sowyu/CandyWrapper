@@ -16,8 +16,6 @@ final class UpdateUI {
     private let showWindow: () -> Void
     private let footerCheck = SidebarUpdateCheck()
     var checkEnvironmentUpdates: @MainActor @Sendable () async -> [SidebarUpdateCheck.Outcome] = { [.checked] }
-    /// Dither holds CandyWrapper's runtime update while a thread runs on this Mac (`UpdateEverything.holdsServerUpdates`).
-    var holdsServerUpdates: () -> Bool = { false }
 
     init(updater: UpdateController, runtime: RuntimeUpdateController, window: NSWindow, pill: SidebarUpdatePillView, settings: SettingsController,
          toasts: @escaping () -> ToastViewport?, showWindow: @escaping () -> Void) {
@@ -43,7 +41,7 @@ final class UpdateUI {
 
     private var showsRuntime: Bool {
         if runtime.state.isRestarting || runtime.state.status == .downloading { return true }
-        guard DesktopUpdateLogic.buttonAction(updater.state) == .none, updater.state.status != .downloading, !holdsServerUpdates() else { return false }
+        guard DesktopUpdateLogic.buttonAction(updater.state) == .none, updater.state.status != .downloading else { return false }
         return runtime.state.enabled && (DesktopUpdateLogic.buttonAction(runtime.state) != .none || runtime.state.status == .checking)
     }
 
@@ -101,7 +99,7 @@ final class UpdateUI {
                 checkEnvironmentUpdates
             ], hasUpdates: { [updater, runtime] in
                 DesktopUpdateLogic.buttonAction(updater.state) != .none ||
-                    DesktopUpdateLogic.buttonAction(runtime.state) != .none || pill?.hasServerUpdates == true
+                    DesktopUpdateLogic.buttonAction(runtime.state) != .none || pill?.hasRemoteUpdates == true
             })
             switch footerCheck.state {
             case .upToDate: toast("Up to date", nil, .success)

@@ -13,6 +13,8 @@ public final class SidebarUpdateCheck {
         case busy
         /// The app's own update check failed, with the updater's reason when it gave one.
         case appFailed(reason: String?)
+        /// npm did not say which T3 version is newest, so nobody can tell whether a server is behind.
+        case releasesFailed
         /// The server or provider check failed on this machine, by its name.
         case machineFailed(String)
     }
@@ -46,14 +48,18 @@ public final class SidebarUpdateCheck {
     public static func failureCopy(_ failures: [Outcome]) -> (title: String, message: String?) {
         var machines: [String] = []
         var app: String?? = nil
+        var releases = false
         for f in failures {
             switch f {
             case .appFailed(let reason): app = .some(reason)
+            case .releasesFailed: releases = true
             case .machineFailed(let name): if !machines.contains(name) { machines.append(name) }
             case .checked, .busy: break
             }
         }
-        let appLine = app.map { reason in reason.map { "This app's own update check failed: \($0)" } ?? "This app's own update check failed." }
+        let lines = [app.map { reason in reason.map { "This app's own update check failed: \($0)" } ?? "This app's own update check failed." },
+                     releases ? "Couldn't reach npm to look up the newest T3 Code version." : nil].compactMap { $0 }
+        let appLine = lines.isEmpty ? nil : lines.joined(separator: " ")
         guard !machines.isEmpty else { return ("Could not check for updates", appLine) }
         let names = machines.count == 1 ? machines[0] : machines.dropLast().joined(separator: ", ") + " and " + machines.last!
         let retry = machines.count == 1 ? "Try again once it is reachable." : "Try again once they are reachable."

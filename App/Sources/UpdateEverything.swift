@@ -23,9 +23,8 @@ final class UpdateEverything {
     weak var account: SidebarAccountRowView? {
         didSet { account?.onUpdateAll = { [weak self] in self?.updateAll() }; refresh() }
     }
-    /// The hold flipped: `UpdateUI` re-reads whether the runtime update shows.
-    var onHoldChange: (() -> Void)?
-    private var held = false
+    /// Redraws the open confirmation when its plan changes, nil while none shows.
+    private var refreshDialog: ((Plan) -> Void)?
 
     struct Plan {
         var summary: String
@@ -51,18 +50,13 @@ final class UpdateEverything {
         self.window = window
         self.toasts = toasts
         self.providers = providers
-        pill.onEverything = { [weak self] in self?.confirm() }
+        pill.onEverything = { [weak self] in self?.confirm(runtimeAfter: self?.runtimeHasUpdate ?? false) }
         pill.onCapsuleAction = { [weak self] in self?.capsuleAction($0) }
         pill.onCapsuleDismiss = { [weak self] in self?.dismissSettled() }
         pill.onCapsuleRestart = { [weak self] in self?.restartToUpdate() }
         environments.observe { [weak self] in self?.refresh() }
         serverUpdates.observe { [weak self] in self?.refresh() }
         updater.observe { [weak self] in self?.refresh() }
-        // Turns starting and stopping on this Mac, and a switch to or from Dither, move the hold.
-        environments.observeShell { [weak self] in self?.holdMayHaveChanged() }
-        NotificationCenter.default.addObserver(forName: ThemeRuntime.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.holdMayHaveChanged() }
-        }
         // A pass that ended with this app's relaunch reports once the app is back (`DesktopUpdateLaunchNotice`).
         DispatchQueue.main.async { [weak self] in self?.showSavedResult() }
         #if DEBUG
@@ -81,6 +75,7 @@ final class UpdateEverything {
     /// T3 3669 ws.ts:2310-2380: refreshModels invalidates the latest-version cache before discovery.
     /// One outcome per machine that failed, by its name, else `.checked`.
     func check() async -> [SidebarUpdateCheck.Outcome] {
+        async let releases = serverUpdates.checkReleases()
         async let servers = serverUpdates.check()
         async let runtime = serverUpdates.runtimeUpdater?.check() ?? true
         let runtimeId = serverUpdates.runtimeUpdater?.environmentId
@@ -92,13 +87,14 @@ final class UpdateEverything {
             for await id in group { if let id { failed.append(id) } }
             return failed
         }
-        let (serverFailed, runtimeResult) = await (servers, runtime)
+        let (serverFailed, runtimeResult, releasesResult) = await (servers, runtime, releases)
         refresh()
         var failed = serverFailed + providers
         if !runtimeResult, let runtimeId { failed.append(runtimeId) }
         var outcomes: [SidebarUpdateCheck.Outcome] = []
         for id in environments.environmentIds where failed.contains(id) { outcomes.append(.machineFailed(environments.label(id) ?? id)) }
         if !runtimeResult, runtimeId == nil { outcomes.append(.machineFailed("This Mac")) }
+        if !releasesResult { outcomes.append(.releasesFailed) }
         return outcomes.isEmpty ? [.checked] : outcomes
     }
 
@@ -112,27 +108,6 @@ final class UpdateEverything {
 
     private var action: DesktopUpdateLogic.ButtonAction { DesktopUpdateLogic.buttonAction(updater.state) }
 
-    /// A thread runs on this Mac: in the local environment, the one CandyWrapper starts or was pointed at first.
-    private var runningOnThisMac: Bool {
-        guard let id = environments.primaryId else { return false }
-        return environments.snapshot(id)?.threads.contains { RunningThreadKeepAlive.isRunning($0.status) } ?? false
-    }
-
-    // ponytail: the hold reads the window's appearance only when the shell or theme changes; a light/dark flip with Dither in one
-    // appearance alone waits for the next turn event, observe effectiveAppearance if that shows
-    /// Dither holds server, runtime and provider updates while a thread runs on this Mac (`UpdateEverythingLogic.offered`).
-    var holdsServerUpdates: Bool {
-        ThemeRuntime.isDither(dark: window?.effectiveAppearance.isDark ?? false) && runningOnThisMac
-    }
-
-    private func holdMayHaveChanged() {
-        let now = holdsServerUpdates
-        guard now != held else { return }
-        held = now
-        refresh()
-        onHoldChange?()
-    }
-
     private var runtimeHasUpdate: Bool {
         guard let r = serverUpdates.runtimeUpdater?.state, r.enabled else { return false }
         return DesktopUpdateLogic.buttonAction(r) != .none
@@ -141,17 +116,20 @@ final class UpdateEverything {
     private func machines() -> [L.Machine] {
         environments.environmentIds.filter { serverUpdates.ownRuntimeState($0) == nil && !serverUpdates.isOwnServer($0) }.map { id in
             let caps = serverUpdates.capabilities(id)
-            return L.Machine(environmentId: id, label: environments.label(id) ?? id, serverVersion: serverUpdates.descriptor(id)?.serverVersion,
+            let version = serverUpdates.descriptor(id)?.serverVersion
+            var machine = L.Machine(environmentId: id, label: environments.label(id) ?? id, serverVersion: version,
                              connected: environments.state(id)?.status == .connected, canMaintain: serverUpdates.canUpdate(id),
                              updating: serverUpdates.state(id).isRunning, capabilities: caps, ownServer: serverUpdates.isOwnServer(id),
                              continuesThreads: caps.threadContinuation && serverUpdates.continueThreads(id),
                              turnedOff: environments.saved.first { $0.environmentId == id }?.enabled == false,
                              connectionError: environments.state(id)?.status == .connected ? nil : environments.state(id)?.lastFailure,
                              primary: id == environments.primaryId)
+            machine.target = version.map { serverUpdates.target(id, serverVersion: $0) }
+            return machine
         }
     }
 
-    // ponytail: no npm check before a CLI server updates (`useNpmReleasePublished`); the target is the pinned T3 release, already on npm
+    // ponytail: no npm check before a CLI server updates (`useNpmReleasePublished`); the target comes from npm's own tags
     private func makePlan() -> Plan {
         let target = ServerVersionSkewLogic.clientVersion
         let machineSnapshot = machines()
@@ -176,26 +154,26 @@ final class UpdateEverything {
     private func refresh() {
         let next = makePlan()
         plan = next
-        // The independently downloaded runtime keeps its Download / Restart buttons. Providers
-        // and service-managed servers retain their own update actions while it waits.
+        // CandyWrapper's own server shows its download and restart on the button. While it only waits, the pass goes
+        // first and asks about it at the end (`runtimeAfter`).
         let runtime = serverUpdates.runtimeUpdater?.state
-        let runtimeOffer = runtime.map { $0.enabled && (DesktopUpdateLogic.buttonAction($0) != .none || $0.status == .downloading || $0.isRestarting) } ?? false
-        held = holdsServerUpdates
+        let runtimeBusy = runtime.map { $0.enabled && ($0.status == .downloading || $0.isRestarting) } ?? false
         var pending = L.Pending(app: action != .none, runtime: runtimeHasUpdate, servers: next.servers.count,
                                 providers: next.providerMachines.reduce(0) { $0 + $1.candidates.count })
         var summary = next.summary
         #if DEBUG
-        // Pretend providers wait, to check "Update all (N)" without lighting the update button.
+        // Pretend providers wait, to check "Update all (N)" and the update button.
         if let fake = ProcessInfo.processInfo.environment["CANDY_DEBUG_PENDING_PROVIDERS"].flatMap(Int.init), fake > 0 {
             pending.providers += fake
             summary = "Update \(fake) providers"
         }
         #endif
-        pill?.setEverything(summary: held || runtimeOffer ? nil : summary, pending: pending, serverNotice: next.serverNotice)
-        account?.updateAllCount = L.offered(pending, runningOnThisMac: runningOnThisMac).count
+        pill?.setEverything(summary: runtimeBusy ? nil : summary, pending: pending, serverNotice: next.serverNotice)
+        account?.updateAllCount = pending.count
         pill?.run = run.map { ("", $0.localVersion != nil) }
         pill?.capsule = run.map(capsule)
         scheduleTick()
+        refreshDialog?(next)
         if !followed.isEmpty { checkFollowed() }
     }
 
@@ -288,7 +266,6 @@ final class UpdateEverything {
     /// the target only settles.
     private func retryFailedServers() {
         guard var r = run else { return }
-        let target = ServerVersionSkewLogic.clientVersion
         var retried: [L.RunMachine] = []
         let now = Date().timeIntervalSince1970
         // A row restored after this app relaunched retries from the server as it is now (#41964, updateEverythingRun.tsx:84-126).
@@ -306,7 +283,7 @@ final class UpdateEverything {
         }
         for i in r.machines.indices where r.machines[i].failed == true && r.machines[i].updatesServer {
             let id = r.machines[i].environmentId
-            if let v = serverUpdates.descriptor(id)?.serverVersion, !ServerVersionSkewLogic.serverIsBehind(v, client: target) {
+            if let v = serverUpdates.descriptor(id)?.serverVersion, !ServerVersionSkewLogic.serverIsBehind(v, client: serverUpdates.target(id, serverVersion: v)) {
                 r.machines[i].updatesServer = false
                 r.machines[i].failure = r.machines[i].providerFailure
                 r.machines[i].failed = r.machines[i].providerFailure != nil
@@ -364,7 +341,7 @@ final class UpdateEverything {
     /// else what the update button does now, which is the runtime's or this app's own update.
     private func updateAll() {
         let plan = makePlan()
-        if !holdsServerUpdates, !(plan.servers.isEmpty && plan.providerMachines.isEmpty) {
+        if !(plan.servers.isEmpty && plan.providerMachines.isEmpty) {
             confirm(runtimeAfter: runtimeHasUpdate)
         } else {
             pill?.performAction()
@@ -387,32 +364,50 @@ final class UpdateEverything {
     private func confirm(runtimeAfter: Bool = false) {
         let plan = makePlan()
         guard run == nil, let window, !(plan.servers.isEmpty && plan.providerMachines.isEmpty) else { return }
+        let dialog = DialogView(kind: .alertDialog, title: "")
+        dialog.maxWidth = 576
+        let cancel = ButtonView("Cancel", variant: .outline)
+        let ok = ButtonView("Update")
+        dialog.footerButtons = [cancel, ok]
+        fill(dialog, plan)
+        let host = ModalHost.present(dialog, in: window)
+        var shown = plan.description
+        refreshDialog = { [weak self, weak dialog, weak host] next in
+            // A machine that just finished leaves nothing to ask about; the pass skips it on confirm.
+            guard let self, let dialog, next.description != shown, !next.description.updatingRows.isEmpty else { return }
+            shown = next.description
+            fill(dialog, next)
+            host?.needsLayout = true
+        }
+        host.onDismiss = { [weak self] in self?.refreshDialog = nil }
+        // Releases and provider versions are looked up again while the question is open, without a spinner or a toast
+        // (`setProviderCheck("dialog")`, SidebarUpdatePill.tsx).
+        Task { [weak self] in _ = await self?.check() }
+        window.makeFirstResponder(cancel)
+        cancel.action = { [weak host] in host?.close() }
+        ok.action = { [weak self, weak host] in host?.close(); self?.start(runtimeAfter: runtimeAfter) }
+    }
+
+    private func fill(_ dialog: DialogView, _ plan: Plan) {
         let count = plan.description.updatingRows.count
         let version = plan.description.version.map { "Version \($0)" }
         let providers = plan.description.providerCount
-        let details = [version, providers > 0 ? "\(providers) provider \(providers == 1 ? "update" : "updates")" : nil].compactMap { $0 }.joined(separator: " · ")
-        let dialog = DialogView(kind: .alertDialog, title: "Update \(count) \(count == 1 ? "machine" : "machines")?", message: details)
-        dialog.maxWidth = 576
+        dialog.title = "Update \(count) \(count == 1 ? "machine" : "machines")?"
+        dialog.message = [version, providers > 0 ? "\(providers) provider \(providers == 1 ? "update" : "updates")" : nil].compactMap { $0 }.joined(separator: " · ")
         let running = Dictionary(uniqueKeysWithValues: plan.servers.map { server in
             (server.environmentId, environments.snapshot(server.environmentId)?.threads.filter { ["preparing", "starting", "running"].contains($0.status.rawValue) }.count ?? 0)
         })
         let content = UpdateEverythingDialogContent(plan.description, running: running)
+        if (dialog.panelContent.first as? UpdateEverythingDialogContent)?.skipsExpanded == true { content.toggleSkipped() }
+        content.onHeightChange = { [weak dialog] in
+            guard let dialog else { return }
+            dialog.panelContent = dialog.panelContent
+            dialog.superview?.needsLayout = true
+        }
         dialog.panelContent = [content]
         let threads = runningThreads(plan.servers)
         let notes = [L.threadsLine(stopped: threads.stopped, continuing: threads.continuing)].compactMap { $0 }
-        if !notes.isEmpty { dialog.headerContent = NotesView(notes) }
-        let cancel = ButtonView("Cancel", variant: .outline)
-        let ok = ButtonView("Update")
-        dialog.footerButtons = [cancel, ok]
-        let host = ModalHost.present(dialog, in: window)
-        content.onHeightChange = { [weak host, weak dialog] in
-            guard let dialog else { return }
-            dialog.panelContent = dialog.panelContent
-            host?.needsLayout = true
-        }
-        window.makeFirstResponder(cancel)
-        cancel.action = { [weak host] in host?.close() }
-        ok.action = { [weak self, weak host] in host?.close(); self?.start(runtimeAfter: runtimeAfter) }
+        dialog.headerContent = notes.isEmpty ? nil : NotesView(notes)
     }
 
     /// `<p className="pt-2 text-sm">` paragraphs under the description, each keeping its line breaks.
@@ -624,7 +619,7 @@ final class UpdateEverything {
     private func save(_ result: L.Result) {
         let handedOff = L.handedOff(run) { [serverUpdates] m in
             if case .running(_, _, let target) = serverUpdates.state(m.environmentId) { return (target, serverUpdates.updateId(m.environmentId)) }
-            return (ServerVersionSkewLogic.clientVersion, nil)
+            return (serverUpdates.mismatch(m.environmentId)?.client ?? ServerVersionSkewLogic.clientVersion, nil)
         }
         let pass = L.SavedPass(savedAt: Date().timeIntervalSince1970, result: result, handedOff: handedOff)
         if let data = try? JSONEncoder().encode(pass) { UserDefaults.standard.set(data, forKey: Self.savedKey) }

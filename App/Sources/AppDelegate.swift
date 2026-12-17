@@ -430,10 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sidebar.updatePill.onShowServerUpdates = { [weak settings, weak everything] in
             settings?.revealEnvironment(everything?.firstServerNoticeId)
         }
-        updates?.holdsServerUpdates = { [weak everything] in everything?.holdsServerUpdates ?? false }
-        everything.onHoldChange = { [weak self] in self?.updates?.refresh() }
         threads.composer.configObservers.append { [weak everything] _ in everything?.providersChanged() }
-        if !Self.isPreview { updater.start(); runtime.start() }
+        if !Self.isPreview { updater.start(); runtime.start(); threads.serverUpdates.startReleaseChecks() }
         installShortcuts(window: window, layout: layout, sidebar: sidebar, environments: environments, threads: threads,
                          commands: commands, settings: settings)
         installNotifications(window: window, environments: environments, threads: threads, commands: commands, settings: settings)
