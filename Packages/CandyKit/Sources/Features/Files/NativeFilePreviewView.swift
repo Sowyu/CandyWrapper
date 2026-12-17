@@ -106,8 +106,9 @@ final class NativeFilePreviewView: DSView {
         let file = directory.appendingPathComponent((name as NSString).lastPathComponent.isEmpty ? "File" : (name as NSString).lastPathComponent)
         load = Task { [weak self] in
             do {
-                let tooLarge = try await Task.detached(priority: .userInitiated) { try await Self.download(source, to: file, limit: limit) }.value
-                guard !Task.isCancelled, let self else { return }
+                // Not in a detached task: hiding the pane cancels this one, and with it the download.
+                let tooLarge = try await Self.download(source, to: file, limit: limit)
+                guard !Task.isCancelled, let self else { try? FileManager.default.removeItem(at: directory); return }
                 if let tooLarge {
                     close()
                     showState(.tooLarge(tooLarge))
@@ -122,7 +123,8 @@ final class NativeFilePreviewView: DSView {
                 load = nil
                 needsLayout = true
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                // `close` may have run before the download made the folder.
+                guard !Task.isCancelled, let self else { try? FileManager.default.removeItem(at: directory); return }
                 close()
                 showState(.failed)
             }
@@ -134,7 +136,7 @@ final class NativeFilePreviewView: DSView {
     nonisolated static let limit: Int64 = 50 * 1024 * 1024
 
     /// Writes `source` to `file`, stopping past `limit`. Returns the size that passed the limit, else nil.
-    nonisolated static func download(_ source: URL, to file: URL, limit: Int64?) async throws -> Int64? {
+    @concurrent nonisolated static func download(_ source: URL, to file: URL, limit: Int64?) async throws -> Int64? {
         let (bytes, response) = try await URLSession.shared.bytes(from: source)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw CocoaError(.fileReadUnknown) }
         if let limit, response.expectedContentLength > limit { bytes.task.cancel(); return response.expectedContentLength }

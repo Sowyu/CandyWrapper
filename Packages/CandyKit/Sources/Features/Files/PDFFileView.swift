@@ -37,6 +37,20 @@ public enum PDFFind {
         return page.replacing(spaces, with: " ").contains(needle)
     }
 
+    /// Every page's text, or nil past `maxText` or once its task is cancelled.
+    @concurrent nonisolated static func readTexts(_ data: Data) async -> [String]? {
+        guard let document = PDFDocument(data: data) else { return [] }
+        var texts: [String] = [], size = 0
+        for index in 0..<document.pageCount {
+            if Task.isCancelled { return nil }
+            let text = document.page(at: index)?.string ?? ""
+            size += text.utf16.count
+            if size > maxText { return nil }
+            texts.append(text)
+        }
+        return texts
+    }
+
     /// The pages (0-based) whose text holds `query`, or nil when the text passes `maxText`.
     static func pages(_ texts: [String], query: String) -> [Int] {
         texts.indices.filter { includes(texts[$0], query) }
@@ -147,18 +161,7 @@ public final class PDFFileView: DSView {
         if let texts { return texts }
         if textTask == nil, let data {
             textTask = Task { [weak self] in
-                let result = await Task.detached(priority: .userInitiated) { () -> [String]? in
-                    guard let document = PDFDocument(data: data) else { return [] }
-                    var texts: [String] = [], size = 0
-                    for index in 0..<document.pageCount {
-                        if Task.isCancelled { return nil }
-                        let text = document.page(at: index)?.string ?? ""
-                        size += text.utf16.count
-                        if size > PDFFind.maxText { return nil }
-                        texts.append(text)
-                    }
-                    return texts
-                }.value
+                let result = await PDFFind.readTexts(data)
                 guard let self, !Task.isCancelled else { return }
                 if let result { self.texts = result } else { self.failure = PDFFind.tooMuchText }
             }
