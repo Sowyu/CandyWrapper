@@ -17,7 +17,9 @@ public final class ThreadPullRequestsListView: DSView {
     /// Counts actual row allocations so large-list tests catch eager mounting.
     private(set) var createdRowViews = 0
     var liveRowViews: Int { rows.count }
-    isolated deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }
+    isolated deinit { [clipObserver, summaryObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
+    private var summaryObserver: NSObjectProtocol?
+    private var allLinks: [ThreadPullRequestLink] = []
     private let footerRule = CALayer()
     private let footerLabel = LabelView("", font: DSFont.ui(11))
     private let linkButton = ButtonView("Link", icon: .plus, variant: .ghost, size: .xs)
@@ -76,6 +78,10 @@ public final class ThreadPullRequestsListView: DSView {
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateVisibleRows() }
         }
+        // A newer read of a linked pull request redraws its row.
+        summaryObserver = NotificationCenter.default.addObserver(forName: PullRequestSummaryStore.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.set(self.allLinks, nowMs: self.nowMs) } }
+        }
     }
 
     /// `t3code.linkedPullRequestsSort` (6316 ThreadPullRequestsPanel.tsx:101, 547), Recently updated until picked.
@@ -108,6 +114,7 @@ public final class ThreadPullRequestsListView: DSView {
     }
 
     public func set(_ links: [ThreadPullRequestLink], nowMs: Int64) {
+        allLinks = links
         let shown = ThreadPullRequests.visible(links)
         self.nowMs = nowMs
         if shown != shownLinks {
@@ -119,7 +126,8 @@ public final class ThreadPullRequestsListView: DSView {
         for (index, row) in rows where lines.indices.contains(index) {
             configure(row, at: index)
         }
-        let open = shown.filter { $0.snapshot == nil || $0.snapshot?.state == .open }.count
+        let store = PullRequestSummaryStore.shared
+        let open = shown.filter { l in store.summary(l).map { $0.state == "open" } ?? (l.snapshot == nil || l.snapshot?.state == .open) }.count
         let synced = shown.compactMap { $0.snapshot?.syncedAt }.max { ($0.epochMs ?? 0) < ($1.epochMs ?? 0) }
         footerLabel.text = "\(open) open · \(shown.count) linked" + (synced.map { " · synced \(TimestampFormat.formatRelativeTimeLabel($0.raw, nowMs: nowMs))" } ?? "")
         let empty = shown.isEmpty && issues.isEmpty
@@ -158,7 +166,7 @@ public final class ThreadPullRequestsListView: DSView {
         var open = MenuItem("Open", icon: .arrowUpRight)
         open.action = { [weak self] in self?.onOpen?(link) }
         var items = [copy, open]
-        let isOpen = link.snapshot == nil || link.snapshot?.state == .open
+        let isOpen = PullRequestSummaryStore.shared.summary(link).map { $0.state == "open" } ?? (link.snapshot == nil || link.snapshot?.state == .open)
         if let onWatch, isOpen, link.watch != nil || canStartWatch {
             let watching = link.watch != nil
             var w = MenuItem(watching ? "Stop watching" : "Watch for changes", icon: watching ? .eyeOff : .eye)

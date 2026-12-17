@@ -312,7 +312,8 @@ public final class ToggleGroupView: DSView {
     public var fillsWidth = false { didSet { needsLayout = true } }
 
     public override var intrinsicContentSize: NSSize {
-        let width = items.map(\.exactWidth).reduce(0, +) + 2 * CGFloat(max(0, items.count - 1)) + 2 * inset
+        let shown = items.filter { !$0.isHidden }
+        let width = shown.map(\.exactWidth).reduce(0, +) + 2 * CGFloat(max(0, shown.count - 1)) + 2 * inset
         let height = items.map(\.intrinsicContentSize.height).max() ?? 0
         return NSSize(width: Self.snap(width), height: height + 2 * inset)
     }
@@ -321,8 +322,10 @@ public final class ToggleGroupView: DSView {
         super.layout()
         track.layout(boxSize: bounds.size)
         var x = inset
-        let shared = (bounds.width - 2 * inset - 2 * CGFloat(max(0, items.count - 1))) / CGFloat(max(1, items.count))
-        for item in items {
+        // A hidden item takes no slot, as `display: none` does.
+        let shown = items.filter { !$0.isHidden }
+        let shared = (bounds.width - 2 * inset - 2 * CGFloat(max(0, shown.count - 1))) / CGFloat(max(1, shown.count))
+        for item in shown {
             // Chromium keeps fractional positions and snaps each edge to device pixels.
             let w = fillsWidth ? shared : item.exactWidth
             item.frame = NSRect(x: Self.snap(x), y: inset, width: Self.snap(x + w) - Self.snap(x),

@@ -9,7 +9,9 @@ import T3Store
 /// The controller feeds `detail`, the activity state, the patch and the viewed marks, and runs the
 /// callbacks; nothing here talks to a server.
 public final class PullRequestDetailView: DSView {
-    public enum Tab: Int, Sendable { case summary, timeline, code }
+    public enum Tab: Int, Sendable { case summary, timeline, code, guide }
+    /// The tab bar's order (`TABS`, PullRequestDetailPanel.tsx at 6360): Guide sits after Summary.
+    static let tabOrder: [Tab] = [.summary, .guide, .timeline, .code]
     public enum Phase: Equatable, Sendable {
         /// Nothing read yet: the ghost, seeded from the list row when there is one.
         case loading(number: Int)
@@ -30,7 +32,7 @@ public final class PullRequestDetailView: DSView {
     public var tab: Tab = .summary {
         didSet {
             guard tab != oldValue else { return }
-            tabs.selectedIndex = tab.rawValue
+            tabs.selectedIndex = Self.tabOrder.firstIndex(of: tab)
             // Each tab remembers its own scroll chrome; a short tab cannot scroll to reopen it.
             condensed = condensedByTab[tab] ?? false
             showTab()
@@ -47,6 +49,7 @@ public final class PullRequestDetailView: DSView {
         case .summary: document = summary.stack.document
         case .timeline: document = timeline.stack.document
         case .code: return false
+        case .guide: document = guide.stack.document
         }
         guard !document.isHiddenOrHasHiddenAncestor else { return false }
         return window?.makeFirstResponder(document) ?? false
@@ -172,7 +175,7 @@ public final class PullRequestDetailView: DSView {
     private let filesIcon = IconView(name: .fileDiff, size: 14)
     private let files = LabelView("", font: DSFont.ui(12))
     private let diffStat = PullRequestDiffStatView()
-    let tabs = ToggleGroupView(variant: .segmented, items: [("Summary", nil), ("Timeline", nil), ("Code", nil)], selected: 0)
+    let tabs = ToggleGroupView(variant: .segmented, items: [("Summary", nil), ("Guide", nil), ("Timeline", nil), ("Code", nil)], selected: 0)
     private let checksIcon = CheckStatusGlyph()
     private let checksLabel = LabelView("", font: DSFont.ui(12))
     private let timelineMeta = LabelView("", font: DSFont.ui(11))
@@ -185,6 +188,15 @@ public final class PullRequestDetailView: DSView {
     let summary = PullRequestSummaryView()
     let timeline = PullRequestTimelineView()
     let code = PullRequestCodeView()
+    public let guide = PullRequestGuideView()
+    /// The environment's `reviewGuidesEnabled` setting: the Guide tab shows only then.
+    public var guideEnabled = false {
+        didSet {
+            tabs.items[1].isHidden = !guideEnabled
+            tabs.invalidateIntrinsicContentSize(); tabs.needsLayout = true; needsLayout = true
+            if !guideEnabled, tab == .guide { tab = .summary }
+        }
+    }
     private var ghost: PullRequestDetailGhostView?
     private var failure: EmptyView?
     private let composerButton = ButtonView(nil, icon: .messageSquare, variant: .glass, size: .icon)
@@ -312,7 +324,8 @@ public final class PullRequestDetailView: DSView {
         more.setAccessibilityLabel("More \(terminology.singular) actions")
         orderButton.iconSize = 12
         for l in [tabRule, headerRule, condensedRule] { l.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull()]; headerBox.layer?.addSublayer(l) }
-        [summary, timeline, code].forEach(addSubview)
+        [summary, timeline, code, guide].forEach(addSubview)
+        tabs.items[1].isHidden = true
         addSubview(composerButton)
         composerButton.setAccessibilityLabel("Comment on \(terminology.singular)")
         composerButton.action = { [weak self] in self?.showComposer() }
@@ -368,11 +381,12 @@ public final class PullRequestDetailView: DSView {
         condensedBase.truncation = .middle; condensedHead.truncation = .middle
         condensedStat.font = DSFont.mono(10)
         condensedStat.lineHeight = 14
-        for t in [summary.scrollTarget, timeline.scrollTarget, code.scrollTarget] {
+        for t in [summary.scrollTarget, timeline.scrollTarget, code.scrollTarget, guide.stack.watcher] {
             t.onScroll = { [weak self] top in self?.scrolled(top) }
         }
         tabs.onChange = { [weak self] index in
-            guard let self, let index, let t = Tab(rawValue: index) else { return }
+            guard let self, let index, Self.tabOrder.indices.contains(index) else { return }
+            let t = Self.tabOrder[index]
             self.tab = t
             self.onTab?(t)
         }
@@ -398,6 +412,12 @@ public final class PullRequestDetailView: DSView {
         code.onCommit = { [weak self] oid in self?.onCommit?(oid) }
         code.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         code.onSetViewed = { [weak self] paths, viewed in self?.onSetViewed?(paths, viewed) }
+        code.onDiff = { [weak self] d in self?.guide.diff = d }
+        // openFileInCode (PullRequestDetailPanel.tsx at 6360): the Code tab, scrolled to the file.
+        guide.onOpenFile = { [weak self] path in
+            guard let self else { return }
+            self.tab = .code; self.onTab?(.code); self.code.reveal(path: path)
+        }
         setAccessibilityLabel("Pull request")
         rebuild()
     }
@@ -474,6 +494,9 @@ public final class PullRequestDetailView: DSView {
                         moreError: String? = nil, commit: String?) {
         code.set(patches: patches, loading: loading, error: error, nextCursor: nextCursor, moreLoading: moreLoading, moreError: moreError,
                  commit: commit, commits: detail?.commits ?? [], provider: detail?.provider)
+        // ponytail: the Guide's excerpts read the Code tab's diff, so a selected commit narrows them; read the full
+        // pull request diff separately if a guide stop points outside that commit
+        guide.diffLoading = loading || moreLoading
     }
 
     /// The Code tab wants the next slice.
@@ -506,7 +529,7 @@ public final class PullRequestDetailView: DSView {
         let loaded = phase == .loaded && detail != nil
         if !loaded { inlineConfirm.detached() }
         headerBox.isHidden = !loaded
-        [summary, timeline, code].forEach { $0.isHidden = !loaded }
+        [summary, timeline, code, guide].forEach { $0.isHidden = !loaded }
         composerButton.isHidden = true
         switch phase {
         case .loading:
@@ -563,11 +586,13 @@ public final class PullRequestDetailView: DSView {
             diffStat.additions = d.additions
             diffStat.deletions = d.deletions
             // Tabs: a host without a patch has no Code tab.
-            tabs.items[2].isHidden = !d.capabilities.diff
+            tabs.items[3].isHidden = !d.capabilities.diff
+            tabs.invalidateIntrinsicContentSize(); tabs.needsLayout = true
             if !d.capabilities.diff && tab == .code { tab = .summary }
             let canComment = d.capabilities.comment && d.viewerPermissions.comment
             let verdicts = d.capabilities.review.verdicts.filter { d.viewerPermissions.verdicts.contains($0) }
             composerButton.isHidden = !canComment && verdicts.isEmpty
+            guide.onFinish = verdicts.isEmpty ? nil : { [weak self] in self?.showComposer() }
             updatePendingCount()
             syncReview()
             rebuildActions()
@@ -605,7 +630,9 @@ public final class PullRequestDetailView: DSView {
         summary.isHidden = tab != .summary
         timeline.isHidden = tab != .timeline
         code.isHidden = tab != .code
-        tabs.selectedIndex = tab.rawValue
+        guide.isHidden = tab != .guide
+        guide.active = tab == .guide
+        tabs.selectedIndex = Self.tabOrder.firstIndex(of: tab)
         checksIcon.isHidden = tab != .summary
         checksLabel.isHidden = tab != .summary
         timelineMeta.isHidden = tab != .timeline
@@ -1175,7 +1202,7 @@ public final class PullRequestDetailView: DSView {
     // MARK: Condensed chrome
 
     private var activeScroll: PullRequestScrollWatcher {
-        switch tab { case .summary: summary.scrollTarget; case .timeline: timeline.scrollTarget; case .code: code.scrollTarget }
+        switch tab { case .summary: summary.scrollTarget; case .timeline: timeline.scrollTarget; case .code: code.scrollTarget; case .guide: guide.stack.watcher }
     }
 
     /// The fold under the top row: the title block, the author row and the branches row.
@@ -1429,6 +1456,7 @@ public final class PullRequestDetailView: DSView {
         summary.frame = content
         timeline.frame = content
         code.frame = content
+        guide.frame = content
         composerButton.frame = NSRect(x: w - 16 - 32, y: bounds.height - 12 - 32, width: 32, height: 32)
         let bw = max(14, ceil(pendingBadge.textWidth) + 8)
         pendingBadge.frame = NSRect(x: composerButton.frame.maxX + 4 - bw, y: composerButton.frame.minY - 4, width: bw, height: 14)

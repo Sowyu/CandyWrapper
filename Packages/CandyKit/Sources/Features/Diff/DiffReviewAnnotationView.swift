@@ -45,6 +45,43 @@ public enum DiffReviewContext {
             "diff": .string(String(patch.prefix(32000))), "fenceLanguage": .string("diff")])
     }
 
+    /// `relocateDiffReviewComment` (6360 reviewCommentContext.ts:508-533, #51484): a queued comment follows the
+    /// lines it quotes into a refreshed diff. The rows at its old line numbers win when they still hold the quote;
+    /// else the copy nearest its old row (`findDiffExcerpt`). Nil when the quote is gone or nothing moved.
+    public static func relocate(_ record: JSONValue, diff: UnifiedDiff) -> JSONValue? {
+        guard (record["fenceLanguage"]?.stringValue ?? "diff") == "diff", let path = record["filePath"]?.stringValue,
+              let patch = record["diff"]?.stringValue, let contextId = record["contextId"]?.stringValue,
+              let file = diff.files.first(where: { $0.path == path }) else { return nil }
+        let quoted = patch.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("@@") }.map(String.init)
+        guard !quoted.isEmpty else { return nil }
+        let rows = file.hunks.flatMap { Array($0.lines) }
+        func row(_ i: Int) -> String {
+            let line = diff.lines[rows[i]]
+            var text = diff.text(line)
+            if text.hasSuffix("\r") { text.removeLast() }
+            return (line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ") + text
+        }
+        func matches(_ i: Int) -> Bool { i >= 0 && i + quoted.count <= rows.count && quoted.indices.allSatisfy { row(i + $0) == quoted[$0] } }
+        // The quote's own first line numbers stand in for T3's stored `selection`.
+        let excerpt = UnifiedDiff("diff --git a/context b/context\n--- a/context\n+++ b/context\n" + patch + "\n")
+        let inPlace = excerpt.lines.first.flatMap { first in
+            rows.firstIndex { let l = diff.lines[$0]; return l.kind == first.kind && l.oldNumber == first.oldNumber && l.newNumber == first.newNumber }
+        }
+        let near = record["startIndex"]?.intValue ?? 0
+        var match = inPlace.flatMap { matches($0) ? $0 : nil } ?? (matches(near) ? near : -1)
+        if inPlace == nil || match != inPlace {
+            for i in rows.indices where i + quoted.count <= rows.count && match != near && matches(i) {
+                if match < 0 || abs(i - near) < abs(match - near) { match = i }
+            }
+        }
+        guard match >= 0, var moved = self.record(diff: diff, path: path, start: rows[match], end: rows[match + quoted.count - 1],
+                                                    text: record["text"]?.stringValue ?? "", section: record["sectionId"]?.stringValue ?? "",
+                                                    title: record["sectionTitle"]?.stringValue ?? "", id: "") else { return nil }
+        guard moved["diff"] != record["diff"] || moved["startIndex"]?.intValue != near else { return nil }
+        if case .object(var values) = moved { values["contextId"] = .string(contextId); moved = .object(values) }
+        return moved
+    }
+
     /// `formatDiffExcerpt` (6347 shared/src/diffExcerpt.ts, #47431): a selection can span hunks whose gap isn't
     /// loaded, so each run of consecutive lines gets its own header and keeps its line numbers.
     static func excerpt(_ diff: UnifiedDiff, file: UnifiedDiff.File, _ selected: [Int]) -> String {

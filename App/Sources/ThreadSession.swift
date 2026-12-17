@@ -1402,8 +1402,14 @@ final class ThreadController {
             diff.onDeleteReviewComment = { [weak self] id in self?.composer.deleteReviewComment(id) }
             diff.onReviewComment = { [weak self] record in self?.composer.addReviewComment(record) }
             // A file name opens the file in the right panel (openDiffFilePrimaryAction, DiffPanel.tsx:1201 at 6347).
-            // ponytail: paths are taken as workspace-relative; a nested repository's files open wrong until we track repositoryPath.
+            // A Git scope's repository-relative paths are resolved against the thread's folder in DiffFileActions.
             diff.onOpenFile = { [weak self] path in self?.files.openFile(path, line: nil) }
+            diff.onOpenInEditor = { [weak self] path in
+                guard let self, let env = self.openThreadId?.environmentId, let config = self.composer.config(env),
+                      let editor = OpenInEditors.preferred(available: config.availableEditors, last: UserDefaults.standard.string(forKey: OpenInEditors.lastEditorKey))
+                else { return }
+                self.shellOpen(env, OpenInEditors.launchInput(cwd: path, editor: editor), failure: "Unable to open file")
+            }
             diff.onFileMenu = { [weak self] path, view, event in self?.files.showFileMenu(path, from: view, event: event, hostOnly: true) }
         }
         panel.lazyFileSurface.configure { [weak self] file in

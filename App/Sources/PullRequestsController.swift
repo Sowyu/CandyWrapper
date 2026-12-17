@@ -97,6 +97,7 @@ final class PullRequestDetailBinding {
     /// `pullRequests.subscribeLinkedThreadRefreshes` while the page shows a pull request (4928 rpc.ts:1293-1301).
     private var linkedRefreshes: (environmentId: String, task: Task<Void, Never>)?
     private var linkedGeneration = 0
+    private let guideLoader = PullRequestGuideLoader()
 
     init(surface: LazyView<PullRequestDetailView>, environments: Environments, capabilities: PullRequestCapabilities) {
         self.surface = surface
@@ -111,8 +112,13 @@ final class PullRequestDetailBinding {
             view.onTab = { [weak self] tab in
                 if let key = self?.tabKey { self?.tabByPullRequest[key] = tab }
                 if tab == .code { self?.loadCode() }
+                if tab == .guide { self?.loadGuide() }
             }
             view.onRetry = { [weak self] in self?.reload(invalidate: false) }
+            view.guide.onWrite = { [weak self] in
+                guard let self, let shell = self.shell, let ref = self.reference else { return }
+                self.guideLoader.write(self.view.guide, shell: shell, ref: ref, toast: self.toast)
+            }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
             view.onLoadNewCommits = { [weak self] sha in self?.loadNewCommits(sha) }
@@ -217,6 +223,9 @@ final class PullRequestDetailBinding {
         view.commentSaving = false
         // Each pull request keeps the tab it was left on (#46121).
         view.tab = tabKey.flatMap { tabByPullRequest[$0] } ?? .summary
+        // `reviewGuidesEnabled` (client settings at 6360): off hides the Guide tab.
+        view.guideEnabled = Self.serverSettings?(environmentId)?.bool("reviewGuidesEnabled") ?? false
+        guideLoader.reset(view.guide, key: "\(environmentId)\n\(target.surfaceId)", enabled: true)
         view.currentMergeMethod = nil
         view.linkedThreadCount = nil
         view.linkedThreadsFailed = false
@@ -300,6 +309,7 @@ final class PullRequestDetailBinding {
                 let d = try reply.decode(as: PullRequestDetail.self)
                 guard let self, self.generation == gen else { return }
                 self.detail = d
+                PullRequestSummaryStore.shared.observe(d, host: target.host ?? URL(string: d.url)?.host ?? "")
                 if !self.view.maintainerEditsSaving { self.view.maintainerEditsChoice = nil }
                 self.view.activityPending = true
                 self.view.activityError = nil
@@ -314,6 +324,7 @@ final class PullRequestDetailBinding {
                 self.readLinkedThreads()
                 self.readWorkflowRuns(d, gen: gen)
                 if self.view.tab == .code { self.patchKey = nil; self.loadCode() }
+                if self.view.tab == .guide { self.loadGuide() }
             } catch {
                 guard let self, self.generation == gen else { return }
                 self.view.refreshing = false
@@ -407,6 +418,13 @@ final class PullRequestDetailBinding {
 
     /// The Code tab: the first slice of the patch over HTTP (large payloads skip the socket) and the
     /// viewed marks; later slices follow `nextCursor` (PullRequestCodeTab.tsx:254-340, 620-640).
+    /// The Guide tab reads the guide and the Code tab's diff, which its excerpts come from.
+    private func loadGuide() {
+        guard view.guideEnabled, let shell, let ref = reference else { return }
+        guideLoader.read(view.guide, shell: shell, ref: ref, toast: toast)
+        loadCode()
+    }
+
     private func loadCode() {
         guard let ref = reference, let d = detail, d.capabilities.diff else { return }
         // A commit opened from the timeline or left selected across a force-push may no longer be part of the
@@ -1120,7 +1138,13 @@ final class ThreadPullRequestsController {
         var status = panel.pullRequestStatus
         for surface in panel.panelState.surfaces {
             guard let t = surface.pullRequest else { continue }
-            if let link = links.first(where: { $0.number == t.number && $0.repository.lowercased() == t.repository.lowercased() }), let s = link.snapshot {
+            let link = links.first(where: { $0.number == t.number && $0.repository.lowercased() == t.repository.lowercased() })
+            // The newest read of it anywhere wins over the link's snapshot (#46815 at 6360).
+            let live = t.host.flatMap { PullRequestSummaryStore.shared.summary(host: $0, repository: t.repository, number: t.number) }
+                ?? link.flatMap { PullRequestSummaryStore.shared.summary($0) }
+            if let live {
+                status[surface.id] = PullRequestStateTone(state: live.state, isDraft: live.isDraft)
+            } else if let s = link?.snapshot {
                 status[surface.id] = PullRequestStateTone(state: s.state.rawValue, isDraft: s.isDraft)
             }
         }
@@ -1195,6 +1219,7 @@ final class ThreadPullRequestsController {
             // A reply that lands after a thread switch belongs to the old thread's map, which is gone.
             guard self.cardDetailsThread == thread else { return }
             self.cardDetails[key] = d
+            PullRequestSummaryStore.shared.observe(d, host: link.host)
             self.cardKey = nil
             self.sync()
         }
@@ -1360,9 +1385,15 @@ final class ThreadPullRequestsController {
             r.action = open
             return r
         }
+        // `useLinkedPullRequestStatus` (#46815 at 6360): the newest read over the saved snapshot.
+        func linkRow(_ link: ThreadPullRequestLink, open: @escaping @MainActor @Sendable () -> Void) -> NSView {
+            let s = PullRequestSummaryStore.merged(link, summary: PullRequestSummaryStore.shared.summary(link))
+            return row(number: link.number, title: s?.title, state: s.flatMap { PullRequestState(rawValue: $0.state) },
+                       isDraft: s?.isDraft ?? false, link: link, open: open)
+        }
         var rows: [NSView] = []
         if let current {
-            rows.append(row(number: current.number, title: current.snapshot?.title, state: current.snapshot?.state, isDraft: current.snapshot?.isDraft ?? false, link: current) { [weak self] in self?.open(current) })
+            rows.append(linkRow(current) { [weak self] in self?.open(current) })
             let rest = ThreadPullRequests.lines(links).map(\.link).filter { $0.key.id != current.key.id }
             if !rest.isEmpty {
                 // The toggle stays above the rows it reveals, so it folds them without a scroll (f0378d9fbf).
@@ -1373,7 +1404,7 @@ final class ThreadPullRequestsController {
                 })
                 if expanded {
                     for link in rest {
-                        rows.append(row(number: link.number, title: link.snapshot?.title, state: link.snapshot?.state, isDraft: link.snapshot?.isDraft ?? false, link: link) { [weak self] in self?.open(link) })
+                        rows.append(linkRow(link) { [weak self] in self?.open(link) })
                     }
                 }
             }
@@ -1690,6 +1721,7 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
     func openChatLink(_ url: URL, modified: Bool) {
         let env = thread?.id.environmentId
         if modified { SystemBrowser.open(url, env); return }
+        if ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp"), openCommitLink(url) { return }
         // A pull request a project here reads opens in the panel (`useOpenChangeRequestLink`).
         if ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp"), let target = previewTarget(url) {
             panel.mutatePanel {
@@ -1711,6 +1743,42 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
             return
         }
         if openBrowserLink?(url) != true { SystemBrowser.open(url, env) }
+    }
+
+    /// Only the newest commit link waiting on its lookup may open (`takeLatestDeferredLinkOpen`).
+    private static var commitLinkOpen = 0
+
+    /// A commit of the thread's repository opens in the Diff tab when the workspace has it (openPullRequestLink.ts
+    /// at 6360, #47806, #48573). A side chat's links land here on its host's panel. True when the link was taken.
+    private func openCommitLink(_ url: URL) -> Bool {
+        guard let thread, let env = thread.id.environmentId, let project, let identity = project.repositoryIdentity,
+              let provider = identity.provider, let commit = ChangeRequestURL.parseCommit(url.absoluteString, provider: provider),
+              identity.owns(commit.repositoryLink) else { return false }
+        let cwd = thread.worktreePath ?? project.workspaceRoot
+        let baseRef = (UserDefaults.standard.dictionary(forKey: "t3code.diffBranchBaseRefs") as? [String: String])?[thread.id.rawValue]
+        let whitespace = ClientSettingsStore.shared.current.bool("diffIgnoreWhitespace")
+        Self.commitLinkOpen += 1
+        let open = Self.commitLinkOpen, threadId = thread.id
+        Task { [weak self] in
+            let preview = try? await self?.environments.request(env, ReviewDiffPreview.method,
+                ReviewDiffPreview.input(cwd: cwd, commitSha: commit.sha, baseRef: baseRef, ignoreWhitespace: whitespace)).decode(as: ReviewDiffPreview.self)
+            // Leaving the thread, or a newer link, cancels this one for good.
+            guard let self, Self.commitLinkOpen == open, self.thread?.id == threadId else { return }
+            if preview?.sources.contains(where: { $0.kind == "commit" && $0.headRef?.lowercased() == commit.sha }) == true {
+                self.panel.mutatePanel { $0.open(.diff); return [] }
+                self.panel.lazyDiffPanel.view.selectGitScope(.commit(commit.sha))
+                return
+            }
+            // ponytail: no "This commit is not in the thread's workspace" toast; the link follows "Open links in" instead
+            if let target = self.previewTarget(url) {
+                self.panel.mutatePanel {
+                    $0.openPullRequest(PullRequestSurfaceTarget(environmentId: target.env, projectId: target.ref.projectId, host: target.ref.host,
+                                                                repository: target.ref.repository, number: target.ref.number, url: url.absoluteString))
+                    return []
+                }
+            } else if self.openBrowserLink?(url) != true { SystemBrowser.open(url, env) }
+        }
+        return true
     }
 
     /// `showExternalLinkContextMenu` with Link to thread or Unlink from thread for a pull request URL.
@@ -1818,4 +1886,111 @@ private final class FirstValue: @unchecked Sendable {
     private var seen = false
     /// True the first time only.
     func take() -> Bool { defer { seen = true }; return !seen }
+}
+
+
+/// The Guide tab: reads the pull request's review guide, starts a new one, and polls a running one every 5 s until
+/// it lands (useReviewGuideWriter.ts and PullRequestGuideRunCoordinator.tsx at 6360).
+@MainActor
+final class PullRequestGuideLoader {
+    private let pollInterval: Duration = .seconds(5)
+    private var reading = false
+    private var poll: Task<Void, Never>?
+    private var key = ""
+    private var previousGuideAt: String?
+    private var previousFailedAt: String?
+    private var watching = false
+
+    /// A new pull request: forget the old one's guide and stop its poll.
+    func reset(_ view: PullRequestGuideView, key: String, enabled: Bool) {
+        self.key = key
+        poll?.cancel(); poll = nil
+        reading = false; watching = false
+        view.result = nil
+        view.readError = nil
+        view.starting = false
+        view.progressKey = key
+        // ponytail: T3 asks the server's permission atom; any client that can read the guide may write it here,
+        // and the server refuses a write it doesn't allow, which toasts
+        view.canWrite = enabled
+    }
+
+    func read(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef, toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard !reading else { return }
+        reading = true
+        let key = self.key
+        Task { [weak self, weak view] in
+            let outcome: Result<PullRequestReviewGuideResult, Error>
+            do {
+                outcome = .success(try await shell.supervisor.request(PullRequestReviewGuide.readMethod, payload: ref.payload)
+                    .decode(as: PullRequestReviewGuideResult.self))
+            } catch { outcome = .failure(error) }
+            guard let self, let view, self.key == key else { return }
+            self.reading = false
+            switch outcome {
+            case .success(let r):
+                view.readError = nil
+                view.result = r
+                self.settle(r, view: view, toast: toast)
+                if r.running { self.startPolling(view, shell: shell, ref: ref, toast: toast) }
+            case .failure(let error):
+                // A failed read keeps the last good answer, whose running run can no longer be confirmed.
+                view.readError = PullRequestDetailBinding.failure(error, number: ref.number).1
+            }
+        }
+    }
+
+    func write(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef, toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard !view.starting, view.result?.running != true else { return }
+        view.starting = true
+        previousGuideAt = view.result?.guide?.generatedAt
+        if case .failed(_, let at, _) = view.result?.run { previousFailedAt = at } else { previousFailedAt = nil }
+        watching = true
+        let key = self.key
+        Task { [weak self, weak view] in
+            var failure: Error?
+            do { _ = try await shell.supervisor.request(PullRequestReviewGuide.generateMethod, payload: ref.payload) }
+            catch { failure = error }
+            guard let self, let view, self.key == key else { return }
+            view.starting = false
+            if let failure {
+                self.watching = false
+                toast("Could not start a review guide",
+                      PullRequestDetailBinding.failure(failure, number: ref.number).1, .error)
+                return
+            }
+            self.read(view, shell: shell, ref: ref, toast: toast)
+            self.startPolling(view, shell: shell, ref: ref, toast: toast)
+        }
+    }
+
+    /// Every 5 s while a run is going. A read still in flight skips the tick, since restarting it would starve a
+    /// read slower than the interval (5667e59b3e).
+    private func startPolling(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef,
+                              toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard poll == nil else { return }
+        poll = Task { [weak self, weak view] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: self?.pollInterval ?? .seconds(5))
+                guard let self, let view, !Task.isCancelled else { return }
+                if !view.starting, view.result?.running == false, view.readError == nil { self.poll = nil; return }
+                if !self.reading { self.read(view, shell: shell, ref: ref, toast: toast) }
+            }
+        }
+    }
+
+    /// A run this client started ends: a toast when the user isn't looking at the guide.
+    private func settle(_ r: PullRequestReviewGuideResult, view: PullRequestGuideView,
+                        toast: (String, String?, ToastQueue.Kind) -> Void) {
+        guard watching, !r.running else { return }
+        var failure: String?
+        if case .failed(_, let at, let detail) = r.run, at != previousFailedAt { failure = detail }
+        let written = failure == nil && r.guide != nil && r.guide?.generatedAt != previousGuideAt
+        guard failure != nil || written else { return }
+        watching = false
+        poll?.cancel(); poll = nil
+        let looking = view.active && NSApp.isActive && view.window?.isKeyWindow == true
+        if looking { return }
+        if let failure { toast("Review guide failed", failure, .error) } else { toast("Review guide ready", nil, .success) }
+    }
 }

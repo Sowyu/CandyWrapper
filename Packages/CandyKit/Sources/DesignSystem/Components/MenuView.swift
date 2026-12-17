@@ -203,7 +203,7 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
     private let searchIcon = IconView(name: .search, size: 16)
     private let searchRule = CALayer()
     /// `px-2 pt-1.5 pb-1` around a 26pt field with `pb-1.5` and a 1px rule.
-    static let searchHeight: CGFloat = 6 + 26 + 6 + 1 + 4
+    public static let searchHeight: CGFloat = 6 + 26 + 6 + 1 + 4
     private var headerHeight: CGFloat { searchInput == nil ? 0 : Self.searchHeight }
 
     private func setUpSearch() {

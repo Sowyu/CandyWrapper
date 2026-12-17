@@ -193,6 +193,17 @@ public final class DiffListView: DSView {
 
     public override var acceptsFirstResponder: Bool { true }
 
+    /// Space and Shift+Space page the diff as a browser pages a focused scroller, 87.5% of the view
+    /// (DiffPanel.tsx `aria-keyshortcuts="Space Shift+Space"`, #50803).
+    public override func keyDown(with event: NSEvent) {
+        guard event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let scroll = enclosingScrollView, scroll.documentView === self else { return super.keyDown(with: event) }
+        let dy = scroll.contentView.bounds.height * 0.875 * (event.modifierFlags.contains(.shift) ? -1 : 1)
+        var b = scroll.contentView.bounds
+        b.origin.y += isFlipped ? dy : -dy
+        scrollTo(scroll.contentView.constrainBoundsRect(b).origin)
+    }
+
     // MARK: Data
 
     /// Shows a parsed diff with every file collapsed or expanded (T3's `diffFilesCollapsed`
@@ -314,6 +325,9 @@ public final class DiffListView: DSView {
         relayoutKeepingAnchor()
         reconfigureAll()
     }
+
+    /// The rows' height, for a list sized to its content instead of scrolled.
+    public var contentHeight: CGFloat { rowLayout.height }
 
     private func relayout() {
         let width = hostScrollView?.contentView.bounds.width ?? bounds.width

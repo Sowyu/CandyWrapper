@@ -293,4 +293,26 @@ struct PullRequestActionReplyTests {
         #expect(c.labels == picked + [["typed0"], ["typed1"]])
         #expect(c.json["labels"] == .array((picked + [["typed0"]]).map { .array($0.map { .string($0) }) }))
     }
+
+    /// Commit links per provider (`parseCommitPath` and each `COMMIT_PATH` at 6360): only full SHAs.
+    @Test func commitLinksParsePerProvider() {
+        let sha = String(repeating: "a", count: 40)
+        let cases: [(String, String, String?)] = [
+            ("https://github.com/Owner/Repo/commit/\(sha.uppercased())", "github", "owner/repo"),
+            ("https://github.com/o/r/pull/3/commits/\(sha)", "github", "o/r"),
+            ("https://github.com/o/r/commit/abc123", "github", nil),
+            ("https://gitlab.com/g/sub/p/-/commit/\(sha)", "gitlab", "g/sub/p"),
+            ("https://codeberg.org/o/r/commit/\(sha)", "forgejo", "o/r"),
+            ("https://dev.azure.com/org/proj/_git/repo/commit/\(sha)", "azure-devops", "org/proj/_git/repo"),
+            ("https://bitbucket.org/o/r/commits/\(sha)", "bitbucket", "o/r"),
+            ("https://bitbucket.org/o/r/commits/\(sha)", "github", nil),
+            ("ftp://github.com/o/r/commit/\(sha)", "github", nil),
+        ]
+        for (url, provider, repository) in cases {
+            let commit = ChangeRequestURL.parseCommit(url, provider: provider)
+            #expect(commit?.repository == repository, "\(url)")
+            if repository != nil { #expect(commit?.sha == sha) }
+        }
+        #expect(ChangeRequestURL.parseCommit("https://ghe.local:8443/o/r/commit/\(sha)", provider: "github")?.authority == "ghe.local:8443")
+    }
 }
