@@ -75,6 +75,8 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     /// Opens the definition files (WorkflowsPage.tsx:335-347); the button shows only while it is set and the page
     /// has an environment.
     public var onOpenDefinitions: (() -> Void)? { didSet { needsLayout = true } }
+    /// A right click on the open definition file's name: (file, the name's view, the event).
+    public var onFileMenu: ((String, NSView, NSEvent) -> Void)?
     /// `<Button size="sm" variant="outline"><FileCode2Icon />Definitions</Button>`.
     private let definitions = ButtonView("Definitions", icon: .fileCode2, variant: .outline, size: .sm)
     /// `<ToggleGroup aria-label="How to show workflows" size="sm">` (WorkflowsPage.tsx:316-334).
@@ -180,6 +182,9 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
         header.addSubview(crumbs)
         crumbs.onRuns = { [weak self] in self?.go(.runs) }
         crumbs.onDefinitions = { [weak self] in self?.go(.definitions(file: nil)) }
+        crumbs.onFileMenu = { [weak self] view, event in
+            if let self, let file = self.openFile { self.onFileMenu?(file, view, event) }
+        }
         definitionsView.onOpen = { [weak self] file in self?.go(.definitions(file: file)) }
         definitionsView.onActionsChange = { [weak self] in self?.placeActions() }
         environment.setAccessibilityLabel("Environment")
@@ -483,6 +488,8 @@ final class WorkflowBandPill: DSView {
 final class WorkflowsCrumbsView: DSView {
     var onRuns: (() -> Void)?
     var onDefinitions: (() -> Void)?
+    /// A right click on the open file's name (`showFileMenu`, 6360 WorkflowsPage.tsx:155-187).
+    var onFileMenu: ((NSView, NSEvent) -> Void)?
     private let runs = WorkflowCrumbButton("Workflows")
     private let definitions = WorkflowCrumbButton("Definitions")
     private let file = LabelView("", font: DSFont.mono(14, weight: .medium), color: Themed.color(\.foreground))
@@ -527,6 +534,13 @@ final class WorkflowsCrumbsView: DSView {
         }
     }
     override var isFlipped: Bool { true }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard !file.isHidden, let onFileMenu, file.frame.contains(convert(event.locationInWindow, from: nil)) else {
+            return super.rightMouseDown(with: event)
+        }
+        onFileMenu(file, event)
+    }
 }
 
 /// A level above the current one: `text-muted-foreground hover:text-foreground`, a pointer and a press.

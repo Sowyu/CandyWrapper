@@ -190,6 +190,8 @@ public final class PullRequestSummaryView: DSView {
     var onPickLabels: ((NSView) -> Void)? { get { meta.onPickLabels } set { meta.onPickLabels = newValue } }
     /// The description editor's Save (`pullRequests.update` with `body`).
     var onSaveBody: ((String) -> Void)? { get { markdown.onSave } set { markdown.onSave = newValue } }
+    /// Signs host media the description embeds (`github-media`).
+    var signMedia: ((String) async -> URL?)? { get { markdown.signMedia } set { markdown.signMedia = newValue } }
     /// A comment rewritten (`pullRequests.updateComment`).
     var onSaveComment: ((PullRequestComment, String) -> Void)? { get { commentList.onSave } set { commentList.onSave = newValue } }
     /// A reaction pressed on a comment: (comment id, content, reacted, the bar to tell of a refusal).
@@ -1716,7 +1718,8 @@ final class ReviewThreadRow: DSView, StackItem {
 /// The Description section (PullRequestSummaryTab.tsx:826-865): the Markdown with the pencil beside it
 /// where the reader may rewrite it, or the editor (`allowEmpty`: saving nothing clears it).
 final class PullRequestDescriptionItem: DSView, StackItem, FocusWithinObserver {
-    let view = MarkdownView()
+    let view = PullRequestBodyView()
+    var signMedia: ((String) async -> URL?)? { get { view.signMedia } set { view.signMedia = newValue } }
     /// The pencil fades in while the section body (`div.group`, PullRequestSummaryTab.tsx:827) is hovered.
     private var hover: HoverGroup?
     private var focusWithin = false
@@ -1739,6 +1742,7 @@ final class PullRequestDescriptionItem: DSView, StackItem, FocusWithinObserver {
         editButton.alphaValue = 0
         addSubview(editButton)
         hover = HoverGroup(self) { [weak self] _ in self?.revealEdit() }
+        view.onHeightChange = { [weak self] in self?.onResize?() }
     }
 
     func set(_ d: PullRequestDetail) {

@@ -73,6 +73,7 @@ final class PullRequestsPageController {
     private var activeObserver: NSObjectProtocol?
     private var occlusionObserver: NSObjectProtocol?
     private var speedMode = false
+    private var closingKeys: Set<String> = []
     private var visible = false
 
     static let prefsKey = "pullRequests.listPreferences.v1"
@@ -143,6 +144,7 @@ final class PullRequestsPageController {
         page.onSelect = { [weak self] entry in self?.select(entry) }
         page.onTogglePanel = { [weak self] in self?.togglePanel() }
         page.onSpeedAction = { [weak self] entry, action in self?.speedAction(entry, action) }
+        page.onCloseBatch = { [weak self] entries in self?.closeBatch(entries) }
         page.onCopyLink = { [weak self] url in
             NSPasteboard.general.clearContents()
             // 4928 dropped routine success toasts (PullRequestsPage.tsx, #36527).
@@ -545,6 +547,7 @@ final class PullRequestsPageController {
         m.refreshing = refreshing || loading
         m.searchBusy = !query.trimmingCharacters(in: .whitespaces).isEmpty && (query.trimmingCharacters(in: .whitespacesAndNewlines) != sentQuery || loading)
         m.speedMode = speedMode
+        m.closingKeys = closingKeys
         m.nowMs = TimestampFormat.nowMs()
         let projects = self.projects
         let errors = Dictionary((answer?.result.errors ?? []).map { ($0.projectId, $0.message) }, uniquingKeysWith: { a, _ in a })
@@ -825,6 +828,40 @@ final class PullRequestsPageController {
             } catch {
                 self.toast(PullRequestDetailLogic.actionFailure(action, provider: entry.provider), PullRequestDetailBinding.failure(error, number: entry.number).1, .error)
             }
+        }
+    }
+
+    /// `usePullRequestCloseBatch` (6360 usePullRequestActions.ts:311-379): closes a sweep's rows at once, then one
+    /// toast with the count and the first three failures.
+    private func closeBatch(_ entries: [PullRequestListEntry]) {
+        let batch = entries.filter { $0.state == "open" && $0.environmentId != nil && !closingKeys.contains(PullRequestListLogic.key($0)) }
+        guard !batch.isEmpty else { return }
+        batch.forEach { closingKeys.insert(PullRequestListLogic.key($0)) }
+        render()
+        // All at once, each row settling as its own reply lands.
+        let closes = batch.map { entry in
+            Task { @MainActor [weak self] () -> String? in
+                guard let self else { return nil }
+                let ref = PullRequestRef(projectId: entry.projectId, host: entry.host, repository: entry.repository, number: entry.number)
+                let key = PullRequestListLogic.key(entry)
+                defer { self.closingKeys.remove(key); self.render() }
+                do {
+                    _ = try await self.environments.request(entry.environmentId!, "pullRequests.runAction", PullRequestPayloads.action(ref, action: "close", mergeMethod: nil))
+                    if let o = PullRequestListLogic.override(after: "close", entry: entry, now: Date(), token: self.nextToken()) { self.overrides[key] = o }
+                    return nil
+                } catch {
+                    return "#\(entry.number): \(PullRequestDetailBinding.failure(error, number: entry.number).1)"
+                }
+            }
+        }
+        Task { [weak self] in
+            var failures: [String] = []
+            for close in closes { if let failure = await close.value { failures.append(failure) } }
+            guard let self else { return }
+            let closed = batch.count - failures.count
+            self.toast(PullRequestListLogic.batchCloseTitle(closed: closed, total: batch.count, failed: !failures.isEmpty),
+                       failures.isEmpty ? nil : failures.prefix(3).joined(separator: "\n"), failures.isEmpty ? .success : .error)
+            self.reload(keepRows: true)
         }
     }
 
