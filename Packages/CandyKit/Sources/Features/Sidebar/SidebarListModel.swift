@@ -2,6 +2,7 @@ import Foundation
 import DesignSystem
 import T3Protocol
 import T3Store
+import os
 
 /// One row of the thread list, precomputed so the view only copies values into layers.
 /// Field meanings follow `SidebarThreadRow` (apps/web/src/components/Sidebar.tsx:1270-2217).
@@ -1015,15 +1016,15 @@ public enum SidebarListBuilder {
         model.issueBadge = SidebarIssueBadge(issues, state: SidebarIssueBadge.aggregateState(
             issues.map { state.issueStates[SidebarIssueBadge.stateKey(environmentId: shell.id.environmentId, $0)] }))
         model.branch = shell.branch.flatMap { $0.isEmpty ? nil : $0 }
-        model.isWorktree = !(shell.worktreePath?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        model.isWorktree = shell.worktreePath?.contains { !$0.isWhitespace } ?? false
         model.runningSubagents = shell.runningSubagentCount ?? 0
         if !state.dither { model.rowLayout = state.rowLayout }
         model.hostPressureNote = state.hostPressureNotes[shell.id]
         if !state.dither, model.variant == .card {
-            let m = model
             let fits = SidebarCardLines.titleGrows(state.rowLayout) && state.cardWidth > 0
-                ? SidebarCardLines.titleFitsOneLine(m, layout: state.rowLayout, cardWidth: state.cardWidth) : nil
-            model.cardLines = SidebarCardLines.resolve(state.rowLayout, titleFitsOneLine: fits) { m.hasContent($0) }
+                ? SidebarCardLines.titleFitsOneLine(model, layout: state.rowLayout, cardWidth: state.cardWidth) : nil
+            let lines = SidebarCardLines.resolve(state.rowLayout, titleFitsOneLine: fits) { model.hasContent($0) }
+            model.cardLines = lines
         }
         return model
     }
@@ -1045,6 +1046,16 @@ public enum SidebarListBuilder {
     /// the shell only carries instance ids, which default to the driver name.
     // ponytail: guesses the driver from the instance id; read the server config's provider entries when it lands, and draw the account badge (ProviderBadge, Sidebar.tsx:379-401) with them
     static func providerDriver(_ instance: String) -> String {
+        // Every row asks for the same handful of ids, and the searches below are the slowest part of a row.
+        if let known = drivers.withLock({ $0[instance] }) { return known }
+        let driver = guessDriver(instance)
+        drivers.withLock { $0[instance] = driver }
+        return driver
+    }
+
+    private static let drivers = OSAllocatedUnfairLock(initialState: [String: String]())
+
+    private static func guessDriver(_ instance: String) -> String {
         let id = instance.lowercased()
         if id.contains("codex") || id.contains("openai") { return "codex" }
         for driver in ["opencode", "cursor", "grok", "antigravity", "muse"] where id.contains(driver) { return driver }

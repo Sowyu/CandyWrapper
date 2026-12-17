@@ -575,10 +575,13 @@ public enum SidebarModel {
     /// `sortInboxThreadsByReturn`: newest return to the user first (created, un-settled, run requested or
     /// completed, or a return this client saw).
     public static func sortInboxThreadsByReturn(_ threads: [SidebarThread], returnedAt: (ThreadId) -> Int64?) -> [SidebarThread] {
-        sortNewestFirst(threads) { t in
-            max(sortableMs(t.shell.createdAt), sortableMs(t.shell.unsettledAt), sortableMs(t.latestRun?.requestedAt),
-                sortableMs(t.latestRun?.completedAt), returnedAt(t.id) ?? 0)
-        }
+        sortNewestFirst(threads) { inboxSortMs($0, returnedAt: returnedAt($0.id)) }
+    }
+
+    /// The key `sortInboxThreadsByReturn` orders by.
+    public static func inboxSortMs(_ t: SidebarThread, returnedAt: Int64?) -> Int64 {
+        max(sortableMs(t.shell.createdAt), sortableMs(t.shell.unsettledAt), sortableMs(t.latestRun?.requestedAt),
+            sortableMs(t.latestRun?.completedAt), returnedAt ?? 0)
     }
 
     /// `sortWorkingThreadsBySend`: newest message the user sent first; servers without the authored stamp

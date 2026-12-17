@@ -25,6 +25,7 @@ public final class SidebarListCache {
         var olderCut: OlderSettledThreads?
         var launching: Set<ThreadId>
         var groupEnvironments: Set<String> = []
+        var workingShelf = false
     }
 
     /// A thread's place: its shelf, the part of it that shelf sorts by (the id tiebreak never changes) and its
@@ -123,9 +124,9 @@ public final class SidebarListCache {
                             settlement: state.capabilities.threadSettlement, snooze: state.capabilities.threadSnooze,
                             environments: state.environments, scratchRoots: state.scratchRoots, folders: state.usesProjectFolders, dither: state.dither,
                             olderCuts: snapshot.olderSettledByEnvironment, olderCut: snapshot.olderSettled,
-                            launching: state.launchingThreadIds, groupEnvironments: state.threadGroupEnvironments)
-        // ponytail: the Working beta shelf orders by this client's return times, which move on their own; it rebuilds the shelves every time, make it incremental if the beta ships on by default
-        guard shared == self.shared, var ctx = context, !state.workingShelfEnabled || state.usesProjectFolders else {
+                            launching: state.launchingThreadIds, groupEnvironments: state.threadGroupEnvironments,
+                            workingShelf: state.workingShelfEnabled && !state.usesProjectFolders)
+        guard shared == self.shared, var ctx = context else {
             structural = true
             return rebuild(snapshot: snapshot, state: state, nowMs: nowMs, shared: shared)
         }
@@ -195,12 +196,14 @@ public final class SidebarListCache {
         pending = nil
         noted = false
         // Only a snooze moves a thread with the clock (it ends), so unchanged threads without one keep their place.
+        // With the Working shelf on, the inbox and Working also follow when this client saw each thread stop.
         var replaced: [Int] = []
         for i in entries.indices {
             guard let entry = entries[i], entry.visible else { continue }
-            if entry.placement != nil, !entry.snoozed, !changed.contains(i) { continue }
+            if let place = entry.placement, !entry.snoozed, !changed.contains(i),
+               !shared.workingShelf || (place.section != .active && place.section != .working) { continue }
             guard let thread = threads[i] else { continue }
-            let p = Self.placement(thread, capabilities: state.capabilities, nowMs: nowMs, bySend: state.usesProjectFolders)
+            let p = placement(thread, state: state, nowMs: nowMs, shared: shared)
             if p != entry.placement {
                 entries[i]?.placement = p
                 resort.insert(p.section)
@@ -211,7 +214,7 @@ public final class SidebarListCache {
         }
         if !resort.isEmpty || !replaced.isEmpty {
             var shelves = ctx.shelves
-            for section in resort { shelves[section] = sortedShelf(section) }
+            for section in resort { shelves[section] = sortedShelf(section, returns: state.inboxReturns) }
             // Same shelf, same sort key: the new value takes the old one's place. One index per shelf, so a
             // refresh that changes every thread costs one pass over each shelf, not one per thread.
             var bySection: [SidebarSection: [SidebarThread]] = [:]
@@ -248,7 +251,7 @@ public final class SidebarListCache {
         for shell in shells {
             guard var e = Self.entry(shell, scopedIds: ctx.scopedIds) else { entries.append(nil); threads.append(nil); continue }
             let thread = SidebarThread(shell, pendingSubagentRequest: subagentRequests[shell.id], launching: shared.launching.contains(shell.id))
-            if e.visible { e.placement = Self.placement(thread, capabilities: state.capabilities, nowMs: nowMs, bySend: state.usesProjectFolders) }
+            if e.visible { e.placement = placement(thread, state: state, nowMs: nowMs, shared: shared) }
             entries.append(e)
             threads.append(thread)
         }
@@ -271,12 +274,15 @@ public final class SidebarListCache {
     }
 
     /// `buildShelves` for one shelf: its threads in snapshot order through the shelf's sort.
-    private func sortedShelf(_ section: SidebarSection) -> [SidebarThread] {
+    private func sortedShelf(_ section: SidebarSection, returns: SidebarInboxReturnTracker?) -> [SidebarThread] {
         let members = entries.indices.compactMap { i in entries[i]?.placement?.section == section ? threads[i] : nil }
         switch section {
         case .pinned: return SidebarModel.sortPinnedThreadsByOrderKey(members)
-        case .active, .working:
-            return shared?.folders == true ? SidebarModel.sortWorkingThreadsBySend(members) : SidebarModel.sortActiveThreadsByOrderKey(members)
+        case .working: return SidebarModel.sortWorkingThreadsBySend(members)
+        case .active:
+            if shared?.folders == true { return SidebarModel.sortWorkingThreadsBySend(members) }
+            if shared?.workingShelf == true { return SidebarModel.sortInboxThreadsByReturn(members) { returns?.returnedAt($0) } }
+            return SidebarModel.sortActiveThreadsByOrderKey(members)
         case .snoozed: return SidebarModel.sortSnoozedThreads(members)
         case .settled: return SidebarModel.sortSettledThreads(members)
         }
@@ -284,9 +290,21 @@ public final class SidebarListCache {
 
     /// The shelf `buildShelves` puts the thread on, and the key that shelf's sort reads. `bySend` is the boring
     /// sidebar's order by your latest message (T3 3824 #26391).
-    static func placement(_ t: SidebarThread, capabilities: SidebarModel.Capabilities, nowMs: Int64, bySend: Bool = false) -> Placement {
-        var p = shelfPlacement(t, capabilities: capabilities, nowMs: nowMs, bySend: bySend)
+    private func placement(_ t: SidebarThread, state: SidebarListState, nowMs: Int64, shared: Shared) -> Placement {
+        var p = Self.shelfPlacement(t, capabilities: state.capabilities, nowMs: nowMs, bySend: shared.folders)
         p.project = t.shell.projectId
+        guard shared.workingShelf, p.section == .active else { return p }
+        // `buildShelves` with the Working shelf: a working thread outside a group folds into it, and the inbox orders
+        // by return instead of by place.
+        let returns = state.inboxReturns
+        p.text = nil
+        if returns?.isWorking(t) ?? SidebarModel.isThreadWorking(t),
+           ThreadGroups.effectiveGroup(t.shell, enabledEnvironments: shared.groupEnvironments) == nil {
+            p.section = .working
+            p.ms = SidebarModel.sendSortMs(t)
+        } else {
+            p.ms = SidebarModel.inboxSortMs(t, returnedAt: returns?.returnedAt(t.id))
+        }
         return p
     }
 

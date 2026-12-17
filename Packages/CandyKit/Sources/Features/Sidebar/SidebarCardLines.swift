@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import T3Store
+import os
 
 /// One card's lines from the sidebar row layout (6316 SidebarThreadRow.tsx:1747-1840), resolved when the row model
 /// builds, so drawing reads them as they are.
@@ -36,6 +37,27 @@ public struct SidebarCardLines: Equatable, Sendable {
     /// reserves the second line.
     public static func resolve(_ layout: SidebarRowLayout, titleFitsOneLine: Bool? = nil,
                                hasContent: (SidebarRowToken) -> Bool) -> SidebarCardLines {
+        // The lines depend only on the layout, the title's fit and which items show, so a list of any length
+        // builds a handful of them.
+        var key = titleFitsOneLine == true ? 1 : 0
+        for line in [layout.top, layout.middle, layout.bottom] {
+            for token in line { key = key << 1 | (hasContent(token) ? 1 : 0) }
+        }
+        if let known = memo.withLockUnchecked({ $0.layout == layout ? $0.lines[key] : nil }) { return known }
+        let built = build(layout, titleFitsOneLine: titleFitsOneLine, hasContent: hasContent)
+        memo.withLockUnchecked {
+            if $0.layout != layout { $0 = Memo(layout: layout) }
+            $0.lines[key] = built
+        }
+        return built
+    }
+
+    /// The lines built so far for the last layout asked for.
+    private struct Memo { var layout: SidebarRowLayout; var lines: [Int: SidebarCardLines] = [:] }
+    private static let memo = OSAllocatedUnfairLock(uncheckedState: Memo(layout: SidebarRowLayouts.default))
+
+    private static func build(_ layout: SidebarRowLayout, titleFitsOneLine: Bool?,
+                              hasContent: (SidebarRowToken) -> Bool) -> SidebarCardLines {
         let lines = SidebarRowLayouts.resolveLines(layout, hasContent: hasContent)
         let titleLine = layout.titleLine
         // A growing title that fits draws as a one-line title.
