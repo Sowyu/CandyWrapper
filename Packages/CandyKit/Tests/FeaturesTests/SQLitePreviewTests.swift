@@ -40,6 +40,7 @@ struct SQLitePreviewTests {
         #expect(throws: SQLitePreview.Failure.tableUnavailable) { try preview.page("t; DROP TABLE t", 0) }
         #expect(try preview.page("t", 0).rows == [["1"]])
         #expect(throws: SQLitePreview.Failure.parse) { try SQLitePreview(Data("not a database".utf8)) }
+        #expect(throws: SQLitePreview.Failure.parse) { try SQLitePreview(Data()) }
         let many = (0...100).map { "CREATE TABLE t\($0) (v);" }.joined()
         #expect(throws: SQLitePreview.Failure.tooManyTables) { try SQLitePreview(try database(many)) }
         #expect(SQLitePreview.handles("a/b.sqlite3") && SQLitePreview.handles("x.DB".lowercased()) && !SQLitePreview.handles("x.dbx"))

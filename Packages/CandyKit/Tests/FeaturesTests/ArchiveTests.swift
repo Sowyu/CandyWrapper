@@ -31,7 +31,7 @@ struct ArchiveTests {
     }
 
     /// One ustar header and its padded content.
-    private func tarMember(_ name: String, _ content: Data = Data(), type: Character = "0") -> Data {
+    private func tarMember(_ name: String, _ content: Data = Data(), type: Character = "0", size: [UInt8]? = nil) -> Data {
         var h = [UInt8](repeating: 0, count: 512)
         func put(_ s: String, _ at: Int) { for (i, b) in s.utf8.enumerated() { h[at + i] = b } }
         put(name, 0)
@@ -41,6 +41,7 @@ struct ArchiveTests {
         put(String(type), 156)
         put("ustar", 257)
         put("00", 263)
+        if let size { h.replaceSubrange(124..<136, with: size) }
         for i in 148..<156 { h[i] = 32 }
         put(String(format: "%06o\0 ", h.reduce(0) { $0 + Int($1) }), 148)
         return Data(h) + content + Data(count: (512 - content.count % 512) % 512)
@@ -85,6 +86,21 @@ struct ArchiveTests {
         for (path, safe) in [("a/b", "a/b"), ("./a//b/", "a/b"), ("../a", nil), ("/a", nil), ("a/../../b", nil), ("C:/x", nil), ("a\\b", "a/b")] as [(String, String?)] {
             #expect(Archive.safePath(path) == safe, "\(path)")
         }
+    }
+
+    /// Headers that name absurd sizes and dates fail or drop the date; they don't trap.
+    @Test func hostileTarHeadersFail() throws {
+        func pax(_ key: String, _ value: String) -> Data {
+            let rest = " \(key)=\(value)\n"
+            let length = (1...3).map { rest.utf8.count + $0 }.first { String($0).count + rest.utf8.count == $0 }!
+            return tarMember("pax", Data("\(length)\(rest)".utf8), type: "x")
+        }
+        let huge: [UInt8] = [0x80, 0, 0, 0, 0x7F] + [UInt8](repeating: 0xFF, count: 7)
+        #expect(throws: Archive.Failure.entryDamaged) { try Archive.open(tarMember("a", size: huge), name: "a.tar") }
+        #expect(throws: Archive.Failure.entryDamaged) { try Archive.open(pax("size", "\(Int.max)") + tarMember("a"), name: "a.tar") }
+        #expect(throws: Archive.Failure.metadataDamaged) { try Archive.open(pax("mtime", "inf") + tarMember("a"), name: "a.tar") }
+        let late = try Archive.open(pax("mtime", "99999999999999999999") + tarMember("a") + Data(count: 1024), name: "a.tar")
+        #expect(late.entries.map(\.path) == ["a"] && late.entries[0].modified == nil)
     }
 
     @MainActor @Test func folderRowsSumSizesAndSortFoldersFirst() {

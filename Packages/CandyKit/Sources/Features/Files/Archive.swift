@@ -94,7 +94,9 @@ public struct Archive: Sendable {
             guard start + compressed <= data.count else { throw .entryDamaged }
             let raw = data.subdata(in: data.startIndex + start ..< data.startIndex + start + compressed)
             switch method {
-            case 0: return raw
+            case 0:
+                guard raw.count == size else { throw .entryDamaged }
+                return raw
             case 8:
                 // The declared size bounds the output, and the archive's 200x ratio bounds what it may declare.
                 let out = try Self.inflate(raw, limit: min(size, max(1, data.count) * Self.maxRatio))
@@ -215,7 +217,7 @@ public struct Archive: Sendable {
             let path = attributes["path"] ?? longPath ?? [prefix, text(data, offset, 100)].filter { !$0.isEmpty }.joined(separator: "/")
             let link = attributes["linkpath"] ?? longLink ?? text(data, offset + 157, 100)
             if !metadata { longLink = nil; longPath = nil; localPax = [:] }
-            guard path.utf16.count <= 1024, size >= 0, offset + 512 + size <= data.count else { throw .entryDamaged }
+            guard path.utf16.count <= 1024, size >= 0, size <= data.count - offset - 512 else { throw .entryDamaged }
             let content = data.subdata(in: data.startIndex + offset + 512 ..< data.startIndex + offset + 512 + size)
             switch type {
             case "L": longPath = String(decoding: content, as: UTF8.self).components(separatedBy: "\0")[0]
@@ -228,14 +230,14 @@ public struct Archive: Sendable {
             case "", "0", "7", "5", "1":
                 // A hard link shares an earlier member's bytes; one without that member is skipped.
                 if type == "1", files[link] == nil { break }
-                if let mtime = attributes["mtime"], Double(mtime) == nil { throw .metadataDamaged }
+                if let mtime = attributes["mtime"], mtime.wholeMatch(of: /[+-]?[0-9]+(?:\.[0-9]+)?/) == nil { throw .metadataDamaged }
                 let seconds: Double
                 if let pax = attributes["mtime"].flatMap(Double.init) { seconds = pax } else { seconds = Double(try number(offset + 136, 12)) }
                 let directory = type == "5" || (type != "1" && path.hasSuffix("/"))
                 let trimmed = directory ? String(path.reversed().drop { $0 == "/" }.reversed()) : path
                 let linked = type == "1" ? files[link] : nil
                 let entrySize = type == "1" ? sizes[link] ?? 0 : size
-                entries.append(Entry(path: trimmed, size: entrySize, modified: Date(timeIntervalSince1970: seconds),
+                entries.append(Entry(path: trimmed, size: entrySize, modified: abs(seconds) <= 8.64e12 ? Date(timeIntervalSince1970: seconds) : nil, // JS's last valid Date
                                      directory: directory))
                 if directory { files[trimmed] = nil } else {
                     files[trimmed] = linked ?? (size > entryMaxBytes ? .tooLarge : .bytes(content))

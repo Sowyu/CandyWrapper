@@ -167,7 +167,7 @@ public struct Notebook: Equatable, Sendable {
     private static let osc = try! NSRegularExpression(pattern: #"(?:\x{1B}\]|\x{9D})[^\x{07}\x{1B}\x{9C}\x{9D}]*(?:\x{07}|\x{1B}\\|\x{9C})"#)
     // PLAIN_TEXT_ESCAPES (packages/shared/src/terminalOutput.ts:1300).
     private static let escapes = try! NSRegularExpression(pattern: #"\x{1B}(?:\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])"#)
-    private static let tags = try! NSRegularExpression(pattern: #"<(?:script|style)\b[\s\S]*?</(?:script|style)\s*>|<[^>]*>"#, options: .caseInsensitive)
+    private static let tags = try! NSRegularExpression(pattern: #"<(?:script|style)\b[\s\S]*?</(?:script|style)\s*>|<[^<>]*>"#, options: .caseInsensitive)
 
     /// `notebookPlainText`: OSC sequences, colors and cursor controls removed.
     static func plainText(_ text: String) -> String {
