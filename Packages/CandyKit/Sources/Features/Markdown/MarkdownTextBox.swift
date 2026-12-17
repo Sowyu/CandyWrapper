@@ -74,6 +74,8 @@ final class MarkdownTextBox {
     var copyMarker: String?
     /// A code block's language: a copy across boxes fences this box's text.
     var copyFence: String?
+    /// A code block's header label: never selected, copied or quoted (`select-none`, 6360 #51713).
+    var unselectable = false
     /// Inside a list item: a copy joins it to the box before with one line break, not a blank line.
     var copyListItem = false
 

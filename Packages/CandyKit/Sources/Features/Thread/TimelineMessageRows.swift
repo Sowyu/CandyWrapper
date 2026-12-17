@@ -322,6 +322,7 @@ final class UserMessageRowView: TimelineRowView {
         editButton.isHidden = (m.inputIntent != .turnStart && m.inputIntent != .queuedTurn) || (fold != nil && !item.ui.messageExpanded)
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.windowsDrivePaths = context.model?.windowsDrivePaths
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
@@ -883,6 +884,7 @@ final class AssistantMessageRowView: TimelineRowView {
         markdown.isHidden = isEmpty
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.windowsDrivePaths = context.model?.windowsDrivePaths
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
@@ -1190,6 +1192,7 @@ final class PlanRowView: TimelineRowView {
         let body = collapsed ? ProposedPlanText.collapsedPreview(plan.planMarkdown) : parts.body
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
+        markdown.windowsDrivePaths = context.model?.windowsDrivePaths
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile

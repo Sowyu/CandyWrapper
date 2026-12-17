@@ -1780,6 +1780,11 @@ final class ThreadController {
             return
         }
         panel.model.environmentId = id.environmentId
+        if case .bool(let opens)? = id.environmentId.flatMap({ serverUpdates.descriptor($0) })?.capabilities["windowsDrivePaths"] {
+            panel.model.windowsDrivePaths = opens
+        } else {
+            panel.model.windowsDrivePaths = nil
+        }
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }

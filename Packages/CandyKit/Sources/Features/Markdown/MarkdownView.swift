@@ -177,6 +177,11 @@ public final class MarkdownView: DSView {
     public var cwd: String? {
         didSet { if cwd != oldValue { invalidate() } }
     }
+    /// False on a host that can't open Windows drive paths: inline `C:\x` stays code, not a chip that opens
+    /// nothing, and takes no part in naming other chips (6360 Markdown `windowsDrivePaths`, #55930, #56240).
+    public var windowsDrivePaths: Bool? {
+        didSet { if windowsDrivePaths != oldValue { invalidate() } }
+    }
     /// Where relative images resolve when it differs from `cwd`: a Markdown file preview's own
     /// folder (`imageBaseDir`, 5258 FileMarkdownPreview.tsx:18-31).
     public var imageBaseDir: String? {
@@ -531,11 +536,11 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let contexts = contextChips
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
-            let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd,
+            let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd, drivePaths = windowsDrivePaths,
                 runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
-                               wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd,
+                               wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: drivePaths,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
                                reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark)
             }
@@ -543,7 +548,7 @@ public final class MarkdownView: DSView {
         }
         let diagrams = fenceChoices()
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
-                                  wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
+                                  wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, windowsDrivePaths: windowsDrivePaths, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
                                   streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails,
                                   isDark: effectiveAppearance.isDark)
@@ -1369,7 +1374,7 @@ public final class MarkdownView: DSView {
         return layout(forWidth: bounds.width).items.compactMap { item in
             if case .scroll(let index, let viewport, let width) = item { dx = codeOffset(index, viewport, width) }
             if case .endClip = item { dx = 0 }
-            guard case .text(let box, let origin) = item else { return nil }
+            guard case .text(let box, let origin) = item, !box.unselectable else { return nil }
             defer { offset += (box.text as NSString).length + 1 }
             return (box, CGPoint(x: origin.x - dx, y: origin.y), offset)
         }
@@ -1433,6 +1438,12 @@ public final class MarkdownView: DSView {
         let index = selectionIndex(convert(event.locationInWindow, from: nil))
         if event.clickCount == 2, let index, let range = Self.doubleClickRange(at: index, in: selectionBoxes.map { ($0.box, $0.offset) }) {
             assistantRange = range
+            needsDisplay = true
+            return
+        }
+        // A triple-click selects the block's own text, so a copy leaves out the empty block after it (6360, #57126).
+        if event.clickCount >= 3, let index, let hit = selectionBoxes.first(where: { index >= $0.offset && index < $0.offset + $0.box.length }) {
+            assistantRange = NSRange(location: hit.offset, length: hit.box.length)
             needsDisplay = true
             return
         }

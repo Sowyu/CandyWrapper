@@ -608,13 +608,13 @@ public final class MarkdownLayout: @unchecked Sendable {
         self.height = height
     }
 
-    public init(document: MarkdownDocument, width: CGFloat, wrapsCode: Bool = true, unwrappedCode: Set<Int> = [], bodyColor: NSColor? = nil, cwd: String? = nil,
+    public init(document: MarkdownDocument, width: CGFloat, wrapsCode: Bool = true, unwrappedCode: Set<Int> = [], bodyColor: NSColor? = nil, cwd: String? = nil, windowsDrivePaths: Bool? = nil,
                 diagrams: Diagrams? = nil, contexts: MarkdownContextChips? = nil, runsShell: Bool = false,
                 streaming: Bool = false, reusing previous: MarkdownLayout? = nil, parallel: Bool = false,
                 body: MarkdownBody = .chat, toggledDetails: Set<Int> = [], isDark: Bool = false) {
         self.width = width
         if streaming, case .code = document.blocks.last { plainRoot = document.blocks.count - 1 }
-        let files = FileChipResolver(document: document, cwd: cwd)
+        let files = FileChipResolver(document: document, cwd: cwd, windowsDrivePaths: windowsDrivePaths)
         var builder = Builder(unwrapped: unwrappedCode, wrapsCode: wrapsCode, files: files.isEmpty ? nil : files,
                               boxes: TextBoxCache(previous: previous?.width == width ? previous?.textBoxes : nil, records: previous != nil))
         builder.contexts = contexts
@@ -1832,6 +1832,7 @@ private struct Builder {
         let actions: CGFloat = 50 + (command == nil ? 0 : 26) + (viewToggle || markdownToggle ? 26 : 0) - (rendered == nil ? 0 : 26)
         if label.length > 0 {
             let titleBox = boxes.make(label, width: width - labelX - 6 - actions - 8, lineHeight: labelLine, strut: titleFont, wraps: false)
+            titleBox.unselectable = true
             box.items.append(.text(titleBox, CGPoint(x: labelX, y: 1 + 6 + (24 - labelLine) / 2)))
         }
         let copyX = width - 1 - 6 - 24

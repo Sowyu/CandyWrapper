@@ -1178,7 +1178,7 @@ public struct MarkdownDocument: Sendable, Equatable {
         var indent: Substring?
         var fence: (char: Character, count: Int)?
         var opened = false
-        var inList = false, afterBlank = false
+        var inList = false, afterBlank = false, comment = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let value = line.hasSuffix("\r") ? line.dropLast() : line
             let lead = value.prefix { $0 == " " }
@@ -1189,6 +1189,12 @@ public struct MarkdownDocument: Sendable, Equatable {
                 if let item { inList = true; body = item }
                 else if inList, !blank, lead.isEmpty, afterBlank { inList = false }
                 afterBlank = blank
+            }
+            // An HTML comment block hides an opener with it, so it opens nothing (6360 wordsHast.ts, #46710).
+            if comment || (indent == nil && fence == nil && lead.count <= 3 && body.hasPrefix("<!--")) {
+                comment = !(comment ? body : body.dropFirst(4)).contains("-->")
+                out.append(line)
+                continue
             }
             let blocked = fence != nil || (indent == nil && (inList || lead.count <= 3 && body.hasPrefix(">")))
             if lead.count <= 3, let mark = body.first, mark == "`" || mark == "~" {
