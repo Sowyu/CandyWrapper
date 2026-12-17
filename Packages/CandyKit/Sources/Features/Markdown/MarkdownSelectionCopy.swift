@@ -3,10 +3,63 @@ import Foundation
 /// A selection in a reply copies as Markdown, as 6316's `chatMarkdownClipboardPayload` serializes the rendered
 /// fragment (markdown-clipboard.ts:1320-1372): inline markers, links, headings, quotes, list markers and footnotes,
 /// with blank lines between blocks, and code as shown.
-// ponytail: no text/html flavor, tables, alerts or details inside a selection, and no drive-path or `$` escapes; port
+// ponytail: no text/html flavor outside tables, no alerts or details inside a selection, and no drive-path or `$` escapes; port
 // those from markdown-clipboard.ts when a paste needs them
 enum MarkdownSelectionCopy {
     static let bold = 1, italic = 2, strike = 4, code = 8
+
+    // MARK: Tables (markdown-clipboard.ts `cloneWithListMarkers` and `serializeNode` at 6360, #44900, #57463)
+
+    /// The table a rendered cell belongs to; one per laid-out table, shared by its cells.
+    final class TableSource {
+        let table: MarkdownTable
+        init(_ table: MarkdownTable) { self.table = table }
+    }
+
+    struct Cell {
+        let source: TableSource
+        /// Row 0 is the header.
+        let row: Int
+        let column: Int
+    }
+
+    /// Inline code in a table cell. GFM takes one backslash before a pipe in code, so a pipe after an odd run of
+    /// literal backslashes would end the cell: that pipe goes between two code spans as `\|`, and every other pipe
+    /// in the code is escaped.
+    static func tableCode(_ content: String) -> String {
+        guard !content.isEmpty else { return "" }
+        guard content.contains("|") else { return inlineCode(content) }
+        var spans: [String] = [], current = "", slashes = 0
+        for c in content {
+            if c == "|", slashes % 2 == 1 { spans.append(current); current = ""; slashes = 0; continue }
+            current.append(c)
+            slashes = c == "\\" ? slashes + 1 : 0
+        }
+        spans.append(current)
+        return spans.map { $0.isEmpty ? "" : inlineCode($0.replacingOccurrences(of: "|", with: "\\|")) }.joined(separator: "\\|")
+    }
+
+    /// The cells a selection covers in one table, as a table of their own: the first row selected is its header,
+    /// rows keep their order and short rows get empty cells. A cell only partly selected keeps just that text.
+    /// Nil for one cell, which copies as plain text.
+    static func table(_ cells: [(cell: Cell, text: String, whole: Bool)]) -> MarkdownTable? {
+        guard cells.count > 1, let source = cells.first?.cell.source else { return nil }
+        let table = source.table
+        var rows: [(first: Int, cells: [[InlineRun]])] = []
+        var lastRow = -1
+        for (cell, text, whole) in cells {
+            let all = [table.header] + table.rows
+            let runs = whole && cell.row < all.count && cell.column < all[cell.row].count
+                ? all[cell.row][cell.column] : [InlineRun(text: text)]
+            if cell.row != lastRow { rows.append((cell.column, [])); lastRow = cell.row }
+            rows[rows.count - 1].cells.append(runs)
+        }
+        let width = rows.map(\.cells.count).max() ?? 0
+        let first = rows.first { $0.cells.count == width }?.first ?? 0
+        let alignments = (0..<width).map { first + $0 < table.alignments.count ? table.alignments[first + $0] : .none }
+        let padded = rows.map { $0.cells + Array(repeating: [], count: width - $0.cells.count) }
+        return MarkdownTable(alignments: alignments, header: padded[0], rows: Array(padded.dropFirst()))
+    }
 
     static func style(_ run: InlineRun) -> Int {
         (run.bold ? bold : 0) | (run.italic ? italic : 0) | (run.strikethrough ? strike : 0) | (run.code ? code : 0)

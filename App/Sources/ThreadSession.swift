@@ -21,7 +21,7 @@ final class ThreadSession {
     private var shell: ShellSession?
     private var subscription: Task<Void, Never>?
     private var historyLoad: Task<Void, Never>?
-    private var citation: (messageId: String, pages: Int)?
+    private var citation: (messageId: String, pages: Int, quote: ThreadAssistantCitation)?
     private var familyLease: UUID?
     /// False once another thread took the panel.
     private var active = true
@@ -324,8 +324,8 @@ final class ThreadSession {
         return snapshot?.projects.first { $0.id == projectId }
     }
 
-    func revealCitation(_ messageId: String) {
-        citation = (messageId, 0)
+    func revealCitation(_ quote: ThreadAssistantCitation) {
+        citation = (quote.messageId, 0, quote)
         if let shown { advanceCitation(shown) }
     }
 
@@ -340,7 +340,7 @@ final class ThreadSession {
             loadEarlier(throughEntryId: citation.messageId, opening: (citation.messageId, nil))
         case .found(let entryId, let runId):
             self.citation = nil
-            panel.revealCitation(entryId: entryId, runId: runId)
+            panel.revealCitation(entryId: entryId, runId: runId, quote: citation.quote)
         case .failed(let title, let message):
             self.citation = nil
             panel.toasts.show(ToastView(title: title, message: message, kind: .error))
@@ -1616,7 +1616,7 @@ final class ThreadController {
         MarkdownView.onOpenCitation = { [weak self] citation in
             guard let self else { return }
             self.open(ThreadId(rawValue: citation.threadId).scoped(to: citation.environmentId))
-            self.session?.revealCitation(citation.messageId)
+            self.session?.revealCitation(citation)
         }
         composer.openThread = { [weak self] id in self?.open(id) }
         composer.openPullRequest = { [weak self] link in self?.pullRequests.open(link) }
