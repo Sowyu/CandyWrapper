@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SQLite3
 
 /// A snapshot of a T3 home's database taken before CandyWrapper starts a newer runtime on it, so a
 /// version that fails to start can go back without leaving a database it half migrated. Follows T3's
@@ -11,6 +12,9 @@ public struct DatabaseBackup: Sendable {
     /// `RESTORE_MARKER`: a trial or restore remains pending. Removed first when the backup goes.
     /// Recovery must check that no process owns the home before restoring its files.
     static let restoreMarker = "restore-pending"
+    /// In a backup of a home that had no database yet. Without it, a backup whose main file went missing would
+    /// read the same, and the restore would delete the live database.
+    static let absentMarker = "no-database"
 
     public let database: URL
     public let directory: URL
@@ -51,14 +55,24 @@ public struct DatabaseBackup: Sendable {
                 NSLocalizedDescriptionKey: "The database saved before an earlier update is still waiting to be put back"])
         }
         try? fm.removeItem(at: directory)
+        try? fm.removeItem(at: retained(directory))
         let staging = directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + ".staging")
         try? fm.removeItem(at: staging)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {
-            for suffix in suffixes where fm.fileExists(atPath: database.path + suffix) {
-                // copyItem clones on APFS, so a large database takes no time and no space. It copies a symlink as
-                // a link, where `cp -c` follows it, so it gets the file a symlinked database resolves to.
-                try fm.copyItem(atPath: try restoreTarget(database.path + suffix), toPath: staging.appending(path: "database" + suffix).path)
+            // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
+            let live = try restoreTarget(database.path)
+            if fm.fileExists(atPath: live) {
+                let snapshot = try openSnapshot(live)
+                defer { sqlite3_close(snapshot) }
+                for suffix in suffixes where fm.fileExists(atPath: live + suffix) {
+                    if suffix == "-shm", snapshot != nil { continue }
+                    // copyItem clones on APFS, so a large database takes no time and no space. It copies a symlink as
+                    // a link, where `cp -c` follows it, so it gets the file a symlink resolves to.
+                    try fm.copyItem(atPath: try restoreTarget(live + suffix), toPath: staging.appending(path: "database" + suffix).path)
+                }
+            } else {
+                try Data().write(to: staging.appending(path: absentMarker))
             }
             try fm.moveItem(at: staging, to: directory)
         } catch {
@@ -68,6 +82,25 @@ public struct DatabaseBackup: Sendable {
         return DatabaseBackup(database: database, directory: directory)
     }
 
+    /// `openDatabaseSnapshot` (serviceLauncher.ts at 6360, #58112, #58198): a read transaction held while the files
+    /// are copied. Without it, a `t3` command that closes the database between two copies moves the WAL's commits
+    /// into the main file and deletes the WAL, and the backup lacks them. `-shm` stays out of such a backup: its
+    /// count could make SQLite trust pages the copy caught halfway. Nil for a file that isn't a database, which
+    /// nothing can lock, so it's copied as it is.
+    private static func openSnapshot(_ path: String) throws -> OpaquePointer? {
+        var db: OpaquePointer?
+        var code = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil)
+        // Another process opening or closing the database holds its locks briefly.
+        sqlite3_busy_timeout(db, 5_000)
+        if code == SQLITE_OK { code = sqlite3_exec(db, "BEGIN; SELECT count(*) FROM sqlite_schema;", nil, nil, nil) }
+        if code == SQLITE_OK { return db }
+        let reason = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite error \(code)"
+        sqlite3_close(db)
+        if code == SQLITE_NOTADB { return nil }
+        throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: path,
+            NSLocalizedDescriptionKey: "The database could not be read for its backup: \(reason)"])
+    }
+
     /// `restoreDatabaseBackup`: puts every saved file back and removes a sidecar the backup didn't have.
     /// Call it only once the server that used the database has exited. It marks the backup first, with
     /// `previous`, the runtime the failed update goes back to (nil for T3's own), so a restore that fails or
@@ -75,9 +108,14 @@ public struct DatabaseBackup: Sendable {
     public func restore(previous: String? = nil) throws {
         let fm = FileManager.default
         try armRestore(previous: previous)
+        let main = try Self.restoreTarget(database.path)
         for suffix in Self.suffixes {
-            let live = database.path + suffix, saved = directory.appending(path: "database" + suffix).path
+            let live = suffix.isEmpty ? database.path : main + suffix, saved = directory.appending(path: "database" + suffix).path
             guard fm.fileExists(atPath: saved) else {
+                if suffix.isEmpty, !fm.fileExists(atPath: directory.appending(path: Self.absentMarker).path) {
+                    throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: saved,
+                        NSLocalizedDescriptionKey: "The saved database is missing from \(directory.path)"])
+                }
                 // It must go: SQLite would replay the failed version's WAL over the old file.
                 do { try fm.removeItem(atPath: live) } catch let error as CocoaError where error.code == .fileNoSuchFile {}
                 continue
@@ -141,6 +179,21 @@ public struct DatabaseBackup: Sendable {
         let marker = directory.appending(path: Self.restoreMarker)
         if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
         try? fm.removeItem(at: directory)
+    }
+
+    /// `#retainDatabaseBackup` (6360, #57965): after a rollback the saved database stays, out of crash recovery's
+    /// way, until the next update makes its own backup.
+    public func retain() throws {
+        let fm = FileManager.default
+        let marker = directory.appending(path: Self.restoreMarker)
+        if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
+        let kept = Self.retained(directory)
+        try? fm.removeItem(at: kept)
+        try? fm.moveItem(at: directory, to: kept)
+    }
+
+    static func retained(_ directory: URL) -> URL {
+        directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + ".retained")
     }
 
     private static func info(_ path: String) -> (size: Int64, device: dev_t, links: nlink_t)? {

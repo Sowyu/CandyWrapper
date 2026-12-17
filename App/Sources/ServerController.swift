@@ -480,7 +480,7 @@ final class ServerController {
                 }
                 try backup.restore()
                 try Self.goBack(to: backup.previousRuntime)
-                try backup.discard()
+                try backup.retain()
                 return nil
             } catch { return error.localizedDescription }
         }.value
