@@ -429,7 +429,8 @@ final class PaletteCommands {
             let current = threads.composer.activeProjectId
             if let current, let group = groups.first(where: { $0.memberProjectIds.contains(current) }) {
                 actions.append(PaletteEntry(value: "action:new-thread", searchTerms: ["new thread", "chat", "create", "draft"],
-                                            title: "New thread in ", titleEmphasis: group.label, icon: .squarePen, shortcutCommand: "chat.new",
+                                            // `chat.newLocal`'s keys, as T3 labels the row (CommandPalette.tsx:1593).
+                                            title: "New thread in ", titleEmphasis: group.label, icon: .squarePen, shortcutCommand: "chat.newLocal",
                                             action: .run({ [weak self] in self?.newThreadFromContext() }, keepOpen: false)))
             }
             if let page = newThreadInPage() {
@@ -765,7 +766,11 @@ final class PaletteCommands {
         var items = groups.map { group in
             var entry = PaletteEntry(value: "new-thread-in:\(group.key)", searchTerms: [group.label, group.representative.title, group.representative.workspaceRoot]
                             + group.members.flatMap { [$0.title, $0.workspaceRoot] } + [locationLabel(group.representative.id.environmentId)],
-                         title: group.label, description: projectDescription(group), icon: .folder,
+                         // `ProjectLocationDescription` leads the current project's line with "Current"
+                         // (CommandPaletteProjectItems.tsx:131-150).
+                         title: group.label,
+                         description: (current.map(group.memberProjectIds.contains) == true ? "Current \u{00B7} " : "") + projectDescription(group),
+                         icon: .folder,
                          action: .run({ [weak self] in
                              // The open thread's own member when it is in this group and not archived, else the group's
                              // project (`isPickableProjectMember`, CommandPalette.tsx:896-911 at 5258, #38984).

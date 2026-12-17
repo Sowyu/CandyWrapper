@@ -14,6 +14,8 @@ public enum ThemedItemContextMenu {
         "mark-unread": .mailOpen, "share-guest": .userPlus, "filter-by-project": .folderTree, "turn-into-project": .folderPlus, "auto-settle": .timer,
         "copy": .copy, "copy-path": .folder, "copy-branch": .gitBranch, "copy-thread": .messageSquare, "copy-thread-id": .hash,
         "project-settings": .settings, "archive": .archive, "delete": .trash,
+        // 6316 threadActionMenu.logic.ts:546-626.
+        "find": .textSearch, "popout": .squareArrowOutUpRight, "move-workspace": .folder, "continue-elsewhere": .monitorUp,
         // The group heading's menu (6316 SidebarThreadGroup.tsx:560-567); the row menu's Remove from group shares
         // `ungroup` (threadActionMenu.logic.ts:238-240).
         "edit-group": .pencil, "ungroup": .ungroup, "new-thread-in-group": .squarePen,

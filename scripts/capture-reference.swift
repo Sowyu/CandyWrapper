@@ -9,7 +9,7 @@
 //   "themes": ["dark", "light"],
 //   "states": [ { "name": "new-thread", "path": "/", "actions": [ {"click": "text=Dismiss"}, {"wait": 400} ] } ] }
 // Actions: {"path": "/settings"}, {"click": "<css>" | "text=<label>"}, {"hover": "<css>" | "text=..."},
-//          {"key": "Escape" | "k", "meta": true}, {"type": "hello"}, {"js": "<expression>"}, {"wait": ms}
+//          {"rightclick": "<css>" | "text=..."}, {"key": "Escape" | "k", "meta": true}, {"type": "hello"}, {"js": "<expression>"}, {"wait": ms}
 // Output: <out-dir>/<name>.<theme>.png at width*scale x height*scale.
 import Foundation
 
@@ -118,8 +118,8 @@ func center(_ target: String) async throws -> (Double, Double)? {
     return (p[0], p[1])
 }
 
-func mouse(_ type: String, _ x: Double, _ y: Double) async throws {
-    try await send("Input.dispatchMouseEvent", ["type": type, "x": x, "y": y, "button": type == "mouseMoved" ? "none" : "left", "clickCount": 1])
+func mouse(_ type: String, _ x: Double, _ y: Double, button: String = "left") async throws {
+    try await send("Input.dispatchMouseEvent", ["type": type, "x": x, "y": y, "button": type == "mouseMoved" ? "none" : button, "clickCount": 1])
 }
 
 func run(_ action: [String: Any]) async throws {
@@ -128,6 +128,10 @@ func run(_ action: [String: Any]) async throws {
     } else if let t = action["click"] as? String {
         guard let (x, y) = try await center(t) else { print("  click target not found: \(t)"); return }
         try await mouse("mouseMoved", x, y); try await mouse("mousePressed", x, y); try await mouse("mouseReleased", x, y)
+        await sleep(0.35)
+    } else if let t = action["rightclick"] as? String {
+        guard let (x, y) = try await center(t) else { print("  rightclick target not found: \(t)"); return }
+        try await mouse("mouseMoved", x, y); try await mouse("mousePressed", x, y, button: "right"); try await mouse("mouseReleased", x, y, button: "right")
         await sleep(0.35)
     } else if let t = action["hover"] as? String {
         guard let (x, y) = try await center(t) else { print("  hover target not found: \(t)"); return }

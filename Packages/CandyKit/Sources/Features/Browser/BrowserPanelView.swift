@@ -410,7 +410,7 @@ public final class BrowserEmptyStateView: DSView {
     public var onRemoveRecent: (@MainActor (String) -> Void)?
 
     private let none = EmptyView(title: "No preview yet",
-                                 message: "Type a URL above, or run a dev script. Browser-ready localhost servers will show up here automatically.",
+                                 message: "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
                                  icon: .globe)
     private let document = DSView()
     private lazy var scroll = ScrollAreaView(documentView: document)
@@ -421,6 +421,7 @@ public final class BrowserEmptyStateView: DSView {
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         [none, scroll].forEach(addSubview)
+        none.headerless = true
         none.redesign = StateCopy(title: "No preview yet", detail: "Type a URL above or run a dev script. Local servers show up here when they start.", icon: .globe)
         apply(recents: [], servers: [])
     }
@@ -464,7 +465,10 @@ public final class BrowserEmptyStateView: DSView {
 
     public override func layout() {
         super.layout()
-        none.frame = bounds
+        // T3's `Empty` keeps its own height in a container that doesn't stretch it, so it sits at the top
+        // (PreviewEmptyState.tsx:37-52 in PreviewView.tsx:1149). Redesign keeps its centered card.
+        none.frame = ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? bounds
+            : NSRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, none.height(forWidth: bounds.width)))
         scroll.frame = bounds
         // `scrollbar-gutter-both` (6px each side) plus `px-5`, `max-w-xl` centered, `py-8`, `gap-6`.
         let inner = max(0, bounds.width - 2 * (6 + 20))

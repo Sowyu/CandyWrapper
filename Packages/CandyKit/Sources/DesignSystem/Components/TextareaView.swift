@@ -26,11 +26,16 @@ public final class TextareaView: FieldView {
     /// A bare textarea's minimum height in place of `min-h-16`, such as one line for a chat field.
     public var bareMinHeight: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
 
+    /// The `rows` attribute: the textarea starts this many lines tall in place of the size's `min-h`, which
+    /// T3 sets only without `rows` (ui/textarea.tsx:36-38). It still grows with its text (`field-sizing-content`).
+    public var rows: Int? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
+
     /// Padding block, padding inline, min and max height (border included).
     private var box: (paddingY: CGFloat, paddingX: CGFloat, minHeight: CGFloat, maxHeight: CGFloat, border: CGFloat) {
         if bare { return (6, 4, bareMinHeight ?? 64, 160, 0) }
         let m = size.metrics
-        return (m.paddingY, m.paddingX, m.minHeight + 2, Self.maxHeight + 2, 1)
+        let minHeight = rows.map { CGFloat($0) * lineHeight + 2 * m.paddingY } ?? m.minHeight
+        return (m.paddingY, m.paddingX, minHeight + 2, Self.maxHeight + 2, 1)
     }
 
     public convenience init(placeholder: String = "", text: String = "", size: Size = .default) {

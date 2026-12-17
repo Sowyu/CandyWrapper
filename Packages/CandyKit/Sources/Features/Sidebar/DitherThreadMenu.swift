@@ -9,7 +9,7 @@ import T3Store
 public enum DitherThreadMenu {
     /// The leading group, the middle group in this order, and the closing group. Ids not listed (none today) join the middle.
     static let leading: [String] = ["settle", "unsettle", "snooze", "unsnooze"]
-    static let middle: [String] = ["open-new-tab", "popout", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
+    static let middle: [String] = ["find", "open-new-tab", "popout", "pin", "unpin", "rename", "rewrite-title", "groups", "group", "ungroup", "copy-thread", "copy",
                                    "new-thread-on-branch", "continue-elsewhere", "share-guest", "filter-by-project", "move-workspace", "turn-into-project", "auto-settle",
                                    "project-settings", "hands-off"]
     static let closing: [String] = ["mark-unread", "archive", "delete"]
@@ -22,6 +22,7 @@ public enum DitherThreadMenu {
         "new-thread-on-branch": .gitBranchPlus, "filter-by-project": .listFilter, "turn-into-project": .folderPlus, "auto-settle": .circleCheck,
         "project-settings": .settings, "continue-elsewhere": .monitorUp, "share-guest": .userPlus, "mark-unread": .mail, "archive": .archive, "delete": .trash2,
         "groups": .layers, "group": .layers, "ungroup": .unlink2, "copy-thread": .link, "move-workspace": .folder,
+        "find": .textSearch,
     ]
     /// Capy's shorter labels; the rest keep T3's.
     static let titles: [String: String] = ["settle": "Settle", "unsettle": "Un-settle", "unsnooze": "Wake", "pin": "Pin",
@@ -51,9 +52,15 @@ public enum DitherThreadMenu {
 
     private static func row(_ t: ThreadMenuItem, presets: [SnoozePreset], choose: @escaping @MainActor (String) -> Void) -> MenuItem {
         let title = titles[t.id] ?? t.label
+        // On Pin, Settle, Pop out and Rewrite title the detail is the header menu's key binding: it belongs in the
+        // shortcut column, after Redesign's own in-menu key, never as a second line.
+        let binding = ThreadActionMenu.shortcutCommands[t.id] != nil ? t.detail : nil
+        var t = t
+        if binding != nil { t.detail = nil }
+        let shortcut = keys[t.id] ?? binding
         if !t.children.isEmpty {
             var m = MenuItem.submenu(title, icon: icons[t.id], t.children.flatMap { child(t.id, $0, presets: presets, choose: choose) })
-            m.shortcut = keys[t.id]
+            m.shortcut = shortcut
             m.isDisabled = t.disabled
             return m
         }
@@ -64,7 +71,7 @@ public enum DitherThreadMenu {
             m.closesOnClick = true
             m.isDisabled = t.disabled
         } else {
-            m = MenuItem(title, icon: icons[t.id], shortcut: keys[t.id], destructive: t.destructive, disabled: t.disabled) { choose(t.id) }
+            m = MenuItem(title, icon: icons[t.id], shortcut: shortcut, destructive: t.destructive, disabled: t.disabled) { choose(t.id) }
         }
         m.subtitle = t.detail
         m.tooltip = t.detail ?? t.tooltip

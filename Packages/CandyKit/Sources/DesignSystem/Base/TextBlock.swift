@@ -21,11 +21,20 @@ public struct TextBlockLayout {
         let typesetter = CTTypesetterCreateWithAttributedString(string)
         let length = string.length
         // Chromium compares widths in LayoutUnits (1/64 px); the epsilon keeps an exact fit on one line.
+        let text = string.string as NSString
         func breaks(_ width: CGFloat) -> [CFRange] {
             var ranges: [CFRange] = [], start = 0
             while start < length {
                 var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(max(width, 1)) + 1.0 / 64)
                 if count <= 0 { count = length - start }
+                // Blink keeps "notes/a.txt" whole: pull the line back to before the slash's word when Core Text broke after it.
+                while start + count < length, !BlinkLineBreaks.allowsBreak(text, at: start + count) {
+                    let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+                    let slash = CTLineGetOffsetForStringIndex(line, start + count - 1, nil)
+                    let shorter = slash > 1 ? CTTypesetterSuggestLineBreak(typesetter, start, Double(slash) - 0.5) : 0
+                    guard shorter > 0, shorter < count else { break }
+                    count = shorter
+                }
                 ranges.append(CFRange(location: start, length: count))
                 start += count
             }

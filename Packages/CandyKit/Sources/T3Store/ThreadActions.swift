@@ -710,6 +710,10 @@ public enum ThreadActionMenu {
         /// Labs' pop-out windows are on, or the thread is already in its own window (6316 threadActionMenu.logic.ts:110).
         public var canPopout = false
         public var isPoppedOut = false
+        /// The thread header's menu offers Find in thread (6316 useThreadActionMenu.ts:162, `onFind` from ChatHeader).
+        public var canFind = false
+        /// Keybinding labels by command, only for the open thread's header menu (threadActionMenu.logic.ts:143-144).
+        public var shortcutLabels: [String: String] = [:]
         public init() {}
     }
 
@@ -824,7 +828,22 @@ public enum ThreadActionMenu {
     /// Actions that change the thread; the rest stay open to read-only connections.
     public static func requiresOperate(_ id: String) -> Bool {
         !["new-thread-on-branch", "project-settings", "mark-unread", "share-guest", "copy", "copy-path", "copy-branch", "copy-thread", "copy-thread-id",
-          "organize", "hand-off", "popout"].contains(id)
+          "organize", "hand-off", "popout", "find"].contains(id)
+    }
+
+    /// `THREAD_ACTION_SHORTCUTS` (6316 threadActionMenu.logic.ts:249-256). Rewrite title runs `thread.regenerateTitle`.
+    public static let shortcutCommands = ["popout": "thread.popout", "settle": "thread.settle", "unsettle": "thread.settle",
+                                          "pin": "thread.pin", "unpin": "thread.pin", "rewrite-title": "thread.regenerateTitle"]
+
+    /// `withShortcutDetails`: a row whose command has a binding shows it in the shortcut column.
+    static func withShortcutDetails(_ items: [ThreadMenuItem], _ labels: [String: String]) -> [ThreadMenuItem] {
+        guard !labels.isEmpty else { return items }
+        return items.map { item in
+            guard let command = shortcutCommands[item.id], let label = labels[command] else { return item }
+            var item = item
+            item.detail = label
+            return item
+        }
     }
 
     static func popoutItem(_ s: State) -> ThreadMenuItem? {
@@ -832,8 +851,11 @@ public enum ThreadActionMenu {
     }
 
     public static func items(_ s: State) -> [ThreadMenuItem] {
-        // 6316 threadActionMenu.logic.ts:534-556: the way back leads a popped-out thread's menu, else Pop out comes first.
-        var items: [ThreadMenuItem] = popoutItem(s).map { [$0] } ?? []
+        // 6316 threadActionMenu.logic.ts:534-556: the way back leads a popped-out thread's menu, then Find in thread,
+        // then Pop out.
+        var items: [ThreadMenuItem] = s.isPoppedOut ? (popoutItem(s).map { [$0] } ?? []) : []
+        if s.canFind { items.append(.init("find", "Find in thread")) }
+        if !s.isPoppedOut, let popout = popoutItem(s) { items.append(popout) }
         if let branch = s.branch { items.append(.init("new-thread-on-branch", "New thread on \(branch)")) }
         if s.supportsPinning { items.append(s.isPinned ? .init("unpin", "Unpin thread") : .init("pin", "Pin thread")) }
         if s.supportsSettlement { items.append(s.isSettled ? .init("unsettle", "Un-settle thread") : .init("settle", "Settle thread")) }
@@ -857,13 +879,14 @@ public enum ThreadActionMenu {
             items.append(item)
         }
         if s.hasCompletedRun, !s.isRunning { items.append(.init("mark-unread", "Mark unread")) }
-        // threadActionMenu.logic.ts:444-452 at 6316: the server refuses a move while a turn runs.
-        if s.canContinueElsewhere { items.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canShareWithGuest { items.append(.init("share-guest", "Share with guest")) }
         if let filter = s.projectFilter {
             items.append(.init("filter-by-project", filter.isActive ? "Show all projects" : "Filter by \(filter.label)"))
         }
+        // 6316 threadActionMenu.logic.ts:619-640: Move to project, then Continue on another machine; the server refuses
+        // either while a turn runs.
         if s.canMoveWorkspace { items.append(.init("move-workspace", "Move to project…", disabled: s.isRunning)) }
+        if s.canContinueElsewhere { items.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canTurnIntoProject { items.append(.init("turn-into-project", "Turn into project", disabled: s.isRunning)) }
         if s.supportsAutoSettleOptOut {
             items.append(.init("auto-settle", "Auto-settle behavior", children: [
@@ -878,6 +901,7 @@ public enum ThreadActionMenu {
         items.append(.init("project-settings", "Project settings"))
         items.append(.init("archive", "Archive thread", disabled: s.isRunning, separatorBefore: true))
         items.append(.init("delete", "Delete", destructive: true))
+        items = withShortcutDetails(items, s.shortcutLabels)
         guard !s.canOperate else { return items }
         return items.map { item in
             guard requiresOperate(item.id) else { return item }

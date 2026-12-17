@@ -1342,8 +1342,9 @@ public final class ThreadPanelView: DSView {
         set { rightPanel.onLinkedThreadShown = newValue }
     }
     public func setSideChatTabs(titles: [String: String], states: [String: SideChats.TabState], subagents: Set<String> = [],
-                                offered: Bool, disabledReason: String?) {
+                                offered: Bool, disabledReason: String?, subagentsSurface: Bool? = nil) {
         rightPanel.subagentTabs = subagents
+        rightPanel.subagentsSurface = subagentsSurface
         rightPanel.sideChatOffered = offered
         rightPanel.sideChatDisabledReason = disabledReason
         rightPanel.sideChatTitles = titles

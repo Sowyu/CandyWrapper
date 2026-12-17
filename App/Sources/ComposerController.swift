@@ -5071,11 +5071,14 @@ extension ComposerController {
         if questionRequestId != nil { attachToQuestion(); return }
         if ThemeRuntime.isDither(dark: composer.effectiveAppearance.isDark) { openPlusMenu(); return }
         guard canPickFolder else { pickFiles(); return }
-        // `ComposerAttachButton` (ComposerAttachmentStrip.tsx:805-875 at 6316): Files… or Folder….
+        // `ComposerAttachButton` (ComposerAttachmentStrip.tsx:805-875 at 6316): Files… or Folder…, from the button's
+        // left edge (`MenuPopup align="start"`, :861).
+        var placement = PopupPlacement.menu
+        placement.align = .start
         MenuPopupView.show([
             MenuItem("Files…", icon: .file) { [weak self] in self?.pickFiles() },
             MenuItem("Folder…", icon: .folder) { [weak self] in self?.pickFolder() },
-        ], from: composer.attach)
+        ], from: composer.attach, placement: placement)
     }
 
     /// A folder is a path on this Mac, so only the local environment takes one (ChatComposer.tsx:3821-3833 at 6316).

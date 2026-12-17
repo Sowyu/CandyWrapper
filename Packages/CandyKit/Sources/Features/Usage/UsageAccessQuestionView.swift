@@ -163,7 +163,8 @@ final class UsageAccessAgentRow: DSView, SettingsGroupRow {
     private let reads = TextBlockView()
 
     init(prompt: UsageAccessPrompt) {
-        icon = ProviderIcon.make(driver: prompt.driver, displayName: prompt.label, size: 16, color: Themed.color(\.foreground))
+        // ProviderInstanceIcon's default `size-5` (6316 ProviderInstanceIcon.tsx:185).
+        icon = ProviderIcon.make(driver: prompt.driver, displayName: prompt.label, size: 20, color: Themed.color(\.foreground))
         name = UsageStyle.label(prompt.label, 14, .medium)
         super.init(frame: .zero)
         reads.text = UsageAccess.readsLabel(driver: prompt.driver)  // UsageAccessDialog.tsx:176
@@ -174,7 +175,7 @@ final class UsageAccessAgentRow: DSView, SettingsGroupRow {
         [icon, name, reads, toggle].forEach(addSubview)
     }
 
-    private func textWidth(_ width: CGFloat) -> CGFloat { max(0, width - 28 - 16 - 12 - 12 - toggle.intrinsicContentSize.width) }
+    private func textWidth(_ width: CGFloat) -> CGFloat { max(0, width - 28 - 20 - 12 - 12 - toggle.intrinsicContentSize.width) }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         max(name.intrinsicContentSize.height + 2 + reads.height(forWidth: textWidth(width)), toggle.intrinsicContentSize.height) + 24
@@ -186,9 +187,9 @@ final class UsageAccessAgentRow: DSView, SettingsGroupRow {
         let nh = name.intrinsicContentSize.height, rh = reads.height(forWidth: tw)
         let textH = nh + 2 + rh
         let top = (bounds.height - textH) / 2
-        icon.frame = NSRect(x: 14, y: (bounds.height - 16) / 2, width: 16, height: 16)
-        name.frame = NSRect(x: 42, y: top, width: tw, height: nh)
-        reads.frame = NSRect(x: 42, y: top + nh + 2, width: tw, height: rh)
+        icon.frame = NSRect(x: 14, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        name.frame = NSRect(x: 46, y: top, width: tw, height: nh)
+        reads.frame = NSRect(x: 46, y: top + nh + 2, width: tw, height: rh)
         let s = toggle.intrinsicContentSize
         toggle.frame = NSRect(x: bounds.width - 14 - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }

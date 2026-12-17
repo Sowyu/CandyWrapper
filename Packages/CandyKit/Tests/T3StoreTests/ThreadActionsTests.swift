@@ -332,6 +332,23 @@ struct ThreadActionMenuTests {
         #expect(ThreadActionMenu.sidebarItems(s).last?.label == "Delete")
     }
 
+    /// 6316 threadActionMenu.logic.ts:534-556 and 249-268: the header menu's Find in thread sits after the way back and
+    /// before Pop out, and its key labels land on Pin, Settle and the title action only.
+    @Test func headerMenuFindsAndShowsKeys() {
+        var s = ThreadActionMenu.State()
+        s.supportsPinning = true
+        s.supportsSettlement = true
+        s.canFind = true
+        s.canPopout = true
+        s.shortcutLabels = ["thread.pin": "⇧⌘P", "thread.settle": "⇧⌘S"]
+        let items = ThreadActionMenu.items(s)
+        #expect(Array(items.map(\.id).prefix(4)) == ["find", "popout", "pin", "settle"])
+        #expect(items.filter { $0.detail != nil }.map(\.id) == ["pin", "settle"])
+        s.isPoppedOut = true
+        #expect(Array(ThreadActionMenu.items(s).map(\.id).prefix(2)) == ["popout", "find"])
+        #expect(ThreadActionMenu.items(ThreadActionMenu.State()).allSatisfy { $0.id != "find" && $0.detail == nil })
+    }
+
     /// Pop out opens the row menu's hand off block and the header menu; the way back leads, and read-only clients keep it
     /// (6316 threadActionMenu.logic.ts:169, 486-496, 534-556).
     @Test func popoutMenuItems() {
