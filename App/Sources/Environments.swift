@@ -31,7 +31,10 @@ final class Environments {
     private weak var sidebar: SidebarContentView?
     /// Desktop-managed SSH environments; the host runs the T3 release this app speaks (desktop main.ts:117).
     /// The launcher id lives beside this app's other state, like T3's `ssh-launcher-id` in its state dir (desktop main.ts:123-127).
-    let ssh = SshEnvironmentLauncher(version: ServerVersionSkewLogic.clientVersion, launcherId: SshEnvironmentLauncher.readOrCreateLauncherId(
+    /// `CANDY_DEBUG_SSH` names a stand-in for ssh, so a test app can reach a throwaway host without the user's ~/.ssh.
+    let ssh = SshEnvironmentLauncher(version: ServerVersionSkewLogic.clientVersion,
+                                     ssh: URL(fileURLWithPath: ProcessInfo.processInfo.environment["CANDY_DEBUG_SSH"] ?? "/usr/bin/ssh"),
+                                     launcherId: SshEnvironmentLauncher.readOrCreateLauncherId(
         at: URL.applicationSupportDirectory.appending(path: (Bundle.main.bundleIdentifier ?? "CandyWrapper") + "/ssh-launcher-id")))
     /// A toast for an SSH environment that could not connect or lost its tunnel: title and detail.
     var onSshFailure: ((String, String) -> Void)?

@@ -283,8 +283,9 @@ public final class SshEnvironmentLauncher {
         }
     }
 
-    // ponytail: app quit starts the remote stop jobs but doesn't wait for them; await `cleanups` from a quit
-    // owner that keeps the run loop going if servers outlive quits.
+    /// A host is still being told to stop its server. Quitting waits for this (`closeAllTunnels`, tunnel.ts:2026-2033).
+    public var isStopping: Bool { !cleanups.isEmpty }
+
     public func shutdown() {
         operations.values.forEach { $0.cancel() }; operations.removeAll()
         for entry in Array(tunnels.values) { disconnect(entry.target) }
