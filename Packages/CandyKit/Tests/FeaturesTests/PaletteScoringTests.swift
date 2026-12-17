@@ -261,7 +261,7 @@ struct PaletteScoringTests {
                 .init(number: 243, title: "perf: faster cold starts"),
             ])
             #expect(PS.scoreThreadSearch("lakebed perf", lakebed, now: now)?.explain?() == PS.SearchMatchHint(
-                label: "PR", text: "#243 perf: faster cold starts", ranges: [SearchRange(start: 5, end: 9)]))
+                field: "pull-request", label: "PR", text: "#243 perf: faster cold starts", ranges: [SearchRange(start: 5, end: 9)]))
         }
 
         @Test("says which field matched when the title does not")
@@ -271,10 +271,10 @@ struct PaletteScoringTests {
             ])
             for query in ["#22889", "pr 22889", "pr22889", "pull request #22889"] {
                 #expect(PS.scoreThreadSearch(PS.foldSearchQuery(query), subject, now: now)?.explain?() == PS.SearchMatchHint(
-                    label: "PR", text: "#22889 Smaller MCP payloads", ranges: [SearchRange(start: 1, end: 6)]), "\(query)")
+                    field: "pull-request", label: "PR", text: "#22889 Smaller MCP payloads", ranges: [SearchRange(start: 0, end: 6)]), "\(query)")
             }
             #expect(PS.scoreThreadSearch("cleanup", subject, now: now)?.explain?() == PS.SearchMatchHint(
-                label: "Branch", text: "cleanup-payloads", ranges: [SearchRange(start: 0, end: 7)]))
+                field: "branch", label: "Branch", text: "cleanup-payloads", ranges: [SearchRange(start: 0, end: 7)]))
             #expect(PS.scoreThreadSearch("trim", subject, now: now)?.explain?() == nil)
         }
 

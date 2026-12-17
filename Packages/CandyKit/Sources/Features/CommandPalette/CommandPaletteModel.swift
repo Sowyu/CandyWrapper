@@ -66,7 +66,8 @@ public struct PaletteEntry {
             let tag = isUser ? "You: " : "Agent: "
             guard match.hasPrefix(tag) else { return (match, [], nil) }
             let snippet = String(match.dropFirst(tag.count))
-            let ranges = PaletteScoring.findSearchTokenRanges(snippet, query: query)
+            // Whole graphemes, as `splitSearchText` highlights them (b4c78c7410 at 6347).
+            let ranges = PaletteScoring.graphemeRanges(snippet, PaletteScoring.findSearchTokenRanges(snippet, query: query))
             return (match, Self.offsets(ranges, shift: tag.utf16.count), nil)
         }
         if let match { return (match, [], nil) }

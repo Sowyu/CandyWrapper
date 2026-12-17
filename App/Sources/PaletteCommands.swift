@@ -424,9 +424,12 @@ final class PaletteCommands {
         return "\(locationLabel(group.representative.id.environmentId)) \u{00B7} \(group.representative.workspaceRoot)"
     }
 
+    /// `projectSearchPathTerm` (CommandPalette.logic.ts:409 at 6347): paths without the home folder, so a user
+    /// name doesn't match every project.
     private func projectSearchTerms(_ group: SidebarModel.ProjectGroup) -> [String] {
-        [group.label, group.representative.title, group.representative.workspaceRoot]
-            + group.members.flatMap { [$0.title, $0.workspaceRoot, locationLabel($0.id.environmentId)] }
+        let path = { (root: String) in [PaletteScoring.projectSearchPathTerm(root)].filter { !$0.isEmpty } }
+        return [group.label, group.representative.title] + path(group.representative.workspaceRoot)
+            + group.members.flatMap { [$0.title] + path($0.workspaceRoot) + [locationLabel($0.id.environmentId)] }
     }
 
     /// `buildRootGroups`: Actions, then Recent Threads.
@@ -991,7 +994,7 @@ final class PaletteCommands {
         let items = Dictionary(threadItems(query: query).map { ($0.value, $0) }, uniquingKeysWith: { a, _ in a })
         let item = { (m: ThreadSearchMatch) in items["thread:\(m.threadId.rawValue)"] }
         let ranked = PaletteScoring.rankMessageMatches(search.matches, quality: \.quality, hits: \.hits, messageCreatedAt: { $0.messageCreatedAt?.raw },
-                                                       subjectOf: { item($0)?.threadSearch },
+                                                       source: \.source, subjectOf: { item($0)?.threadSearch },
                                                        normalizedQuery: PaletteScoring.foldSearchQuery(trimmed), now: openedAt,
                                                        withoutTitleMatches: true)
         var seen = Set<String>()
