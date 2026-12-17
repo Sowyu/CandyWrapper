@@ -305,4 +305,19 @@ struct ComposerLogicTests {
         #expect(ComposerLogic.trimMessageText("   ") == "")
         #expect(PromptHistory.recallable("\n  indented\nnext\n") == "  indented\nnext")
     }
+
+    /// composerFocusRedirect.ts `shouldTypeToFocusComposer` at 6360: text keys only, never with Command, Control or Option.
+    @Test func typeToFocusTakesOneTextCharacter() {
+        let cases: [(String?, Bool, Bool, Bool, Bool)] = [
+            ("a", false, false, false, true), ("A", false, false, false, true), (" ", false, false, false, true),
+            ("é", false, false, false, true), ("1", false, false, false, true),
+            ("a", true, false, false, false), ("a", false, true, false, false), ("å", false, false, true, false),
+            ("\r", false, false, false, false), ("\t", false, false, false, false), ("\u{1b}", false, false, false, false),
+            ("\u{7f}", false, false, false, false), ("\u{F700}", false, false, false, false), ("ab", false, false, false, false),
+            ("", false, false, false, false), (nil, false, false, false, false),
+        ]
+        for (characters, command, control, option, expected) in cases {
+            #expect(ComposerLogic.typesToFocus(characters, command: command, control: control, option: option) == expected, "\(String(describing: characters))")
+        }
+    }
 }

@@ -922,7 +922,15 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
     }
 
     /// The keys a focused scroller takes in a browser: arrows, page keys, Home, End and Space.
-    public override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
+    /// Other typed characters go up to the window, which hands them to the composer (type-to-focus).
+    public override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags
+        if event.characters != " ",
+           ComposerLogic.typesToFocus(event.characters, command: flags.contains(.command), control: flags.contains(.control), option: flags.contains(.option)) {
+            return super.keyDown(with: event)
+        }
+        interpretKeyEvents([event])
+    }
     public override func doCommand(by selector: Selector) {
         let page = max(40, viewport.height - 40), line: CGFloat = 40
         let y: CGFloat

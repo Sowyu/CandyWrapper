@@ -1297,6 +1297,44 @@ final class ComposerController {
         return !editor.isDescendant(of: composer)
     }
 
+    // MARK: Type and paste to focus
+
+    /// `shouldRedirectInputToComposer` (composerFocusRedirect.ts at 6360): no open menu, popover, dialog or picker, and
+    /// focus on nothing editable or interactive, in no terminal or web view, and outside `excluded` (the sidebar, a
+    /// side chat's pane). A focused button, row or field never passes its keys this far anyway.
+    func strayInputComesHere(in window: NSWindow, excluding excluded: [NSView?]) -> Bool {
+        guard isActive, composer.window === window, !composer.isHiddenOrHasHiddenAncestor, composer.acceptsInsertion,
+              !panel.menus.isOpen, !panel.stashMenuOpen,
+              !PopupHost.hasOpenLayer(in: window), !ModalHost.isPresented(in: window), window.attachedSheet == nil,
+              !ThreadWebFrames.holdKeyboard(in: window) else { return false }
+        guard let focused = window.firstResponder as? NSView else { return true }
+        for view in sequence(first: focused, next: { $0.superview }) {
+            if view is ControlView || view is NSControl || view is TerminalSurfaceView || (view as? NSTextView)?.isEditable == true
+                || excluded.contains(where: { $0 === view }) { return false }
+        }
+        return true
+    }
+
+    /// `shouldTypeToFocusComposer`: one printable character with no Command, Control or Option goes to the prompt's end.
+    func takeStrayKey(_ event: NSEvent, excluding excluded: [NSView?]) -> Bool {
+        let flags = event.modifierFlags
+        guard event.type == .keyDown, let window = event.window,
+              ComposerLogic.typesToFocus(event.characters, command: flags.contains(.command), control: flags.contains(.control), option: flags.contains(.option)),
+              strayInputComesHere(in: window, excluding: excluded) else { return false }
+        return composer.typeAtEnd(event)
+    }
+
+    /// `pasteTextToFocusComposer`: text only. A clipboard holding files or an image is left alone, as T3 skips one with
+    /// `clipboardData.files`. With `perform` false it only answers whether the paste would land.
+    func takeStrayPaste(in window: NSWindow?, asText: Bool, perform: Bool, excluding excluded: [NSView?]) -> Bool {
+        guard let window, strayInputComesHere(in: window, excluding: excluded) else { return false }
+        let pasteboard = NSPasteboard.general
+        let types = pasteboard.types ?? []
+        guard !types.contains(.fileURL), !types.contains(.tiff), !types.contains(.png),
+              pasteboard.string(forType: .string)?.isEmpty == false else { return false }
+        return !perform || composer.pasteAtEnd(asText: asText)
+    }
+
     /// The composer shows for a thread or draft in this window.
     private var isActive: Bool { !composer.isHidden && target != nil && composer.window != nil }
     var isComposerActive: Bool { isActive }

@@ -4,6 +4,14 @@ import T3Store
 
 /// The composer's pure rules, ported from T3's web client. Spec: docs/research/I-composer-flow.md.
 public enum ComposerLogic {
+    /// `shouldTypeToFocusComposer` (composerFocusRedirect.ts at 6360): one character of text with no Command, Control or
+    /// Option. Return, Tab, Escape, Delete, arrows and function keys are named keys in a browser, not text.
+    public static func typesToFocus(_ characters: String?, command: Bool, control: Bool, option: Bool) -> Bool {
+        guard !command, !control, !option, let characters, characters.utf16.count == 1,
+              let scalar = characters.unicodeScalars.first else { return false }
+        return scalar.value >= 0x20 && scalar.value != 0x7f && !(0xF700...0xF8FF).contains(scalar.value)
+    }
+
     /// Client setting `sendShortcut` (contracts settings.ts:455-457), default `enter`.
     public enum SendShortcut: String, Sendable, CaseIterable {
         case enter

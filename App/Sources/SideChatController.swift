@@ -241,6 +241,9 @@ final class SideChatController {
     /// The window's F6 cycle, which the side chat's own table holds back otherwise.
     var moveWorkspaceFocus: ((Int) -> Bool)?
 
+    /// The shown side chat's pane, which keeps stray keys from the main composer.
+    var shownPane: NSView? { shown?.pane }
+
     private func focusedShortcuts() -> Shortcuts? {
         guard let s = shown, let responder = s.pane.window?.firstResponder as? NSView, responder.isDescendant(of: s.pane) else { return nil }
         return s.shortcuts
