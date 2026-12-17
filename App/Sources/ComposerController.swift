@@ -3266,11 +3266,11 @@ final class ComposerController {
         onModelChange?()
     }
 
-    /// `freshSessionBannerItem` (ComposerFreshSession.tsx at 4928); an approval's feedback goes to that approval, so
-    /// the banner waits while one shows (ChatView.tsx:2691-2695).
     /// `/clear` armed the next message on this thread: no context is handed off to its fresh session.
     var freshSessionArmed: Bool { draftKey.map { freshSessionArms[$0] != nil } ?? false }
 
+    /// `freshSessionBannerItem` (ComposerFreshSession.tsx at 4928); an approval's feedback goes to that approval, so
+    /// the banner waits while one shows (ChatView.tsx:2691-2695).
     private func updateFreshSessionBanner() {
         let key = draftKey.flatMap { freshSessionArms[$0] == nil ? nil : $0 }
         let shown = freshSessionAvailable && requests.approvals.isEmpty ? key : nil

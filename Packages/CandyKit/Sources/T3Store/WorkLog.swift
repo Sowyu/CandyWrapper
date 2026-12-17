@@ -682,7 +682,6 @@ public enum WorkLog {
         return (summary, summaries.contains { $0.failedCount > 0 })
     }
 
-    /// `toolGroupSummaryKind` (work-log/presentation.ts:731-761).
     /// `isCommandCompletion` (work-log/presentation.ts at 6347, #57355): a background command's finished notice.
     public static func isCommandCompletion(_ item: TurnItem?) -> Bool {
         guard let item, item.type == .notification else { return false }
@@ -709,6 +708,7 @@ public enum WorkLog {
         return steps.isEmpty ? entries : steps
     }
 
+    /// `toolGroupSummaryKind` (work-log/presentation.ts:731-761).
     public static func toolGroupSummaryKind(_ allEntries: [WorkLogEntry]) -> ToolGroupSummaryKind {
         let toolEntries = allEntries.filter { $0.itemType != .reasoning }
         if !allEntries.isEmpty && toolEntries.isEmpty { return "reasoning" }

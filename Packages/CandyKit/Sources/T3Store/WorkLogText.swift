@@ -95,10 +95,11 @@ private let failurePattern = try! NSRegularExpression(pattern: [
 /// The live row draws it on every update of a streaming thought, and five regex passes over a 64 KB thought took
 /// milliseconds each time (T3 fixed the same growth in its thought preview, #30038). The line shows one truncated
 /// line, so only the first 1,024 characters, cut at a space, are read.
-// ponytail: a first sentence longer than 1,024 characters ends at the cut; read more if a tooltip ever shows the whole line
+///
 /// At 6347 (presentation.ts:1132-1152): links keep their label through parentheses in the URL (#50858), literal `**`
 /// stays (`stripBoldMarkers`, #49176), spaced asterisks stay (#48673), snake_case names keep their underscores
 /// (#50788), and CJK sentences end at full-width marks.
+// ponytail: a first sentence longer than 1,024 characters ends at the cut; read more if a tooltip ever shows the whole line
 public func liveThoughtLine(_ markdown: String) -> String {
     let heading = markdown.prefixMatch(of: /\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/).map { String($0.1) }
     var text = heading ?? thoughtPrefix(markdown)
