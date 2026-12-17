@@ -28,6 +28,9 @@ public final class SshEnvironmentLauncher {
     private var authSecrets: [String: String] = [:]
     private var cleanups: [String: Task<Void, Never>] = [:]
     private var cleanupIds: [String: UUID] = [:]
+    /// Tunnels that ride the user's ControlMaster: the stdin that keeps each one open, and the ssh command that
+    /// cancels its forward. The master keeps a forward after the client that asked for it exits (tunnel.ts:1758-1781).
+    private var masterForwards: [ObjectIdentifier: (stdin: Pipe, cancel: [String])] = [:]
     private var operations: [String: Task<Bootstrap, Error>] = [:]
     private let version: String
     private let ssh: URL
@@ -119,6 +122,7 @@ public final class SshEnvironmentLauncher {
             // ssh closes the channel when nothing listens remotely, so a silent forward leads to a live, slow server.
             if probe == .silent, !entry.unverified, Self.listening(on: entry.localPort) { return entry.baseURL }
             tunnels[key] = nil
+            cancelMasterForward(entry.process)
             Self.stop(entry.process)
         }
         // `launchOrReuseRemoteServer` (tunnel.ts:1385-1452).
@@ -133,24 +137,62 @@ public final class SshEnvironmentLauncher {
         guard remoteHost == "127.0.0.1" || remoteHost == "::1" else { throw SshEnvironmentError("SSH launch returned unparseable output.") }
         let localPort = try Self.reservePort(preferred: preferredPorts[key])
         let url = try await withAuth(target) { password in
-            try await self.forward(target, localPort: localPort, remotePort: launch.remotePort, remoteHost: remoteHost, password: password)
+            do {
+                return try await self.forward(target, localPort: localPort, remotePort: launch.remotePort, remoteHost: remoteHost, password: password)
+            } catch let error as SshEnvironmentError where error.isAuthenticationFailure {
+                // A fresh login can't answer a second factor such as Duo, but the user's signed-in ControlMaster
+                // already has. Without one, the failure goes on to the password prompt (tunnel.ts:2207-2217, #30616).
+                guard let path = await self.liveControlPath(target) else { throw error }
+                return try await self.forward(target, localPort: localPort, remotePort: launch.remotePort, remoteHost: remoteHost, password: nil, controlPath: path)
+            }
         }
         preferredPorts[key] = localPort
         return url
     }
 
+    /// `findLiveControlPath` (command.ts:457-478 at 6360): the control path of the user's signed-in ControlMaster for
+    /// `target`, nil when none is live.
+    private func liveControlPath(_ target: SshEnvironmentTarget) async -> String? {
+        func ask(_ preHost: [String]) async -> String? {
+            try? await run(SshEnvironmentCommand.command(target, interactive: false, preHost: preHost), destination: target.destination,
+                           input: nil, password: nil, timeout: SshEnvironmentCommand.defaultTimeout)
+        }
+        guard let config = await ask(["-G"]), let path = SshEnvironmentTarget.configValues(config)["controlpath"], path != "none",
+              await ask(SshEnvironmentCommand.controlMaster(path) + ["-O", "check"]) != nil else { return nil }
+        return path
+    }
+
+    /// Takes a closed tunnel's forward out of the user's master, once. It doesn't wait, so it also goes out at quit.
+    private func cancelMasterForward(_ process: Process) {
+        guard let forward = masterForwards.removeValue(forKey: ObjectIdentifier(process)) else { return }
+        let cancel = Process()
+        cancel.executableURL = ssh; cancel.arguments = forward.cancel
+        cancel.environment = SshEnvironmentCommand.childEnvironment(base: ProcessInfo.processInfo.environment, helper: nil, password: nil)
+        cancel.standardInput = FileHandle.nullDevice; cancel.standardOutput = FileHandle.nullDevice; cancel.standardError = FileHandle.nullDevice
+        try? cancel.run()
+    }
+
     /// `startSshTunnel` (tunnel.ts:1662-1971): `ssh -N -L`, up to 90 s for ssh to bind the forward, then 20 s for
     /// the server to answer through it.
-    private func forward(_ target: SshEnvironmentTarget, localPort: Int, remotePort: Int, remoteHost: String, password: String?) async throws -> URL {
+    private func forward(_ target: SshEnvironmentTarget, localPort: Int, remotePort: Int, remoteHost: String, password: String?, controlPath: String? = nil) async throws -> URL {
         let key = target.stateKey
-        let arguments = try SshEnvironmentCommand.tunnel(target, localPort: localPort, remotePort: remotePort, remoteHost: remoteHost, interactive: password != nil)
+        // Also refuses a bad port or host before the ControlMaster's forward is built from them.
+        var arguments = try SshEnvironmentCommand.tunnel(target, localPort: localPort, remotePort: remotePort, remoteHost: remoteHost, interactive: password != nil)
         let helper = try Self.makeHelper(password: password)
         defer { Self.removeHelper(helper) }
         let process = Process()
+        process.standardInput = FileHandle.nullDevice
+        if let controlPath {
+            let forward = SshEnvironmentCommand.controlMasterForward(localPort: localPort, remotePort: remotePort, remoteHost: remoteHost)
+            arguments = SshEnvironmentCommand.controlMasterTunnel(target, path: controlPath, forward: forward)
+            let stdin = Pipe()
+            process.standardInput = stdin
+            masterForwards[ObjectIdentifier(process)] = (stdin, SshEnvironmentCommand.command(
+                target, interactive: false, preHost: SshEnvironmentCommand.controlMaster(controlPath) + ["-O", "cancel", "-L", forward]))
+        }
         process.executableURL = ssh
         process.arguments = arguments
         process.environment = SshEnvironmentCommand.childEnvironment(base: ProcessInfo.processInfo.environment, helper: helper?.path, password: password)
-        process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         let errors = Pipe(); process.standardError = errors
         // Keep the last 64 KB of stderr while the tunnel runs, for the failure message.
@@ -162,13 +204,13 @@ public final class SshEnvironmentLauncher {
         process.terminationHandler = { [weak self] ended in
             errors.fileHandleForReading.readabilityHandler = nil
             Task { @MainActor in
+                self?.cancelMasterForward(ended)
                 guard let self, let entry = self.tunnels[key], entry.process === ended else { return }
                 self.tunnels[key] = nil
                 if entry.ready { self.onTunnelExit?(entry.target) }
             }
         }
-        try process.run()
-        process.environment = nil
+        do { try process.run() } catch { masterForwards[ObjectIdentifier(process)] = nil; throw error }
         let baseURL = URL(string: "http://127.0.0.1:\(localPort)")!
         // From here `disconnect` also stops the server this launch may have started (the entry scope's finalizer).
         tunnels[key] = Tunnel(target: target, process: process, baseURL: baseURL, localPort: localPort, ready: false)
@@ -228,6 +270,7 @@ public final class SshEnvironmentLauncher {
         guard let key = tunnels[target.stateKey] != nil ? target.stateKey : tunnels.first(where: { $0.value.target.isResolution(of: target) })?.key,
               let entry = tunnels.removeValue(forKey: key) else { return }
         preferredPorts[key] = nil
+        cancelMasterForward(entry.process)
         Self.stop(entry.process)
         let password = authSecrets[key], version = self.version, launcherId = self.launcherId
         let id = UUID()
@@ -347,7 +390,6 @@ public final class SshEnvironmentLauncher {
                     continuation.resume(throwing: SshEnvironmentError("Failed to spawn SSH command for \(destination)."))
                     return
                 }
-                process.environment = nil
                 if let input {
                     // A script can exceed the pipe buffer; write it off the main actor.
                     DispatchQueue.global(qos: .utility).async {

@@ -131,6 +131,57 @@ struct DesktopManagedEnvironmentTests {
         #expect(SshEnvironmentCommand.isAgentSigningFailure("sign_and_send_pubkey: signing failed for ED25519 \"key\" from agent: agent refused operation\nalice@devbox: Permission denied (publickey)."))
         #expect(!SshEnvironmentCommand.isAgentSigningFailure("alice@devbox: Permission denied (publickey,password)."))
     }
+    /// "when the tunnel cannot sign in again" (tunnel.test.ts, #30616), against a stand-in ssh: only the signed-in
+    /// master passes the host's one-time-code prompt.
+    @Test(arguments: [true, false]) @MainActor func tunnelRidesALiveControlMaster(masterLive: Bool) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cw-ssh-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        if masterLive { try Data().write(to: dir.appending(path: "cm")) }
+        let ssh = dir.appending(path: "ssh"), log = dir.appending(path: "log")
+        let script = #"""
+        #!/usr/bin/perl
+        use IO::Socket::INET; use IO::Select; use File::Basename;
+        $SIG{PIPE} = 'IGNORE';
+        my $dir = dirname($0); my $a = join(' ', @ARGV);
+        open(my $log, '>>', "$dir/log"); print $log "$a\n"; close $log;
+        if ($a =~ / -G /) { print "hostname devbox\ncontrolpath $dir/cm\n"; exit 0 }
+        if ($a =~ / -O check /) { exit(-e "$dir/cm" ? 0 : 255) }
+        if ($a =~ / -O cancel /) { exit 0 }
+        if ($a =~ / -L (\S+)/) {
+            my ($port) = $1 =~ /^127\.0\.0\.1:(\d+):/;
+            if ($a =~ /ControlPath=none/ || !-e "$dir/cm") { print STDERR "me\@devbox: Permission denied (publickey,keyboard-interactive).\n"; exit 255 }
+            exit 1 if IO::Select->new(\*STDIN)->can_read(0.2);
+            my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 5, ReuseAddr => 1) or exit 1;
+            while (my $c = $s->accept) { sysread($c, my $b, 4096); print $c "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"; close $c }
+        }
+        while (<STDIN>) {}
+        print "{\"remotePort\":3773,\"credential\":\"pair\"}\n";
+        """#
+        try Data(script.utf8).write(to: ssh)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+        func lines(_ part: String) -> [String] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).filter { $0.contains(part) }
+        }
+        func forward(_ line: String) -> Substring? { line.firstMatch(of: /-L (\S+)/)?.1 }
+
+        let launcher = SshEnvironmentLauncher(version: "0.0.41", ssh: ssh)
+        let target = try SshEnvironmentTarget(alias: "devbox")
+        guard masterLive else {
+            await #expect { try await launcher.ensure(target) } throws: { "\($0)".contains("Permission denied") }
+            #expect(lines("ProxyCommand=false -o ExitOnForwardFailure").isEmpty)
+            return
+        }
+        let bootstrap = try await launcher.ensure(target)
+        #expect(bootstrap.credential == "pair")
+        let opened = lines("ProxyCommand=false -o ExitOnForwardFailure")
+        #expect(opened.count == 1)
+        launcher.disconnect(bootstrap.target)
+        for _ in 0..<100 where lines("-O cancel").isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(lines("-O cancel").map(forward) == opened.map(forward))
+    }
+
     @Test func preferredLocalPortIsReusedWhileFree() throws {
         let port = try SshEnvironmentLauncher.reservePort()
         #expect(try SshEnvironmentLauncher.reservePort(preferred: port) == port)

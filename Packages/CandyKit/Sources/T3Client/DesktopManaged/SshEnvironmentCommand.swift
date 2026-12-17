@@ -75,13 +75,18 @@ public struct SshEnvironmentTarget: Codable, Equatable, Sendable {
         let key = [alias, hostname, username ?? "", port.map(String.init) ?? ""].joined(separator: "\0")
         return SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
-    public static func resolved(alias: String, output: String) throws -> Self {
+    /// `parseSshConfigOutput` (command.ts:46-60 at 6360): `ssh -G`'s answer, the first value of each key.
+    static func configValues(_ output: String) -> [String: String] {
         var values: [String: String] = [:]
         for line in output.split(whereSeparator: \.isNewline) {
             let words = line.split(whereSeparator: \.isWhitespace)
             guard words.count > 1, values[String(words[0])] == nil else { continue }
             values[String(words[0])] = words.dropFirst().joined(separator: " ")
         }
+        return values
+    }
+    public static func resolved(alias: String, output: String) throws -> Self {
+        let values = configValues(output)
         return try Self(alias: alias, hostname: values["hostname"], username: values["user"], port: values["port"].flatMap(Int.init))
     }
 }
@@ -155,6 +160,19 @@ public enum SshEnvironmentCommand {
         guard (1...65535).contains(localPort), (1...65535).contains(remotePort), remoteHost == "127.0.0.1" || remoteHost == "::1" else { throw SshEnvironmentError("Invalid SSH tunnel port.") }
         let forward = "\(localPort):\(remoteHost == "::1" ? "[::1]" : remoteHost):\(remotePort)"
         return base(target, interactive: interactive) + ["-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-n", "-N", "-L", forward, "--", target.destination]
+    }
+    /// `controlMasterArgs` (command.ts:131-135 at 6360, #30616): `-F none` keeps the user's configured forwards out
+    /// of our requests, and ProxyCommand=false fails closed instead of dialing the host directly once the master is gone.
+    static func controlMaster(_ path: String) -> [String] { ["-F", "none", "-o", "ControlPath=\(path)", "-o", "ProxyCommand=false"] }
+    /// The bind address is named because the master's own GatewayPorts would otherwise decide it (tunnel.ts:1731-1732).
+    static func controlMasterForward(localPort: Int, remotePort: Int, remoteHost: String) -> String {
+        "127.0.0.1:\(localPort):\(remoteHost == "::1" ? "[::1]" : remoteHost):\(remotePort)"
+    }
+    /// The tunnel through a signed-in ControlMaster (tunnel.ts:1738-1753). A mux client with -N exits once the master
+    /// takes the forward, so this one holds a session open on stdin: its exit means the tunnel is gone.
+    static func controlMasterTunnel(_ target: SshEnvironmentTarget, path: String, forward: String) -> [String] {
+        base(target) + controlMaster(path) + ["-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-T", "-L", forward,
+                                              "--", target.destination, "sh -c 'exec cat >/dev/null'"]
     }
     /// `ASKPASS_POSIX_SCRIPT` (auth.ts:74-84). It holds no secret: ssh runs it with the password in its
     /// environment (`T3_SSH_AUTH_SECRET`), never on a command line or on disk.
