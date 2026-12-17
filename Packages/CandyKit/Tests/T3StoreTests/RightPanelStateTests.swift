@@ -5,6 +5,30 @@ import Testing
 /// The right panel's tab store and the closed tab stack against rightPanelStore.ts and
 /// closedViewStore.ts behavior.
 struct RightPanelStateTests {
+    /// rightPanelStore.test.ts at 6347, "reuses a file preview while preserving files opened permanently" (#49834).
+    @Test func previewFileTabIsReusedUntilKept() throws {
+        var s = RightPanelState()
+        s.open(.files)
+        s.openFile("src/index.ts", preview: true)
+        s.openFile("README.md", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md"])
+        s.openFile("README.md")
+        s.openFile("src/app.ts", preview: true)
+        s.openFile("README.md", preview: true)
+        s.openFile("package.json", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md", "file:package.json"])
+        #expect(s.activeSurfaceId == "file:package.json" && s.isPreviewFile("file:package.json") && !s.isPreviewFile("file:README.md"))
+        s.keepFile("file:package.json")
+        #expect(!s.isPreviewFile("file:package.json"))
+        s.openFile("src/other.ts", preview: true)
+        #expect(s.surfaces.map(\.id) == ["file:README.md", "file:package.json", "file:src/other.ts"])
+        let decoded = try JSONDecoder().decode(RightPanelState.self, from: JSONEncoder().encode(s))
+        #expect(decoded.isPreviewFile("file:src/other.ts"))
+        // A moved preview tab is kept.
+        s.move("file:src/other.ts", to: 0)
+        #expect(!s.isPreviewFile("file:src/other.ts"))
+    }
+
     @Test func openFileReplacesExplorerAndCountsReveals() {
         var s = RightPanelState()
         s.open(.files)

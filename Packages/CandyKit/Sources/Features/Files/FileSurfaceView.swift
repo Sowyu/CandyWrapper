@@ -103,6 +103,8 @@ public final class FileSurfaceView: DSView {
     private let closeButton = ButtonView(nil, icon: .x, variant: .ghost, size: .iconSm)
     private let headerBorder = CALayer()
     private var copiedUntil: Date?
+    /// "Copied" belongs to the file that was copied, not the next one shown (#47586, #47812).
+    private var copiedPath: String?
     private let noticeBar = CALayer()
     private let asideBorder = CALayer()
 
@@ -144,6 +146,9 @@ public final class FileSurfaceView: DSView {
         wrapToggle.onPressedChange = { [weak self] on in self?.wrap = on }
         wrapToggle.setAccessibilityLabel("Disable word wrap")
         seedWrap()
+        let focus = NSClickGestureRecognizer(target: self, action: #selector(takeKeyFocus))
+        focus.delaysPrimaryMouseButtonEvents = false
+        addGestureRecognizer(focus)
         explorerToggle.onPressedChange = { [weak self] on in
             self?.explorerOpen = on
             self?.updateActions()
@@ -226,6 +231,41 @@ public final class FileSurfaceView: DSView {
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        return true
+    }
+
+    // A click in a preview gives it the keys, so Space, the Page keys, Home, End and the arrows scroll it instead
+    // of typing into the composer (#50301, #49556, #57048, #57279, #50526). A focused editor keeps them.
+    public override var acceptsFirstResponder: Bool { true }
+    @objc private func takeKeyFocus() {
+        guard let window, let body, Self.firstScrollView(body) != nil else { return }
+        if let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) { return }
+        window.makeFirstResponder(self)
+    }
+    public override func keyDown(with event: NSEvent) {
+        if let scroll = body.flatMap(Self.firstScrollView), Self.scroll(scroll, by: event) { return }
+        super.keyDown(with: event)
+    }
+
+    static func scroll(_ scroll: NSScrollView, by event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let clip = scroll.contentView
+        let page = max(40, clip.bounds.height - 40), height = scroll.documentView?.frame.height ?? 0
+        let down: CGFloat
+        switch event.keyCode {
+        case 49: down = event.modifierFlags.contains(.shift) ? -page : page // Space
+        case 121: down = page
+        case 116: down = -page
+        case 125: down = 40
+        case 126: down = -40
+        case 115: down = -.greatestFiniteMagnitude // Home
+        case 119: down = .greatestFiniteMagnitude // End
+        default: return false
+        }
+        let maxY = max(0, height - clip.bounds.height)
+        let y = (scroll.documentView?.isFlipped ?? true) ? clip.bounds.minY + down : clip.bounds.minY - down
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(maxY, max(0, y))))
+        scroll.reflectScrolledClipView(clip)
         return true
     }
 
@@ -340,7 +380,7 @@ public final class FileSurfaceView: DSView {
         case .failure(let message, let attempted, let cwd):
             view = FileFailureView(message: message, attemptedPath: attempted, cwd: cwd)
         case .text(let text, let truncated, let bytes, let editable):
-            if truncated {
+            if truncated, kind != .notebook, kind != .rtf {
                 if let attachment {
                     // AttachmentFilePreview.tsx:342-348.
                     notice.text = "Preview limited to the first 1 MB"
@@ -350,7 +390,20 @@ public final class FileSurfaceView: DSView {
                 }
                 notice.isHidden = false
             }
-            if kind == .markdown, rendered {
+            if kind == .notebook {
+                // T3 reads a notebook whole, up to 8 MB (officePreviewProtocol.ts:8 at 6347); a truncated read
+                // waits for the full text the controller fetches next.
+                view = bytes > Notebook.maxBytes
+                    ? FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil)
+                    : truncated ? Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
+                    : NotebookFileView(text: text, sizeBytes: bytes)
+            } else if kind == .rtf, !truncated || bytes > RTFFileView.maxBytes {
+                view = bytes > RTFFileView.maxBytes
+                    ? FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil)
+                    : RTFFileView(source: text)
+            } else if kind == .rtf {
+                view = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
+            } else if kind == .markdown, rendered {
                 // Past the 1 MB read, T3 renders Markdown in pieces (LargeFilePreview.tsx:71-87 at 5258).
                 view = truncated || bytes > Self.largeFileBytes
                     ? ChunkedMarkdownFileView(markdown: text, cwd: cwd, imageBase: Self.markdownImageBase(path: path, cwd: cwd))
@@ -431,6 +484,10 @@ public final class FileSurfaceView: DSView {
             let html = HTMLFileView(url: url, renewAt: assetExpiresAt.map { HTMLFileView.renewAt(expiresAt: $0, now: Date()) })
             html.onRenew = { [weak self] in self?.onNeedsReload?() }
             return html
+        case .archive:
+            return ArchiveFileView(url: url, name: path)
+        case .sqlite:
+            return SQLiteFileView(url: url)
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
@@ -465,7 +522,7 @@ public final class FileSurfaceView: DSView {
         explorerToggle.isHidden = attachmentMode || path.hasPrefix("/") || isDirectory
         // Save once there is a file, Remove and Close when the owner offers them.
         let copy = Self.copyAction(content, attachment: attachment != nil, fullTextLoading: fullTextLoading,
-                                   copied: (copiedUntil ?? .distantPast) > Date(), largeText: body is LargeTextFileView)
+                                   copied: copiedPath == path && (copiedUntil ?? .distantPast) > Date(), largeText: body is LargeTextFileView)
         copyButton.isHidden = copy == nil
         copyButton.icon = copy == "Copied" ? .check : .copy
         let copyLabel = copy ?? "Copy contents"
@@ -541,6 +598,7 @@ public final class FileSurfaceView: DSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         copiedUntil = Date().addingTimeInterval(2)
+        copiedPath = path
         updateActions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.updateActions() }
     }
@@ -559,7 +617,7 @@ public final class FileSurfaceView: DSView {
         let h: CGFloat = dialogHeader ? 40 : 28
         let buttonY = (h - 28) / 2
         var right = w - 12
-        for t in [closeButton, removeButton, attachButton, saveButton, explorerToggle, copyButton, wrapToggle, renderToggle] as [NSView] where !t.isHidden {
+        for t in [closeButton, removeButton, attachButton, saveButton, explorerToggle, copyButton, renderToggle, wrapToggle] as [NSView] where !t.isHidden {
             t.frame = NSRect(x: right - 28, y: buttonY, width: 28, height: 28)
             right -= 28 + 8
         }

@@ -104,7 +104,12 @@ final class FilesController {
         panel.lazyFilesPanel.configure { [weak self] files in
             files.onLoad = { [weak self] dirs in self?.loadDirectories(dirs) }
             files.onSearch = { [weak self] query in self?.searchTree(query) }
-            files.onOpenFile = { [weak self] path in self?.openFile(path, line: nil) }
+            files.onOpenFile = { [weak self] path in self?.openFile(path, line: nil, preview: true) }
+            files.onKeepFile = { [weak self] path in
+                guard let self else { return }
+                let id = "file:" + workspaceRelative(path)
+                panel.mutatePanel { $0.keepFile(id); return [] }
+            }
             files.onRefresh = { [weak self] in self?.refreshTree() }
             files.treeView.onContextMenu = { [weak self] path, view, event in self?.showFileMenu(path, from: view, event: event) }
             files.treeView.onDragPayload = { path in FileMentions.serialize(path) }
@@ -137,12 +142,14 @@ final class FilesController {
 
     /// fileContextMenu.ts:85-170 for the host's items, then FileBrowserPanel.tsx:264-273 at 6316: `Open preview`
     /// for Markdown (#30027), `Download` (#43833), `Copy path` (#43360), `Copy mention` and `Add to chat`.
-    private func showFileMenu(_ path: String, from view: NSView, event: NSEvent) {
+    /// `hostOnly` keeps just the host items, as the Diff panel's file names do (DiffPanel.tsx:2012-2035 at 6347).
+    func showFileMenu(_ path: String, from view: NSView, event: NSEvent, hostOnly: Bool = false) {
         guard let workspace else { return }
         let config = serverConfig?(workspace.environmentId)
         let absolute = path.hasPrefix("/") ? path : (workspace.cwd as NSString).appendingPathComponent(path)
-        let isFile = panel.filesPanel.model.rows.first { $0.path == path }.map { !$0.isDirectory } ?? false
+        let isFile = !hostOnly && panel.filesPanel.model.rows.first { $0.path == path }.map { !$0.isDirectory } ?? false
         var items: [ThreadMenuItem] = []
+        if isFile { items.append(ThreadMenuItem("open-in-new-tab", "Open in new tab")) } // #57771
         if isFile, FilePreviewKind.of(path) == .markdown { items.append(ThreadMenuItem("open-preview", "Open preview")) }
         if let config, config.availableEditors.contains("file-manager") {
             items.append(ThreadMenuItem("open", "Open"))
@@ -151,11 +158,14 @@ final class FilesController {
         let editors = OpenInEditors.options(available: config?.availableEditors ?? []).filter { $0.id != "file-manager" }
         if !editors.isEmpty { items.append(ThreadMenuItem("editors", "Open with", children: editors.map { ThreadMenuItem($0.id, $0.label) })) }
         if isFile { items.append(ThreadMenuItem("download", "Download")) }
-        items += [ThreadMenuItem("copy-path", "Copy path"), ThreadMenuItem("copy-mention", "Copy mention"), ThreadMenuItem("add-to-chat", "Add to chat")]
+        if !hostOnly { items += [ThreadMenuItem("copy-path", "Copy path"), ThreadMenuItem("copy-mention", "Copy mention"), ThreadMenuItem("add-to-chat", "Add to chat")] }
         let menu = SidebarCommands.nativeMenu(items) { [weak self] action in
             guard let self else { return }
             let mention = FileMentions.serialize(path) ?? path
             switch action {
+            case "open-in-new-tab":
+                openFile(path, line: nil)
+                return
             case "open-preview":
                 FileSurfaceView.preferRenderedMarkdown()
                 openFile(path, line: nil)
@@ -315,11 +325,12 @@ final class FilesController {
     private(set) var openRevision = 0
 
     /// `openFile` from the tree, breadcrumbs, the picker and chat links (`path:line`).
-    func openFile(_ path: String, line: Int?) {
+    /// `preview` opens it in the reusable preview tab, as a click in the Files tree does (#49834).
+    func openFile(_ path: String, line: Int?, preview: Bool = false) {
         guard threadId != nil, workspace != nil else { return }
         openRevision += 1
         let relative = workspaceRelative(path)
-        panel.mutatePanel { $0.openFile(relative, line: line); return [] }
+        panel.mutatePanel { $0.openFile(relative, line: line, preview: preview); return [] }
     }
 
     /// A chat file chip (ChatMarkdown.tsx `fileLinkChip`): the panel path at its line.
@@ -525,6 +536,21 @@ final class FilesController {
         guard let last = mutation, last.thread == threadId else { mutation = (threadId, id); return }
         guard last.id != id else { return }
         mutation = (threadId, id)
+        workspaceChanged()
+    }
+
+    private var head: (thread: ThreadId, head: String)?
+
+    /// A checkout, reset or pull changes files without a workspace mutation, so Files also follows Git's HEAD
+    /// commit, or its branch from a server that sends no commit (ChatView.tsx at 6347, #56024, #56167).
+    func gitHeadChanged(_ next: String?) {
+        guard let threadId, let next else { return }
+        defer { head = (threadId, next) }
+        guard let last = head, last.thread == threadId, last.head != next else { return }
+        workspaceChanged()
+    }
+
+    private func workspaceChanged() {
         reads = [:]
         let state = panel.panelState
         let showing = state.isOpen && (state.active?.kind == .files || state.active?.kind == .file)
@@ -915,6 +941,8 @@ final class FilesController {
     /// (`useFileSaveCoordinator`). Writes need `filesystem:write`; the server refuses otherwise.
     private func edited(_ text: String) {
         guard let k = shownFile, activeFilePath == k.path else { return }
+        // An edited preview tab is kept (FilePreviewPanel.tsx at 6347 handlePendingChange).
+        if let id = panel.panelState.activeSurfaceId, panel.panelState.isPreviewFile(id) { panel.mutatePanel { $0.keepFile(id); return [] } }
         let path = k.path, environmentId = k.environmentId, cwd = k.cwd
         let buffer = buffers[k] ?? Buffer()
         buffers[k] = buffer

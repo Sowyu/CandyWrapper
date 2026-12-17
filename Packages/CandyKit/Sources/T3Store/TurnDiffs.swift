@@ -66,11 +66,21 @@ public enum TurnDiffs {
     public static func workspaceMutationId(_ projection: ThreadProjection) -> String? {
         let touching: Set<TurnItemType> = [.commandExecution, .fileChange, .dynamicTool, .subagent]
         let unsettled: Set<TurnItemStatus> = [.pending, .running, .waiting]
-        let item = projection.visibleTurnItems.last { touching.contains($0.item.type) && !unsettled.contains($0.item.status) }?.item
+        // Tools still running before the latest settled one count, so a background tool that finishes late
+        // changes the id (6347 threadDetail.ts:59-87, #49458).
+        var item: TurnItem?
+        var unsettledBefore = 0
+        for visible in projection.visibleTurnItems.reversed() where touching.contains(visible.item.type) {
+            if unsettled.contains(visible.item.status) {
+                if item != nil { unsettledBefore += 1 }
+            } else if item == nil {
+                item = visible.item
+            }
+        }
         // `turnDiffSummaries.at(-1)?.completedAt` (ChatView.tsx:1756-1759).
         let checkpoint = summaries(projection).last?.completedAt
         guard item != nil || checkpoint != nil else { return nil }
-        return "\(item?.id.rawValue ?? "")\u{0}\(checkpoint?.raw ?? "")"
+        return "\(item?.id.rawValue ?? "")\u{0}\(checkpoint?.raw ?? "")" + (unsettledBefore == 0 ? "" : "\u{0}\(unsettledBefore)")
     }
 
     /// The turn whose diff shows a chat file link, newest first (`resolveOpenInDiff`, 6316 ChatMarkdown.tsx:1043-1079,

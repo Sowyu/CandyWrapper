@@ -43,6 +43,15 @@ struct WP717Tests {
         #expect(record["text"]?.stringValue == "fix this")
         #expect(record["sectionId"]?.stringValue == "file:src/main.swift")
         #expect(record["fenceLanguage"]?.stringValue == "swift")
+        // reviewCommentContext.test.ts (#50381): a lone CR or CRLF breaks lines too.
+        for lineBreak in ["\r", "\r\n"] {
+            let contents = ["const a = 1;", "const b = 2;", "const c = 3;"].joined(separator: lineBreak) + lineBreak
+            let comment = FileCommentContext.record(path: "src/server.ts", contents: contents, startLine: 2, endLine: 3, text: "Check these")
+            #expect(comment["diff"]?.stringValue == "const b = 2;\nconst c = 3;", "\(lineBreak.debugDescription)")
+            let offset = ("const a = 1;" + lineBreak).utf16.count
+            let selected = try #require(FileCommentContext.record(path: "a.ts", contents: contents, selection: NSRange(location: offset, length: 3), text: ""))
+            #expect(selected["rangeLabel"]?.stringValue == "L2", "\(lineBreak.debugDescription)")
+        }
     }
     /// FilePreviewPanel.tsx:735-860: a comment sits under its last line, follows the line when lines are added
     /// above it, keeps its span (`remapFileCommentAnnotations`), and reports the move.

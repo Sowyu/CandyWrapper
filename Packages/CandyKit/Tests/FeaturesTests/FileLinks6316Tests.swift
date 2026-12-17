@@ -43,6 +43,18 @@ struct FileLinks6316Tests {
         #expect(FileLinks.resolveInlineCode(route, cwd: "/repo") != nil)
     }
 
+    /// markdownLinks.test.ts: file URLs with a literal percent (#46262) and extensionless files outside known roots (#45786).
+    @Test func fileURLPercentsAndExtensionlessFiles() {
+        let percent = FileLinks.parseLink("file:///C:/My%20Folder/100%/notes.md#L10-L20")
+        #expect(percent?.path == "C:/My Folder/100%/notes.md" && percent?.line == 10)
+        #expect(FileLinks.parseLink("file:///tmp/My%20Folder/100%25%/a%2520b.md")?.path == "/tmp/My Folder/100%%/a%20b.md")
+        let invalid = FileLinks.parseLink("file:///tmp/100%/notes%FF.md#L10")
+        #expect(invalid?.path == "/tmp/100%/notes%FF.md" && invalid?.line == 10)
+        let tool = FileLinks.parseLink("file:///nix/store/test/bin/tool#L10-L20")
+        #expect(tool?.path == "/nix/store/test/bin/tool" && tool?.line == 10)
+        #expect(FileLinks.parseLink("/nix/store/test/bin/tool") == nil)
+    }
+
     @Test func repeatedMatchersFailFast() {
         let text = String(repeating: "[[a=b]]", count: 30) + "/x="
         #expect(FileLinks.parseLink(text) == nil)

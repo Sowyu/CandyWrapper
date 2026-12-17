@@ -1319,6 +1319,7 @@ final class ThreadController {
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }
         files = FilesController(panel: panel, sidebar: sidebar, environments: environments)
         files.openThread = { [weak self] id in self?.open(id) }
+        git.onHeadChange = { [weak files] head in files?.gitHeadChanged(head) }
         let prCapabilities = PullRequestCapabilities(environments: environments)
         issueStates = SidebarIssueStates(sidebar: sidebar, environments: environments, capabilities: prCapabilities)
         pullRequests = ThreadPullRequestsController(panel: panel, sidebar: sidebar, environments: environments, capabilities: prCapabilities)
@@ -1386,6 +1387,10 @@ final class ThreadController {
         panel.lazyDiffPanel.configure { [weak self] diff in
             diff.onDeleteReviewComment = { [weak self] id in self?.composer.deleteReviewComment(id) }
             diff.onReviewComment = { [weak self] record in self?.composer.addReviewComment(record) }
+            // A file name opens the file in the right panel (openDiffFilePrimaryAction, DiffPanel.tsx:1201 at 6347).
+            // ponytail: paths are taken as workspace-relative; a nested repository's files open wrong until we track repositoryPath.
+            diff.onOpenFile = { [weak self] path in self?.files.openFile(path, line: nil) }
+            diff.onFileMenu = { [weak self] path, view, event in self?.files.showFileMenu(path, from: view, event: event, hostOnly: true) }
         }
         panel.lazyFileSurface.configure { [weak self] file in
             file.onReviewComment = { [weak self] record in self?.composer.addReviewComment(record) }

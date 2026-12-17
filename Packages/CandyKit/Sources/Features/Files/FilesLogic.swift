@@ -24,6 +24,14 @@ public enum FilePreviewKind: Equatable, Sendable {
     case image, video, audio, pdf, html
     case markdown
     case table(delimiter: Character)
+    /// A Jupyter notebook, always rendered (`binaryPreviewKind` "ipynb", packages/shared/src/filePreview.ts at 6347).
+    case notebook
+    /// ZIP, TAR and gzip listings (`binaryPreviewKind` "archive").
+    case archive
+    /// An RTF document page (`officePreviewKind` "rtf").
+    case rtf
+    /// A read-only SQLite table browser (`binaryPreviewKind` "sqlite").
+    case sqlite
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -44,11 +52,15 @@ public enum FilePreviewKind: Equatable, Sendable {
         if lower.hasSuffix(".md") || lower.hasSuffix(".mdx") { return .markdown }
         if lower.hasSuffix(".csv") { return .table(delimiter: ",") }
         if lower.hasSuffix(".tsv") { return .table(delimiter: "\t") }
+        if lower.hasSuffix(".ipynb") { return .notebook }
+        if Archive.handles(lower) { return .archive }
+        if lower.hasSuffix(".rtf") { return .rtf }
+        if SQLitePreview.handles(lower) { return .sqlite }
         return .text
     }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {
@@ -79,35 +91,70 @@ public func filePreviewReadErrorMessage(failure: String?, operation: String?, me
 /// `parseDelimitedPreview` (packages/shared/src/delimitedPreview.ts): quoted delimiters, escaped
 /// quotes and multiline cells; at most 100 rows, 30 columns and 2,000 characters a cell.
 public enum DelimitedTable {
-    /// `csvPreviewDelimiter` (delimitedPreview.ts, #36738): semicolons win only when they are
-    /// consistent across the first two records and commas are not.
+    /// `createCsvPreviewDetector` over a whole sample (delimitedPreview.ts at 6347, #47342, #47254):
+    /// blank records are skipped, every record is compared with the header, and a quoted first field
+    /// is decided by the separator after its closing quote.
     public static func csvDelimiter(_ text: String) -> Character {
-        let chars = Array(text.utf16)
-        var commas = [0, 0], semicolons = [0, 0]
-        var record = 0, second = false, quoted = false, fieldStart = true
-        var index = chars.first == 0xFEFF ? 1 : 0
-        while index < chars.count {
-            defer { index += 1 }
-            let c = chars[index]
-            if quoted {
-                guard c == 0x22 else { continue }
-                if index + 1 < chars.count, chars[index + 1] == 0x22 { index += 1 } else { quoted = false }
-            } else if c == 0x22, fieldStart { quoted = true }
-            else if c == 0x0A || c == 0x0D {
-                if record == 1 { break }
-                if c == 0x0D, index + 1 < chars.count, chars[index + 1] == 0x0A { index += 1 }
-                record = 1
-                fieldStart = true
-                continue
-            } else if c == 0x2C { commas[record] += 1 }
-            else if c == 0x3B { semicolons[record] += 1 }
-            second = second || record == 1
-            fieldStart = c == 0x2C || c == 0x3B
+        let comma: UInt16 = 0x2C, semicolon: UInt16 = 0x3B, quoteMark: UInt16 = 0x22
+        enum Quote { case plain, quoted, closed }
+        var headerCommas = 0, headerSemicolons = 0, commas = 0, semicolons = 0
+        var inHeader = true, dataRecords = 0, hasContent = false, afterCr = false
+        var quote = Quote.plain
+        var fieldSeparator: UInt16?, quotedDelimiter: UInt16?
+        func character(_ c: UInt16) -> Character { c == semicolon ? ";" : "," }
+        func endRecord() -> UInt16? {
+            let content = hasContent, recordCommas = commas, recordSemicolons = semicolons
+            hasContent = false; commas = 0; semicolons = 0
+            guard content else { return nil }
+            if inHeader {
+                inHeader = false
+                headerCommas = recordCommas; headerSemicolons = recordSemicolons
+                return headerSemicolons == 0 ? comma : nil
+            }
+            dataRecords += 1
+            if recordSemicolons != headerSemicolons { return comma }
+            if headerCommas == 0 || recordCommas != headerCommas { return semicolon }
+            return nil
         }
-        if semicolons[0] <= commas[0] { return "," }
-        if !second { return ";" }
-        let consistentCommas = commas[0] > 0 && commas[1] == commas[0]
-        return semicolons[1] == semicolons[0] && !consistentCommas ? ";" : ","
+        var units = text.utf16.makeIterator()
+        if text.utf16.first == 0xFEFF { _ = units.next() }
+        while let c = units.next() {
+            if afterCr {
+                afterCr = false
+                if c == 0x0A { continue }
+            }
+            switch quote {
+            case .quoted:
+                hasContent = true
+                if c == quoteMark { quote = .closed }
+                continue
+            case .closed:
+                if c == quoteMark { quote = .quoted; continue }
+                quote = .plain
+                if fieldSeparator == nil, c == comma || c == semicolon { return character(c) }
+                if c == fieldSeparator || c == 0x0D || c == 0x0A { quotedDelimiter = quotedDelimiter ?? fieldSeparator }
+            case .plain: break
+            }
+            if c == 0x0A || c == 0x0D {
+                if let delimiter = endRecord() { return character(delimiter) }
+                afterCr = c == 0x0D
+                fieldSeparator = nil
+                continue
+            }
+            let recordStart = !hasContent
+            hasContent = true
+            if c == quoteMark, recordStart || fieldSeparator != nil { quote = .quoted; continue }
+            if c == comma { commas += 1 } else if c == semicolon { semicolons += 1 }
+            fieldSeparator = c == comma || c == semicolon ? c : nil
+        }
+        // finish(inputComplete: true)
+        if inHeader || hasContent, quote != .quoted {
+            if quote == .closed { quotedDelimiter = quotedDelimiter ?? fieldSeparator }
+            if let delimiter = endRecord() { return character(delimiter) }
+        }
+        if dataRecords > 0 { return character(quotedDelimiter ?? comma) }
+        if inHeader { return "," }
+        return character(quotedDelimiter ?? (headerSemicolons > headerCommas ? semicolon : comma))
     }
 
     public static func parse(_ text: String, delimiter: Character) -> (rows: [[String]], truncated: Bool) {
@@ -120,6 +167,8 @@ public enum DelimitedTable {
         var quoted = false
         var truncated = false
         var index = chars.first == 0xFEFF ? 1 : 0
+        // The first nonblank record is the header (#47254).
+        while index < chars.count, chars[index] == 0x0A || chars[index] == 0x0D { index += 1 }
         var rowStart = index
         func endCell() {
             // A cell keeps one unit past the limit, so a surrogate pair across the cut is backed off whole
@@ -396,6 +445,10 @@ public final class FileSaveCoordinator {
     private var lastChangeAt = Date.distantPast
     private var saving = false
     private var disposed = false
+    private var flushing = false
+    /// Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once
+    /// (6347 fileSaveCoordinator.ts, #46896, #48140).
+    private var retryFailedWrite = false
 
     public init(debounce: TimeInterval = FileSaveCoordinator.debounce, canPersist: @escaping () -> Bool = { true },
                 persist: @escaping @MainActor (String) async -> Bool, onPendingChange: @escaping (Bool) -> Void,
@@ -421,7 +474,9 @@ public final class FileSaveCoordinator {
         guard !disposed else { return }
         timer?.cancel()
         timer = nil
-        if hasUnsaved { Task { await persistLatest() } }
+        flushing = true
+        retryFailedWrite = saving
+        Task { await persistLatest() }
     }
 
     /// Flushes the newest contents now (the tab closes or the thread changes).
@@ -429,6 +484,7 @@ public final class FileSaveCoordinator {
         disposed = true
         timer?.cancel()
         timer = nil
+        retryFailedWrite = saving
         if latestRevision > 0 { Task { await persistLatest() } }
     }
 
@@ -442,7 +498,8 @@ public final class FileSaveCoordinator {
     }
 
     func persistLatest() async {
-        guard !saving, latestRevision != confirmedRevision, canPersist() else { return }
+        guard !saving else { return }
+        guard latestRevision != confirmedRevision, canPersist() else { flushing = false; retryFailedWrite = false; return }
         saving = true
         let contents = latestContents, revision = latestRevision
         let succeeded = await persist(contents)
@@ -452,12 +509,17 @@ public final class FileSaveCoordinator {
             confirmed = onConfirmed(contents)
         }
         saving = false
-        if revision == latestRevision {
+        let wroteLatest = revision == latestRevision
+        let retry = retryFailedWrite && !succeeded && wroteLatest
+        // Keep the retry for the newest draft when an older write finished first.
+        if wroteLatest { retryFailedWrite = false }
+        if wroteLatest && !retry {
             if confirmed { onPendingChange(false) }
+            flushing = false
             return
         }
         let remaining = max(0, debounceInterval - Date().timeIntervalSince(lastChangeAt))
-        if disposed { await persistLatest() } else { schedule(remaining) }
+        if disposed || flushing { await persistLatest() } else { schedule(remaining) }
     }
 }
 
@@ -476,8 +538,15 @@ public enum FullFileText {
     public static let maxBytes = 64 * 1024 * 1024
     /// `RENDERED_MAX_LINES`.
     public static let maxLines = 1_200_000
-    /// Lines as `countNewlines` + 1 (fullFileText.ts:22-28).
+    /// Lines as `countLineBreaks` + 1: CR, LF and CRLF each end a line (6347 fullFileText.ts, #47453).
     public static func lineCount(_ data: Data) -> Int {
-        data.withUnsafeBytes { raw in raw.reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) } }
+        data.withUnsafeBytes { raw in
+            var lines = 1, prevCR = false
+            for byte in raw {
+                if byte == 0x0D || (byte == 0x0A && !prevCR) { lines += 1 }
+                prevCR = byte == 0x0D
+            }
+            return lines
+        }
     }
 }
