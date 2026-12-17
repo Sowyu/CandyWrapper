@@ -620,6 +620,9 @@ extension SettingsController {
                 }
             }
         }
+        // Return in the label creates the link (6347 AuthorizedClientsSettings.tsx, #45381); AppKit sends no
+        // insertNewline while an input method composes.
+        form.labelInput.onSubmit = { [weak create] in create?.action?() }
         window.makeFirstResponder(form.labelInput)
     }
 

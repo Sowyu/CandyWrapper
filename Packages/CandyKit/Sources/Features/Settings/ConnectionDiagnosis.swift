@@ -112,8 +112,8 @@ public struct ConnectionDiagnosis: Sendable, Equatable {
             // The relay already reached the host when this device fails on its own (#17629).
             return failedOnThisDevice(failure) ? "This device can't reach \(host)'s tunnel" : "T3 Connect could not reach \(host)'s tunnel"
         case .server:
-            return failure?.reason == "authentication" || failure?.reason == "permission"
-                ? "T3 Code on \(host) did not accept this device" : "T3 Code on \(host) did not answer"
+            if failure?.reason == "permission" { return "This device does not have permission to access \(host)" } // 6347 #49759
+            return failure?.reason == "authentication" ? "T3 Code on \(host) did not accept this device" : "T3 Code on \(host) did not answer"
         }
     }
 

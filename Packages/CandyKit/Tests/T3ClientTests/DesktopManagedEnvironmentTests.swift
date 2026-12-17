@@ -73,6 +73,8 @@ struct DesktopManagedEnvironmentTests {
         #expect(merged.alias == "devbox" && merged.hostname == "10.0.0.5" && merged.username == "alice" && merged.port == 2222)
         #expect(merged.display == "alice@10.0.0.5:2222" && merged.routeLabel == "SSH alice@10.0.0.5")
         #expect(try SshEnvironmentTarget(alias: "box").merging(resolved: resolved).username == "mrm")
+        #expect(try SshEnvironmentTarget(alias: "v6", hostname: "fe80::1", username: "alice", port: 2222).display == "alice@[fe80::1]:2222")
+        #expect(try SshEnvironmentTarget(alias: "v6", hostname: "fe80::1").display == "fe80::1")
         // remoteStateKey: SHA-256 of `alias\0hostname\0user\0port`, first 16 hex characters.
         #expect(try SshEnvironmentTarget(alias: "devbox", hostname: "devbox").stateKey == "6a175896758606e2")
     }

@@ -66,8 +66,20 @@ final class T3ConnectController {
     private func changed() {
         updateIdentity()
         onboardingDevices?.set(cloudModel(primaryId: environments.primaryId))
+        // Setup re-reads an empty list every 5 s, so a machine published while it is open shows up
+        // (`refreshWhileEmpty`, 6347 CloudEnvironmentConnectList.tsx, #51819).
+        if onboardingDevices != nil, !emptyRefreshPending, !discovering, discoveryError == nil,
+           let machines, !machines.contains(where: { $0.environmentId != environments.primaryId }) {
+            emptyRefreshPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                emptyRefreshPending = false
+                if onboardingDevices != nil { refreshMachines() }
+            }
+        }
         for o in observers.values { o() }
     }
+    private var emptyRefreshPending = false
 
     /// The account page's avatar, name and address.
     private func updateIdentity() {

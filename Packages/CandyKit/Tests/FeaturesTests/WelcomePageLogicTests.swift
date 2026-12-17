@@ -48,6 +48,10 @@ struct WelcomePageLogicTests {
         var chatgpt = signIn
         chatgpt.setup = .object(["canAuthenticate": .bool(true)])
         #expect(WelcomePageLogic.cliTerminalStep(chatgpt, settings: nil) == .wait)
+        // #53015: a failed check on Claude Code or Codex shows its message; Cursor still gets a sign-in.
+        let failing = Self.provider("claudeAgent", status: .error, auth: "unknown")
+        #expect(WelcomePageLogic.state(failing, settings: nil) == .attention && !WelcomePageLogic.attentionNeedsSignIn(failing, state: .attention))
+        #expect(WelcomePageLogic.attentionNeedsSignIn(Self.provider("cursor", status: .error, auth: "unknown"), state: .attention))
         #expect(WelcomePageLogic.needsTerminal(Self.provider("claudeAgent", installed: false), settings: nil))
         #expect(!WelcomePageLogic.needsTerminal(Self.provider("cursor", installed: false), settings: nil))
     }

@@ -577,9 +577,11 @@ final class SettingsController {
         form.isAdding = true
         form.error = nil
         Task {
+            // A dialog closed or opened again since keeps no answer from this add (6347 AddEnvironmentDialog.tsx, #47274).
             do {
                 _ = try await environments.pair(host: host, code: code, routeTarget: routeTarget)
                 form.isAdding = false
+                guard form.window != nil else { return }
                 modal?.close()
                 if let targetLabel {
                     toast("Route added", "\(targetLabel) now has another way to connect.", .success)
@@ -589,6 +591,7 @@ final class SettingsController {
             } catch {
                 let message = (error as? PairingError)?.message ?? "Failed to add backend."
                 form.isAdding = false
+                guard form.window != nil else { return }
                 form.error = message
                 toast("Could not add backend", message, .error)
             }

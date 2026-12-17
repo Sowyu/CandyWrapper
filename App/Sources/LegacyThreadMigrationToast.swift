@@ -57,6 +57,7 @@ final class ThreadPermissionUpdateNotice {
     private weak var toasts: ToastViewport?
     var openConnections: (() -> Void)?
     private var shown: Set<String> = []
+    private var shownToasts: [String: Int] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
     init(environments: Environments, toasts: ToastViewport) { self.environments = environments; self.toasts = toasts }
     /// The session's grants arrived (`Environments.canOperate`).
@@ -70,6 +71,11 @@ final class ThreadPermissionUpdateNotice {
             guard let session = try? await shell.http.session(token: shell.token), !Task.isCancelled, let self else { return }
             environments.setAuthSession(session, for: environmentId)
             onGrants?(environmentId)
+            // Pairing again with scoped permissions withdraws the notice (6347 PermissionUpdateNotice.ts, #51693).
+            if !session.hasLegacyPermissions, let shownId = shownToasts.removeValue(forKey: environmentId) {
+                toasts?.dismiss(shownId)
+                return
+            }
             guard session.hasLegacyPermissions, !shown.contains(environmentId), !UserDefaults.standard.bool(forKey: key(environmentId)),
                   let toasts else { return }
             shown.insert(environmentId)
@@ -85,6 +91,7 @@ final class ThreadPermissionUpdateNotice {
                 actionTitle: "Sharing & access", action: { [weak self] in dismiss(); self?.openConnections?() },
                 secondaryTitle: "Dismiss", secondaryAction: dismiss)
             toastId = toasts.show(toast, timeout: 0)
+            shownToasts[environmentId] = toastId
             toast.onDidDismiss = { UserDefaults.standard.set(true, forKey: "t3code:permission-update:v1:" + environmentId) }
         }
     }

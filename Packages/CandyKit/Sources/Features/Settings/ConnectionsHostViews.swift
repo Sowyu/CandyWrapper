@@ -680,8 +680,9 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
         revoke.action = { [weak self] in self?.onRevoke?() }
         copyCode.action = { [weak self] in self?.copyCodeNow() }
         panel.onCopyLink = { [weak self] in
-            guard let url = self?.link?.shareURL else { return }
-            self?.onCopy?(url, "Pairing URL copied", "Open it in the client you want to pair to this environment.")
+            guard let self, let url = link?.shareURL else { return }
+            onCopy?(url, "Pairing URL copied", "Open it in the client you want to pair to this environment.")
+            showCopied(link: true)
         }
         panel.onCopyCode = { [weak self] in self?.copyCodeNow() }
     }
@@ -689,6 +690,26 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
     private func copyCodeNow() {
         guard let code = link?.credential else { return }
         onCopy?(code, "Pairing code copied", "Paste it into another client to finish pairing.")
+        showCopied(link: false)
+    }
+
+    private var copiedReset = 0
+    /// The copied value's buttons read "Copied" with a check for 2s, `useCopyToClipboard`'s timeout (6347
+    /// AuthorizedClientsSettings.tsx, #52945). A later copy moves the mark and restarts the 2s.
+    private func showCopied(link: Bool) {
+        let buttons: [(ButtonView, String, Bool)] = [(copyCode, "Copy code", !link), (panel.copyCode, "Copy code only", !link),
+                                                     (panel.copyLink, "Copy link", link)]
+        func mark(_ on: [(ButtonView, String, Bool)]) {
+            for (b, idle, copied) in on { b.title = copied ? "Copied" : idle; b.icon = copied ? .check : nil }
+            needsLayout = true; panel.needsLayout = true
+        }
+        mark(buttons)
+        copiedReset += 1
+        let token = copiedReset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, copiedReset == token else { return }
+            mark(buttons.map { ($0.0, $0.1, false) })
+        }
     }
 
     func configure(_ l: ConnectionsPageModel.Access.PairingLink, canRevoke: Bool) {
@@ -761,8 +782,8 @@ final class PairingLinkRowView: DSView, SettingsGroupRow {
     final class SharePanel: DSView {
         private let urlBox = DSView()
         private let url = LabelView("", font: DSFont.mono(11), color: Themed.color(\.mutedForeground))
-        private let copyLink = ButtonView("Copy link", variant: .ghost, size: .xs)
-        private let copyCode = ButtonView("Copy code only", variant: .ghost, size: .xs)
+        let copyLink = ButtonView("Copy link", variant: .ghost, size: .xs)
+        let copyCode = ButtonView("Copy code only", variant: .ghost, size: .xs)
         private let qrBox = DSView()
         private var qr: QRCodeView?
         private let loopback = TextBlockView()

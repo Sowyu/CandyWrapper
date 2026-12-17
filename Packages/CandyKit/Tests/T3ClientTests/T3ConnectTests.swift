@@ -480,6 +480,10 @@ struct RelayErrorMappingTests {
         #expect(ConnectionFailure.locate(EnvironmentHTTPError.status(500, echo)).traceId == "t5")
         #expect(ConnectionFailure.classify(EnvironmentHTTPError.status(418, echo)) == .transient("The environment returned undeclared status 418."))
         #expect(T3Connect.locate(EnvironmentHTTPError.network("down")).hop == .tunnel)
+        // A learned direct route reports itself (#45632).
+        let skew = try! JSONDecoder().decode(EnvironmentHTTPErrorBody.self, from: Data(#"{"_tag":"EnvironmentAuthInvalidError","reason":"invalid_credential","dpopFailureReason":"time_window"}"#.utf8))
+        let direct = T3Connect.locate(EnvironmentHTTPError.status(401, skew), via: .direct)
+        #expect(direct.via == .direct && direct.cause == "clock_skew" && T3Connect.locate(EnvironmentHTTPError.status(401, skew)).via == .relay)
     }
 
     @Test func transportFailuresAreTransientWithTheNetworkHint() async throws {

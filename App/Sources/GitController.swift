@@ -852,7 +852,7 @@ final class GitController {
     private func selectBranch(_ ref: VcsRef) {
         guard let target else { return }
         if isSelectingWorktreeBase {
-            setThreadBranch(ref.name, worktreePath: nil, on: target)
+            setThreadBranch(ref.name, worktreePath: nil, on: target, remoteBase: ref.isRemote == true)
             return
         }
         let selection = BranchToolbarLogic.selectionTarget(projectCwd: target.projectRoot, worktreePath: target.worktreePath, ref: ref)
@@ -911,7 +911,7 @@ final class GitController {
     /// or environment open now.
     // ponytail: T3 also stops a running session when the worktree changes; server threads with a worktree are locked here
     private func setThreadBranch(_ branch: String, worktreePath: String?, on origin: Target,
-                                 draftWorkspace: BranchToolbarLogic.DraftWorkspace? = nil) {
+                                 draftWorkspace: BranchToolbarLogic.DraftWorkspace? = nil, remoteBase: Bool = false) {
         let draftId: String
         switch BranchToolbarLogic.resultTarget(startedThreadId: origin.threadId?.localId.rawValue, startedDraftId: origin.draftId) {
         case .thread(let threadId):
@@ -932,6 +932,9 @@ final class GitController {
             d.envMode = BranchToolbarLogic.envModeAfterBranchChange(nextWorktreePath: worktreePath, currentWorktreePath: origin.worktreePath, mode: origin.envMode)
             d.branch = branch
             d.worktreePath = worktreePath
+            // `resolveEnvironmentSelectionAfterBranchChange` (6347 BranchToolbar.logic.ts, #52424): a remote base
+            // resolves on any machine and keeps Auto balance; any other branch exists only here and pins the machine.
+            d.environmentSelection = remoteBase ? d.environmentSelection ?? "auto" : "manual"
         }
         refresh()
     }

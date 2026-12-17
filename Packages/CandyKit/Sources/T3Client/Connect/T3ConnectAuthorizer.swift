@@ -397,7 +397,7 @@ public actor T3ConnectAuthorizer {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw LocatedConnectionFailure(T3Connect.failure(for: error), T3Connect.locate(error))
+                throw LocatedConnectionFailure(T3Connect.failure(for: error), T3Connect.locate(error, via: directEndpoint == nil ? .relay : .direct))
             }
         }
     }
@@ -564,12 +564,13 @@ public enum T3ConnectError: Error, Sendable, Equatable {
 
 public enum T3Connect {
     /// Where a failure on the T3 Connect route happened (connection/errors.ts:37-192, 280-299).
-    public static func locate(_ error: Error) -> ConnectionFailureInfo {
+    /// `via` is `.direct` on a learned direct route, so diagnostics name that route (6347 service.ts, #45632).
+    public static func locate(_ error: Error, via: ConnectionFailureInfo.Via = .relay) -> ConnectionFailureInfo {
         let failure = failure(for: error)
         var blocked = false
         if case .blocked = failure { blocked = true }
         func info(_ reason: String, _ hop: ConnectionFailureInfo.Hop?, cause: String? = nil) -> ConnectionFailureInfo {
-            ConnectionFailureInfo(reason: reason, blocked: blocked, detail: failure.detail, hop: hop, via: .relay, cause: cause)
+            ConnectionFailureInfo(reason: reason, blocked: blocked, detail: failure.detail, hop: hop, via: via, cause: cause)
         }
         switch error {
         case let e as LocatedConnectionFailure: return e.info
@@ -589,12 +590,12 @@ public enum T3Connect {
                 located.traceId = body?.traceId
                 return located
             }
-            var located = ConnectionFailure.locate(e, via: .relay)
+            var located = ConnectionFailure.locate(e, via: via)
             located.detail = failure.detail
             return located
         default:
-            var located = ConnectionFailure.locate(error, via: .relay)
-            located.via = .relay
+            var located = ConnectionFailure.locate(error, via: via)
+            located.via = via
             return located
         }
     }

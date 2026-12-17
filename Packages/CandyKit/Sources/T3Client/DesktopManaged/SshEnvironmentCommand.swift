@@ -44,9 +44,11 @@ public struct SshEnvironmentTarget: Codable, Equatable, Sendable {
         if let parsedPort, !(1...65535).contains(parsedPort) { throw SshEnvironmentError("SSH port must be between 1 and 65535.") }
         return try Self(alias: host, username: user.isEmpty ? nil : user, port: parsedPort)
     }
-    /// `formatDesktopSshTarget` (EnvironmentRow.tsx:16-19): `user@hostname:port`.
+    /// `formatDesktopSshTarget` (EnvironmentRow.tsx:16-19): `user@hostname:port`, an IPv6 host in brackets when a
+    /// port follows (6347, #44747).
     public var display: String {
-        let authority = username.map { "\($0)@\(hostname)" } ?? hostname
+        let host = port != nil && hostname.contains(":") ? "[\(hostname)]" : hostname
+        let authority = username.map { "\($0)@\(host)" } ?? host
         return port.map { "\(authority):\($0)" } ?? authority
     }
     /// The route's label (routes.ts:180-185): `SSH user@hostname`.
