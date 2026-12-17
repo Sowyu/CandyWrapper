@@ -135,6 +135,10 @@ public final class FileSurfaceView: DSView {
     /// fills it, since it knows the environment and the editors.
     public let openIn = FileOpenInPicker()
     public var showsOpenIn = false { didSet { if showsOpenIn != oldValue { openIn.isHidden = !showsOpenIn; needsLayout = true } } }
+    /// The host's file manager label, like "Show in Finder", when it can reveal the open file; nil hides the button.
+    public var revealLabel: (@MainActor (String) -> String?)?
+    /// Reveals the file at the path in the host's file manager.
+    public var onReveal: (@MainActor (String) -> Void)?
 
     /// `wordWrap`, default on.
     public var wrap = true { didSet { wrapToggle.isPressed = wrap; code?.wrap = wrap } }
@@ -507,7 +511,10 @@ public final class FileSurfaceView: DSView {
         var isTable: Bool { if case .table = kind { true } else { false } }
         // A binary file of no kind T3 reads as text is `unsupported`: no decoding, just where to open it
         // (AttachmentFilePreview.tsx:507-528 at 6360).
-        if kind == .text, !FilePreviewKind.namesText(path) { return FileNoPreviewView.unsupported(path) }
+        if kind == .text, !FilePreviewKind.namesText(path) {
+            let path = path, onReveal = onReveal
+            return FileNoPreviewView.unsupported(path, reveal: revealLabel?(path), onReveal: onReveal.map { reveal in { reveal(path) } })
+        }
         if kind == .markdown || kind == .text || isTable || (kind == .html && !rendered) { return decodedTextView(url) }
         switch kind {
         case .image:
@@ -1083,8 +1090,10 @@ final class FlippedFileView: NSView {
 final class FileNoPreviewView: DSView {
     let title = LabelView("No preview for this file", font: DSFont.ui(14, weight: .medium))
     let detail = NSTextField(wrappingLabelWithString: "")
+    /// The host's reveal label under the text, `variant="outline" size="sm" className="mt-3"` with the open folder.
+    private(set) var reveal: ButtonView?
 
-    init(detail text: String) {
+    init(detail text: String, reveal label: String? = nil, onReveal: (@MainActor () -> Void)? = nil) {
         super.init(frame: .zero)
         title.alignment = .center
         detail.stringValue = text
@@ -1093,18 +1102,27 @@ final class FileNoPreviewView: DSView {
         detail.isSelectable = false
         addSubview(title)
         addSubview(detail)
-        setAccessibilityRole(.staticText)
+        if let label, let onReveal {
+            let button = ButtonView(label, icon: .folderOpen, variant: .outline, size: .sm)
+            button.action = onReveal
+            addSubview(button)
+            reveal = button
+            setAccessibilityRole(.group)
+        } else {
+            setAccessibilityRole(.staticText)
+        }
         setAccessibilityLabel("No preview for this file. " + text)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// The fallback for a file of no previewable kind: its extension names the app to look for.
-    static func unsupported(_ path: String) -> FileNoPreviewView {
+    /// The fallback for a file of no previewable kind: its extension names the app to look for, and a file on this
+    /// machine offers the file manager (AttachmentFilePreview.tsx:176-177, 507-528 at 6360).
+    static func unsupported(_ path: String, reveal: String? = nil, onReveal: (@MainActor () -> Void)? = nil) -> FileNoPreviewView {
         let base = (path as NSString).lastPathComponent
         let dot = base.lastIndex(of: ".")
         let ext = dot.flatMap { $0 > base.startIndex && base.index(after: $0) < base.endIndex ? String(base[base.index(after: $0)...]) : nil }
         return FileNoPreviewView(detail: ext.map { "Save it to open in an app that supports \($0) files." }
-            ?? "Save it to open in an app that supports this format.")
+            ?? "Save it to open in an app that supports this format.", reveal: reveal, onReveal: onReveal)
     }
 
     override func updateLayer() {
@@ -1115,9 +1133,15 @@ final class FileNoPreviewView: DSView {
         super.layout()
         let width = min(384, max(0, bounds.width - 48))
         let dh = ceil(detail.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 16)
-        let top = ((bounds.height - (20 + 4 + dh)) / 2).rounded()
+        // `gap-1` plus the button's `mt-3`.
+        let buttonSize = reveal?.intrinsicContentSize ?? .zero
+        let buttonRoom = reveal == nil ? 0 : 16 + buttonSize.height
+        let top = ((bounds.height - (20 + 4 + dh + buttonRoom)) / 2).rounded()
         let titleY = isFlipped ? top : bounds.height - top - 20
         title.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: titleY, width: width, height: 20)
         detail.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: isFlipped ? top + 24 : titleY - 4 - dh, width: width, height: dh)
+        reveal?.frame = NSRect(x: ((bounds.width - buttonSize.width) / 2).rounded(),
+                               y: isFlipped ? detail.frame.maxY + 16 : detail.frame.minY - 16 - buttonSize.height,
+                               width: buttonSize.width, height: buttonSize.height)
     }
 }

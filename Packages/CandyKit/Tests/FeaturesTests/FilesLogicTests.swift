@@ -389,4 +389,17 @@ struct DelimitedTableCopyTests {
         #expect(FileNoPreviewView.unsupported("blob").detail.stringValue == "Save it to open in an app that supports this format.")
         #expect(FileNoPreviewView.unsupported(".hidden").detail.stringValue == "Save it to open in an app that supports this format.")
     }
+
+    /// AttachmentFilePreview.tsx:521-526 at 6360: a host that can reveal the file offers its file manager under the text.
+    @Test @MainActor func unsupportedFileOffersTheFileManager() throws {
+        #expect(FileNoPreviewView.unsupported("a.bin").reveal == nil)
+        var revealed = 0
+        let view = FileNoPreviewView.unsupported("a.bin", reveal: "Show in Finder") { revealed += 1 }
+        let button = try #require(view.reveal)
+        view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+        view.layout()
+        #expect(button.frame.minY >= view.detail.frame.maxY + 16 || button.frame.maxY <= view.detail.frame.minY - 16)
+        button.action?()
+        #expect(revealed == 1)
+    }
 }
