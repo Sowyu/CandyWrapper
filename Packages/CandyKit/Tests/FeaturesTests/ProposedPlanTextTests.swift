@@ -31,6 +31,9 @@ import Testing
     @Test(arguments: [
         ("\r\n# My Plan\r\n\r\n## Summary\r\n\r\nBody text", "Body text"),
         ("# Plan\n\nSummary\n-------\n\nBody", "Body"),
+        // proposedPlanText.test.ts at 6360 (#46891): trailing code spaces before the title stay.
+        ("Example:\r\n\r\n    value  \r\n\r\n# Rollout", "Example:\n\n    value  "),
+        ("Example:\r\n\r\n    value  \r\n\r\n# Rollout\r\n\r\nDeploy.", "Example:\n\n    value  \n\n[0]: <>\n\nDeploy."),
     ])
     func displayedDropsTitleAndSummary(_ markdown: String, _ expected: String) {
         #expect(ProposedPlanText.displayed(markdown) == expected)
