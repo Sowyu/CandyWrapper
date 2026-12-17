@@ -1,4 +1,5 @@
-// Sends a key with modifiers to CW_UI_PID in background mode, else to the frontmost app. Usage: key <char> [cmd,opt,shift,ctrl]
+// Sends a key with modifiers to CW_UI_PID in background mode, else to the frontmost app. Usage: key <char> [cmd,opt,shift,ctrl] [hold-ms]
+// hold-ms keeps the modifiers down after the key, for things that show only while they're held, like the Ctrl+Tab list.
 import CoreGraphics
 import Foundation
 let a = CommandLine.arguments
@@ -24,6 +25,7 @@ var flags: CGEventFlags = []
 for (key, flag) in held { flags.insert(flag); post(key, down: true, flags: flags) }
 post(code, down: true, flags: flags)
 post(code, down: false, flags: flags)
+if a.count > 3, let ms = UInt32(a[3]) { usleep(ms * 1000) }
 for (key, flag) in held.reversed() { flags.remove(flag); post(key, down: false, flags: flags) }
 // Self-check: no modifier may stay latched for the next click.
 let latched = CGEventSource.flagsState(.hidSystemState).intersection([.maskCommand, .maskAlternate, .maskShift, .maskControl])
