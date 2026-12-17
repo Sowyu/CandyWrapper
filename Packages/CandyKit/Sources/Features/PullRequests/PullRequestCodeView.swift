@@ -241,6 +241,11 @@ public final class PullRequestCodeView: DSView {
 
     /// `useCodeViewFileReveal`: scrolls to the file whose path hashes to `digest`, and to the line
     /// range's start. A file not loaded yet waits for the slice that brings it.
+    /// The loaded diff changed; the Guide tab reads its excerpts from it.
+    var onDiff: ((UnifiedDiff) -> Void)?
+    /// Scrolls to a file by path, for the Guide's "Open in Code".
+    func reveal(path: String) { list.reveal(path: path) }
+
     func reveal(digest: String, range: PullRequestAnchor.Range?) {
         guard let path = paths.first(where: { PullRequestAnchor.pathMatches(digest, $0) }) else { pendingReveal = (digest, range); return }
         pendingReveal = nil
@@ -277,6 +282,7 @@ public final class PullRequestCodeView: DSView {
         }
         paths = diff.files.map(\.path)
         list.setDiff(diff, collapsedByDefault: false)
+        onDiff?(diff)
         filePane.tree.changes = Dictionary(diff.files.map { ($0.path, $0.change) }, uniquingKeysWith: { a, b in a == b ? a : .change })
         filePane.tree.model = DiffPanelSearch.tree(diff)
         if let pendingReveal { DispatchQueue.main.async { [weak self] in self?.reveal(digest: pendingReveal.digest, range: pendingReveal.range) } }

@@ -97,6 +97,7 @@ final class PullRequestDetailBinding {
     /// `pullRequests.subscribeLinkedThreadRefreshes` while the page shows a pull request (4928 rpc.ts:1293-1301).
     private var linkedRefreshes: (environmentId: String, task: Task<Void, Never>)?
     private var linkedGeneration = 0
+    private let guideLoader = PullRequestGuideLoader()
 
     init(surface: LazyView<PullRequestDetailView>, environments: Environments, capabilities: PullRequestCapabilities) {
         self.surface = surface
@@ -111,8 +112,13 @@ final class PullRequestDetailBinding {
             view.onTab = { [weak self] tab in
                 if let key = self?.tabKey { self?.tabByPullRequest[key] = tab }
                 if tab == .code { self?.loadCode() }
+                if tab == .guide { self?.loadGuide() }
             }
             view.onRetry = { [weak self] in self?.reload(invalidate: false) }
+            view.guide.onWrite = { [weak self] in
+                guard let self, let shell = self.shell, let ref = self.reference else { return }
+                self.guideLoader.write(self.view.guide, shell: shell, ref: ref, toast: self.toast)
+            }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
             view.onLoadNewCommits = { [weak self] sha in self?.loadNewCommits(sha) }
@@ -217,6 +223,9 @@ final class PullRequestDetailBinding {
         view.commentSaving = false
         // Each pull request keeps the tab it was left on (#46121).
         view.tab = tabKey.flatMap { tabByPullRequest[$0] } ?? .summary
+        // `reviewGuidesEnabled` (client settings at 6360): off hides the Guide tab.
+        view.guideEnabled = Self.serverSettings?(environmentId)?.bool("reviewGuidesEnabled") ?? false
+        guideLoader.reset(view.guide, key: "\(environmentId)\n\(target.surfaceId)", enabled: true)
         view.currentMergeMethod = nil
         view.linkedThreadCount = nil
         view.linkedThreadsFailed = false
@@ -314,6 +323,7 @@ final class PullRequestDetailBinding {
                 self.readLinkedThreads()
                 self.readWorkflowRuns(d, gen: gen)
                 if self.view.tab == .code { self.patchKey = nil; self.loadCode() }
+                if self.view.tab == .guide { self.loadGuide() }
             } catch {
                 guard let self, self.generation == gen else { return }
                 self.view.refreshing = false
@@ -407,6 +417,13 @@ final class PullRequestDetailBinding {
 
     /// The Code tab: the first slice of the patch over HTTP (large payloads skip the socket) and the
     /// viewed marks; later slices follow `nextCursor` (PullRequestCodeTab.tsx:254-340, 620-640).
+    /// The Guide tab reads the guide and the Code tab's diff, which its excerpts come from.
+    private func loadGuide() {
+        guard view.guideEnabled, let shell, let ref = reference else { return }
+        guideLoader.read(view.guide, shell: shell, ref: ref, toast: toast)
+        loadCode()
+    }
+
     private func loadCode() {
         guard let ref = reference, let d = detail, d.capabilities.diff else { return }
         // A commit opened from the timeline or left selected across a force-push may no longer be part of the
@@ -1836,4 +1853,111 @@ private final class FirstValue: @unchecked Sendable {
     private var seen = false
     /// True the first time only.
     func take() -> Bool { defer { seen = true }; return !seen }
+}
+
+
+/// The Guide tab: reads the pull request's review guide, starts a new one, and polls a running one every 5 s until
+/// it lands (useReviewGuideWriter.ts and PullRequestGuideRunCoordinator.tsx at 6360).
+@MainActor
+final class PullRequestGuideLoader {
+    private let pollInterval: Duration = .seconds(5)
+    private var reading = false
+    private var poll: Task<Void, Never>?
+    private var key = ""
+    private var previousGuideAt: String?
+    private var previousFailedAt: String?
+    private var watching = false
+
+    /// A new pull request: forget the old one's guide and stop its poll.
+    func reset(_ view: PullRequestGuideView, key: String, enabled: Bool) {
+        self.key = key
+        poll?.cancel(); poll = nil
+        reading = false; watching = false
+        view.result = nil
+        view.readError = nil
+        view.starting = false
+        view.progressKey = key
+        // ponytail: T3 asks the server's permission atom; any client that can read the guide may write it here,
+        // and the server refuses a write it doesn't allow, which toasts
+        view.canWrite = enabled
+    }
+
+    func read(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef, toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard !reading else { return }
+        reading = true
+        let key = self.key
+        Task { [weak self, weak view] in
+            let outcome: Result<PullRequestReviewGuideResult, Error>
+            do {
+                outcome = .success(try await shell.supervisor.request(PullRequestReviewGuide.readMethod, payload: ref.payload)
+                    .decode(as: PullRequestReviewGuideResult.self))
+            } catch { outcome = .failure(error) }
+            guard let self, let view, self.key == key else { return }
+            self.reading = false
+            switch outcome {
+            case .success(let r):
+                view.readError = nil
+                view.result = r
+                self.settle(r, view: view, toast: toast)
+                if r.running { self.startPolling(view, shell: shell, ref: ref, toast: toast) }
+            case .failure(let error):
+                // A failed read keeps the last good answer, whose running run can no longer be confirmed.
+                view.readError = PullRequestDetailBinding.failure(error, number: ref.number).1
+            }
+        }
+    }
+
+    func write(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef, toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard !view.starting, view.result?.running != true else { return }
+        view.starting = true
+        previousGuideAt = view.result?.guide?.generatedAt
+        if case .failed(_, let at, _) = view.result?.run { previousFailedAt = at } else { previousFailedAt = nil }
+        watching = true
+        let key = self.key
+        Task { [weak self, weak view] in
+            var failure: Error?
+            do { _ = try await shell.supervisor.request(PullRequestReviewGuide.generateMethod, payload: ref.payload) }
+            catch { failure = error }
+            guard let self, let view, self.key == key else { return }
+            view.starting = false
+            if let failure {
+                self.watching = false
+                toast("Could not start a review guide",
+                      PullRequestDetailBinding.failure(failure, number: ref.number).1, .error)
+                return
+            }
+            self.read(view, shell: shell, ref: ref, toast: toast)
+            self.startPolling(view, shell: shell, ref: ref, toast: toast)
+        }
+    }
+
+    /// Every 5 s while a run is going. A read still in flight skips the tick, since restarting it would starve a
+    /// read slower than the interval (5667e59b3e).
+    private func startPolling(_ view: PullRequestGuideView, shell: ShellSession, ref: PullRequestRef,
+                              toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
+        guard poll == nil else { return }
+        poll = Task { [weak self, weak view] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: self?.pollInterval ?? .seconds(5))
+                guard let self, let view, !Task.isCancelled else { return }
+                if !view.starting, view.result?.running == false, view.readError == nil { self.poll = nil; return }
+                if !self.reading { self.read(view, shell: shell, ref: ref, toast: toast) }
+            }
+        }
+    }
+
+    /// A run this client started ends: a toast when the user isn't looking at the guide.
+    private func settle(_ r: PullRequestReviewGuideResult, view: PullRequestGuideView,
+                        toast: (String, String?, ToastQueue.Kind) -> Void) {
+        guard watching, !r.running else { return }
+        var failure: String?
+        if case .failed(_, let at, let detail) = r.run, at != previousFailedAt { failure = detail }
+        let written = failure == nil && r.guide != nil && r.guide?.generatedAt != previousGuideAt
+        guard failure != nil || written else { return }
+        watching = false
+        poll?.cancel(); poll = nil
+        let looking = view.active && NSApp.isActive && view.window?.isKeyWindow == true
+        if looking { return }
+        if let failure { toast("Review guide failed", failure, .error) } else { toast("Review guide ready", nil, .success) }
+    }
 }

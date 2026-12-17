@@ -326,6 +326,9 @@ public final class DiffListView: DSView {
         reconfigureAll()
     }
 
+    /// The rows' height, for a list sized to its content instead of scrolled.
+    public var contentHeight: CGFloat { rowLayout.height }
+
     private func relayout() {
         let width = hostScrollView?.contentView.bounds.width ?? bounds.width
         var anchors: [Int: [DiffLayout.Anchor]] = [:]
