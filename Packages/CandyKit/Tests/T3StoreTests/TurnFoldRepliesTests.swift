@@ -42,6 +42,17 @@ struct TurnFoldRepliesTests {
         #expect(Self.retained(Self.reply("answer", structured), Self.watch) == ["answer"])
     }
 
+    /// #51708 (6360 turnFoldReplies.test.ts): one real tool call between a long answer and the sign-off.
+    @Test func keepsALongAnswerWhenOneToolCallSeparatesThem() {
+        let longAnswer = Self.reply("answer", "## Findings\n\n- \(Self.answerText)\n- \(Self.answerText)")
+        let edit = E.work(toolName: nil)
+        #expect(Self.retained(longAnswer, edit) == ["answer"])
+        // Server paging sees a long reply as this placeholder and must agree.
+        #expect(Self.retained(Self.reply("answer", String(repeating: "x", count: 400)), edit) == ["answer"])
+        #expect(Self.retained(longAnswer, edit, edit) == [])
+        #expect(Self.retained(Self.answer, edit) == [])
+    }
+
     @Test func asyncRepliesStayAndNeverEndTheTurn() {
         let asyncNote = Self.reply("async-note", "Background job finished.", delivery: "async")
         let trailing: [E] = [Self.answer, Self.watch, Self.reply("final", "Watching #25632."), asyncNote]

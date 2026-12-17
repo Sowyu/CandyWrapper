@@ -17,7 +17,7 @@ public struct ThreadMinimapItem: Equatable, Sendable {
                 // The attachment-only prompt is hidden in the thread, so the minimap shows nothing for it (timelineMinimapItems.ts at 4928).
                 let text = UserMessagePresentation.isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text
                 result.append(Self(id: row.id, rowIndex: index, userText: text))
-            } else if message.role == .assistant, !result.isEmpty, message.text.contains(where: { !$0.isWhitespace }) {
+            } else if message.role == .assistant, !message.sentToUser, !result.isEmpty, message.text.contains(where: { !$0.isWhitespace }) {
                 // A later wake that answers blank keeps the turn's reply (timelineMinimapItems.ts at 6347, #51614).
                 result[result.count - 1].assistantText = message.text
                 result[result.count - 1].assistantRowIndex = index

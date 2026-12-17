@@ -61,6 +61,19 @@ public enum ThreadFindText {
                 // ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
                 alternatives[decomposed] += #"(?![\p{M}ᅠ-ᇿힰ-퟿])"#
             }
+            if forms.count > 2, let last = String(utf16CodeUnits: folded, count: folded.count).unicodeScalars.last {
+                // `wholeCharacterEndFor` (6360, #58197): the typed mixed form ends on a whole character too. A mark
+                // continues only into marks, a final jamo into marks or finals, a vowel jamo into vowels or finals too.
+                let v = last.value
+                if (0x1160...0x11A7).contains(v) || (0xD7B0...0xD7CA).contains(v) {
+                    alternatives[0] += #"(?![\p{M}\x{1160}-\x{11FF}\x{D7B0}-\x{D7FF}])"#
+                } else if (0x11A8...0x11FF).contains(v) || (0xD7CB...0xD7FF).contains(v) {
+                    alternatives[0] += #"(?![\p{M}\x{11A8}-\x{11FF}\x{D7CB}-\x{D7FF}])"#
+                } else if last.properties.generalCategory == .nonspacingMark || last.properties.generalCategory == .spacingMark
+                            || last.properties.generalCategory == .enclosingMark {
+                    alternatives[0] += #"(?!\p{M})"#
+                }
+            }
             pattern = try? NSRegularExpression(pattern: anchor + "(?:" + alternatives.joined(separator: "|") + ")")
         }
         let compiled = Compiled(query: query, folded: folded, pattern: pattern)

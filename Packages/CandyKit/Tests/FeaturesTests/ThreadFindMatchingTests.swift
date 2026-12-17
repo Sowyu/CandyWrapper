@@ -18,6 +18,9 @@ import Testing
         ("café cafe cafétéria cafeteria".decomposedStringWithCanonicalMapping, "cafe", [6, 23]),
         ("le café".decomposedStringWithCanonicalMapping, "le cafe", []),
         ("ée\u{301}e", "ée", [1]),
+        // #58197 (6360): a query typed half composed, half decomposed ends on a whole character too.
+        ("ée\u{301}\u{302}", "ée\u{301}", []),
+        ("ée\u{301} x", "ée\u{301}", [0]),
         ("กิน नमस्ते ❤\u{FE0F}", "ก", [0]),
         ("กิน नमस्ते ❤\u{FE0F}", "नमस", [4]),
         ("กิน नमस्ते ❤\u{FE0F}", "❤", [11]),
