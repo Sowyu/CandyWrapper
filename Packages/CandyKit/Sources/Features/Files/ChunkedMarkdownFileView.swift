@@ -26,7 +26,9 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     private let source: String
     private let whole: Bool
     private(set) var chunks: [MarkdownChunks.Chunk] = []
-    private var definitions = ""
+    private var split = MarkdownChunks.Split(chunks: [], definitions: "", footnotes: nil)
+    /// The trailing footnotes section's source, when the file has footnotes.
+    private var section: String?
     private var heights: [CGFloat] = []
     /// The width each height was measured at; 0 while it is an estimate.
     private var measuredWidth: [CGFloat] = []
@@ -61,19 +63,23 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipMoved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         if whole {
-            take([MarkdownChunks.Chunk(text: text, lines: text.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 })], definitions: "")
+            take(MarkdownChunks.Split(chunks: [MarkdownChunks.Chunk(text: text, lines: text.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 })], definitions: "", footnotes: nil))
             return
         }
         addSubview(spinner)
         let math = ClientSettingsStore.shared.current.bool("mathRenderingEnabled")
         Task { [weak self] in
-            let split = await Task.detached(priority: .userInitiated) { MarkdownChunks.split(text) }.value
+            // FilePreviewPanel.tsx:1434 at 6360 splits with web's math HTML blocks on.
+            let split = await Task.detached(priority: .userInitiated) { MarkdownChunks.split(text, math: math, mathHtmlBlocks: true) }.value
             guard let self else { return }
-            self.take(split.chunks, definitions: split.definitions)
+            self.take(split)
             self.spinner.isHidden = true
             self.onReady?()
-            let pieces = split.chunks.indices.map { Self.pieceText(split.chunks, $0, split.definitions) }
-            let index = await Task.detached(priority: .utility) { MarkdownPiecesIndex.build(pieces, math: math, links: links) }.value
+            let rows = self.rowCount
+            let index = await Task.detached(priority: .utility) {
+                let pieces = (0..<rows).map { Self.piece(split, $0) }
+                return MarkdownPiecesIndex.build(pieces.map(\.text), modes: pieces.map(\.mode), math: math, links: links)
+            }.value
             self.indexed(index)
         }
     }
@@ -81,17 +87,44 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     required init?(coder: NSCoder) { fatalError() }
     isolated deinit { countTask?.cancel() }
 
-    private func take(_ chunks: [MarkdownChunks.Chunk], definitions: String) {
-        self.chunks = chunks
-        self.definitions = definitions
-        heights = chunks.map { CGFloat(max(1, $0.lines)) * Self.estimatedLine }
-        measuredWidth = Array(repeating: 0, count: chunks.count)
+    private func take(_ split: MarkdownChunks.Split) {
+        self.split = split
+        chunks = split.chunks
+        // Footnotes number across the file and show once, after the last piece (buildMarkdownFootnotesSection).
+        section = MarkdownChunks.footnotesSection(split.definitions, split.footnotes)?.text
+        heights = (0..<rowCount).map { CGFloat(max(1, lines(of: $0))) * Self.estimatedLine }
+        measuredWidth = Array(repeating: 0, count: rowCount)
         needsLayout = true
     }
 
-    private static func pieceText(_ chunks: [MarkdownChunks.Chunk], _ i: Int, _ definitions: String) -> String {
-        MarkdownChunks.withDefinitions(i == 0 ? MarkdownFrontmatter.mask(chunks[i].text) : chunks[i].text, definitions)
+    /// The pieces, then the footnotes section when the file has one.
+    var rowCount: Int { chunks.count + (section == nil ? 0 : 1) }
+
+    private func lines(of row: Int) -> Int {
+        row < chunks.count ? chunks[row].lines : section.map { $0.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 } } ?? 1
     }
+
+    /// What row `i` renders and how it shows footnotes (prepareMarkdownChunk, ChunkedMarkdown.tsx at 6360).
+    private static func piece(_ split: MarkdownChunks.Split, _ i: Int) -> (text: String, mode: MarkdownFootnotes.Mode?) {
+        guard i < split.chunks.count else {
+            return (MarkdownChunks.footnotesSection(split.definitions, split.footnotes)?.text ?? "", .only)
+        }
+        let chunk = i == 0 ? MarkdownFrontmatter.mask(split.chunks[i].text) : split.chunks[i].text
+        let prepared = MarkdownChunks.prepare(chunk, i, split.definitions, split.footnotes)
+        let mode: MarkdownFootnotes.Mode? = switch prepared.footnotesMode {
+        case .omit?: .omit
+        case .omitSeeded?: .omitSeeded
+        case nil: nil
+        }
+        return (prepared.text, mode)
+    }
+
+    private func piece(_ i: Int) -> (text: String, mode: MarkdownFootnotes.Mode?) {
+        if i == chunks.count, let section { return (section, .only) }
+        return Self.piece(split, i)
+    }
+
+    private func rowSource(_ row: Int) -> String { row < chunks.count ? chunks[row].text : section ?? "" }
 
     private func indexed(_ index: MarkdownPiecesIndex) {
         self.index = index
@@ -141,7 +174,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
         var changed = false
         var counts = false
         var y = Self.gap
-        for i in chunks.indices {
+        for i in 0..<rowCount {
             if y + heights[i] + Self.gap >= low, y <= high {
                 wanted.insert(i)
                 let made = live[i] == nil
@@ -179,7 +212,9 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
 
     private func document(_ i: Int) -> MarkdownDocument {
         let math = ClientSettingsStore.shared.current.bool("mathRenderingEnabled")
-        var doc = MarkdownDocument(parsing: Self.pieceText(chunks, i, definitions), math: math, headingIDs: false)
+        let (text, mode) = piece(i)
+        var doc = MarkdownDocument(parsing: text, math: math, headingIDs: false)
+        if let mode { doc.blocks = MarkdownFootnotes.applying(mode, to: doc.blocks) }
         if let ids = index?.headingIDs[i], !ids.isEmpty {
             var next = ids.makeIterator()
             doc.blocks = MarkdownFragments.assignHeadingIDs(doc.blocks) { _ in next.next() }
@@ -188,11 +223,11 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     }
 
     private func makeView(_ i: Int) -> NSView {
-        let chunk = chunks[i]
+        let text = rowSource(i)
         let view: NSView
-        if !whole, chunk.text.utf16.count > MarkdownChunks.largeChunkMaxChars {
+        if !whole, text.utf16.count > MarkdownChunks.largeChunkMaxChars {
             // One block this long (a huge fence or HTML block) is too slow to parse: its source, unwrapped.
-            let pre = NSTextField(labelWithString: chunk.text)
+            let pre = NSTextField(labelWithString: text)
             pre.font = DSFont.mono(12)
             pre.textColor = Themed.color(\.foreground)
             pre.lineBreakMode = .byClipping
@@ -205,7 +240,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
             markdown.windowsDrivePaths = links.windowsDrivePaths
             markdown.imageBaseDir = imageBase
             if whole {
-                markdown.setMarkdown(Self.pieceText(chunks, i, definitions))
+                markdown.setMarkdown(piece(i).text)
             } else {
                 markdown.document = document(i)
                 markdown.onFragment = { [weak self] in self?.followFragment($0) }
@@ -221,7 +256,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
 
     private func measure(_ view: NSView, _ i: Int, width: CGFloat) -> CGFloat {
         if let markdown = view as? MarkdownView { return markdown.height(forWidth: width) }
-        return CGFloat(chunks[i].lines) * 16
+        return CGFloat(lines(of: i)) * 16
     }
 
     /// Mounts piece `i` with its top at the viewport's.
@@ -240,11 +275,11 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
         guard !chunks.isEmpty else { return nil }
         let y = scroll.contentView.bounds.minY
         var top = Self.gap
-        for i in chunks.indices {
+        for i in 0..<rowCount {
             if top + heights[i] + Self.gap > y { return (i, y - top) }
             top += heights[i] + Self.gap
         }
-        return (chunks.count - 1, 0)
+        return (rowCount - 1, 0)
     }
 
     private var pendingPlace: (piece: Int, offset: CGFloat)?
@@ -253,7 +288,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     func restore(piece: Int, offset: CGFloat) {
         guard !chunks.isEmpty, bounds.width > 0 else { pendingPlace = (piece, offset); return }
         // The file may have got shorter since.
-        let piece = min(max(0, piece), chunks.count - 1)
+        let piece = min(max(0, piece), rowCount - 1)
         let clip = scroll.contentView
         for pass in 0..<2 {
             let y = max(0, min(top(of: piece) + offset, document.frame.height - clip.bounds.height))
@@ -349,14 +384,14 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
 
     private func countsChanged() {
         guard !findQuery.isEmpty else { present(); return }
-        find = find.withActive(from: firstInView(), rows: chunks.count, counted: counted)
+        find = find.withActive(from: firstInView(), rows: rowCount, counted: counted)
         sync()
     }
 
     private func step(_ direction: Int) {
         guard counted else { return }
         pendingReveal = true
-        find.active = find.step(direction, rows: chunks.count)
+        find.active = find.step(direction, rows: rowCount)
         sync()
     }
 
@@ -393,7 +428,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     }
 
     private func present() {
-        let (index, total) = find.position(rows: chunks.count)
+        let (index, total) = find.position(rows: rowCount)
         findBar?.present(query: findQuery, index: index, total: total, loading: !findQuery.isEmpty && !counted)
     }
 

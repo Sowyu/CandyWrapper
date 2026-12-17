@@ -78,9 +78,14 @@ struct MarkdownPiecesIndex: Sendable {
 
     /// `links` is what each piece's view resolves file chips with, so a piece below the viewport counts a chip by its
     /// label as the mounted piece does (`renderedMarkdownText` chips, 6360 ChunkedMarkdown.tsx:80-200, #50954, #51470).
-    static func build(_ pieces: [String], math: Bool, links: FileLinkBase = FileLinkBase()) -> MarkdownPiecesIndex {
+    /// `modes` says how each piece shows footnotes, so find and ids see what the piece's view draws.
+    static func build(_ pieces: [String], modes: [MarkdownFootnotes.Mode?] = [], math: Bool, links: FileLinkBase = FileLinkBase()) -> MarkdownPiecesIndex {
         var index = MarkdownPiecesIndex()
-        let docs = pieces.map { MarkdownDocument(parsing: $0, math: math, headingIDs: false).blocks }
+        let docs = pieces.enumerated().map { i, text in
+            let blocks = MarkdownDocument(parsing: text, math: math, headingIDs: false).blocks
+            guard i < modes.count, let mode = modes[i] else { return blocks }
+            return MarkdownFootnotes.applying(mode, to: blocks)
+        }
         var namer = MarkdownFragments.HeadingNamer(taken: docs.flatMap(MarkdownFragments.explicitIDs))
         for blocks in docs {
             var ids: [String] = []
