@@ -57,6 +57,8 @@ public struct VcsStatus: Codable, Hashable, Sendable {
     public var hasPrimaryRemote: Bool
     public var isDefaultRef: Bool
     public var refName: String?
+    /// The HEAD commit (6347 contracts git.ts, #56167). Absent from older servers.
+    public var headSha: String?
     public var hasWorkingTreeChanges: Bool
     public var workingTree: WorkingTree
     public var branchChanges: BranchChanges?
@@ -78,7 +80,7 @@ public struct VcsStatus: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case isRepo, sourceControlProvider, hasPrimaryRemote, isDefaultRef, refName, hasWorkingTreeChanges, workingTree, branchChanges
+        case isRepo, sourceControlProvider, hasPrimaryRemote, isDefaultRef, refName, headSha, hasWorkingTreeChanges, workingTree, branchChanges
         case hasUpstream, aheadCount, behindCount, aheadOfDefaultCount, pr
     }
 
@@ -89,6 +91,7 @@ public struct VcsStatus: Codable, Hashable, Sendable {
         hasPrimaryRemote = try c.decodeIfPresent(Bool.self, forKey: .hasPrimaryRemote) ?? false
         isDefaultRef = try c.decodeIfPresent(Bool.self, forKey: .isDefaultRef) ?? false
         refName = try c.decodeIfPresent(String.self, forKey: .refName)
+        headSha = try c.decodeIfPresent(String.self, forKey: .headSha)
         hasWorkingTreeChanges = try c.decodeIfPresent(Bool.self, forKey: .hasWorkingTreeChanges) ?? false
         workingTree = try c.decodeIfPresent(WorkingTree.self, forKey: .workingTree) ?? WorkingTree()
         branchChanges = try c.decodeIfPresent(BranchChanges.self, forKey: .branchChanges)

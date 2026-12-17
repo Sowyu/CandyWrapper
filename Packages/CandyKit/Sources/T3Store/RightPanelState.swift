@@ -288,6 +288,15 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     /// The subagents the Subagents panel has been offered for, comma joined (`proactiveSubagentsKey`, 6316
     /// rightPanelStore.ts:175, 1070-1097). Once the user closes the panel it stays closed for them. Nil in older saves.
     public var proactiveSubagentsKey: String?
+    /// The file tab opened as a preview (`tabMode: "preview"`, 6347 rightPanelStore.ts, #49834): browsing the Files
+    /// tree reuses it until the user keeps it. Nil in older saves and while every file tab is kept.
+    public var previewFileId: String?
+
+    /// `isPreviewFileSurface`.
+    public func isPreviewFile(_ id: String) -> Bool { id == previewFileId && surfaces.contains { $0.id == id } }
+
+    /// `keepFile`: the preview tab becomes an ordinary one.
+    public mutating func keepFile(_ id: String) { if previewFileId == id { previewFileId = nil } }
 
     /// `openProactive` for subagents (rightPanelStore.ts:1070-1097 at 6316) with Redesign's rules: subagents the panel
     /// was offered for never reopen it, a panel already showing the tab keeps what the user has, and the tab comes to
@@ -446,8 +455,9 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     }
 
     /// `openFile` (rightPanelStore.ts:690-723): "." is the explorer; a file tab replaces the
-    /// standalone explorer, keeps its place when already open and counts one more reveal.
-    public mutating func openFile(_ requestedPath: String, line: Int? = nil) {
+    /// standalone explorer, keeps its place when already open and counts one more reveal. With `preview` (6347
+    /// `tabMode: "preview"`, #49834) a new file takes the preview tab's place, and a kept tab stays kept.
+    public mutating func openFile(_ requestedPath: String, line: Int? = nil, preview: Bool = false) {
         if requestedPath == "." { upsert(.files); return }
         var path = requestedPath
         let isDriveRoot = path.range(of: #"^[A-Za-z]:/+$"#, options: .regularExpression) != nil
@@ -460,7 +470,17 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         var previous = 0
         if let existing = kept.first(where: { $0.id == id }), case .file(_, _, let count) = existing { previous = count }
         let surface = RightPanelSurface.file(path: path, revealLine: line.map { max(1, $0) }, revealRequestId: previous + 1)
-        surfaces = kept.contains(where: { $0.id == id }) ? kept.map { $0.id == id ? surface : $0 } : kept + [surface]
+        let existing = kept.contains(where: { $0.id == id })
+        let asPreview = preview && (!existing || isPreviewFile(id))
+        if existing {
+            surfaces = kept.map { $0.id == id ? surface : $0 }
+        } else if asPreview, let slot = kept.firstIndex(where: { isPreviewFile($0.id) }) {
+            surfaces = kept
+            surfaces[slot] = surface
+        } else {
+            surfaces = kept + [surface]
+        }
+        if asPreview { previewFileId = id } else if previewFileId == id { previewFileId = nil }
         isOpen = true
         activeSurfaceId = id
     }
@@ -522,6 +542,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
     public mutating func move(_ id: String, to index: Int) {
         guard let from = surfaces.firstIndex(where: { $0.id == id }), from != index, surfaces.indices.contains(index) else { return }
         surfaces.insert(surfaces.remove(at: from), at: index)
+        keepFile(id) // A moved preview tab is kept (6347 moveSurfaces).
     }
 
     /// `activateSurface`.
@@ -572,6 +593,7 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         let insert = rest.firstIndex(where: { $0.id == targetId })! + (first < target ? 1 : 0)
         rest.insert(contentsOf: block, at: insert)
         surfaces = rest
+        if let preview = previewFileId, moving.contains(preview) { previewFileId = nil }
     }
 
     /// `closeOtherSurfaces`.

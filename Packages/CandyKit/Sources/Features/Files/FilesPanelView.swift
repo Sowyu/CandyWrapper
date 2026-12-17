@@ -19,10 +19,15 @@ public final class FilesPanelView: DSView {
     public var onLoad: (@MainActor ([String]) -> Void)?
     /// The search text changed; the owner runs `projects.searchEntries` and calls `setSearchResults`.
     public var onSearch: (@MainActor (String) -> Void)?
-    /// A file row was clicked.
+    /// A file row was clicked: the owner opens it in the preview tab.
     public var onOpenFile: (@MainActor (String) -> Void)? {
         get { treeView.onOpenFile }
         set { treeView.onOpenFile = newValue }
+    }
+    /// A file row was double clicked: its preview tab is kept.
+    public var onKeepFile: (@MainActor (String) -> Void)? {
+        get { treeView.onKeepFile }
+        set { treeView.onKeepFile = newValue }
     }
     /// Refresh: reload every listed folder.
     public var onRefresh: (@MainActor () -> Void)?
@@ -244,6 +249,7 @@ public final class FileTreeView: DSView {
     public var model = FileTreeModel() { didSet { reload() } }
     var onLoad: (@MainActor ([String]) -> Void)?
     var onOpenFile: (@MainActor (String) -> Void)?
+    var onKeepFile: (@MainActor (String) -> Void)?
     var onModelChange: (@MainActor () -> Void)?
     /// The open file, drawn selected (`selectedPath`).
     public var selectedPath: String? { didSet { if selectedPath != oldValue { reconfigureAll() } } }
@@ -323,7 +329,7 @@ public final class FileTreeView: DSView {
     private func dequeue() -> FileTreeRowView {
         if let v = pool.popLast() { v.isHidden = false; return v }
         let v = FileTreeRowView()
-        v.onClick = { [weak self] row in self?.clicked(row) }
+        v.onClick = { [weak self] row, clicks in self?.clicked(row, clicks: clicks) }
         v.onContextMenu = { [weak self] path, view, event in self?.onContextMenu?(path, view, event) }
         v.onDragPayload = { [weak self] path in self?.onDragPayload?(path) }
         addSubview(v)
@@ -336,11 +342,14 @@ public final class FileTreeView: DSView {
         pool.append(v)
     }
 
-    private func clicked(_ row: FileTreeModel.Row) {
+    private func clicked(_ row: FileTreeModel.Row, clicks: Int = 1) {
         if row.isDirectory {
             if model.search != nil, !(model.search?.query.isEmpty ?? true) { return }
             let need = model.toggle(row.path)
             if let need { model.loading.insert(need); onLoad?([need]) } else { reload() }
+        } else if clicks > 1 {
+            // A double click keeps the preview tab the first click opened (FileBrowserPanel.tsx at 6347, #49834).
+            onKeepFile?(row.path)
         } else {
             selectedPath = row.path
             onOpenFile?(row.path)
@@ -372,7 +381,7 @@ final class FileTreeRowView: DSView {
     private var selected = false
     private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     var guidesVisible = false { didSet { guides.forEach { $0.opacity = guidesVisible ? 0.75 : 0 } } }
-    var onClick: ((FileTreeModel.Row) -> Void)?
+    var onClick: ((FileTreeModel.Row, Int) -> Void)?
     var onContextMenu: ((String, NSView, NSEvent) -> Void)?
     var onDragPayload: ((String) -> String?)?
     private var tracking: NSTrackingArea?
@@ -500,7 +509,7 @@ final class FileTreeRowView: DSView {
     override func mouseUp(with event: NSEvent) {
         defer { downPoint = nil }
         guard downPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onClick?(row)
+        onClick?(row, event.clickCount)
     }
 }
 

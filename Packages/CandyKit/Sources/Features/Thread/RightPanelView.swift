@@ -119,6 +119,8 @@ final class RightPanelView: DSView {
     var onCloseToRight: ((String) -> Void)?
     var onCloseAll: (() -> Void)?
     var onCopyPath: ((String) -> Void)?
+    /// Keep a preview file tab, by surface id.
+    var onKeepFile: ((String) -> Void)?
     /// Close or move a shift-click range of tabs (`onCloseSelectedSurfaces`, `onMoveSurfaces`, #43946).
     var onCloseSelected: (([String]) -> Void)?
     var onMoveSelected: (([String], String) -> Void)?
@@ -225,6 +227,7 @@ final class RightPanelView: DSView {
             if surface.deviceTarget != nil {
                 tab.onRename = { [weak self] value in self?.onRenameDevice?(surface.id, value) }
             }
+            if state.isPreviewFile(surface.id) { tab.onKeep = { [weak self] in self?.onKeepFile?(surface.id) } }
             tab.close.action = { [weak self] in self?.onClose?(surface.id) }
             tab.onMenu = { [weak self, weak tab] event in if let tab { self?.showTabMenu(surface, tab: tab, event: event) } }
             tab.onMiddleClick = { [weak self] in self?.onClose?(surface.id) }
@@ -362,6 +365,11 @@ final class RightPanelView: DSView {
                 (tab as? PanelTabView)?.beginRename()
             }
             items.append(rename)
+        }
+        if state.isPreviewFile(surface.id) {
+            var keep = MenuItem("Keep open")
+            keep.action = { [weak self] in self?.onKeepFile?(surface.id) }
+            items.append(keep)
         }
         if let path = surface.filePath {
             var copy = MenuItem("Copy path")
@@ -668,6 +676,10 @@ final class PanelTabView: DSView {
     private let title: LabelView
     private var renameInput: InputView?
     var onRename: ((String) -> Void)?
+    /// A preview file tab: its title is italic and a double click keeps it (RightPanelTabs.tsx at 6347, #49834).
+    var onKeep: (() -> Void)? {
+        didSet { title.font = onKeep == nil ? DSFont.ui(12) : NSFontManager.shared.convert(DSFont.ui(12), toHaveTrait: .italicFontMask) }
+    }
     var isActive = true { didSet { restyle() } }
     /// In a shift-click range: `bg-primary/15 ring-1 ring-inset ring-primary/50 hover:bg-primary/20` (#43946).
     var isSelected = false { didSet { if isSelected != oldValue { restyle() } } }
@@ -775,7 +787,8 @@ final class PanelTabView: DSView {
         press = nil
         pressShift = event.modifierFlags.contains(.shift)
         // A shift double-click extends the range instead of renaming a device tab.
-        if event.clickCount == 2, !pressShift, onRename != nil { beginRename() }
+        if event.clickCount == 2, !pressShift, let onKeep { onKeep(); press = event.locationInWindow }
+        else if event.clickCount == 2, !pressShift, onRename != nil { beginRename() }
         else if event.modifierFlags.contains(.control) { onMenu?(event) } else { press = event.locationInWindow }
     }
     override func keyDown(with event: NSEvent) {

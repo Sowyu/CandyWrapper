@@ -1141,6 +1141,7 @@ public final class ThreadPanelView: DSView {
             if kind == .sideChat { self?.onAddSideChat?(); return }
             self?.mutatePanel { $0.open(kind); return [] }
         }
+        rightPanel.onKeepFile = { [weak self] id in self?.mutatePanel { $0.keepFile(id); return [] } }
         rightPanel.onCopyPath = { path in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(path, forType: .string)

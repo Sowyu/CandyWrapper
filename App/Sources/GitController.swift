@@ -267,7 +267,11 @@ final class GitController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
+    /// Git's HEAD commit, or its branch from an older server: Files reloads when it moves.
+    var onHeadChange: ((String?) -> Void)?
+
     private func statusChanged() {
+        onHeadChange?(status?.headSha ?? status?.refName)
         syncLiveBranch()
         panel.lazyDiffPanel.loaded?.gitStatusChanged(revision: GitActionsLogic.statusRevision(status))
         render()
