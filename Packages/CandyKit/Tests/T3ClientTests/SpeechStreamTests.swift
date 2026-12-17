@@ -20,7 +20,15 @@ struct SpeechStreamTests {
         }
         var sent: [URLSessionWebSocketTask.Message] { lock.withLock { _sent } }
         func reply(_ json: String) { push.yield(.string(json)) }
-        func send(_ message: URLSessionWebSocketTask.Message) async throws { lock.withLock { _sent.append(message) } }
+        /// Holds the first audio frame back, so a later frame would overtake it.
+        var slowFirstChunk = false
+        func send(_ message: URLSessionWebSocketTask.Message) async throws {
+            if slowFirstChunk, case .data = message {
+                slowFirstChunk = false
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            lock.withLock { _sent.append(message) }
+        }
         func receive() async throws -> URLSessionWebSocketTask.Message {
             guard let next = await iterator.next() else { throw SpeechStream.Failure.closed }
             return next
@@ -80,6 +88,22 @@ struct SpeechStreamTests {
         await #expect(throws: SpeechStream.Failure.environment("Live transcription failed. Please try recording again.")) {
             try await stream.finish()
         }
+    }
+
+    @Test func framesKeepTheirOrderWhenOneIsSlow() async throws {
+        let socket = FakeSocket()
+        socket.slowFirstChunk = true
+        let stream = SpeechStream(socket: socket, options: .object([:]), pcm16: false, partialText: false)
+        socket.reply(#"{"type":"ready"}"#)
+        await Self.settle()
+        stream.feed([Float](repeating: 0.1, count: 20_000))
+        let final = Task { try await stream.finish() }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(dataSizes(socket) == [64_000, 16_000])
+        #expect(strings(socket).last == #"{"type":"finish"}"#)
+        if case .string = socket.sent.last {} else { Issue.record("finish went out before the audio") }
+        stream.cancel()
+        await #expect(throws: SpeechStream.Failure.closed) { try await final.value }
     }
 
     @Test func anUpdateWithoutAChunkInFlightIsAProtocolError() async throws {

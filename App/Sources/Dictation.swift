@@ -254,8 +254,8 @@ final class DictationSession {
     private func transcribe() {
         let owner = ownerKey
         set(.transcribing)
+        // Kept in `self.stream` too, so Escape while it transcribes closes the socket.
         let stream = self.stream
-        self.stream = nil
         let body = Speech.request(samples: samples, options: Speech.options(ClientSettingsStore.shared.current))
         work = Task { [weak self] in
             guard let self else { return }

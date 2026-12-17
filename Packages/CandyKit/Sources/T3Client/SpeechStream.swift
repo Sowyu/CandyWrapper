@@ -40,6 +40,7 @@ public final class SpeechStream {
     private var waiter: CheckedContinuation<String, Error>?
     private var reader: Task<Void, Never>?
     private var stall: Task<Void, Never>?
+    private var lastSend: Task<Void, Never>?
 
     /// `pcm16` when the status says `supportsStreamPcm16`; `partialText: false` asks for acknowledgements only.
     public init(socket: Socket, options: JSONValue, pcm16: Bool, partialText: Bool,
@@ -110,8 +111,10 @@ public final class SpeechStream {
 
     private func send(_ message: URLSessionWebSocketTask.Message) {
         armStall()
-        let socket = socket
-        Task { [weak self] in
+        let socket = socket, previous = lastSend
+        // Each frame waits for the one before it: two sends started side by side can reach the socket in either order.
+        lastSend = Task { [weak self] in
+            await previous?.value
             do { try await socket.send(message) } catch { self?.fail(.closed) }
         }
     }
