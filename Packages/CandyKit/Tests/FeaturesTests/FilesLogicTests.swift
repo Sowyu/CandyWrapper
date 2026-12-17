@@ -231,7 +231,25 @@ struct FilePickerHighlightTests {
     }
     @Test func dottedCapitalI() {
         #expect(indices("icons/İ-logo.svg", "logo") == [[2, 3, 4, 5], [8, 9, 10, 11]])
-        #expect(indices("icons/İ-logo.svg", "İ") == [[0], [0, 6]])
+        // The path bolds the name's match, not the first letter it finds in a folder name (#57924).
+        #expect(indices("icons/İ-logo.svg", "İ") == [[0], [6]])
+    }
+
+    /// 6347 ProjectFilePicker.logic.ts and its test (#55652, #57923, #57924).
+    static let cases6347: [(String, String, [[Int]])] = [
+        ("src/TestFlags.tsx", "tsfl", [[0, 2, 4, 5], [4, 6, 8, 9]]),
+        ("src/s/x/s.ts", "s", [[0], [8]]),
+        ("docs/ΣΟΦΙΑΣ.md", "σοφιας", [[0, 1, 2, 3, 4, 5], [5, 6, 7, 8, 9, 10]]),
+        ("docs/ΣΟΦΙΑΣ.md", "σοφιασ", [[0, 1, 2, 3, 4, 5], [5, 6, 7, 8, 9, 10]]),
+        ("a/👍🏽.md", "👍", [[0, 1, 2, 3], [2, 3, 4, 5]]),
+        ("a/किताबें.txt", "क", [[0, 1], [2, 3]]),
+        ("a/café.md", "cafe", [[0, 1, 2, 3], [2, 3, 4, 5]]),
+        ("a/cafe\u{301}.md", "cafe", [[0, 1, 2, 3, 4], [2, 3, 4, 5, 6]]),
+        ("a/cafe.md", "café", [[0, 1, 2, 3], [2, 3, 4, 5]]),
+    ]
+    @Test(arguments: cases6347)
+    func highlightsLike6347(_ path: String, _ query: String, _ expected: [[Int]]) {
+        #expect(indices(path, query) == expected)
     }
     @Test func emojiStayWhole() {
         #expect(indices("notes/📁-🔥.md", "🔥") == [[3, 4], [9, 10]])
