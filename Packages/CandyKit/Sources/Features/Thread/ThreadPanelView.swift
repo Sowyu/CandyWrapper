@@ -2752,7 +2752,6 @@ public final class ThreadPanelView: DSView {
             : ((rightPanelOpen ? panelWidth : panelGhost?.bounds.width ?? 0) * panelSlide.value * scale).rounded() / scale
         let chat = sheet ? bounds.width : max(0, bounds.width - shownPanel)
         rightPanelBackdrop.isHidden = !sheet || !rightPanelOpen
-        rightPanelBackdrop.frame = bounds
         let ditherHeader = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         // Dither's panel sits under the tab strip band, so the timeline reaches up past the panel's top to the
         // window's edge and its rows slide on under the band (the user: "my stuff is still getting covered").
@@ -2767,6 +2766,11 @@ public final class ThreadPanelView: DSView {
         let margin = card ? RedesignTokens.Space.s : 0
         let panelTop: CGFloat = card ? margin - above : 0
         rightPanel.isCard = card
+        // The dimming covers the whole thread, which in Redesign starts above this view: at the inset card's top, with
+        // its corners, or at the window's edge.
+        let dimTop = inset ? panelTop : -above
+        rightPanelBackdrop.frame = NSRect(x: 0, y: dimTop, width: bounds.width, height: bounds.height - dimTop)
+        rightPanelBackdrop.layer?.cornerRadius = inset ? RedesignTokens.Radius.panel : 0
         rightPanelBackdrop.layer?.zPosition = sheet ? 20 : 0
         rightPanel.layer?.zPosition = sheet ? 21 : 0
         rightPanel.isSheet = sheet
