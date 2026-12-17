@@ -666,8 +666,11 @@ public final class PullRequestDetailView: DSView {
             b.action = { [weak self] in self?.onAction?("ready", nil) }
             primary = b
         case "enable-auto-merge":
-            let normal = "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel(method).lowercased()))"
-            primary = confirmButton("enable-auto-merge", method: method, normal: normal, armed: "Confirm auto-merge?", pending: "Enabling...")
+            // The button reads "Auto-merge"; its tooltip and name keep the method (#57405).
+            let full = "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel(method).lowercased()))"
+            let b = confirmButton("enable-auto-merge", method: method, normal: "Auto-merge", armed: "Confirm auto-merge?", pending: "Enabling...")
+            if b.title == "Auto-merge" { b.setAccessibilityLabel(full); b.setTooltip(full) }
+            primary = b
         case "auto-merge-armed":
             let label = d.autoMergeMethod.map { "Auto-merge (\(PullRequestDetailLogic.mergeMethodLabel($0).lowercased()))" } ?? "Auto-merge"
             let badge = BadgeView(label, variant: .info, size: .control, icon: .gitMerge)

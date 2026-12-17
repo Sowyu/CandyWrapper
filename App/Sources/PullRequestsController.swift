@@ -108,7 +108,10 @@ final class PullRequestDetailBinding {
             self?.environmentId = nil
             self?.target = nil
             view.preferredMergeMethod = UserDefaults.standard.string(forKey: Self.mergeMethodKey) ?? "merge"
-            view.onTab = { [weak self] tab in if tab == .code { self?.loadCode() } }
+            view.onTab = { [weak self] tab in
+                if let key = self?.tabKey { self?.tabByPullRequest[key] = tab }
+                if tab == .code { self?.loadCode() }
+            }
             view.onRetry = { [weak self] in self?.reload(invalidate: false) }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
@@ -212,7 +215,8 @@ final class PullRequestDetailBinding {
         view.titleSaving = false
         view.bodySaving = false
         view.commentSaving = false
-        view.tab = .summary
+        // Each pull request keeps the tab it was left on (#46121).
+        view.tab = tabKey.flatMap { tabByPullRequest[$0] } ?? .summary
         view.currentMergeMethod = nil
         view.linkedThreadCount = nil
         view.linkedThreadsFailed = false
@@ -241,6 +245,10 @@ final class PullRequestDetailBinding {
 
     /// A link waiting for the detail before it jumps.
     private var pendingReveal: String?
+    /// The detail tab per shown pull request, for this session (`pageDetailTabs`, guideRunStore.ts).
+    // ponytail: grows by one small entry per pull request opened, cap it if sessions open thousands
+    private var tabByPullRequest: [String: PullRequestDetailView.Tab] = [:]
+    private var tabKey: String? { environmentId.flatMap { env in target.map { "\(env)\n\($0.surfaceId)" } } }
 
     /// `followLink` (4928 PullRequestDetailPanel.tsx:501-512): the tab and place a link names, and a
     /// diff permalink's commit scope.

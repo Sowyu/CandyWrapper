@@ -961,6 +961,8 @@ final class PullRequestRowView: DSView, NSDraggingSource {
         beginDraggingSession(with: [item], event: event, source: self)
     }
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    /// `PULL_REQUEST_PAGE_ROW_CLASS`: `cursor-pointer` (PullRequestListRow.tsx at 6347, #46553).
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func mouseUp(with event: NSEvent) {
         guard !dragged else { return }
         let p = convert(event.locationInWindow, from: nil)

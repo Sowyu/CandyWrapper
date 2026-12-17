@@ -40,4 +40,16 @@ struct SettingsBehaviorRuntimeTests {
         #expect(update("r", 0, nil) == .none)
         #expect(update(nil, 1, "ready") == .none)
     }
+    /// useProactivePanels.browser.test.tsx at 6347 (#52685): a pull request opened once stays closed on revisit.
+    @Test func proactivePullRequestOpensOncePerThread() {
+        var state = SettingsProactivePanels()
+        func show(_ thread: String, _ target: String?) -> SettingsProactivePanels.Action {
+            state.update(thread: thread, running: nil, settled: nil, completed: false, linkedTarget: target,
+                         revision: 0, enabled: true, checkpointStatus: nil, fileCount: 0, changedLines: 0, isRepository: true, activeSurface: nil)
+        }
+        #expect(show("a", "pr1") == .pullRequest)
+        #expect(show("b", nil) == .none)
+        #expect(show("a", "pr1") == .none)
+        #expect(show("a", "pr2") == .pullRequest)
+    }
 }

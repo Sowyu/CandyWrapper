@@ -51,6 +51,9 @@ struct VcsTests {
                                              filePaths: ["a"], threadId: "t", projectId: nil)
                 == .object(["actionId": .string("id"), "cwd": .string("/r"), "action": .string("commit_push_pr"), "commitMessage": .string("m"),
                             "featureBranch": .bool(true), "filePaths": .array([.string("a")]), "threadId": .string("t")]))
+        // A confirmed default-branch push names the branch it was confirmed for (#47392).
+        #expect(VcsRPC.runStackedActionInput(actionId: "id", cwd: "/r", action: .push, expectedBranch: "main")
+                == .object(["actionId": .string("id"), "cwd": .string("/r"), "action": .string("push"), "expectedBranch": .string("main")]))
         #expect(VcsRPC.summaryStatusInput(cwd: "/r")
                 == .object(["cwd": .string("/r"), "includeRemote": .bool(false), "omitWorkingTreeFiles": .bool(true)]))
         #expect(VcsRPC.refreshStatusWithoutResult(cwd: "/r") == .object(["cwd": .string("/r"), "omitResult": .bool(true)]))

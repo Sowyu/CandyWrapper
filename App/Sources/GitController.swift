@@ -1080,7 +1080,7 @@ final class GitController {
     /// `runGitActionWithToast` (GitActionsControl.tsx:1322-1460): confirms on the default ref first, then streams
     /// `git.runStackedAction` and shows its progress in the split button.
     private func runAction(_ action: GitStackedAction, commitMessage: String? = nil, featureBranch: Bool = false,
-                           filePaths: [String]? = nil, skipDefaultPrompt: Bool = false) {
+                           filePaths: [String]? = nil, skipDefaultPrompt: Bool = false, expectedBranch: String? = nil) {
         guard let target, let shell, running == nil else { return }
         let isDefault = featureBranch ? false : status?.isDefaultRef ?? false
         if !skipDefaultPrompt, GitActionsLogic.requiresDefaultBranchConfirmation(action, isDefaultRef: isDefault), let branch = status?.refName {
@@ -1093,7 +1093,7 @@ final class GitController {
         render()
         let payload = VcsRPC.runStackedActionInput(
             actionId: UUID().uuidString.lowercased(), cwd: target.cwd, action: action, commitMessage: commitMessage,
-            featureBranch: featureBranch, filePaths: filePaths, threadId: target.threadId?.localId.rawValue,
+            featureBranch: featureBranch, expectedBranch: expectedBranch, filePaths: filePaths, threadId: target.threadId?.localId.rawValue,
             projectId: target.isDraft ? EnvironmentScope.localId(of: target.projectId.rawValue) : nil)
         let key = statusKey
         Task { [weak self] in
@@ -1169,7 +1169,7 @@ final class GitController {
         d.abort.action = { [weak host] in host?.close() }
         d.proceed.action = { [weak self, weak host] in
             host?.close()
-            self?.runAction(action, commitMessage: commitMessage, filePaths: filePaths, skipDefaultPrompt: true)
+            self?.runAction(action, commitMessage: commitMessage, filePaths: filePaths, skipDefaultPrompt: true, expectedBranch: branch)
         }
         d.featureBranch.action = { [weak self, weak host] in
             host?.close()

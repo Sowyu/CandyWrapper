@@ -295,6 +295,8 @@ struct PullRequestWriteTests {
         #expect(PullRequestWriteLogic.filterLabels([PullRequestLabelCandidate(name: "cafe\u{301}", color: nil, description: nil, isApplied: false)], query: "caf\u{e9}").count == 1)
         #expect(SearchFold.fold("T\u{ec}m \u{141}\u{f3}d\u{17a} Stra\u{df}e") == "tim lodz strasse")
         #expect(SearchFold.fold("\u{304c}") == "\u{304c}")
+        // #46412: "ΟΔΟΣ" and "οδος" fold alike.
+        #expect(SearchFold.contains("ΟΔΟΣ", "οδος") && SearchFold.contains("οδος", "ΟΔΟΣ"))
         #expect(PullRequestWriteLogic.linkMenuItems(canOpenInPreview: false, threadLinkAction: "link-to-thread").map(\.label)
                 == ["Link to thread", "Open in system browser", "Copy Link"])
         #expect(PullRequestWriteLogic.linkMenuItems(canOpenInPreview: true, threadLinkAction: nil).first?.label == "Open in integrated browser")

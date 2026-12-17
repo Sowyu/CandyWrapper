@@ -23,6 +23,8 @@ public enum SearchFold {
         if text.allSatisfy(\.isASCII) { return text.lowercased() }
         var out = ""
         for ch in text.lowercased().precomposedStringWithCanonicalMapping {
+            // Both Greek sigma forms match, as `lowercased` turns a typed Σ into σ (#46412).
+            if ch == "ς" { out.append("σ"); continue }
             guard let first = ch.unicodeScalars.first, isLatin(first) else { out.append(ch); continue }
             if let mapped = latinFolds[ch] { out += mapped; continue }
             let kept = String(ch).decomposedStringWithCompatibilityMapping.unicodeScalars.filter { !(0x300...0x36f).contains($0.value) }

@@ -95,6 +95,15 @@ public enum IssueListLogic {
         "\(e.projectId)\u{0}\(e.host.lowercased())\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
     }
 
+    /// `isSelectedIssueRow` (issueParams.ts at 6347, #46261): `selectedKey` is the environment and `entryKey`, and a
+    /// selection with no host names the issue on its public host.
+    public static func isSelected(_ selectedKey: String?, environmentId: String, entry e: IssueListEntry) -> Bool {
+        guard let selectedKey else { return false }
+        return [e.host.lowercased(), ""].contains { host in
+            selectedKey == "\(environmentId)\u{0}\(e.projectId)\u{0}\(host)\u{0}\(e.scope.lowercased())\u{0}\(e.key)"
+        }
+    }
+
     /// `issueTrackerKey` (issueList.ts:37-39).
     public static func trackerKey(_ t: IssueTrackerSummary) -> String { "\(t.tracker) \(t.host.lowercased())" }
 

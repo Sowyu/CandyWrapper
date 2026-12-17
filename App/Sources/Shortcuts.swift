@@ -174,6 +174,8 @@ final class Shortcuts {
         onKeyDown?()
         // A shortcut recorder takes every key while it captures.
         if (window?.firstResponder as? ShortcutCaptureResponder)?.isCapturing == true { return false }
+        // A key that an input method is composing with is the IME's, not a shortcut (dispatcher.ts `isComposing`, #48010).
+        if let input = window?.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
         // A focused agent page or file preview keeps its keys, as a focused iframe does in T3. An HTML render passes
         // app shortcuts back itself (`run(_:)`, BrowserDocumentFrame.tsx in 3105).
         if ThreadWebFrames.holdKeyboard(in: window) { return false }
