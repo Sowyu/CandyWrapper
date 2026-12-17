@@ -158,7 +158,11 @@ public final class IconView: NSView {
     private func relayout() {
         let vb = definition.viewBox
         let w = bounds.width, h = bounds.height
-        guard w > 0, h > 0, vb.width > 0, vb.height > 0 else { return }
+        guard w > 0, h > 0, vb.width > 0, vb.height > 0 else {
+            // A caller folds an icon away with a zero frame; the last path would still draw, since nothing clips it.
+            withoutActions { for s in shapes { s.layer.path = nil } }
+            return
+        }
         let box = min(w, h)
         let glyph = usesDitherGlyph ? Self.ditherGlyphSize(box: box) : box
         let scale = usesDitherGlyph ? glyph / max(vb.width, vb.height) : min(w / vb.width, h / vb.height)

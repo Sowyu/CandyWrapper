@@ -83,4 +83,13 @@ struct IconTests {
         #expect(CGImageDestinationFinalize(dest))
         print("icon contact sheet:", url.path)
     }
+
+    /// A zero frame folds an icon away; it draws again at its next size.
+    @MainActor @Test func anEmptyFrameDrawsNothing() {
+        let view = IconView(name: .check, size: 16)
+        view.frame = .zero
+        #expect(view.shapeLayers.allSatisfy { $0.path == nil })
+        view.frame = NSRect(x: 0, y: 0, width: 14, height: 14)
+        #expect(!view.shapeLayers.isEmpty && view.shapeLayers.allSatisfy { $0.path != nil })
+    }
 }

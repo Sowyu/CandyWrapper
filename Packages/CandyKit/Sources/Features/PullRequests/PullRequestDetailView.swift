@@ -1427,13 +1427,11 @@ public final class PullRequestDetailView: DSView {
         condensedBaseFreshness.headerHidden = !condensed
         var y: CGFloat = 28 + 4
         if condensed {
-            for v in fold { v.frame = .zero }
-            baseWarning.frame = .zero
-            baseFreshness.frame = .zero
-            authorLink.frame = .zero
+            for v in fold + [baseWarning, baseFreshness, authorLink] { v.frame = .zero }
             layoutCondensedRow(y: 28 + 4, width: w)
             y = 28 + Self.condensedRowHeight
         } else {
+            condensedRule.isHidden = true
             if titleDraft != nil {
                 titleInput.frame = NSRect(x: 16, y: y, width: max(0, w - 32), height: 28)
                 let sw = ceil(titleSave.intrinsicContentSize.width), cw = ceil(titleCancel.intrinsicContentSize.width)
