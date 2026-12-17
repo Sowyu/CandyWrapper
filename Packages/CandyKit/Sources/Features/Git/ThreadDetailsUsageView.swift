@@ -18,6 +18,8 @@ public struct ThreadDetailsUsageRow: Equatable, Sendable {
     public var opensUsage = false
     /// A weekly window, which a folded group header names (6316 ThreadDetailsUsage.tsx:124-132).
     public var weekly = false
+    /// Only the folded header shows it; opened, its per-account rows stand in for it.
+    public var foldedOnly = false
     public init(label: String, fill: Double?, tone: Tone?, tick: Double? = nil, value: String, tooltip: [String],
                 muted: Bool = false, opensUsage: Bool = false) {
         self.label = label; self.fill = fill; self.tone = tone; self.tick = tick; self.value = value; self.tooltip = tooltip
@@ -103,7 +105,29 @@ public struct ThreadDetailsUsageRow: Equatable, Sendable {
         let quotas = UsageLimitsLogic.threadHttpQuotas(instanceId: instanceId, sources: sources)
         var rows: [ThreadDetailsUsageRow] = []
         switch resolved {
-        case .pool(let windows): rows = windows.map { pool($0, nowMs: nowMs, showUsed: showUsed) }
+        case .pool(let windows):
+            let driver = providers.first { $0.instanceId.rawValue == instanceId }?.driver
+            rows = windows.flatMap { w -> [ThreadDetailsUsageRow] in
+                var row = pool(w, nowMs: nowMs, showUsed: showUsed)
+                row.weekly = w.kind == "weekly" && (driver != "claudeAgent" || w.id == "seven_day")
+                // A weekly pool over several accounts folds to their average, each account counted once, and opens
+                // to one row per account (6347 ThreadDetailsUsage.tsx:414-438, #55339).
+                let members = w.kind == "weekly" && w.columns.count > 1 ? w.members : []
+                guard !members.isEmpty else { return [row] }
+                let used = members.reduce(0.0) { $0 + ($1.window?.usedPercent ?? 0) } / Double(members.count)
+                let left = Int((100 - used).rounded())
+                let shown = UsageLimitsLogic.displayPercent(left, showUsed: showUsed)
+                row.fill = Double(shown); row.value = "\(shown)%"; row.tone = tone(left)
+                row.foldedOnly = true
+                // ponytail: the account shows as text after the label; T3 draws an email as its initials chip.
+                return [row] + members.compactMap { m in
+                    guard let mw = m.window else { return nil }
+                    var r = limit(mw, nowMs: nowMs, showUsed: showUsed)
+                    r.label = [w.label, m.account.displayName ?? m.account.email].compactMap { $0 }.joined(separator: " ")
+                    r.opensUsage = true
+                    return r
+                }
+            }
         case .instance(let limits):
             if let notice = UsageLimitsLogic.notice(limits) {
                 if quotas.isEmpty {
@@ -148,8 +172,9 @@ public final class ThreadDetailsUsageSectionView: DSView {
     public var isEmpty: Bool { rows.isEmpty }
     public var preferredHeight: CGFloat {
         guard !rows.isEmpty else { return 0 }
-        guard group != nil else { return 1 + 8 + CGFloat(rows.count) * 24 + 10 }
-        return 1 + 8 + 32 + (collapsed ? 0 : 2 + CGFloat(rows.count) * 24) + 10
+        let listed = CGFloat(rows.count { !$0.foldedOnly })
+        guard group != nil else { return 1 + 8 + listed * 24 + 10 }
+        return 1 + 8 + 32 + (collapsed ? 0 : 2 + listed * 24) + 10
     }
 
     /// The usage limits fold under a header per provider (6316 ThreadDetailsUsage.tsx:181-265, #55118): its name,
@@ -217,7 +242,8 @@ public final class ThreadDetailsUsageSectionView: DSView {
         }
         let folded = header != nil && collapsed
         for v in views {
-            v.isHidden = folded
+            v.isHidden = folded || v.row.foldedOnly
+            if v.row.foldedOnly { continue }
             v.columns = (labelWidth, valueWidth)
             v.frame = NSRect(x: 8, y: y, width: bounds.width - 16, height: 24)
             y += 24

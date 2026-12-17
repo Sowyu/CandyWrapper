@@ -325,12 +325,15 @@ public struct PendingRuntimeRequestSummary: Codable, Hashable, Sendable {
     /// False for an async question the run keeps working past (orchestrationV2.ts:1792). Absent
     /// from servers before 3473, which counts as blocking.
     public var blocking: Bool?
+    /// Only the user can answer it, like a link card, so it still asks after the run that posted it ends.
+    public var userOnly: Bool?
 
-    public init(id: RuntimeRequestId, kind: RuntimeRequestKind, createdAt: T3Timestamp, blocking: Bool? = nil) {
+    public init(id: RuntimeRequestId, kind: RuntimeRequestKind, createdAt: T3Timestamp, blocking: Bool? = nil, userOnly: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.createdAt = createdAt
         self.blocking = blocking
+        self.userOnly = userOnly
     }
 }
 

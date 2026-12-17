@@ -58,7 +58,8 @@ public enum PendingSubagentRequests {
     static func request(_ thread: ThreadShell) -> PendingSubagentRequest? {
         guard let kind = thread.pendingRuntimeRequest?.kind, kind != .authRefresh,
               thread.lineage.relationshipToParent == .subagent, thread.creationSource != "provider",
-              ChildThreadInputs.childRunLive(thread) else { return nil }
+              // A link card still asks the user after the run that posted it ends (6347 threadShell.ts:175-179, #54345).
+              ChildThreadInputs.childRunLive(thread) || thread.pendingRuntimeRequest?.userOnly == true else { return nil }
         return kind == .userInput ? .userInput : .approval
     }
 
