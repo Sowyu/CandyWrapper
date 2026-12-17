@@ -10,11 +10,36 @@ import Testing
 
     @Test func sourceBeforeTestsAndGenerated() {
         let source = ["src/app.ts", "src/dist.ts", "src/testing.ts"]
-        let tests = ["src/__tests__/app.ts", "src/app.spec.tsx", "src/app.test.ts", "test/app.ts", "tests/helpers/app.ts"]
+        let tests = ["src/__tests__/app.ts", "src/app_test.go", "src/app.spec.tsx", "src/app.test.ts", "src/test_app.py",
+                     "test/app.ts", "tests/helpers/app.ts"]
         let generated = ["apps/web/package-lock.json", "dist/app.js", "packages/core/vendor/lib.js", "pnpm-lock.yaml",
                          "public/app.min.js", "src/__snapshots__/app.ts", "src/api.generated.ts", "src/app.test.ts.snap"]
-        #expect(order((generated + tests + source).reversed()) == source + tests.prefix(3)
+        #expect(order((generated + tests + source).reversed()) == source + tests.prefix(5)
             + ["src/__snapshots__/app.ts", "src/api.generated.ts", "src/app.test.ts.snap"] + tests.suffix(2) + generated.prefix(5))
+    }
+
+    /// 6347 diffFileOrder.test.ts (#44723, #51602, #56149).
+    @Test(arguments: ["bun.lock", "deno.lock", "npm-shrinkwrap.json", "poetry.lock", "Pipfile.lock", "flake.lock", "pdm.lock",
+                      "Package.resolved", ".terraform.lock.hcl", "go.work.sum", "MODULE.bazel.lock", "pixi.lock"])
+    func lockfilesGoLast(_ lockfile: String) {
+        #expect(order([lockfile, "package.json", "src/index.ts"]) == ["package.json", "src/index.ts", lockfile])
+    }
+
+    /// #44987, #44623, #44591, #45077.
+    @Test func relativeImportsAndNeighbours() {
+        #expect(order([("a.ts", [#"import { z } from "../z";"#]), ("z.ts", [])]) == ["a.ts", "z.ts"])
+        #expect(order([("a/app.ts", [#"import { x } from "..";"#]), ("index.ts", [])]) == ["index.ts", "a/app.ts"])
+        #expect(order([("app.ts", [#"import { x } from ".";"#]), ("index.ts", [])]) == ["index.ts", "app.ts"])
+        #expect(order([("src/a.ts", [#"import "./z";"#]), ("zzz/z.ts", [])]) == ["src/a.ts", "zzz/z.ts"])
+        #expect(order([("src/sub/a.ts", [#"import "../z";"#]), ("zzz/z.ts", [])]) == ["src/sub/a.ts", "zzz/z.ts"])
+        #expect(order([("a.js", [#"import "./z.mjs";"#]), ("z.mjs", []), ("z.js", [])]) == ["z.js", "z.mjs", "a.js"])
+        #expect(order([("pkg-a/src/index.ts", []), ("pkg-a/src/utils.ts", []), ("pkg-b/src/index.ts", [#"import { u } from "./utils";"#]),
+                       ("pkg-b/src/utils.ts", []), ("pkg-b/src/index.test.ts", []), ("pkg-b/src/utils.test.ts", [])])
+            == ["pkg-a/src/index.ts", "pkg-a/src/utils.ts", "pkg-b/src/utils.ts", "pkg-b/src/index.ts", "pkg-b/src/utils.test.ts",
+                "pkg-b/src/index.test.ts"])
+        #expect(order([("y/a.logic.ts", []), ("z/a.ts", [#"import { b } from "./b";"#]), ("z/b.ts", []), ("z/a.logic.test.ts", []),
+                       ("z/b.test.ts", [])])
+            == ["y/a.logic.ts", "z/b.ts", "z/a.ts", "z/b.test.ts", "z/a.logic.test.ts"])
     }
 
     @Test func keepsBothEntriesOfATypeChange() {

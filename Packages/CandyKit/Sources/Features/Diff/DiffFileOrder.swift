@@ -13,8 +13,13 @@ public func orderDiffFilesForReview(_ paths: [String], lines: (Int) -> [String])
 enum DiffFileOrder {
     enum Tier { case source, test, generated }
 
-    static let generatedNames: Set<String> = ["pnpm-lock.yaml", "yarn.lock", "package-lock.json", "bun.lockb", "Cargo.lock",
-                                              "go.sum", "composer.lock", "Gemfile.lock"]
+    /// 6347 `GENERATED_FILE_NAMES`: every known lockfile (#44723, #51602, #56149).
+    static let generatedNames: Set<String> = [
+        "pnpm-lock.yaml", "yarn.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb", "deno.lock",
+        "Cargo.lock", "go.sum", "go.work.sum", "gradle.lockfile", "composer.lock", "Gemfile.lock", "packages.lock.json",
+        "Pipfile.lock", "poetry.lock", "pdm.lock", "uv.lock", "pixi.lock", "flake.lock", "Podfile.lock", "MODULE.bazel.lock",
+        "Package.resolved", "pubspec.lock", "mix.lock", ".terraform.lock.hcl",
+    ]
     static let generatedDirectories: Set<String> = ["__snapshots__", "__generated__", "dist", "build", "vendor"]
     static let testDirectories: Set<String> = ["__tests__", "tests", "test"]
     /// `.mts` also ends in `.ts`, so longer extensions come first.
@@ -22,6 +27,8 @@ enum DiffFileOrder {
     static let importSpecifier = try! NSRegularExpression(
         pattern: #"(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']"#)
     static let testName = try! NSRegularExpression(pattern: #"\.(?:test|spec)\."#)
+    /// `_test` (Go, Python, Dart, Elixir), `_spec` (RSpec) and pytest's `test_x.py` name tests (#57485).
+    static let affixedTestName = try! NSRegularExpression(pattern: #"_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_(.+)\.py$"#)
 
     /// `diffFileTier` (:29-50).
     static func tier(_ path: String) -> Tier {
@@ -32,7 +39,7 @@ enum DiffFileOrder {
             || name.contains(".generated.") || directories.contains(where: generatedDirectories.contains) {
             return .generated
         }
-        if matches(testName, name) || directories.contains(where: testDirectories.contains) { return .test }
+        if matches(testName, name) || matches(affixedTestName, name) || directories.contains(where: testDirectories.contains) { return .test }
         return .source
     }
 
@@ -57,17 +64,25 @@ enum DiffFileOrder {
 
     static func moduleName(_ path: String) -> String { stripModuleExtension(fileName(path)) }
 
-    static func resolveRelative(_ from: String, _ specifier: String) -> String {
+    /// nil when the specifier climbs above the repository root (#44987).
+    static func resolveRelative(_ from: String, _ specifier: String) -> String? {
         var segments = from.split(separator: "/", omittingEmptySubsequences: false).dropLast().map(String.init)
         for part in specifier.split(separator: "/", omittingEmptySubsequences: false) {
             if part == "." || part.isEmpty { continue }
-            if part == ".." { _ = segments.popLast() } else { segments.append(String(part)) }
+            if part == ".." {
+                if segments.isEmpty { return nil }
+                segments.removeLast()
+            } else {
+                segments.append(String(part))
+            }
         }
         return segments.joined(separator: "/")
     }
 
-    /// `importedPaths` (:84-110).
-    static func importedPaths(_ path: String, _ lines: [String], byModulePath: [String: String], byModuleName: [String: String]) -> Set<String> {
+    /// `importedPaths` (6347). An exact path wins (#44591), and a relative import never falls back to a same-named
+    /// module elsewhere (#44623).
+    static func importedPaths(_ path: String, _ lines: [String], exactPaths: Set<String>, byModulePath: [String: String],
+                              byModuleName: [String: String]) -> Set<String> {
         var imported: Set<String> = []
         for line in lines where line.contains("from") || line.contains("import") || line.contains("require") {
             for match in importSpecifier.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
@@ -75,8 +90,14 @@ enum DiffFileOrder {
                 // Bundler queries such as `?worker` or `?url` name the same file.
                 var specifier = String(line[range])
                 if let q = specifier.firstIndex(of: "?") { specifier = String(specifier[..<q]) }
-                let resolved = stripModuleExtension(specifier.hasPrefix(".") ? resolveRelative(path, specifier) : specifier)
-                let target = byModulePath[resolved] ?? byModulePath[resolved + "/index"] ?? byModuleName[moduleName(resolved)]
+                let isRelative = specifier.hasPrefix(".")
+                guard !specifier.isEmpty, let resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier else { continue }
+                let resolved = stripModuleExtension(resolvedPath)
+                // `.` or `..` that lands on the repository root can only mean its index file.
+                let target = resolvedPath.isEmpty
+                    ? byModulePath["index"]
+                    : (exactPaths.contains(resolvedPath) ? resolvedPath : nil) ?? byModulePath[resolved]
+                        ?? byModulePath[resolved + "/index"] ?? (isRelative ? nil : byModuleName[moduleName(resolved)])
                 if let target, target != path { imported.insert(target) }
             }
         }
@@ -121,15 +142,31 @@ enum DiffFileOrder {
         return ordered
     }
 
-    /// `testedSourcePosition` (:199-209): `a.logic.test.ts` covers `a.logic.ts`, `a.browser.test.ts` covers `a.ts`.
-    static func testedSourcePosition(_ path: String, _ positions: [String: Int]) -> Int {
+    /// `testedSourcePosition` (6347): `a.logic.test.ts` covers `a.logic.ts`, `a.browser.test.ts` covers `a.ts`, and a
+    /// source beside the test wins over a same-named one in another folder (#45077).
+    static func testedSourcePosition(_ path: String, _ positions: [String: Int], _ pathPositions: [String: Int]) -> Int {
+        let directory = path.lastIndex(of: "/").map { String(path[...$0]) } ?? ""
         var name = fileName(path)
         if let match = name.range(of: #"\.(?:test|spec)\..*$"#, options: .regularExpression) { name.removeSubrange(match) }
+        name = affixedTestName.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "$1")
+        return longestPrefixPosition(name) { pathPositions[directory + $0] }
+            ?? longestPrefixPosition(name) { positions[$0] } ?? Int.max
+    }
+
+    static func longestPrefixPosition(_ name: String, _ positionOf: (String) -> Int?) -> Int? {
+        var prefix = name
         while true {
-            if let p = positions[name] { return p }
-            guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return Int.max }
-            name = String(name[..<dot])
+            if let p = positionOf(prefix) { return p }
+            guard let dot = prefix.lastIndex(of: "."), dot != prefix.startIndex else { return nil }
+            prefix = String(prefix[..<dot])
         }
+    }
+
+    /// `stripExtension`: the path without the last extension of its file name.
+    static func stripExtension(_ path: String) -> String {
+        guard let dot = path.lastIndex(of: ".") else { return path }
+        if let slash = path.lastIndex(of: "/"), slash > dot { return path }
+        return String(path[..<dot])
     }
 
     /// `orderByImportsAndTier` (:211-268). Two files under one path (a type change) stay together.
@@ -142,6 +179,7 @@ enum DiffFileOrder {
         }
         let tiers = Dictionary(unique.map { ($0, tier($0)) }, uniquingKeysWith: { a, _ in a })
         let sources = unique.filter { tiers[$0] == .source }
+        let exactPaths = Set(sources)
         var byModulePath: [String: String] = [:], byModuleName: [String: String] = [:]
         var ambiguous: Set<String> = []
         for path in sources {
@@ -153,14 +191,20 @@ enum DiffFileOrder {
         for name in ambiguous { byModuleName[name] = nil }
         var imports: [String: Set<String>] = [:]
         for path in sources {
-            imports[path] = importedPaths(path, byPath[path]!.flatMap(lines), byModulePath: byModulePath, byModuleName: byModuleName)
+            imports[path] = importedPaths(path, byPath[path]!.flatMap(lines), exactPaths: exactPaths,
+                                          byModulePath: byModulePath, byModuleName: byModuleName)
         }
         let orderedSource = orderByImports(sources, imports)
-        var positions: [String: Int] = [:]
-        for (i, path) in orderedSource.enumerated() where positions[baseName(path)] == nil { positions[baseName(path)] = i }
+        var positions: [String: Int] = [:], pathPositions: [String: Int] = [:]
+        for (i, path) in orderedSource.enumerated() {
+            if positions[baseName(path)] == nil { positions[baseName(path)] = i }
+            pathPositions[stripExtension(path)] = i
+        }
         let byName = { (l: String, r: String) in l.localizedCompare(r) == .orderedAscending }
-        let tests = unique.filter { tiers[$0] == .test }.sorted { l, r in
-            let a = testedSourcePosition(l, positions), b = testedSourcePosition(r, positions)
+        let testPositions = Dictionary(unique.filter { tiers[$0] == .test }.map { ($0, testedSourcePosition($0, positions, pathPositions)) },
+                                       uniquingKeysWith: { a, _ in a })
+        let tests = testPositions.keys.sorted { l, r in
+            let a = testPositions[l]!, b = testPositions[r]!
             return a != b ? a < b : byName(l, r)
         }
         let generated = unique.filter { tiers[$0] == .generated }.sorted(by: byName)

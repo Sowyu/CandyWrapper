@@ -20,6 +20,26 @@ struct DiffHideTestsTests {
         #expect(!ChangedFileKind.isTest("src/app.ts"))
     }
 
+    /// 6347 packages/shared/src/changedFileKind.test.ts, plus the cases from the commits that built it.
+    @Test(arguments: [
+        ("App.xcworkspace/xcshareddata/swiftpm/Package.resolved", ChangedFileKind.generated), ("go.work.sum", .generated),
+        ("MODULE.bazel.lock", .generated), ("pixi.lock", .generated), ("pdm.lock", .generated), (".terraform.lock.hcl", .generated),
+        ("gen/user_pb.d.ts", .generated), ("proto/user_pb2_grpc.pyi", .generated), ("lib/models/user.freezed.dart", .generated),
+        ("Sources/Proto/user.pb.swift", .generated), ("Sources/Proto/user.grpc.swift", .generated), ("lib/src/user.pbgrpc.dart", .generated),
+        ("api/user.pb.gw.go", .generated), ("api/v1/zz_generated.deepcopy.go", .generated), ("Forms/MainForm.Designer.cs", .generated),
+        ("Models/User.g.cs", .generated), ("obj/MainWindow.g.i.cs", .generated), ("Program.cs", .code),
+        ("Sources/App/GrpcClient.swift", .code), ("src/types.pyi", .code), ("src/contest.py", .code), ("polls/Tests.py", .tests),
+        ("polls/contests.py", .code), ("test/fixtures/pr.json", .mocks), ("src/MockTransport.ts", .mocks), ("src/Mockup.ts", .code),
+        ("pnpm-lock.yaml", .generated), ("convex/_generated/api.d.ts", .generated), ("src/agent.eval.ts", .tests),
+        ("__mocks__/Button.stories.tsx", .mocks), ("README.md", .docs), ("APP.MIN.JS", .generated),
+        ("cypress/e2e/login.cy.ts", .tests), ("src/login.cy.tsx", .tests), ("src/types.test-d.ts", .tests),
+        ("crates/core/src/parser_tests.rs", .tests), ("src\\test\\a.ts", .code), ("requirements/dev.txt", .code),
+        ("dev-requirements.txt", .code), ("test-requirements.txt", .code), ("docs/notes.txt", .docs),
+    ])
+    func classifiesLike6347(_ path: String, _ kind: ChangedFileKind) {
+        #expect(ChangedFileKind(path: path) == kind)
+    }
+
     @Test func treeOrderKeepsDirectoriesTogether() {
         let paths = ["src/b.ts", "README.md", "src/a/x.ts", "src/c.ts"]
         #expect(orderDiffPathsLikeTree(paths).map { paths[$0] } == ["src/b.ts", "src/a/x.ts", "src/c.ts", "README.md"])
