@@ -879,13 +879,14 @@ public enum ThreadActionMenu {
             items.append(item)
         }
         if s.hasCompletedRun, !s.isRunning { items.append(.init("mark-unread", "Mark unread")) }
-        // threadActionMenu.logic.ts:444-452 at 6316: the server refuses a move while a turn runs.
-        if s.canContinueElsewhere { items.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canShareWithGuest { items.append(.init("share-guest", "Share with guest")) }
         if let filter = s.projectFilter {
             items.append(.init("filter-by-project", filter.isActive ? "Show all projects" : "Filter by \(filter.label)"))
         }
+        // 6316 threadActionMenu.logic.ts:619-640: Move to project, then Continue on another machine; the server refuses
+        // either while a turn runs.
         if s.canMoveWorkspace { items.append(.init("move-workspace", "Move to project…", disabled: s.isRunning)) }
+        if s.canContinueElsewhere { items.append(.init("continue-elsewhere", "Continue on another machine…", disabled: s.isRunning)) }
         if s.canTurnIntoProject { items.append(.init("turn-into-project", "Turn into project", disabled: s.isRunning)) }
         if s.supportsAutoSettleOptOut {
             items.append(.init("auto-settle", "Auto-settle behavior", children: [
