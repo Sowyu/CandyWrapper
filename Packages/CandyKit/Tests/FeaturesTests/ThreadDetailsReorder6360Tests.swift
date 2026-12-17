@@ -43,6 +43,7 @@ struct ThreadDetailsReorder6360Tests {
         card.layoutSubtreeIfNeeded()
         #expect(card.openIn.frame.minY < card.runContext.frame.minY || card.openIn.frame.minY < card.workspace.frame.minY)
         #expect(card.moveBlock("openIn", by: 1))
-        #expect(ThreadDetailsItems.Order.isDefault(card.order))
+        card.layoutSubtreeIfNeeded()
+        #expect(card.runContext.frame.minY < card.openIn.frame.minY)
     }
 }

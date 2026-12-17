@@ -55,14 +55,17 @@ struct PullRequestBodySegmentsTests {
     }
 
     /// A video after a tab-indented example lifts, in short and long bodies (1fb3b52090, #45776).
-    @Test(arguments: [
+    static let long = String(repeating: "a", count: 17_000)
+    static let indentedExamples: [String] = [
         "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~",
-        "\u{FEFF}\t~~~\n\t" + String(repeating: "a", count: 17_000),
-        "<!--\n" + String(repeating: "a", count: 17_000) + "\n-->\n\t~~~",
+        "\u{FEFF}\t~~~\n\t\(long)",
+        "<!--\n\(long)\n-->\n\t~~~",
         String(repeating: "Release notes.\n\n", count: 1100) + "\t~~~",
-        "```\n" + String(repeating: "a", count: 17_000) + "\n```\n\t~~~",
+        "```\n\(long)\n```\n\t~~~",
         String(repeating: "100. Item\n", count: 1700) + "\n\t~~~",
-    ])
+    ]
+
+    @Test(arguments: indentedExamples)
     func videoAfterAnIndentedExampleLifts(code: String) {
         let s = PullRequestBodySegments.split(code + "\n\nhttps://example.com/demo.mp4")
         #expect(s.count == 2)
