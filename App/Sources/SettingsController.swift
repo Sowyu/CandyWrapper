@@ -336,6 +336,7 @@ final class SettingsController {
         if let id = accessId {
             let d = primaryDescriptor?.environmentId == id ? primaryDescriptor : hosts[id]?.descriptor
             m.thisMachine = machineModel(id, descriptor: d)
+            m.thisMachine?.policy = composer?.config(id)?.policy
             m.access = accessModel()
             m.connectDevices = connectDevicesModel()
             let candidates = accessCandidates
@@ -380,7 +381,8 @@ final class SettingsController {
                                                      target: mismatch?.client ?? ServerVersionSkewLogic.clientVersion),
                !update.isRunning, let updates = serverUpdates {
                 switch updates.offer(id, serverLabel: "\(r.label) server") {
-                case .update?: updateAction = .update(update.isFailed ? "Retry update" : "Update", enabled: updates.canUpdate(id))
+                // A policy that turns updates off keeps the button, inert, with its reason (ServerUpdateAction.tsx:361-370).
+                case .update?: updateAction = .update(updates.updatesDenial(id) ?? (update.isFailed ? "Retry update" : "Update"), enabled: updates.canUpdate(id))
                 case .manual(let manual)?: updateAction = .copy(manual)
                 case .desktopManual?: updateAction = .desktopManual
                 case nil: break
@@ -396,6 +398,7 @@ final class SettingsController {
                 permissions: permissions(id, routeContext: true), iconMenu: iconMenu(id))
             row.updateAction = updateAction
             row.updateProgress = update
+            row.updateMigration = serverUpdates?.migration(id)
             row.diagnosis = diagnosis
             row.attempt = state?.attempt ?? 0
             if state?.phase == .backoff, let at = state?.retryAt { row.retryAt = Date(timeIntervalSinceNow: Self.seconds(at - .now)) }

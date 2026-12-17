@@ -185,11 +185,11 @@ struct Nightly5258WireTests {
         func config(_ limits: String) throws -> ServerProviderConfig {
             try JSONDecoder().decode(ServerProviderConfig.self, from: Data(#"{"providers":[],"managedPolicy":{"organization":"Example Corp","lockedSettings":[],"limits":\#(limits)}}"#.utf8))
         }
-        #expect(try config(#"{"worktreeLayoutCommands":false}"#).managedCapabilityDenial("worktreeLayoutCommands", label: "project worktree layout commands")
+        #expect(try config(#"{"worktreeLayoutCommands":false}"#).policy.denial(.worktreeLayoutCommands)
             == "Example Corp's policy does not allow project worktree layout commands.")
-        #expect(try config(#"{"worktreeLayoutCommands":true}"#).managedCapabilityDenial("worktreeLayoutCommands", label: "x") == nil)
-        #expect(try config("{}").managedCapabilityDenial("worktreeLayoutCommands", label: "x") == nil)
-        #expect(ServerProviderConfig(providers: []).managedCapabilityDenial("worktreeLayoutCommands", label: "x") == nil)
+        #expect(try config(#"{"worktreeLayoutCommands":true}"#).policy.denial(.worktreeLayoutCommands) == nil)
+        #expect(try config("{}").policy.denial(.worktreeLayoutCommands) == nil)
+        #expect(ServerProviderConfig(providers: []).policy.denial(.worktreeLayoutCommands) == nil)
     }
 }
 

@@ -20,17 +20,39 @@ public final class PullRequestsPageContainer: DSView, DitherBandPage {
         get { rightPanel.pullRequestStatus }
         set { rightPanel.pullRequestStatus = newValue }
     }
+    /// `RightPanelMaximizeControl`, left of the panel toggle while the panel is open (PullRequestsPage.tsx:1339-1355 at 6360).
+    let maximize = ToggleView(nil, icon: .maximize2, variant: .ghost, size: .sm)
+    /// The page's own `useState`, not the panel store: it ends when the panel closes (PullRequestsPage.tsx:1181-1183 at 6360).
+    public private(set) var maximized = false {
+        didSet {
+            guard maximized != oldValue else { return }
+            maximize.isPressed = maximized
+            maximize.icon = maximized ? .minimize2 : .maximize2
+            let label = maximized ? "Restore panel size" : "Maximize panel"
+            maximize.setAccessibilityLabel(label)
+            maximize.setTooltip(label)
+            needsLayout = true
+        }
+    }
+    /// The list column is squeezed away (`maximizedAway`): its Mod+F stops working.
+    public var maximizedAway: Bool { panelState.isOpen && maximized }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         addSubview(page)
         addSubview(rightPanel)
+        addSubview(maximize)
+        maximize.isHidden = true
+        maximize.setAccessibilityLabel("Maximize panel")
+        maximize.setTooltip("Maximize panel")
+        maximize.onPressedChange = { [weak self] _ in self?.toggleMaximized() }
         addSubview(toasts)
         toasts.layer?.zPosition = 3
         rightPanel.isHidden = true
         rightPanel.filesAvailable = false
         rightPanel.diffAvailable = false
         lazyDetail.set(\.context, .page)
+        lazyDetail.configure { [weak self] detail in detail.guide.onTourShown = { self?.guideShown() } }
         rightPanel.onActivate = { [weak self] id in self?.mutate { $0.activate(id) } }
         rightPanel.onClose = { [weak self] id in self?.mutate { _ = $0.close(id) } }
         rightPanel.onCloseOthers = { [weak self] id in self?.mutate { _ = $0.closeOthers(id) } }
@@ -54,8 +76,21 @@ public final class PullRequestsPageContainer: DSView, DitherBandPage {
         if !removed.isEmpty { onClosed?(removed) }
     }
 
+    /// `toggleRightPanelMaximized` (PullRequestsPage.tsx:1184-1193 at 6360): a closed panel opens straight into
+    /// maximized, if a pull request is there to show.
+    public func toggleMaximized() {
+        if panelState.isOpen { maximized.toggle(); return }
+        guard panelState.active?.pullRequest != nil else { maximize.isPressed = maximized; return }
+        mutate { $0.isOpen = true }
+        maximized = true
+    }
+
+    /// The Guide tab showed a loaded tour (`onGuideShown`, PullRequestsPage.tsx:1194 at 6360).
+    public func guideShown() { if panelState.isOpen { maximized = true } }
+
     public func setPanelState(_ state: RightPanelState) {
         panelState = state
+        if !state.isOpen { maximized = false }
         rightPanel.isHidden = !state.isOpen
         rightPanel.apply(state)
         needsLayout = true
@@ -70,9 +105,33 @@ public final class PullRequestsPageContainer: DSView, DitherBandPage {
     public override func layout() {
         super.layout()
         let open = panelState.isOpen
-        let pw = open ? Self.panelWidth(window: window?.frame.width ?? bounds.width, container: bounds.width) : 0
+        let away = maximizedAway
+        let pw = !open ? 0 : away ? bounds.width : Self.panelWidth(window: window?.frame.width ?? bounds.width, container: bounds.width)
+        // `inert` and `w-0` (PullRequestsColumn.tsx:179-183 at 6360).
+        page.isHidden = away
         page.frame = NSRect(x: 0, y: 0, width: bounds.width - pw, height: bounds.height)
         rightPanel.frame = NSRect(x: bounds.width - pw, y: 0, width: pw, height: bounds.height)
+        rightPanel.isMaximized = away
+        // With the panel open the page's controls sit over the panel's tab bar, `mr-px` from the right, `gap-1`
+        // (`openPanelControls`, PullRequestsPage.tsx:1339-1355). Closed, the toggle goes back to the list's header.
+        let toggle = page.panelToggle
+        let host: NSView = open ? self : page
+        if toggle.superview !== host { host.addSubview(toggle, positioned: .below, relativeTo: open ? toasts : nil) }
+        maximize.isHidden = !open
+        if open {
+            let mid: CGFloat = 26
+            var x = bounds.width - 12 - 1
+            // Redesign's toggle lives in the tab band, so maximize takes the corner.
+            let band = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+            for control in band ? [maximize] : [toggle, maximize] {
+                let size = control === toggle ? NSSize(width: 28, height: 28) : control.intrinsicContentSize
+                x -= size.width
+                control.frame = NSRect(x: x, y: (mid - size.height / 2).rounded(), width: size.width, height: size.height)
+                x -= 4
+            }
+        } else {
+            page.needsLayout = true
+        }
         toasts.frame = ToastViewport.frame(in: bounds, dither: ThemeRuntime.isDither(dark: effectiveAppearance.isDark))
     }
 

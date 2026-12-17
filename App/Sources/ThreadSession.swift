@@ -1674,6 +1674,7 @@ final class ThreadController {
         environments.observe { [weak self] in self?.updateEnvironmentBanner(); self?.syncUnavailable() }
         serverUpdates.observe { [weak self] in self?.updateEnvironmentBanner() }
         serverUpdates.continueThreads = { [weak composer] env in composer?.config(env)?.settings.raw["continueThreadsAfterServerUpdate"]?.boolValue == true }
+        serverUpdates.policy = { [weak composer] env in composer?.config(env)?.policy }
         panel.onServerUpdateAction = { [weak self] index in self?.serverUpdateAction(index) }
         panel.environmentBanner.reconnect.action = { [weak self] in
             guard let self, let id = self.bannerEnvironment?.id else { return }

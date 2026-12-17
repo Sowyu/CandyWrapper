@@ -18,6 +18,8 @@ public struct ConnectionsPageModel: Equatable {
         public var pinned: Bool?
         /// Why `Rename…` can't save, or nil.
         public var renameBlocked: String?
+        /// The environment's managed policy: "This environment is managed by …" heads the section (ConnectionsSettings.tsx:1380-1384).
+        public var policy: ManagedPolicy?
         public init(label: String, machine: String, rows: [HostRow], permissions: Permissions? = nil, iconMenu: IconMenu? = nil) {
             self.label = label; self.machine = machine; self.rows = rows; self.permissions = permissions; self.iconMenu = iconMenu
         }
@@ -59,6 +61,8 @@ public struct ConnectionsPageModel: Equatable {
         public var updateAction: UpdateAction?
         /// `ServerUpdateProgress` under the subtitle while an update runs or after it failed.
         public var updateProgress: ServerUpdateState = .idle
+        /// The restarted server's database upgrade step: "Finishing update" in place of "Restarting…".
+        public var updateMigration: DatabaseMigrationProgress?
         /// What failed on the way, while switched on and neither connected nor unsupported (`useConnectionDiagnosis`).
         public var diagnosis: ConnectionDiagnosis?
         /// The supervisor's next retry while it backs off, and its attempt number.
@@ -270,6 +274,7 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
         }
         return b
     }()
+    private lazy var managedNotice = ManagedNoticeRow()
     private lazy var machinePermissions: PermissionsDisclosureRow = {
         let row = PermissionsDisclosureRow()
         row.onHeightChange = { [weak self] in self?.relayout() }
@@ -394,6 +399,10 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
             section.headerAction = primaryId == nil ? nil : machineMore
             var next: [String: SettingsRowView] = [:]
             var rows: [any SettingsGroupRow] = []
+            if let policy = m.policy {
+                managedNotice.configure(policy)
+                rows.append(managedNotice)
+            }
             for r in m.rows {
                 let row = hostRows[r.id] ?? SettingsRowView(title: r.title)
                 configure(row, r)
@@ -1104,6 +1113,7 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
         showsProgress = env.updateProgress != .idle
         if showsProgress {
             progress.state = env.updateProgress
+            progress.migration = env.updateMigration
             install(progress)
         } else {
             progress.state = .idle

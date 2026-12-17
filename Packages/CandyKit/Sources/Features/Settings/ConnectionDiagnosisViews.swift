@@ -240,9 +240,12 @@ final class ConnectionDiagnosisPanelView: DSView {
 /// "More info": muted, underlined, foreground on hover (`text-muted-foreground underline underline-offset-2 hover:text-foreground`).
 final class DiagnosisLinkView: ControlView {
     private let label: LabelView
+    /// Nil dims the link until hovered; a key keeps that color, like the managed notice's `text-foreground` link.
+    private let fixedColor: KeyPath<Palette, TokenColor>?
 
-    init(_ title: String) {
-        label = LabelView(title, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+    init(_ title: String, color: KeyPath<Palette, TokenColor>? = nil) {
+        fixedColor = color
+        label = LabelView(title, font: DSFont.ui(12), color: Themed.color(color ?? \.mutedForeground))
         super.init(frame: .zero)
         scalesWhenPressed = false
         label.lineHeight = 16
@@ -257,7 +260,7 @@ final class DiagnosisLinkView: ControlView {
     override var intrinsicContentSize: NSSize { NSSize(width: ceil(label.textWidth) + 1, height: 16) }
     override func stateDidChange(from old: State) {
         super.stateDidChange(from: old)
-        label.color = Themed.color(state.hovered ? \.foreground : \.mutedForeground)
+        label.color = Themed.color(fixedColor ?? (state.hovered ? \.foreground : \.mutedForeground))
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func layout() { super.layout(); label.frame = bounds }

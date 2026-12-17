@@ -201,7 +201,8 @@ final class WelcomeOnboardingController {
             model.canManageProviders = session.grants(AuthScopes.providersManage)
             model.canWrite = session.grants(AuthScopes.orchestrationOperate)
             model.offersPhone = WelcomePageLogic.offersPhone(isPrimary: env == self?.environments.primaryId, cloud: true,
-                                                             canShare: session.grants(AuthScopes.relayRead) && session.grants(AuthScopes.relayWrite))
+                                                             canShare: session.grants(AuthScopes.relayRead) && session.grants(AuthScopes.relayWrite),
+                                                             policy: self?.composer.config(env)?.policy)
         }
     }
 

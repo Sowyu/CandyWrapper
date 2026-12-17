@@ -280,7 +280,7 @@ public final class ComposerPickers {
         if closeIfOpen(trigger) { return }
         guard let host = trigger.popupHost else { return }
         let menu = ComposerPermissionsMenu(modes: current.runtimeModeOptions, selected: current.runtimeMode, unrestricted: unrestricted,
-                                           onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
+                                           denials: current.runtimeModeDenials, onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
             guard let self, mode != self.current.runtimeMode else { return }
             store.setRuntimeMode(draftKey, mode)
             refresh(notify: true)
@@ -295,7 +295,7 @@ public final class ComposerPickers {
         guard let host = trigger.popupHost, let parent = openPopup else { return }
         if let open = host.popups.first(where: { $0.trigger === trigger }) { host.close(open); return }
         let menu = ComposerPermissionsMenu(modes: current.runtimeModeOptions, selected: current.runtimeMode, unrestricted: unrestricted,
-                                           onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
+                                           denials: current.runtimeModeDenials, onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
             guard let self, mode != self.current.runtimeMode else { return }
             store.setRuntimeMode(draftKey, mode)
             refresh(notify: true)
@@ -575,7 +575,8 @@ public final class ComposerPickers {
 
     func optionsMenu(includingTraits: Bool) -> ComposerOptionsMenu {
         ComposerOptionsMenu(entries: includingTraits ? traitsEntries() : nil, modes: current.runtimeModeOptions, selected: current.runtimeMode,
-                            unrestricted: unrestricted, onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
+                            unrestricted: unrestricted, denials: current.runtimeModeDenials,
+                            onUnrestricted: { [weak self] on in self?.onUnrestricted?(on) }) { [weak self] mode in
             guard let self else { return }; store.setRuntimeMode(draftKey, mode); refresh(notify: true)
         }
     }
@@ -596,13 +597,15 @@ public final class ComposerPickers {
         let unrestricted = unrestricted, on = isUnrestricted
         var out: [PickerMenuEntry] = current.runtimeModeOptions.map { mode in
             let info = Self.modes[mode] ?? ModeInfo(label: mode.rawValue, description: "", icon: .lock)
-            return .option(info.label, icon: info.icon, description: info.description, checked: mode == current.runtimeMode && !on) { [weak self] in
+            let denial = current.runtimeModeDenials[mode]
+            return .option(info.label, icon: info.icon, description: denial ?? info.description, checked: mode == current.runtimeMode && !on,
+                           disabled: denial != nil) { [weak self] in
                 guard let self else { return }
                 self.store.setRuntimeMode(self.draftKey, mode)
                 self.refresh(notify: true)
             }
         }
-        if let unrestricted {
+        if let unrestricted, current.runtimeModeDenials[.fullAccess] == nil {
             out += unrestrictedEntries(unrestricted, checked: on, icons: true)
         }
         return out

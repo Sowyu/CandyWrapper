@@ -551,7 +551,8 @@ public final class PullRequestsPageView: DSView {
         panelToggle.isHidden = band || model.panelAvailable == nil
         let top: CGFloat = band ? 0 : 52
         header.frame = NSRect(x: 0, y: 0, width: width, height: 52)
-        panelToggle.frame = NSRect(x: width - 12 - 28, y: 12, width: 28, height: 28)
+        // An open panel's container holds the toggle over the panel's tab bar.
+        if panelToggle.superview === self { panelToggle.frame = NSRect(x: width - 12 - 28, y: 12, width: 28, height: 28) }
         scroll.frame = NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
         layoutDocument(width: scroll.bounds.width)
     }

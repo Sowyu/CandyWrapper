@@ -128,6 +128,12 @@ final class FilesController {
             }
             surface.onExplorerChange = { [weak self] _ in self?.panel.filesPanel.treeView.selectedPath = self?.activeFilePath }
             surface.onContentChange = { [weak self] in self?.renderOpenIn() }
+            surface.revealLabel = { [weak self] _ in
+                guard let self, let workspace = self.workspace, let config = self.serverConfig?(workspace.environmentId),
+                      config.availableEditors.contains("file-manager") else { return nil }
+                return OpenInEditors.revealLabel(config)
+            }
+            surface.onReveal = { [weak self] path in self?.openOnHost(path, editor: "file-manager", reveal: true) }
             surface.openIn.primary.action = { [weak self] in
                 guard let self, let target = self.openInTarget else { return }
                 self.openIn?.openFileHeader(target, editor: nil)
@@ -194,13 +200,18 @@ final class FilesController {
                 return
             default: break
             }
-            let editor = action == "open" || action == "reveal" ? "file-manager" : action
-            Task {
-                do { _ = try await environments.request(workspace.environmentId, "shell.openInEditor", OpenInEditors.launchInput(cwd: absolute, editor: editor, reveal: action == "reveal")) }
-                catch { panel.toasts.show(ToastView(title: action == "reveal" ? "Unable to reveal file" : "Could not open file", message: absolute, kind: .error)) }
-            }
+            openOnHost(path, editor: action == "open" || action == "reveal" ? "file-manager" : action, reveal: action == "reveal")
         }
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    private func openOnHost(_ path: String, editor: String, reveal: Bool) {
+        guard let workspace else { return }
+        let absolute = path.hasPrefix("/") ? path : (workspace.cwd as NSString).appendingPathComponent(path)
+        Task {
+            do { _ = try await environments.request(workspace.environmentId, "shell.openInEditor", OpenInEditors.launchInput(cwd: absolute, editor: editor, reveal: reveal)) }
+            catch { panel.toasts.show(ToastView(title: reveal ? "Unable to reveal file" : "Could not open file", message: absolute, kind: .error)) }
+        }
     }
 
     // MARK: Persistence

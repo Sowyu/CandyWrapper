@@ -259,14 +259,19 @@ public enum UseInAnotherApp {
     public static let defaultLevels: [McpClientAccess] = [.auto, .autoAcceptEdits, .approvalRequired, .readOnly]
 
     /// Why each level cannot be granted (`useGrantableLevels`, UseInAnotherAppDialog.tsx:225-255); absent when it can.
-    /// Managed policy is left out: CandyWrapper does not read organization policy.
-    public static func blockedLevels(session: AuthSessionState?, environment: String) -> [McpClientAccess: String] {
+    /// The server refuses codes for any level when its managed policy keeps remote clients out, and a level above the
+    /// policy's runtime mode ceiling (6360 UseInAnotherAppDialog.tsx:210-235).
+    public static func blockedLevels(session: AuthSessionState?, environment: String, policy: ManagedPolicy? = nil) -> [McpClientAccess: String] {
         var out: [McpClientAccess: String] = [:]
         for level in McpClientAccess.allCases {
-            if session?.grants(AuthScopes.accessWrite) != true {
+            if let remote = policy.denial(.remoteClients) {
+                out[level] = remote
+            } else if session?.grants(AuthScopes.accessWrite) != true {
                 out[level] = "This device needs the Manage access permission on \(environment)."
-            } else if let session, !level.scopes.allSatisfy(session.grants) {
+            } else if session == nil || !level.scopes.allSatisfy(session!.grants) {
                 out[level] = "This device cannot grant this on \(environment)."
+            } else if level != .readOnly, let denial = policy.runtimeModeDenial(RuntimeMode(rawValue: level.rawValue)) {
+                out[level] = denial
             }
         }
         return out

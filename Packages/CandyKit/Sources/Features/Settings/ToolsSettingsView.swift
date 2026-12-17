@@ -36,7 +36,7 @@ public final class ToolsSettingsView: ScopedSettingsPage {
     /// Add is locked only when the whole `mcpServers` setting is.
     private var addLocked: String? {
         guard let config = environment.flatMap({ context.configs[$0.id] }),
-              (config.managedPolicy?["lockedSettings"]?.arrayValue ?? []).contains(.string("mcpServers")) else { return nil }
+              config.policy?.lockedSettings.contains("mcpServers") == true else { return nil }
         return config.managedLock("mcpServers")
     }
     private var settings: [String: JSONValue]? { environment?.settings?.raw }

@@ -14,6 +14,23 @@ struct ServerUpdateUITests {
         #expect(ServerUpdateCopy.stageLabel(.resuming) == "Restarting…")
     }
 
+    /// A restarted server upgrading its database: "Finishing update" with its step, in the row and in Update all's popover.
+    @Test func finishingUpdateShowsTheStep() {
+        let step = DatabaseMigrationProgress(current: 2, total: 9, long: true)
+        #expect(ServerUpdateCopy.stageLabel(.resuming, migration: step) == "Finishing update · step 2 of 9")
+        #expect(ServerUpdateCopy.stageLabel(.resuming, migration: nil) == "Restarting…")
+        #expect(ServerUpdateCopy.stageLabel(.downloading, migration: step) == "Downloading…")
+        #expect(UpdateEverythingLogic.MachineStatus.restarting.label(migration: step) == "finishing update · step 2 of 9")
+        #expect(UpdateEverythingLogic.MachineStatus.restarting.label(migration: nil) == "restarting")
+        #expect(UpdateEverythingLogic.MachineStatus.downloading.label(migration: step) == "downloading")
+        let view = ServerUpdateProgressView(frame: NSRect(x: 0, y: 0, width: 300, height: 16))
+        view.state = .running(stage: .resuming, fromVersion: "1", targetVersion: "2")
+        view.migration = step
+        #expect(view.accessibilityLabel() == "Finishing update · step 2 of 9")
+        view.migration = nil
+        #expect(view.accessibilityLabel() == "Restarting…")
+    }
+
     @Test func composerNoticeStates() {
         let available = ComposerServerUpdateNotice(serverLabel: "box server", status: .available(serverVersion: "1.0.0", clientVersion: "2.0.0"),
                                                    guidance: "Update to stay in sync", action: "Update")

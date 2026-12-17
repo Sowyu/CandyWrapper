@@ -28,6 +28,8 @@ public enum ServerUpdater {
                            capabilities: ServerUpdateCapabilities, channel: String? = nil, targetDatabaseMigration: Int? = nil,
                            resumeTimeout: Duration = ServerUpdateLogic.resumeTimeout,
                            nudgeInterval: Duration = .seconds(1),
+                           startupMigration: (@Sendable () async -> DatabaseMigrationProgress?)? = nil,
+                           onMigration: (@Sendable (DatabaseMigrationProgress?) async -> Void)? = nil,
                            onAccepted: (@Sendable (ServerSelfUpdateResult) async -> Void)? = nil,
                            onStage: @escaping @Sendable (ServerUpdateStage, String) async -> Void) async throws -> ServerSelfUpdateResult {
         let input = ServerUpdateLogic.input(targetVersion: requested, continueRunningThreads: continueRunningThreads,
@@ -65,6 +67,13 @@ public enum ServerUpdater {
                 guard state.phase == .backoff || state.phase == .blocked(.authentication) else { continue }
                 try? await Task.sleep(for: nudgeInterval)
                 if Task.isCancelled { return }
+                // A server upgrading its database answers 503 with the step until it serves: "Finishing update"
+                // (DesktopWindow.ts:286-297 at 6360). Read once per refused attempt, so only while it restarts.
+                if let startupMigration, state.phase == .backoff {
+                    let progress = await startupMigration()
+                    if Task.isCancelled { return }
+                    await onMigration?(progress)
+                }
                 await supervisor.retryIfWaiting()
             }
         }

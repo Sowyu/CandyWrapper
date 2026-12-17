@@ -89,7 +89,8 @@ extension SettingsController {
             if state.session == nil { state.session = try? await http.session(token: token) }
             if state.descriptor == nil { state.descriptor = try? await http.descriptor() }
             guard mcpWizard === state else { return }
-            state.dialog.blocked = UseInAnotherApp.blockedLevels(session: state.session, environment: environments.label(id) ?? "T3 Code")
+            state.dialog.blocked = UseInAnotherApp.blockedLevels(session: state.session, environment: environments.label(id) ?? "T3 Code",
+                                                                 policy: composer?.config(id)?.policy)
             mcpReadLinkState()
         }
         mcpRefresh()

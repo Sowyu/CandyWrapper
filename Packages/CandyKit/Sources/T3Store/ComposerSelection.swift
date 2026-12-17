@@ -52,6 +52,8 @@ public struct ComposerSelectionContext: Sendable {
     public var planModeEnabled: Bool
     /// The clock the usage fallback reads; nil is now.
     public var now: Date?
+    /// The environment's managed policy: modes above its ceiling stay listed, disabled with the reason.
+    public var policy: ManagedPolicy?
 
     public init(catalog: ProviderCatalog, thread: ThreadShell? = nil, projectDefaultModel: ModelSelection? = nil,
                 projectDefaultRuntimeMode: RuntimeMode? = nil, serverDefaults: ServerThreadDefaults = ServerThreadDefaults(),
@@ -85,6 +87,13 @@ public struct ResolvedComposerSelection: Sendable {
     /// The effective mode the access control shows.
     public let runtimeMode: RuntimeMode
     public let runtimeModeOptions: [RuntimeMode]
+    /// Why a listed mode can't be picked: above the administrator's ceiling (`resolveRuntimeModeOptions`,
+    /// runtimeModeConfig.ts:121-158 at 6360).
+    public var runtimeModeDenials: [RuntimeMode: String] = [:]
+    /// The shown mode is above the ceiling: sends are refused with this, and `runtimeModeCeilingFallback` is the
+    /// broadest mode left (ChatComposer.tsx:1251-1256).
+    public var runtimeModeCeilingDenial: String? { runtimeModeDenials[runtimeMode] }
+    public var runtimeModeCeilingFallback: RuntimeMode?
     /// Set when an existing thread's mode must change before the send: `thread.runtime-mode.set`.
     public let runtimeModeToPersist: RuntimeMode?
     /// `message.dispatch.interactionMode`; always `default` unless plan mode is on.
@@ -265,11 +274,16 @@ public final class ComposerSelectionStore {
         let interaction: InteractionMode = ctx.planModeEnabled ? (draft.interactionMode ?? thread?.interactionMode ?? .default) : .default
         let persistInteraction = thread.flatMap { t in interaction != t.interactionMode ? interaction : nil }
 
-        return ResolvedComposerSelection(entry: entry, instanceId: entry?.id, modelSlug: slug, model: model, options: options,
-                                         descriptors: descriptors, modelSelection: selection, runtimeMode: shown,
-                                         runtimeModeOptions: modes, runtimeModeToPersist: persistMode,
-                                         interactionMode: interaction, interactionModeToPersist: persistInteraction,
-                                         fallback: entry?.id == fallback?.selection.instanceId ? fallback : nil)
+        var resolved = ResolvedComposerSelection(entry: entry, instanceId: entry?.id, modelSlug: slug, model: model, options: options,
+                                                 descriptors: descriptors, modelSelection: selection, runtimeMode: shown,
+                                                 runtimeModeOptions: modes, runtimeModeToPersist: persistMode,
+                                                 interactionMode: interaction, interactionModeToPersist: persistInteraction,
+                                                 fallback: entry?.id == fallback?.selection.instanceId ? fallback : nil)
+        if let policy = ctx.policy {
+            for mode in modes { resolved.runtimeModeDenials[mode] = policy.runtimeModeDenial(mode) }
+            if resolved.runtimeModeCeilingDenial != nil { resolved.runtimeModeCeilingFallback = policy.clamp(shown, modes: modes) }
+        }
+        return resolved
     }
 
     // MARK: Picks

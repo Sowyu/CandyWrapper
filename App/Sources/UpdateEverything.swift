@@ -225,7 +225,7 @@ final class UpdateEverything {
                                      restored: run.machines.map { L.restoredRetry($0, current: current) })
         let rows = zip(run.machines, statuses).map { m, status in
             SidebarUpdateCapsule.Popover.Row(label: m.label,
-                status: status.rawValue + (status.isActive && status != .waiting ? " \(L.elapsed(now - m.startedAt))" : ""),
+                status: status.label(migration: serverUpdates.migration(m.environmentId)) + (status.isActive && status != .waiting ? " \(L.elapsed(now - m.startedAt))" : ""),
                 failed: status == .failed, failure: m.failure)
         }
         let localLine: SidebarUpdateCapsule.Popover.Local? = run.localVersion != nil

@@ -293,7 +293,10 @@ extension SettingsController {
         }
         let serverLabel = label.map { "\($0) server" } ?? "server"
         var control: ConnectionsPageModel.HostRow.Control = .none
-        if let updates = serverUpdates, let mismatch = updates.mismatch(id), !state.isRunning {
+        if let updates = serverUpdates, updates.mismatch(id) != nil, !state.isRunning, let denial = updates.updatesDenial(id) {
+            // A policy that turns updates off: only its words, muted (ServerUpdateAction.tsx:361-370).
+            control = .text(denial)
+        } else if let updates = serverUpdates, let mismatch = updates.mismatch(id), !state.isRunning {
             switch updates.offer(id, serverLabel: serverLabel) {
             case .update?: control = .update(state.isFailed ? "Retry update" : "Update to \(mismatch.client)", enabled: updates.canUpdate(id))
             case .manual(let manual)?: control = .copyCommand(manual)
@@ -344,15 +347,19 @@ extension SettingsController {
 
     /// `Preview tunnel` (5258 ConnectionsSettings.tsx:1414-1431, #39415), only where the server honors
     /// `enablePreviewTunnel` (`previewTunnelSetting`, contracts environment.ts:151). The setting defaults to on
-    /// (settings.ts:1447). CandyWrapper reads no managed policy, so `managedPolicy.limits.previewTunnel` is not applied.
+    /// (settings.ts:1447). A managed policy that turns the tunnel off or locks the setting holds the switch, with its
+    /// reason (6360 ConnectionsSettings.tsx:1309-1314, 1459-1473; `allowsPreviewTunnel`).
     private func previewTunnelRow(_ id: String, descriptor d: EnvironmentDescriptor?) -> ConnectionsPageModel.HostRow? {
         guard (hosts[id]?.descriptor ?? d)?.capability("previewTunnelSetting") == true else { return nil }
-        let sent = composer?.config(id)?.settings.raw["enablePreviewTunnel"]?.boolValue ?? true
+        let config = composer?.config(id)
+        let sent = config?.settings.raw["enablePreviewTunnel"]?.boolValue ?? true
         let canWrite = grants(id, AuthScopes.accessWrite)
+        let denial = config?.policy.denial(.previewTunnel) ?? config?.managedLock("enablePreviewTunnel")
+        let on = (accessSettingsSaved["enablePreviewTunnel"] ?? sent) && config?.policy.denial(.previewTunnel) == nil
         return .init(id: "preview-tunnel", title: "Preview tunnel",
                      detail: "Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.",
-                     control: .toggle(.init(isOn: accessSettingsSaved["enablePreviewTunnel"] ?? sent, isEnabled: canWrite,
-                                            tooltip: nil, label: "Allow the preview tunnel")))
+                     control: .toggle(.init(isOn: on, isEnabled: canWrite && denial == nil,
+                                            tooltip: denial, label: "Allow the preview tunnel")))
     }
 
     /// `CloudLinkRow` and `ConfiguredCloudLinkRow` (ConnectionsSettings.tsx:1826-1996).
@@ -362,11 +369,14 @@ extension SettingsController {
                           detail: "To edit these settings, pair this connection with both View relay and Manage relay permissions.")]
         }
         let signedIn = t3.signedIn != nil
-        let reason: String? = !signedIn ? "Sign in to make this environment available to your other devices through T3 Connect."
-            : !canManageRelay ? "Your session does not have permission to manage T3 Connect access." : nil
+        // The server unlinks and refuses relay changes under a policy that turns Connect off (SavedEnvironmentRows.tsx:700-706,
+        // 838-928 at 6360): every switch holds, with the policy's words.
+        let connectDenial = accessId.flatMap { composer?.config($0) }?.policy.denial(.connect)
+        let reason: String? = connectDenial ?? (!signedIn ? "Sign in to make this environment available to your other devices through T3 Connect."
+            : !canManageRelay ? "Your session does not have permission to manage T3 Connect access." : nil)
         let tunnel = linkState?.tunnelActive ?? false
         let publish = linkState?.publishAgentActivity ?? false
-        let disabled = !canManageRelay || !signedIn || linkState == nil || linkLoading || linkBusy
+        let disabled = connectDenial != nil || !canManageRelay || !signedIn || linkState == nil || linkLoading || linkBusy
         var rows: [ConnectionsPageModel.HostRow] = []
         // ponytail: the switch needs T3's `reconcileCloudState` (useCloudLinkController.ts:85-190: a managed or
         // publish-only link, unlinked only when neither is wanted) in front of the relay install flow
@@ -396,7 +406,7 @@ extension SettingsController {
             rows.append(.init(id: "hold-webhooks-while-offline", title: "Hold webhooks while offline",
                               detail: "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.",
                               control: .toggle(.init(isOn: linkState?.holdsWebhooks ?? false,
-                                                     isEnabled: !(!canManageRelay || !signedIn || linkLoading || linkBusy), tooltip: reason,
+                                                     isEnabled: connectDenial == nil && !(!canManageRelay || !signedIn || linkLoading || linkBusy), tooltip: reason,
                                                      label: "Hold webhook requests while this environment is offline"))))
             // `Require approval for new devices` (4928 SavedEnvironmentRows.tsx:824-848), on servers that have it.
             if let required = connectApprovalRequired {
