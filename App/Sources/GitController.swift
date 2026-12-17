@@ -113,6 +113,11 @@ final class GitController {
         strip.runContext.action = { [weak self] in self?.openRunContextMenu(inPanel: false) }
         strip.onWideChange = { [weak self] in self?.render() }
         strip.branch.action = { [weak self] in self?.openBranchPicker(inPanel: false) }
+        strip.repositories.action = { [weak self] in self?.openRepositoriesMenu() }
+        // The chips open what the sidebar row's badges open.
+        strip.onPullRequest = { [weak self] in if let id = self?.target?.threadId { self?.sidebar?.actions.openPullRequest(id) } }
+        strip.onPullRequestURL = { [weak self] url in if let id = self?.target?.threadId { self?.sidebar?.actions.openPullRequestURL(id, url) } }
+        strip.onIssues = { [weak self] in if let id = self?.target?.threadId { self?.sidebar?.actions.openLinkedItems(id) } }
         let branchMenu: (NSEvent, NSView) -> Void = { [weak self] event, view in
             guard let name = self?.resolvedBranch, !name.isEmpty else { return }
             let menu = SidebarCommands.nativeMenu([ThreadMenuItem("copy", "Copy branch name")]) { _ in
@@ -173,6 +178,7 @@ final class GitController {
             }
             target = next
         }
+        syncFolders()
         let key = target.map { "\($0.environmentId)\u{0}\($0.cwd)" }
         if key != statusKey {
             statusKey = key
@@ -262,7 +268,14 @@ final class GitController {
     /// `GIT_STATUS_WINDOW_REFRESH_DEBOUNCE_MS`.
     private func scheduleFocusRefresh() {
         focusWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refreshStatus() } }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refreshStatus()
+                // `revalidateOnReturn`: a draft whose project offers no repository yet reads its folders again.
+                if self.target?.isDraft == true, self.repositoryChoices?.isEmpty ?? true { self.reloadFolders() }
+            }
+        }
         focusWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
@@ -357,6 +370,187 @@ final class GitController {
     // MARK: Drawing
 
     private var isRepo: Bool { status?.isRepo ?? true } // assumed while loading, so no init flash
+    private var offersModes: Bool {
+        BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo, tracksGitRepositories: tracksGitRepositories)
+    }
+
+    // MARK: Worktree repositories
+
+    /// The open project's tracked Git folders with commits (`useWorktreeRepositoryChoices`); nil while they load,
+    /// can't be read, or the project tracks none.
+    private var repositoryChoices: [WorktreeRepositories.Choice]?
+    /// A worktree has a repository to work in besides the project folder; true while the folders load.
+    private var tracksGitRepositories = false
+    private var foldersKey: String?
+    private var foldersTask: Task<Void, Never>?
+    private var repositoriesMenu: MenuPopupView?
+
+    private var targetProject: ProjectShell? {
+        guard let target else { return nil }
+        return sidebar?.snapshot?.projects.first { $0.id == target.projectId }
+    }
+
+    /// A project that tracks no folders asks the server nothing, so a server without `workspace.listFolders` and
+    /// a single-repository project launch as before.
+    private func syncFolders() {
+        let project = targetProject.flatMap { ($0.trackedFolders ?? []).isEmpty ? nil : $0 }
+        let key = project.map { "\($0.id.rawValue)\u{0}\($0.workspaceRoot)" }
+        guard key != foldersKey else { return }
+        foldersKey = key
+        foldersTask?.cancel()
+        repositoryChoices = nil
+        tracksGitRepositories = project != nil
+        reloadFolders()
+    }
+
+    /// Reads the folders again: on open, on a return to the window while none offers a worktree, since a repository
+    /// can get its first commit outside the app (#47805, #48899).
+    private func reloadFolders() {
+        guard let key = foldersKey, let project = targetProject, let shell else { return }
+        foldersTask?.cancel()
+        let input = WorkspaceRPC.project(ProjectId(EnvironmentScope.localId(of: project.id.rawValue)))
+        let root = project.workspaceRoot
+        foldersTask = Task { [weak self] in
+            let folders = try? await shell.supervisor.request(WorkspaceRPC.listFolders, payload: input).decode(as: WorkspaceListFoldersResult.self).folders
+            guard !Task.isCancelled, let self, self.foldersKey == key else { return }
+            // A server answer is untrusted: the contract caps tracked folders at 64.
+            let capped = folders.map { Array($0.prefix(64)) }
+            let choices = capped.map { WorktreeRepositories.choices(folders: $0, projectRoot: root) }
+            let tracks = capped.map { $0.contains { $0.state == "git" } } ?? true
+            guard choices != self.repositoryChoices || tracks != self.tracksGitRepositories else { return }
+            self.repositoryChoices = choices
+            self.tracksGitRepositories = tracks
+            self.render()
+            self.refreshRepositoriesMenu()
+        }
+    }
+
+    /// The draft's choice, else the project's last one.
+    private func chosenRepositories(_ target: Target) -> [String]? {
+        composer.currentDraft?.worktreeRepositories ?? WorktreeRepositoryChoiceStore.shared.remembered(target.projectId)
+    }
+
+    /// `offersRepositoryChoice` (BranchToolbar.tsx:832-837): a draft starting a new worktree in a project that tracks folders.
+    private func offersRepositoryChoice(_ target: Target) -> Bool {
+        target.isDraft && offersModes && target.envMode == .worktree && target.worktreePath == nil
+            && !(targetProject?.trackedFolders ?? []).isEmpty && !(repositoryChoices?.isEmpty ?? true)
+    }
+
+    /// What the draft's launch adds: the chosen repositories, and for a plain project folder the base it starts from.
+    private var draftRepositoryLaunch: ComposerController.WorktreeRepositoryLaunch {
+        guard let target, target.isDraft, foldersKey != nil else { return .init() }
+        let selection = WorktreeRepositories.selection(choices: repositoryChoices, chosen: chosenRepositories(target))
+        let plain = status?.isRepo == false && tracksGitRepositories
+        return .init(repositories: selection.strategyRepositories,
+                     plainBaseRef: plain ? WorktreeRepositories.plainProjectBaseRef(WorktreeRepositoryChoiceStore.shared.baseBranch(target.projectId)) : nil)
+    }
+
+    private func renderRepositories(_ target: Target) {
+        let strip = panel.contextStrip
+        let offers = offersRepositoryChoice(target)
+        strip.showsRepositories = offers
+        if offers {
+            let selection = WorktreeRepositories.selection(choices: repositoryChoices, chosen: chosenRepositories(target))
+            strip.repositories.text = selection.label
+            strip.repositories.tooltipText = "Repositories in the new worktree: \(selection.label)"
+        }
+        // A plain project folder has no branch of its own: the toolbar names where its repositories start.
+        if status?.isRepo == false && offersModes {
+            strip.branch.glyphs = []
+            strip.branch.text = target.envMode == .worktree && target.worktreePath == nil
+                ? WorktreeRepositories.plainProjectBaseLabel(WorktreeRepositoryChoiceStore.shared.baseBranch(target.projectId)) : ""
+            strip.branch.interactive = false
+        } else {
+            strip.branch.glyphs = [IconName.gitBranch.definition]
+            strip.branch.interactive = true
+            strip.branch.text = branchLabel
+            strip.branch.isEnabled = refsLoaded && !branchActionPending
+        }
+    }
+
+    /// The thread's pull requests and linked issues before the branch (BranchToolbarBranchSelector.tsx:968-992 at 6360, #51899).
+    private func renderLinks(_ target: Target) {
+        guard let id = target.threadId, let sidebar, let thread = sidebar.snapshot?.threads.first(where: { $0.id == id }) else {
+            panel.contextStrip.setLinks(pullRequest: nil, issues: nil)
+            return
+        }
+        let issues = thread.issues?.values ?? []
+        let state = SidebarIssueBadge.aggregateState(issues.map { sidebar.state.issueStates[SidebarIssueBadge.stateKey(environmentId: id.environmentId, $0)] })
+        panel.contextStrip.setLinks(pullRequest: SidebarPullRequestBadge(thread), issues: SidebarIssueBadge(issues, state: state))
+    }
+
+    private func openRepositoriesMenu() {
+        guard let target, offersRepositoryChoice(target) else { return }
+        reloadFolders()
+        let anchor = panel.contextStrip.repositories
+        let placement = PopupPlacement(side: .top, align: .start, sideOffset: 4, fallbackAxisSide: .none)
+        guard let menu = MenuPopupView.show(repositoryItems(filter: ""), from: anchor, placement: placement) else { return }
+        if (repositoryChoices?.count ?? 0) > WorktreeRepositories.filterAboveChoices {
+            menu.search = MenuSearch(placeholder: "Filter repositories") { [weak self] text in self?.repositoryItems(filter: text) ?? [] }
+        }
+        repositoriesMenu = menu
+        returnFocusToComposer(menu.hostPopup, from: anchor)
+    }
+
+    /// Rebuilds the open menu's rows after a choice, keeping the filter.
+    private func refreshRepositoriesMenu() {
+        guard let menu = repositoriesMenu, menu.window != nil else { repositoriesMenu = nil; return }
+        if let search = menu.search { menu.setItems(search.filter(menu.searchText)) } else { menu.setItems(repositoryItems(filter: "")) }
+        menu.reposition()
+    }
+
+    private func chooseRepositories(_ paths: [String]) {
+        guard let target else { return }
+        composer.updateDraft { $0.worktreeRepositories = paths }
+        WorktreeRepositoryChoiceStore.shared.remember(paths, for: target.projectId)
+        render()
+        refreshRepositoriesMenu()
+    }
+
+    private func repositoryItems(filter: String) -> [MenuItem] {
+        guard let target, let choices = repositoryChoices else { return [] }
+        let chosen = chosenRepositories(target)
+        let selection = WorktreeRepositories.selection(choices: choices, chosen: chosen)
+        let selected = Set(selection.selected)
+        var items: [MenuItem] = [.label(selection.needsChoice ? "Choose the repositories this thread works on" : "Each gets its own worktree on the thread's branch")]
+        let visible = choices.filter { WorktreeRepositories.matches($0, filter: filter) }
+        if visible.isEmpty { var none = MenuItem("No repositories match"); none.isDisabled = true; items.append(none) }
+        for choice in visible {
+            var item = MenuItem.checkbox(choice.name, checked: selected.contains(choice.repositoryPath)) { [weak self] on in
+                guard let self, let target = self.target else { return }
+                let now = WorktreeRepositories.selection(choices: self.repositoryChoices, chosen: self.chosenRepositories(target)).selected
+                self.chooseRepositories(WorktreeRepositories.toggled(choice.repositoryPath, on: on, selected: now, choices: self.repositoryChoices ?? []))
+            }
+            if let relative = choice.relativePath, relative != choice.name { item.detail = relative }
+            items.append(item)
+        }
+        if status?.isRepo == false {
+            items += [.separator, .label("Start from this branch where a repository has it")]
+            var field = MenuItem("")
+            field.kind = .note
+            field.accessoryWidth = 240
+            let projectId = target.projectId
+            field.accessory = { [weak self] in
+                let input = InputView(placeholder: "Each repository's default branch", text: WorktreeRepositoryChoiceStore.shared.baseBranch(projectId), size: .sm)
+                input.setAccessibilityLabel("Base branch")
+                input.onChange = { text in
+                    WorktreeRepositoryChoiceStore.shared.setBaseBranch(text.trimmingCharacters(in: .whitespaces), for: projectId)
+                    self?.render()
+                }
+                return input
+            }
+            items.append(field)
+        }
+        var all = MenuItem("Select all")
+        all.runsInPlace = true
+        all.isDisabled = selected.count == choices.count
+        all.action = { [weak self] in self?.chooseRepositories(choices.map(\.repositoryPath)) }
+        var none = MenuItem("Select none")
+        none.runsInPlace = true
+        none.isDisabled = chosen != nil && selected.isEmpty
+        none.action = { [weak self] in self?.chooseRepositories([]) }
+        return items + [.separator, all, none]
+    }
     private var isBusy: Bool { running != nil }
 
     private var environmentOption: (label: String, machine: String)? {
@@ -394,12 +588,13 @@ final class GitController {
         panel.proactiveRepositoryIsGit = status?.isRepo
         panel.projectTracksFolders = projectTracksFolders
         defer { onRender?() }
-        composer.draftIsGitRepo = target?.isDraft == true && BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo)
+        composer.draftIsGitRepo = target?.isDraft == true && offersModes
         composer.draftGitStatusPending = composer.draftIsGitRepo && status == nil
+        composer.draftWorktreeRepositories = draftRepositoryLaunch
         guard let target else { renderCard(); renderDeviceRow(); return }
         if !target.isDraft {
-            panel.contextStrip.showsGitControls = isRepo
-            panel.showsContextStrip = isRepo || target.environmentId != sidebar?.state.environments.primaryId
+            panel.contextStrip.showsGitControls = offersModes
+            panel.showsContextStrip = offersModes || target.environmentId != sidebar?.state.environments.primaryId
             let runOn = panel.contextStrip.runOn
             runOn.options = [RunOnOption(environmentId: target.environmentId, label: environmentOption?.label ?? target.environmentId, machine: environmentOption?.machine ?? "")]
             runOn.selectedId = target.environmentId
@@ -425,8 +620,8 @@ final class GitController {
         strip.runContext.text = split ? label : strip.runOn.autoBalanceLabel ?? (indicator ? env?.label ?? "Run on" : label)
         strip.runContext.tooltipText = label
         strip.runContext.interactive = target.isDraft && composer.currentDraft != nil
-        strip.branch.text = branchLabel
-        strip.branch.isEnabled = refsLoaded && !branchActionPending
+        renderRepositories(target)
+        renderLinks(target)
         renderCard()
         renderDeviceRow()
         panel.needsLayout = true
@@ -484,7 +679,6 @@ final class GitController {
         // 6316 splits the run context into a machine row and a workspace row (BranchToolbar.tsx:285-357, 857-880).
         // The machine row keeps the folder at its end only where the folder offers no workspace modes, and opens
         // only "Run on"; the workspace row opens the workspace choices.
-        let offersModes = BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo)
         card.showsMachineRow = env != nil
         card.showsWorkspaceRow = offersModes
         card.runContext.icons = env.map { [EnvironmentMachineIcon.definition($0.machine)] } ?? []

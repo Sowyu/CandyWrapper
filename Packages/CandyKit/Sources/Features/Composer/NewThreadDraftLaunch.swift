@@ -22,6 +22,9 @@ public struct DraftSession: Codable, Equatable, Sendable {
     /// draft takes the destination's default (`workspaceExplicit`, composerDraftStore.ts at 6347, #43396). Drafts saved
     /// before it decode as nil, which counts as not picked.
     public var workspaceExplicit: Bool?
+    /// The repositories picked for a new worktree (`DraftThreadState.worktreeRepositories`, 6360); nil until the user
+    /// picks, so the project's last choice applies. Dropped when the draft moves to another project.
+    public var worktreeRepositories: [String]?
 
     public init(draftId: String, threadId: String, projectId: String, createdAt: Date, envMode: EnvMode? = nil,
                 branch: String? = nil, worktreePath: String? = nil, startFromOrigin: Bool? = nil) {
@@ -76,6 +79,7 @@ public enum DraftProjectMove {
             moved.envMode = nil
             moved.startFromOrigin = nil
         }
+        if draft.projectId != projectId.rawValue { moved.worktreeRepositories = nil }
         moved.branch = nil
         moved.worktreePath = nil
         moved.loadBalancedEnvironmentId = nil

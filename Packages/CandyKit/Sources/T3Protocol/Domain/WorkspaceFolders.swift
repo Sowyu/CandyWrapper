@@ -10,6 +10,12 @@ public struct WorkspaceFolder: Codable, Hashable, Sendable {
     public var state: String
     /// Found inside the project folder by the server, not added by someone.
     public var discovered: Bool?
+    /// False for a `git` folder with no commit yet, which a worktree has nothing to check out of (6360 :15-16).
+    public var hasCommits: Bool?
+
+    public init(name: String, path: String, state: String, discovered: Bool? = nil, hasCommits: Bool? = nil) {
+        self.name = name; self.path = path; self.state = state; self.discovered = discovered; self.hasCommits = hasCommits
+    }
 }
 
 /// `WorkspaceListFoldersResult` (:23-27): the repositories found inside the project folder now, then the added ones.

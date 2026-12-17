@@ -148,6 +148,14 @@ final class ComposerController {
     var draftIsGitRepo = false { didSet { if draftIsGitRepo != oldValue { updateRunOn() } } }
     /// The draft's folder counts as a repository only because its Git status hasn't loaded yet.
     var draftGitStatusPending = false
+    /// What a new worktree launch adds for a project that tracks folders (GitController keeps it current).
+    struct WorktreeRepositoryLaunch: Equatable {
+        /// `workspaceStrategy.repositories`, nil until the user chose, so the server applies its default.
+        var repositories: [String]?
+        /// A plain project folder has no branch: its repositories start from this, `HEAD` for each one's default.
+        var plainBaseRef: String?
+    }
+    var draftWorktreeRepositories = WorktreeRepositoryLaunch()
 
     /// A worktree draft with no base branch sends while Git status loads, and the server checks the project and picks
     /// its base (`worktreeLaunchWithoutBaseRef`, useComposerSend.ts at 6347, #54929). Older servers still need a base.
@@ -556,6 +564,17 @@ final class ComposerController {
         panel.hero.onStartWithoutProject = { [weak self] in self?.startDraftWithoutProject() }
         panel.contextStrip.runOn.onAutoBalance = { [weak self] in self?.chooseAutomaticEnvironment() }
         panel.contextStrip.runOn.onChange = { [weak self] env in self?.changeEnvironment(env) }
+        // `useSetEnvironmentPinned`: a device-local flag; a failure says so and the list re-reads the saved pins.
+        panel.contextStrip.runOn.onPin = { [weak self] env, pinned in
+            Task { [weak self] in
+                guard let self else { return }
+                do { try await self.environments.setPinned(env, pinned) } catch {
+                    self.toast(.error, pinned ? "Could not pin environment" : "Could not unpin environment", "\(error)")
+                }
+                // The open list keeps its order until it closes (`useOrderWhileOpen`).
+                if !self.panel.contextStrip.runOn.isListOpen { self.updateRunOn() }
+            }
+        }
         composer.stageArt = sidebar.stage != .none && ClientSettingsStore.shared.current.string("environmentIdentificationMode") == "artwork"
         composer.footerControls = [pickers.controlsView]
         pickers.onPromptChange = { [weak self] text in
@@ -1514,6 +1533,7 @@ final class ComposerController {
 
     /// Points a draft at another member: same draft and local thread id, the member's environment.
     static func retarget(_ session: inout DraftSession, to project: ProjectShell) {
+        if session.projectId != project.id.rawValue { session.worktreeRepositories = nil }
         session.projectId = project.id.rawValue
         session.threadId = ThreadId(EnvironmentScope.localId(of: session.threadId)).scoped(to: project.id.environmentId ?? "").rawValue
     }
@@ -1536,13 +1556,11 @@ final class ComposerController {
         var out: [(option: RunOnOption, project: ProjectShell)] = []
         for project in sidebar?.snapshot?.projects ?? [] where members.contains(project.id) {
             guard let env = project.id.environmentId, seen.insert(env).inserted else { continue }
-            out.append((RunOnOption(environmentId: env, label: envs.labels[env] ?? env, machine: envs.machine(env)), project))
+            let pinned = environments.saved.first { $0.environmentId == env }?.pinned ?? false
+            out.append((RunOnOption(environmentId: env, label: envs.labels[env] ?? env, machine: envs.machine(env), pinned: pinned), project))
         }
-        return out.sorted { a, b in
-            let ap = a.option.environmentId == envs.primaryId, bp = b.option.environmentId == envs.primaryId
-            if ap != bp { return ap }
-            return a.option.label.localizedCompare(b.option.label) == .orderedAscending
-        }
+        let order = RunOnOption.ordered(out.map(\.option), primaryId: envs.primaryId).map(\.environmentId)
+        return out.sorted { (order.firstIndex(of: $0.option.environmentId) ?? 0) < (order.firstIndex(of: $1.option.environmentId) ?? 0) }
     }
 
     /// The draft's "Run on" control: shown with a choice of machines or on a machine other than this one
@@ -2770,7 +2788,8 @@ final class ComposerController {
             return
         }
         // In worktree mode a base branch is required (ChatView.tsx:9223-9230).
-        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo, !launchesWithoutBaseRef(d) {
+        if case .draft(let d) = target, d.envMode == .worktree, d.worktreePath == nil, d.branch == nil, draftIsGitRepo,
+           draftWorktreeRepositories.plainBaseRef == nil, !launchesWithoutBaseRef(d) {
             if let picksKey { threadErrors.set(picksKey, "Select a base branch before sending in New worktree mode.") }
             refresh()
             return
@@ -2939,10 +2958,11 @@ final class ComposerController {
                 modelSelection: selectionJSON, runtimeMode: picks.runtimeMode.rawValue,
                 interactionMode: picks.interactionMode.rawValue, messageId: messageId.rawValue, text: messageText, context: context,
                 attachments: uploaded,
-                workspaceStrategy: BranchToolbarLogic.workspaceStrategy(
-                    mode: draftIsGitRepo ? session.envMode ?? .local : .local, branch: session.branch,
+                workspaceStrategy: WorktreeRepositories.applying(draftWorktreeRepositories.repositories, to: BranchToolbarLogic.workspaceStrategy(
+                    mode: draftIsGitRepo ? session.envMode ?? .local : .local,
+                    branch: session.envMode == .worktree ? draftWorktreeRepositories.plainBaseRef ?? session.branch : session.branch,
                     worktreePath: session.worktreePath, startFromOrigin: session.startFromOrigin ?? false,
-                    withoutBaseRef: withoutBaseRef),
+                    withoutBaseRef: withoutBaseRef)),
                 group: ThreadGroupNewThread.sendGroup(
                     session.group,
                     groupsEnabled: sidebar?.state.threadGroupEnvironments.contains(ProjectId(session.projectId).environmentId ?? "") ?? false,
@@ -3175,7 +3195,7 @@ final class ComposerController {
     private func sendFanout(_ selections: [ModelSelection], session: DraftSession, text: String, messageText: String, trimmed: String,
                             attachments: [ComposerAttachment], uploaded: [JSONValue], picks: ResolvedComposerSelection,
                             supervisor: ConnectionSupervisor) {
-        guard draftIsGitRepo, let branch = session.branch, !selections.isEmpty else {
+        guard draftIsGitRepo, let branch = draftWorktreeRepositories.plainBaseRef ?? session.branch, !selections.isEmpty else {
             panel.toasts.show(ToastView(title: "Choose models and a base branch",
                                         message: "Multiple models need a new thread in a Git project. Each gets its own worktree.", kind: .warning))
             return
@@ -3202,8 +3222,8 @@ final class ComposerController {
         let records = ComposerContext.referencedIds(trimmed).compactMap { referenced[$0] } + attachments.compactMap(\.contextRecord)
         let context: JSONValue? = records.isEmpty ? nil : .object(["version": .number(1), "records": .array(records)])
         let title = ComposerLogic.threadTitleSeed(trimmed, attachments: attachments.map { ($0.kind == .image, $0.name) })
-        let strategy = BranchToolbarLogic.workspaceStrategy(mode: .worktree, branch: branch, worktreePath: nil,
-                                                            startFromOrigin: session.startFromOrigin ?? false)
+        let strategy = WorktreeRepositories.applying(draftWorktreeRepositories.repositories, to: BranchToolbarLogic.workspaceStrategy(
+            mode: .worktree, branch: branch, worktreePath: nil, startFromOrigin: session.startFromOrigin ?? false))
         if let draftKey { draftAttachments[draftKey] = nil }
         composer.text = ""
         remember("")
