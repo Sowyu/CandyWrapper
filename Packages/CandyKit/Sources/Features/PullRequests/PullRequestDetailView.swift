@@ -499,6 +499,11 @@ public final class PullRequestDetailView: DSView {
         guide.diffLoading = loading || moreLoading
     }
 
+    /// Both sides of a file at the Code tab's scope, for expanding context (`createPullRequestDiffFileContentsLoader`).
+    /// Set again for each pull request and commit, which forgets what was read.
+    public var loadDiffFileContents: DiffListView.FileContentsLoader? { get { code.loadFileContents } set { code.loadFileContents = newValue } }
+    /// An info toast from the Code tab, like a drag that ends off the diff (PullRequestReviewAnnotation.tsx:104).
+    public var onToast: ((String) -> Void)? { get { code.onToast } set { code.onToast = newValue } }
     /// The Code tab wants the next slice.
     public var onLoadMoreDiff: (() -> Void)? { get { code.onLoadMore } set { code.onLoadMore = newValue } }
     /// "Load diff" on a withheld file (#37007).

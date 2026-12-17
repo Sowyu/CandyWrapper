@@ -121,6 +121,7 @@ final class PullRequestDetailBinding {
             }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
+            view.onToast = { [weak self] text in self?.toast(text, nil, .info) }
             view.onLoadNewCommits = { [weak self] sha in self?.loadNewCommits(sha) }
             view.onOpenURL = { [weak self] url in if let u = SafeExternalURL.parse(url) { self?.openURL(u) } }
             view.onCopy = { [weak self] text, label in
@@ -439,6 +440,19 @@ final class PullRequestDetailBinding {
         omittedStats = [:]; withheldReadable = false; withheldLoaded = [:]; withheldStatus = [:]
         showWithheld()
         view.setDiff(patches: [], loading: true, error: nil, commit: commit)
+        if let supervisor = shell?.supervisor {
+            let scope = commit
+            view.loadDiffFileContents = { file in
+                do {
+                    return try await supervisor.request(PullRequestPayloads.diffFileContentsMethod,
+                        payload: PullRequestPayloads.diffFileContents(ref, commit: scope, changeType: file.change.rawValue,
+                                                                      oldPath: file.oldPath ?? file.path, newPath: file.path))
+                        .decode(as: ReviewDiffFileContents.self)
+                } catch let error as RPCClientError {
+                    throw ThreadSession.DiffLoadError(error)
+                }
+            }
+        }
         fetchSlice(cursor: nil, key: key)
         loadViewed()
     }

@@ -79,6 +79,52 @@ public struct UnifiedDiff: Sendable {
         return String(decoding: bytes[start..<start + Int(line.length)], as: UTF8.self)
     }
 
+    /// `hideWhitespaceChanges` (diffRendering.ts:153-214 at 6360): each hunk that both adds and removes lines is
+    /// diffed again with what `git diff -w` ignores (space, tab, CR, LF) taken out, so a line that only changed
+    /// whitespace becomes context showing its new text. A one-sided hunk stays, since a fresh diff of it can move
+    /// changed lines onto repeated context. File counts stay the host's.
+    public func hidingWhitespaceChanges() -> UnifiedDiff {
+        var d = self
+        func stripped(_ line: Line) -> [UInt8] {
+            let start = Int(line.start)
+            return bytes[start..<start + Int(line.length)].filter { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D && $0 != 0x0A }
+        }
+        for f in d.files.indices {
+            for h in d.files[f].hunks.indices {
+                let hunk = d.files[f].hunks[h]
+                let hunkLines = hunk.lines.map { lines[$0] }
+                guard hunkLines.contains(where: { $0.kind == .addition }), hunkLines.contains(where: { $0.kind == .deletion }) else { continue }
+                let old = hunkLines.filter { $0.kind != .addition }, new = hunkLines.filter { $0.kind != .deletion }
+                let oldKeys = old.map(stripped), newKeys = new.map(stripped)
+                var removed = Set<Int>(), inserted = Set<Int>()
+                if oldKeys != newKeys {
+                    for change in newKeys.difference(from: oldKeys) {
+                        switch change {
+                        case .remove(let offset, _, _): removed.insert(offset)
+                        case .insert(let offset, _, _): inserted.insert(offset)
+                        }
+                    }
+                }
+                let first = d.lines.count
+                var i = 0, j = 0
+                while i < old.count || j < new.count {
+                    if i < old.count, removed.contains(i) || j >= new.count {
+                        var line = old[i]; line.kind = .deletion; line.newNumber = 0
+                        d.lines.append(line); i += 1
+                    } else if j < new.count, inserted.contains(j) || i >= old.count {
+                        var line = new[j]; line.kind = .addition; line.oldNumber = 0
+                        d.lines.append(line); j += 1
+                    } else {
+                        var line = new[j]; line.kind = .context; line.oldNumber = old[i].oldNumber
+                        d.lines.append(line); i += 1; j += 1
+                    }
+                }
+                d.files[f].hunks[h].lines = first..<d.lines.count
+            }
+        }
+        return d
+    }
+
     public var additions: Int { files.reduce(0) { $0 + $1.additions } }
     public var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
