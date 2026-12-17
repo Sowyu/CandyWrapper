@@ -437,8 +437,12 @@ public enum IssueLinkLogic {
     private static let githubPath = try! NSRegularExpression(pattern: #"^/([^/]+/[^/]+)/issues/(\d+)(?:/|$)"#)
     private static let gitlabPath = try! NSRegularExpression(pattern: #"^/([^/]+(?:/[^/]+)+)/-/(?:issues|work_items)/(\d+)(?:/|$)"#)
 
-    // ponytail: GitHub and GitLab links only; Linear and other standalone trackers need the environment's tracker bindings
-    public static func target(url: String, projects: [Project]) -> IssueRef? {
+    /// A Linear link resolves through `trackers`, the environment's `issueTrackers.list`; without it only git-host links do.
+    public static func target(url: String, projects: [Project], trackers: IssueTrackerConnectionList? = nil, preferred: String? = nil) -> IssueRef? {
+        git(url: url, projects: projects) ?? standalone(url: url, projects: projects, trackers: trackers, preferred: preferred)
+    }
+
+    private static func git(url: String, projects: [Project]) -> IssueRef? {
         guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http", let hostname = u.host?.lowercased() else { return nil }
         let authority = u.port.map { "\(hostname):\($0)" } ?? hostname
         let path = u.path.isEmpty ? "/" : u.path
@@ -466,5 +470,50 @@ public enum IssueLinkLogic {
                             scope: own == nil ? link.scope : lender.scope, key: link.key)
         }
         return nil
+    }
+
+    /// `parseLinearIssueUrl` (issue-tracker-linear/src/shared/issueUrl.ts at 6360): `https://linear.app/<workspace>/issue/<TEAM>-<n>`.
+    /// The host matches in any case and with the explicit default port, as a browser's `URL.host` reads it (#43211, #44693).
+    static func linearLink(_ url: String) -> (workspace: String, scope: String, key: String)? {
+        guard let u = URL(string: url), u.scheme?.lowercased() == "https", u.host?.lowercased() == "linear.app",
+              u.port == nil || u.port == 443, u.user == nil else { return nil }
+        let parts = u.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 4, !parts[1].isEmpty, parts[2] == "issue" else { return nil }
+        let key = String(parts[3])
+        guard let m = linearKey.firstMatch(in: key, range: NSRange(location: 0, length: (key as NSString).length)) else { return nil }
+        return (String(parts[1]), (key as NSString).substring(with: m.range(at: 1)), key)
+    }
+    private static let linearKey = try! NSRegularExpression(pattern: #"^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$"#)
+    private static let linearHint = try! NSRegularExpression(pattern: #"linear\.app(?::\d*)?/"#, options: .caseInsensitive)
+
+    /// `mayContainStandaloneIssueLink`: a cheap check, so text without a Linear link never asks for the bindings.
+    public static func mayContainStandaloneIssueLink(_ text: String) -> Bool {
+        linearHint.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
+    }
+
+    private typealias Bound = (project: Project, binding: IssueTrackerConnectionList.Binding)
+
+    /// `resolveStandaloneIssueLink` (client-runtime issueLinks.ts at 6360): a Linear link resolves through the project
+    /// bound to its team, else any bound to Linear, and only through an account connected to the workspace it names,
+    /// since team keys repeat across workspaces.
+    static func standalone(url: String, projects: [Project], trackers: IssueTrackerConnectionList?, preferred: String?) -> IssueRef? {
+        guard let trackers, let link = linearLink(url) else { return nil }
+        let connections = trackers.trackers + (trackers.accounts ?? [])
+        // A tracker's first account has no id; "" stands for it, as `null` does in T3.
+        let accounts = Set(connections.filter { $0.tracker == "linear" && $0.account != nil && $0.workspace?.lowercased() == link.workspace.lowercased() }
+            .map { $0.accountId ?? "" })
+        guard !accounts.isEmpty else { return nil }
+        let bindings = trackers.bindings.merging(trackers.accountBindings ?? [:]) { _, added in added }
+        let onTracker: [Bound] = projects.compactMap { p in
+            guard let b = bindings[p.id], b.tracker == "linear", accounts.contains(b.accountId ?? "") else { return nil }
+            return (p, b)
+        }
+        func preferFirst(_ c: [Bound]) -> Bound? { c.first { $0.project.id == preferred } ?? c.first }
+        let scope = link.scope.lowercased()
+        func bound(_ c: Bound) -> String? { c.binding.scopes.first { $0.lowercased() == scope } }
+        let own = preferFirst(onTracker.filter { bound($0) != nil })
+        guard let lender = own ?? preferFirst(onTracker) else { return nil }
+        return IssueRef(projectId: lender.project.id, tracker: lender.binding.tracker, host: "linear.app",
+                        scope: own.flatMap(bound) ?? link.scope, key: link.key)
     }
 }

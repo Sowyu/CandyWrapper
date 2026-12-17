@@ -435,11 +435,24 @@ public final class ThreadPanelView: DSView {
     /// Loads rows until an entry shows: opens the folds of deferred turns that may hold it, then pages older history.
     public var onLoadThrough: (@MainActor (_ entryId: String, _ runId: String?) -> Void)?
     private var pendingCitation: ThreadFindResult.Match?
-    public func revealCitation(entryId: String, runId: String?) {
+    private var pendingQuote: ThreadAssistantCitation?
+    public func revealCitation(entryId: String, runId: String?, quote: ThreadAssistantCitation? = nil) {
         let match = ThreadFindResult.Match(entryId: entryId, runId: runId)
         pendingCitation = match
+        pendingQuote = quote
         model.prepareThreadFind(match)
-        if timeline.revealFindEntry(entryId) { pendingCitation = nil; timeline.focusCitedEntry(entryId) }
+        if timeline.revealFindEntry(entryId) { pendingCitation = nil; citedEntryShown(entryId) }
+    }
+
+    private func citedEntryShown(_ entryId: String) {
+        timeline.focusCitedEntry(entryId)
+        guard let quote = pendingQuote else { return }
+        pendingQuote = nil
+        let findBarOpen: () -> Bool = { [weak self] in self?.lazyFindBar.loaded.map { !$0.isHidden } ?? false }
+        if !timeline.highlightCitation(quote, in: entryId, findBarOpen: findBarOpen) {
+            // AssistantCitationSource.tsx:216-222 at 6360.
+            toasts.show(ToastView(title: "The quoted text has changed", message: "Showing the source response. The saved quote is unchanged.", kind: .warning))
+        }
     }
     public let timeline = TimelineView()
     /// A side chat's pane: its file links offer no "Open diff" (`TimelineContext.guest`).
@@ -1075,7 +1088,7 @@ public final class ThreadPanelView: DSView {
             self.timeline.setItems(self.model.items, change: change)
             if !self.switchingThread, !self.model.threadRowsPending { self.timeline.isInert = false }
             if let match = self.pendingFindMatch { self.revealThreadFind(match) }
-            if let match = self.pendingCitation, self.timeline.revealFindEntry(match.entryId) { self.pendingCitation = nil; self.timeline.focusCitedEntry(match.entryId) }
+            if let match = self.pendingCitation, self.timeline.revealFindEntry(match.entryId) { self.pendingCitation = nil; self.citedEntryShown(match.entryId) }
         }
         // Banners overlay the timeline without changing its content height (`z-20`).
         addSubview(errorBanner)
@@ -1912,7 +1925,7 @@ public final class ThreadPanelView: DSView {
             model.setProjection(projection)
             return
         }
-        if switchingThread { pendingCitation = nil }
+        if switchingThread { pendingCitation = nil; pendingQuote = nil }
         switchingThread = false
         applyingProjection = true
         defer { applyingProjection = false; evaluateProactivePanels() }

@@ -373,6 +373,10 @@ public struct IssueTrackerConnectionList: Codable, Hashable, Sendable {
     public var bindings: [String: Binding]
     /// Projects bound with an added account. Absent before 5258.
     public var accountBindings: [String: Binding]?
+
+    public init(trackers: [Connection], accounts: [Connection]? = nil, bindings: [String: Binding], accountBindings: [String: Binding]? = nil) {
+        self.trackers = trackers; self.accounts = accounts; self.bindings = bindings; self.accountBindings = accountBindings
+    }
 }
 
 /// Payloads for the issue writes (issue.ts:347-410) and thread links (orchestrationV2.ts:3301-3318).
