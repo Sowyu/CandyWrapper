@@ -435,3 +435,39 @@ public enum ThreadPullRequests {
     /// `threadPullRequestLinking`, else nil.
     public static func linkMode(multiple: Bool, single: Bool) -> String? { multiple ? "multiple" : single ? "single" : nil }
 }
+
+public extension ChangeRequestURL {
+    /// A commit on a host (`CommitLink`, source-control-core definition.ts:419-432).
+    struct Commit: Hashable, Sendable {
+        public var host: String
+        public var repository: String
+        public var sha: String
+        public var authority: String?
+        /// The repository side as a change request link, for `RepositoryIdentity.owns`.
+        public var repositoryLink: Link { Link(host: host, repository: repository, number: 1, authority: authority) }
+    }
+
+    /// `COMMIT_PATH` of each provider at 6360: the repository, then a full commit SHA.
+    private static let commitPaths: [(provider: String, pattern: NSRegularExpression)] = [
+        ("github", #"^/([^/]+/[^/]+)/(?:commit|pull/\d+/commits)/([0-9a-f]+)/?$"#),
+        ("gitlab", #"^/([^/]+(?:/[^/]+)+)/-/commit/([0-9a-f]+)/?$"#),
+        ("forgejo", #"^/([^/]+(?:/[^/]+)+)/commit/([0-9a-f]+)/?$"#),
+        ("azure-devops", #"^/((?:[^/]+/)*_git/[^/]+)/commit/([0-9a-f]+)/?$"#),
+        ("bitbucket", #"^/([^/]+/[^/]+)/commits/([0-9a-f]+)/?$"#),
+    ].map { ($0.0, try! NSRegularExpression(pattern: $0.1, options: .caseInsensitive)) }
+
+    /// `sourceControlClients.parseCommitUrl(url, provider)`: only the project's provider reads the link, as T3 does
+    /// when it knows the repository's identity. Nil for anything but a full 40 or 64 digit SHA.
+    static func parseCommit(_ target: String, provider: String) -> Commit? {
+        guard let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              let pattern = commitPaths.first(where: { $0.provider == provider })?.pattern else { return nil }
+        let path = url.path
+        guard let m = pattern.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)),
+              let r1 = Range(m.range(at: 1), in: path), let r2 = Range(m.range(at: 2), in: path) else { return nil }
+        let sha = path[r2].lowercased()
+        guard sha.count == 40 || sha.count == 64 else { return nil }
+        let port = url.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : $0 }
+        return Commit(host: host, repository: path[r1].lowercased(), sha: sha, authority: port.map { "\(host):\($0)" })
+    }
+}

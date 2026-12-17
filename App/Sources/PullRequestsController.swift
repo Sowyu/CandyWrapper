@@ -1688,6 +1688,7 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
     func openChatLink(_ url: URL, modified: Bool) {
         let env = thread?.id.environmentId
         if modified { SystemBrowser.open(url, env); return }
+        if ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp"), openCommitLink(url) { return }
         // A pull request a project here reads opens in the panel (`useOpenChangeRequestLink`).
         if ClientSettingsStore.shared.current.bool("pullRequestLinksOpenInApp"), let target = previewTarget(url) {
             panel.mutatePanel {
@@ -1709,6 +1710,42 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
             return
         }
         if openBrowserLink?(url) != true { SystemBrowser.open(url, env) }
+    }
+
+    /// Only the newest commit link waiting on its lookup may open (`takeLatestDeferredLinkOpen`).
+    private static var commitLinkOpen = 0
+
+    /// A commit of the thread's repository opens in the Diff tab when the workspace has it (openPullRequestLink.ts
+    /// at 6360, #47806, #48573). A side chat's links land here on its host's panel. True when the link was taken.
+    private func openCommitLink(_ url: URL) -> Bool {
+        guard let thread, let env = thread.id.environmentId, let project, let identity = project.repositoryIdentity,
+              let provider = identity.provider, let commit = ChangeRequestURL.parseCommit(url.absoluteString, provider: provider),
+              identity.owns(commit.repositoryLink) else { return false }
+        let cwd = thread.worktreePath ?? project.workspaceRoot
+        let baseRef = (UserDefaults.standard.dictionary(forKey: "t3code.diffBranchBaseRefs") as? [String: String])?[thread.id.rawValue]
+        let whitespace = ClientSettingsStore.shared.current.bool("diffIgnoreWhitespace")
+        Self.commitLinkOpen += 1
+        let open = Self.commitLinkOpen, threadId = thread.id
+        Task { [weak self] in
+            let preview = try? await self?.environments.request(env, ReviewDiffPreview.method,
+                ReviewDiffPreview.input(cwd: cwd, commitSha: commit.sha, baseRef: baseRef, ignoreWhitespace: whitespace)).decode(as: ReviewDiffPreview.self)
+            // Leaving the thread, or a newer link, cancels this one for good.
+            guard let self, Self.commitLinkOpen == open, self.thread?.id == threadId else { return }
+            if preview?.sources.contains(where: { $0.kind == "commit" && $0.headRef?.lowercased() == commit.sha }) == true {
+                self.panel.mutatePanel { $0.open(.diff); return [] }
+                self.panel.lazyDiffPanel.view.selectGitScope(.commit(commit.sha))
+                return
+            }
+            // ponytail: no "This commit is not in the thread's workspace" toast; the link follows "Open links in" instead
+            if let target = self.previewTarget(url) {
+                self.panel.mutatePanel {
+                    $0.openPullRequest(PullRequestSurfaceTarget(environmentId: target.env, projectId: target.ref.projectId, host: target.ref.host,
+                                                                repository: target.ref.repository, number: target.ref.number, url: url.absoluteString))
+                    return []
+                }
+            } else if self.openBrowserLink?(url) != true { SystemBrowser.open(url, env) }
+        }
+        return true
     }
 
     /// `showExternalLinkContextMenu` with Link to thread or Unlink from thread for a pull request URL.
