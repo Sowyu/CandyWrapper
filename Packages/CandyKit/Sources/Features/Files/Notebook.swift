@@ -268,6 +268,11 @@ extension MarkdownDocument {
                 table.rows = table.rows.map { $0.map(runs) }
                 return .table(table)
             case .image(let alt, _): return .paragraph([InlineRun(text: alt)])
+            case .container(let original):
+                var container = original.mapping(runs: runs, blocks: block)
+                // The kind names the picture's light and dark files; its alt text is all that stays.
+                if case .image = container.kind { container.kind = .plain }
+                return .container(container)
             case .rule, .math: return original
             }
         }

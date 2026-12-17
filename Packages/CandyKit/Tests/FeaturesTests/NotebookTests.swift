@@ -128,5 +128,18 @@ struct NotebookTests {
         #expect(runs.map(\.text).joined().contains("site"))
         guard case .code(let language, _, _) = doc.blocks.last else { Issue.record("no fence"); return }
         #expect(language == "text")
+        // Raw HTML's containers lose their addresses too, on every level.
+        let html = MarkdownDocument(parsing: """
+            <details><summary><a href="https://e.com/s">more</a></summary>
+
+            [in](https://e.com/in)
+
+            </details>
+
+            <picture><source media="(prefers-color-scheme: dark)" srcset="https://e.com/dark.png"><img alt="plot" src="https://e.com/light.png" width="40"></picture>
+            """)
+        #expect("\(html.blocks)".contains("e.com/in"), "\(html.blocks)")
+        #expect("\(html.blocks)".contains("e.com/light.png"), "\(html.blocks)")
+        #expect(!"\(html.inert.blocks)".contains("e.com") && "\(html.inert.blocks)".contains("plot"))
     }
 }
