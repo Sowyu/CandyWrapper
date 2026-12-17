@@ -19,15 +19,15 @@ public final class SidebarUpdatePillView: ControlView {
     public var onInstall: (() -> Void)?
     /// A release link in the notes popover (`openDesktopUpdateReleaseNotes`).
     public var onOpenURL: ((String) -> Void)?
-    /// A server update offers the full update pass, including providers. Providers alone stay in the account menu.
+    /// Servers or providers wait: the click offers the full update pass (`hasUpdates`, useUpdateEverything.ts).
     private(set) var everythingSummary: String? { didSet { if everythingSummary != oldValue { refresh() } } }
     private(set) var serverUpdateNotice: String?
-    public var hasServerUpdates: Bool { everythingSummary != nil || serverUpdateNotice != nil }
+    public var hasRemoteUpdates: Bool { everythingSummary != nil || serverUpdateNotice != nil }
     public var onShowServerUpdates: (() -> Void)?
     public func setEverything(summary: String?, pending: UpdateEverythingLogic.Pending, serverNotice: String? = nil) {
         let changed = serverUpdateNotice != serverNotice
         serverUpdateNotice = serverNotice
-        everythingSummary = pending.servers > 0 ? summary : nil
+        everythingSummary = pending.servers + pending.providers > 0 ? summary : nil
         if changed { refresh() }
     }
     /// A running pass: its tooltip lines (`useUpdateRunTooltip`) and whether this app installs last.

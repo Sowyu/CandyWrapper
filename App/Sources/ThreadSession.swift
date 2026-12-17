@@ -2278,7 +2278,9 @@ final class ThreadController {
         }
         let show: Bool
         switch state {
-        case .idle: show = mismatch != nil && !serverUpdates.isDismissed(id)
+        // Only a server older than the T3 version this app speaks interrupts a thread. Newer releases come out several
+        // times a day, and the sidebar button and the server's row offer those.
+        case .idle: show = mismatch.map { ServerVersionSkewLogic.serverIsBehind($0.server) } == true && !serverUpdates.isDismissed(id)
         case .running: show = true
         case .failed: show = !serverUpdates.isFailureDismissed(id)
         }
