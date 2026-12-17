@@ -180,18 +180,6 @@ public enum WorkflowTimeline {
         switch n { case 1: "1st try"; case 2: "2nd try"; case 3: "3rd try"; default: "\(n)th try" }
     }
 
-    /// `workflowOneLine` (:957-970): the first sentence of a reply as plain words.
-    public static func oneLine(_ text: String) -> String {
-        let first = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("```") && !$0.hasPrefix("|") } ?? ""
-        var line = first.replacingOccurrences(of: #"^([-*>]|\d+\.)\s+"#, with: "", options: .regularExpression)
-        line = line.replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-        line = line.replacingOccurrences(of: #"`([^`]*)`"#, with: "$1", options: .regularExpression)
-        line = line.replacingOccurrences(of: #"(\*\*|__|\*|_)(\S(?:.*?\S)?)\1"#, with: "$2", options: .regularExpression)
-        guard let end = line.range(of: #"[.!?](\s|$)"#, options: .regularExpression) else { return line }
-        return String(line[..<line.index(after: end.lowerBound)])
-    }
-
     /// `workflowAgentSummary` (:839-871): an agent's words and the short facts of its result.
     public static func agentSummary(result: JSONValue?, said: String?) -> (said: String?, facts: [(label: String, value: String)]) {
         let kept = said?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -229,39 +217,5 @@ public enum WorkflowTimeline {
             return joined.count <= 48 ? joined : nil
         default: return nil
         }
-    }
-
-    /// `workflowSaidStart` (:877-899): the start of a long reply, cut where a paragraph ends; nil when all fits.
-    public static func saidStart(_ said: String, limit: Int) -> String? {
-        let units = Array(said.utf16)
-        guard units.count > limit else { return nil }
-        let paragraphs = said.components(separatedBy: try! NSRegularExpression(pattern: "\n{2,}"))
-        var kept = paragraphs[0]
-        for p in paragraphs.dropFirst() {
-            if kept.utf16.count + p.utf16.count + 2 > limit { break }
-            kept += "\n\n" + p
-        }
-        if kept.utf16.count > limit * 2 {
-            let k = Array(kept.utf16)
-            let space = k[..<min(k.count, limit + 1)].lastIndex(of: 0x20)
-            let before = k[limit - 1]
-            let end = space.flatMap { $0 > 0 ? $0 : nil } ?? (before >= 0xD800 && before <= 0xDBFF ? limit - 1 : limit)
-            kept = (String(utf16CodeUnits: Array(k[..<end]), count: end)) + "…"
-        }
-        return kept == said ? nil : kept
-    }
-}
-
-private extension String {
-    func components(separatedBy regex: NSRegularExpression) -> [String] {
-        var out: [String] = []
-        var last = startIndex
-        for m in regex.matches(in: self, range: NSRange(startIndex..., in: self)) {
-            let r = Range(m.range, in: self)!
-            out.append(String(self[last..<r.lowerBound]))
-            last = r.upperBound
-        }
-        out.append(String(self[last...]))
-        return out
     }
 }
