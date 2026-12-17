@@ -5501,7 +5501,8 @@ extension ComposerController {
     /// can't read comes in as its transcript file; the rest become thread context references at the caret, once each.
     func dropThreads(_ ids: [ThreadId]) -> Bool {
         guard let env = targetEnvironmentId, !ids.isEmpty else { return false }
-        let readable = { (id: ThreadId) in id.environmentId == env || composerLinkedNames[id.environmentId ?? ""] != nil }
+        let linked = composerLinkedNames
+        let readable = { (id: ThreadId) in id.environmentId == env || linked[id.environmentId ?? ""] != nil }
         for id in ids where !readable(id) { importDroppedThread(id) }
         var known = Set(ComposerContext.referencedIds(composer.text))
         var references: [String] = []
