@@ -111,6 +111,9 @@ public final class SettingsPageContext {
     public var liveThreadIds: ((String) -> Set<String>)?
     /// Listed, unarchived threads of an environment, for a scheduled task's Destination (4928 #31379).
     public var schedulableThreads: ((String) -> [ScheduledTaskThreadOption])?
+    /// Older settled threads of a project whose titles match a query, which the shell leaves out (environment id,
+    /// project id, query). Nil when the server can't search.
+    public var searchOlderThreadTitles: ((String, String, String) async -> [ScheduledTaskThreadOption]?)?
     /// Leaves Settings for a thread (environment id, the server's thread id).
     public var openThread: ((String, String) -> Void)?
     /// Runs project action writes in order; returns the first error message, or nil.

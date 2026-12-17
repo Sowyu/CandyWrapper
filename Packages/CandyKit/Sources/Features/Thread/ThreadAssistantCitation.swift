@@ -127,6 +127,12 @@ public final class AssistantCitationCommentEditorView: DSView {
     var onSaveAndSend: ((String) -> Void)?
     var onCancel: (() -> Void)?
     var onHeightChange: (() -> Void)?
+    /// The mic left of the buttons, `gap-2` (AssistantCitationCommentEditor.tsx:237 at 6360, c85d66e709).
+    private(set) lazy var dictation = TextFieldDictation(field: input, ownerKey: "citation-\(ObjectIdentifier(self).hashValue)", flush: true)
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { dictation.detach() }
+    }
 
     public init(comment: String?) {
         original = comment ?? ""
@@ -155,6 +161,8 @@ public final class AssistantCitationCommentEditorView: DSView {
             guard selector == #selector(NSResponder.insertTab(_:)), let self, self.save.isEnabled else { return false }
             return self.window?.makeFirstResponder(self.save) ?? false
         }
+        addSubview(dictation.button)
+        dictation.onChange = { [weak self] in self?.needsLayout = true }
         update()
     }
 
@@ -238,6 +246,13 @@ public final class AssistantCitationCommentEditorView: DSView {
             b.frame = NSRect(x: x, y: y, width: w, height: 24)
             x -= confirmingDiscard ? 8 : 6
         }
+        // The group ends 6 short of the gap-2 the mic keeps from it.
+        x -= 2
+        if !dictation.button.isHidden {
+            dictation.button.frame = NSRect(x: x - 24, y: y, width: 24, height: 24)
+            x -= 24 + 8
+        }
+        dictation.layout(in: self)
         discardNote.frame = NSRect(x: 0, y: y + 4, width: max(0, x), height: 16)
     }
 }

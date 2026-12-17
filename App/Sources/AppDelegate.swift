@@ -358,6 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.pullRequests.capabilities.onChange = { [weak commands] in capabilityChange?(); commands?.syncIssuesEntry() }
         _ = environments.observe { [weak commands] in commands?.syncIssuesEntry() }
         threads.composer.openUsagePage = { [weak commands] in commands?.openUsageOnLimits() }
+        threads.composer.linkPullRequest = { [weak threads] url, id in threads?.pullRequests.linkCheckout(url, to: id) }
         threads.composer.planNextThread = { [weak commands] id in commands?.planNextThread(id) }
         threads.panel.lazyDetailsCard.configure { [weak composer = threads.composer] _ in
             DispatchQueue.main.async { composer?.refreshDetailsUsage() }
@@ -639,6 +640,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.git.openSourceControlSettings = { [weak settings] in settings?.open(); settings?.show(.sourceControl) }
         let shortcuts = Shortcuts(window: window)
         threads.panel.model.onFrameShortcut = { [weak shortcuts] stroke in shortcuts?.run(stroke) }
+        threads.composer.wireTextFieldDictation()
+        // Type and paste to focus. The palette and Settings cover the chat; T3's paste handler skips the palette too.
+        if let window = window as? MainWindow {
+            let strayAllowed = { [weak settings, weak commands] in settings?.isOpen != true && commands?.isUsagePageOpen != true && shortcuts.paletteOpen() == false }
+            window.onStrayKey = { [weak threads, weak sidebar] event in
+                guard strayAllowed(), let threads else { return false }
+                return threads.composer.takeStrayKey(event, excluding: [sidebar, threads.sideChats.shownPane])
+            }
+            window.onStrayPaste = { [weak window, weak threads, weak sidebar] asText, perform in
+                guard strayAllowed(), let threads else { return false }
+                return threads.composer.takeStrayPaste(in: window, asText: asText, perform: perform, excluding: [sidebar, threads.sideChats.shownPane])
+            }
+        }
         let guestShare = GuestShareController(environments: environments, threads: threads)
         commands.guestShare = guestShare
         hostPressure = HostPressureController(environments: environments, composer: threads.composer, button: sidebar.hostPressureButton)

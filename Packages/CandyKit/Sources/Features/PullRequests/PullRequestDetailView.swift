@@ -473,7 +473,7 @@ public final class PullRequestDetailView: DSView {
         if !sameIdentity {
             // Another pull request: nothing stays armed (the hook's `scopeKey`).
             inlineConfirm.disarm()
-            code.reset()
+            code.reset(for: detail.url)
             titleDraft = nil
             // The Summary's header comes back as its scroll left it, so restoring that scroll
             // moves nothing (PullRequestDetailPanel.tsx:342, #42179).

@@ -251,6 +251,10 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
         }
         chatComposer.registerShortcuts(shortcuts)
         surfaces.registerShortcuts(shortcuts, panel: p.chat)
+        window.onStrayKey = { [weak chatComposer] event in chatComposer?.takeStrayKey(event, excluding: []) ?? false }
+        window.onStrayPaste = { [weak window, weak chatComposer] asText, perform in
+            chatComposer?.takeStrayPaste(in: window, asText: asText, perform: perform, excluding: []) ?? false
+        }
         // A pop-out cycles its own areas; it has no sidebar (`startWorkspaceFocusIn`, workspaceFocus.ts at 6316).
         let focus = WorkspaceFocus(window: { [weak chat = p.chat] in chat?.window }) { [weak chat = p.chat, weak chatComposer, weak surfaces] in
             guard let chat, let surfaces else { return [] }

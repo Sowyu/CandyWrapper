@@ -95,4 +95,14 @@ struct NewThreadDraftLaunchTests {
         session.resetWorkspace(to: DraftSession(draftId: "x", threadId: "x", projectId: "x", createdAt: Date(), envMode: .local, branch: "main"))
         #expect(session.envMode == .local && session.branch == "main" && session.worktreePath == nil && session.draftId == "d")
     }
+
+    /// `checkoutPullRequestUrlToLink` (composerDraftStore.ts at 6360): only while the draft is on the checkout's branch.
+    @Test func checkedOutPullRequestLinksWhileOnItsBranch() {
+        var session = DraftSession(draftId: "d", threadId: "env1:t", projectId: "env1:p", createdAt: Date(), branch: "pr-7")
+        #expect(session.checkoutPullRequestUrlToLink == nil)
+        session.checkoutPullRequest = .init(url: "https://github.com/o/r/pull/7", branch: "pr-7")
+        #expect(session.checkoutPullRequestUrlToLink == "https://github.com/o/r/pull/7")
+        session.branch = "main"
+        #expect(session.checkoutPullRequestUrlToLink == nil)
+    }
 }

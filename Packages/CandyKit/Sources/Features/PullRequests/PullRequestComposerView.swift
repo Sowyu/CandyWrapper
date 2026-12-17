@@ -210,7 +210,20 @@ public final class PullRequestComposerView: DSView {
             MainActor.assumeIsolated { self?.update() }
         }
         setAccessibilityLabel("\(terminology.title) composer")
+        for d in [commentDictation, reviewDictation] {
+            addSubview(d.button)
+            d.onChange = { [weak self] in self?.needsLayout = true }
+        }
         update()
+    }
+
+    /// Each box dictates on its own, the mic first in its button row (PullRequestCommentForm.tsx:168 and
+    /// PullRequestReviewForm.tsx:202 at 6360, c85d66e709).
+    private lazy var commentDictation = TextFieldDictation(field: commentBox, ownerKey: "pr-comment:" + reviewKey)
+    private lazy var reviewDictation = TextFieldDictation(field: reviewBox, ownerKey: "pr-review:" + reviewKey)
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { commentDictation.detach(); reviewDictation.detach() }
     }
 
     isolated deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
@@ -282,6 +295,8 @@ public final class PullRequestComposerView: DSView {
         followUpButton?.isHidden = review
         reviewBox.isHidden = !review
         verdictSelect?.isHidden = !review
+        commentDictation.offered = !review
+        reviewDictation.offered = review
         submit.isHidden = !review
         let locked = commentSubmitting != nil || actionPending
         commentBox.isEnabled = !locked
@@ -337,9 +352,14 @@ public final class PullRequestComposerView: DSView {
         if let f = followUpButton {
             let fw = ceil(f.intrinsicContentSize.width)
             f.frame = NSRect(x: r - fw, y: y, width: fw, height: 24)
+            r -= fw + 8
         }
+        commentDictation.button.frame = NSRect(x: r - 24, y: y, width: 24, height: 24)
         let sw = ceil(submit.intrinsicContentSize.width)
         submit.frame = NSRect(x: w - sw, y: y, width: sw, height: 24)
+        reviewDictation.button.frame = NSRect(x: submit.frame.minX - 8 - 24, y: y, width: 24, height: 24)
+        commentDictation.layout(in: self)
+        reviewDictation.layout(in: self)
         if let verdictSelect {
             let vw = ceil(verdictSelect.intrinsicContentSize.width)
             verdictSelect.frame = NSRect(x: 0, y: y, width: vw, height: 24)

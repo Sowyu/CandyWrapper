@@ -50,11 +50,19 @@ final class T3ConnectController {
         // `shouldRelistAccountAfterWakeup` (connection/wakeups.ts, #29788): coming back to the app lists the account
         // again, so a machine linked meanwhile shows without signing in again. One request per activation, no timer.
         activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.signedIn != nil { self?.refreshMachines() } }
+            MainActor.assumeIsolated {
+                // `FOCUS_CHECK_COOLDOWN_MS` (relay/discovery.ts:120, 57a9002ae4): a clean check holds activation
+                // checks off for 30 s. ponytail: T3 runs the skipped check when the cooldown ends; this waits for the
+                // next activation, add a one-shot delay if hosts updated inside those 30 s show stale.
+                guard let self, self.signedIn != nil, ProcessInfo.processInfo.systemUptime >= self.focusCooldownEnds else { return }
+                self.refreshMachines()
+            }
         }
     }
 
     private var activeObserver: NSObjectProtocol?
+    /// Uptime until which app activation doesn't list again. Monotonic, so a clock set backwards can't extend it.
+    private var focusCooldownEnds: TimeInterval = 0
 
     @discardableResult
     func observe(_ change: @escaping () -> Void) -> UUID {
@@ -336,6 +344,10 @@ final class T3ConnectController {
                 let listed = try await account.discover()
                 machines = listed
                 discoveryError = nil
+                // A failed listing or status lookup leaves the cooldown off, so the next activation retries at once
+                // (discovery.ts:236).
+                let clean = !listed.contains { if case .error = $0.availability { true } else { false } }
+                focusCooldownEnds = clean ? ProcessInfo.processInfo.systemUptime + 30 : 0
                 adopt(listed, listedIn: generation)
                 t3ChatLink = await link
             } catch CloudSessionError.signedOut {
@@ -343,6 +355,7 @@ final class T3ConnectController {
                 machines = nil
             } catch {
                 noteTunnelRefusal(error)
+                focusCooldownEnds = 0
                 discoveryError = T3Connect.failure(for: error).detail
                 t3ChatLink = await link
             }

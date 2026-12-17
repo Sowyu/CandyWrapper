@@ -341,6 +341,9 @@ public final class MarkdownView: DSView {
     public static var onOpenFileInEditor: ((FileLinkMeta) -> Void)?
     /// "Reveal in Finder": the chip's file in the server's file manager (`revealMarkdownFileInFileManager`).
     public static var onRevealFile: ((FileLinkMeta) -> Void)?
+    /// The file a link names once the workspace lookup found it (`resolveHostPath`), which "Preview media" opens
+    /// (ChatMarkdown.tsx at 6360, e0bd19215b). Nil, or no match, keeps the link as written.
+    public static var resolveCitedFile: (@MainActor (FileLinkMeta) async -> FileLinkMeta?)?
     /// "Open diff": the action that opens the chip's file in the thread's diff, nil when no turn changed it. Gets
     /// the Markdown view's cwd, so a link from another folder offers no diff.
     public static var resolveOpenInDiff: ((FileLinkMeta, String?) -> (() -> Void)?)?
@@ -1114,6 +1117,8 @@ public final class MarkdownView: DSView {
         let request = mediaRequest, key = "media-file:" + meta.filePath
         MarkdownImages.unavailableReasons[key] = nil
         Task { [weak self] in
+            let meta = await Self.resolveCitedFile?(meta) ?? meta
+            guard request == self?.mediaRequest else { return }
             let asset = await MarkdownImages.signedURL(meta.filePath)
             guard let self, request == self.mediaRequest, let window = self.window else { return }
             guard let asset else {

@@ -1081,6 +1081,28 @@ public final class ComposerView: DSView {
         return true
     }
 
+    /// Type-to-focus (`insertTextAtEnd`, ChatComposer.tsx at 6360): a key nothing else took lands after the prompt's
+    /// last character and the editor takes focus.
+    public func typeAtEnd(_ event: NSEvent) -> Bool {
+        guard acceptsInsertion, !ModalHost.isPresented(in: window) else { return false }
+        caretToEnd()
+        editor.keyDown(with: event)
+        return true
+    }
+
+    /// Paste-to-focus (`pasteTextAtEnd`): the composer's own paste, as text when `asText`, at the prompt's end.
+    public func pasteAtEnd(asText: Bool) -> Bool {
+        guard acceptsInsertion, !ModalHost.isPresented(in: window) else { return false }
+        caretToEnd()
+        if asText { editor.pasteAsPlainText(nil) } else { editor.paste(nil) }
+        return true
+    }
+
+    private func caretToEnd() {
+        window?.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+    }
+
     // MARK: Drawing and layout
 
     public override func updateLayer() {

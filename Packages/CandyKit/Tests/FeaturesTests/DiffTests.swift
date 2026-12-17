@@ -442,4 +442,39 @@ struct DiffTests {
         #expect(diff.files.map { DiffImagePreviewView.showsPreview($0, workingTree: true) } == [true, false, false])
         #expect(!DiffImagePreviewView.showsPreview(diff.files[0], workingTree: false))
     }
+
+    /// useCodeViewScrollRestore.ts at 6360: a rebuilt list goes back to the line that was at its top, even when rows
+    /// above it changed height, and waits while that file hasn't loaded.
+    @Test @MainActor func scrollPlaceComesBackToTheSameLine() {
+        func file(_ name: String) -> String {
+            var p = "diff --git a/\(name) b/\(name)\nnew file mode 100644\n--- /dev/null\n+++ b/\(name)\n@@ -0,0 +1,400 @@\n"
+            for i in 0..<400 { p += "+let v\(i) = \(i)\n" }
+            return p
+        }
+        func host(_ patch: String) -> (DiffListView, ScrollAreaView) {
+            let list = DiffListView()
+            let scroll = ScrollAreaView(documentView: list)
+            scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 600)
+            list.setDiff(UnifiedDiff(patch), collapsedByDefault: false)
+            scroll.layoutSubtreeIfNeeded()
+            return (list, scroll)
+        }
+        let (list, scroll) = host(file("a.ts") + file("b.ts"))
+        scroll.scroll(to: NSPoint(x: 0, y: 9_000))
+        let place = try! #require(list.scrollPlace)
+        #expect(place.path == "b.ts")
+        scroll.isHidden = true
+        #expect(list.scrollPlace == place, "another tab hides the list before the next pull request opens")
+
+        let (only, _) = host(file("a.ts"))
+        #expect(!only.restore(place))
+        // The same line under taller rows above it: a.ts is longer in the rebuilt list.
+        let (rebuilt, rebuiltScroll) = host(file("a.ts").replacingOccurrences(of: "+1,400", with: "+1,401") + "+extra\n" + file("b.ts"))
+        #expect(rebuilt.restore(place))
+        #expect(rebuilt.scrollPlace == place.with(top: rebuiltScroll.scrollView.contentView.bounds.origin.y))
+    }
+}
+
+extension DiffListView.ScrollPlace {
+    func with(top: CGFloat) -> Self { var p = self; p.top = top; return p }
 }

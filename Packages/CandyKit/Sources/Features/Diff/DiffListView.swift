@@ -342,6 +342,8 @@ public final class DiffListView: DSView {
     // MARK: Geometry
 
     private var viewportHeight: CGFloat { hostScrollView?.contentView.bounds.height ?? bounds.height }
+    /// Not `visibleRect`, which is empty while another tab hides the list.
+    private var scrollTop: CGFloat { max(0, hostScrollView?.contentView.bounds.minY ?? 0) }
 
     /// The scroll view this list is the document of. A list placed inside some other scrolling page (the
     /// settings font preview) sizes itself to its own bounds and mounts every row: it took that page's
@@ -405,7 +407,7 @@ public final class DiffListView: DSView {
     /// Keeps the first visible row at the same viewport offset through a relayout (a file above it
     /// folds, an annotation grows). If that row is gone, its file folded: show the file header.
     private func relayoutKeepingAnchor(previousDiff: UnifiedDiff? = nil) {
-        let top = visibleRect.minY
+        let top = scrollTop
         let anchor = rowLayout.rows.isEmpty ? nil : rowLayout.rows[rowLayout.rowIndex(at: top)]
         let offset = anchor.map { top - $0.top } ?? 0
         relayout()
@@ -430,6 +432,40 @@ public final class DiffListView: DSView {
             let y = rowLayout.rows[rowLayout.headerRow[file]].top
             if y < visibleRect.minY { scrollTo(NSPoint(x: 0, y: y)) }
         }
+    }
+
+    /// Where the list is scrolled, by the row at its top, so a rebuilt list lands on the same line even where rows
+    /// loaded since then changed the heights above it (`SavedPosition`, useCodeViewScrollRestore.ts at 6360).
+    public struct ScrollPlace: Equatable, Sendable {
+        var path: String
+        var kind: DiffLayout.Row.Kind
+        var numbers: [Int32]
+        var offset: CGFloat
+        var top: CGFloat
+    }
+
+    public var scrollPlace: ScrollPlace? {
+        guard !rowLayout.rows.isEmpty, hostScrollView != nil else { return nil }
+        let top = scrollTop
+        let row = rowLayout.rows[rowLayout.rowIndex(at: top)]
+        guard diff.files.indices.contains(Int(row.file)) else { return nil }
+        return ScrollPlace(path: diff.files[Int(row.file)].path, kind: row.kind, numbers: lineNumbers(row), offset: top - row.top, top: top)
+    }
+
+    /// Scrolls back to `place`. False while its file isn't in the list yet, so the caller can try again once more
+    /// files load; a file that is there but lost the row clamps to the saved offset.
+    @discardableResult
+    public func restore(_ place: ScrollPlace) -> Bool {
+        guard let file = diff.files.firstIndex(where: { $0.path == place.path }), rowLayout.headerRow.indices.contains(file) else { return false }
+        let end = file + 1 < rowLayout.headerRow.count ? rowLayout.headerRow[file + 1] : rowLayout.rows.count
+        let row = rowLayout.rows[rowLayout.headerRow[file]..<end].first { $0.kind == place.kind && lineNumbers($0) == place.numbers }
+        let y = row.map { $0.top + place.offset } ?? place.top
+        scrollTo(NSPoint(x: 0, y: max(0, min(y, frame.height - viewportHeight))))
+        return true
+    }
+
+    private func lineNumbers(_ row: DiffLayout.Row) -> [Int32] {
+        [row.left, row.right].flatMap { $0 >= 0 && Int($0) < diff.lines.count ? [diff.lines[Int($0)].oldNumber, diff.lines[Int($0)].newNumber] : [-1] }
     }
 
     private func longestLineWidth(width: CGFloat) -> CGFloat {

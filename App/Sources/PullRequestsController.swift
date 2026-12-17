@@ -1674,11 +1674,23 @@ final class ThreadPullRequestsController {
         DispatchQueue.main.async { window.makeFirstResponder(dialog.input); (window.firstResponder as? NSTextView)?.selectAll(nil) }
     }
 
-    /// `changeLink` (usePullRequestLinking.ts:84-111) through the command the server advertises.
+    /// `linkCheckoutPullRequest` (ChatView.tsx:1559-1563 at 6360): a draft's checked-out pull request links to the
+    /// thread its first send started. A failure only logs, as T3's does.
+    func linkCheckout(_ url: String, to threadId: ThreadId) {
+        guard let parsed = ChangeRequestURL.parse(url) else { return }
+        change(threadId: threadId, resolved: LinkPullRequestLogic.Resolved(host: parsed.host, repository: parsed.repository, number: parsed.number, url: url),
+               link: true) { error in if let error { NSLog("Failed to link the checked-out pull request: %@", error) } }
+    }
+
     fileprivate func change(thread: ThreadShell, resolved: LinkPullRequestLogic.Resolved, link: Bool, done: @escaping (String?) -> Void) {
-        guard let env = thread.id.environmentId else { return }
+        change(threadId: thread.id, resolved: resolved, link: link, done: done)
+    }
+
+    /// `changeLink` (usePullRequestLinking.ts:84-111) through the command the server advertises.
+    private func change(threadId scoped: ThreadId, resolved: LinkPullRequestLogic.Resolved, link: Bool, done: @escaping (String?) -> Void) {
+        guard let env = scoped.environmentId else { return }
         let key = ThreadPullRequestKey(host: resolved.host, repository: resolved.repository, number: resolved.number).normalized
-        let threadId = thread.id.localId.rawValue
+        let threadId = scoped.localId.rawValue
         let payload: JSONValue
         if capabilities.has(env, "threadPullRequests") {
             payload = link ? PullRequestPayloads.link(threadId: threadId, key: key, url: resolved.url) : PullRequestPayloads.unlink(threadId: threadId, key: key)
@@ -1693,7 +1705,7 @@ final class ThreadPullRequestsController {
         let term = terminology(for: resolved.url).singular
         Task { [weak self] in
             do {
-                _ = try await self?.environments.dispatch(thread.id, payload)
+                _ = try await self?.environments.dispatch(scoped, payload)
                 done(nil)
             } catch {
                 done((error as? RPCClientError)?.description ?? "Could not link the \(term).")

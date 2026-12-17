@@ -36,6 +36,24 @@ final class MainWindow: NSWindow {
         if !onUnhandledEscape() { super.cancelOperation(sender) }
     }
 
+    /// A key or paste that no view on the way used: the window's chat composer may take it (type-to-focus and
+    /// paste-to-focus, composerFocusRedirect.ts and usePasteToFocusComposer.ts at 6360). Fields, terminals, web
+    /// views and paging scrollers keep their keys because they never pass them up.
+    var onStrayKey: (NSEvent) -> Bool = { _ in false }
+    var onStrayPaste: (_ asText: Bool, _ perform: Bool) -> Bool = { _, _ in false }
+    override func keyDown(with event: NSEvent) {
+        if !onStrayKey(event) { super.keyDown(with: event) }
+    }
+    @objc func paste(_ sender: Any?) { _ = onStrayPaste(false, true) }
+    @objc func pasteAsPlainText(_ sender: Any?) { _ = onStrayPaste(true, true) }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(paste(_:)): return onStrayPaste(false, false)
+        case #selector(pasteAsPlainText(_:)): return onStrayPaste(true, false)
+        default: return super.validateMenuItem(item)
+        }
+    }
+
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
