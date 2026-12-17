@@ -7,10 +7,12 @@ import T3Store
 /// "Send this report to the T3 team?" with exactly what leaves the machine, an "Include the conversation" switch when
 /// the server offers it, and Don't send and Send. Settled, one work log line, "Feedback for the T3 team · {outcome}" with
 /// a check, a minus or a lock, that opens the report under it. Redesign draws the card as its card on the ground
-/// (`RedesignTokens.Card`), like the secret card. 8pt under it (`pb-2`).
+/// (`RedesignTokens.Card`), like the secret card. 8pt under it (`pb-2`). Since 6347 (#53623) the card is a header
+/// over one inner box that holds the intro, the switch, the preview, any note and Send then Don't send.
 final class FeedbackRequestRowView: TimelineRowView {
     private let card = FillView()
-    private let headIcon = IconView(name: .messageSquare, size: 14)
+    private let box = FillView()
+    private let headIcon = IconView(name: .messageSquare, size: 16)
     private let heading = LabelView("Send this report to the T3 team?", font: TL.font(14, .medium))
     private let intro = TextBlockView("This is everything that leaves your machine. Nothing is sent unless you press Send.",
                                       font: TL.font(12), lineHeight: 16, color: TL.c(\.mutedForeground))
@@ -19,8 +21,8 @@ final class FeedbackRequestRowView: TimelineRowView {
     private let includeSwitch = SwitchView(isOn: false, size: .sm)
     private let preview = FeedbackPreviewView()
     private let note = TextBlockView("", font: TL.font(12), lineHeight: 16, color: TL.c(\.mutedForeground))
-    private let decline = ButtonView("Don't send", variant: .ghostMuted, size: .sm)
-    private let send = ButtonView("Send", variant: .default, size: .sm)
+    private let decline = ButtonView("Don't send", variant: .ghostMuted, size: .default)
+    private let send = ButtonView("Send", variant: .default, size: .default)
     /// The settled line and its disclosure.
     private var lineIcon = IconView(name: .check, size: 14)
     private var lineIconName = IconName.check
@@ -41,6 +43,8 @@ final class FeedbackRequestRowView: TimelineRowView {
         super.init(frame: frameRect)
         card.radius = 12
         addSubview(card)
+        box.radius = 8
+        addSubview(box)
         heading.lineHeight = 20
         includeLabel.lineHeight = 20
         lineLabel.lineHeight = 24
@@ -75,7 +79,7 @@ final class FeedbackRequestRowView: TimelineRowView {
         error = item.ui.secretError
         canAnswer = context?.model?.canAnswerFeedback?() ?? true
         let pending = display == .pending
-        for v in [card, headIcon, heading, intro, decline, send] as [NSView] { v.isHidden = !pending }
+        for v in [card, box, headIcon, heading, intro, decline, send] as [NSView] { v.isHidden = !pending }
         let trace = request?.conversationTrace
         includeHint.text = trace.map(FeedbackRequests.conversationHint) ?? ""
         for v in [includeLabel, includeHint, includeSwitch] as [NSView] { v.isHidden = !pending || trace == nil }
@@ -135,6 +139,8 @@ final class FeedbackRequestRowView: TimelineRowView {
         let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         card.fill = redesign ? RedesignTokens.Card.fill : TL.c(\.card)
         card.border = redesign ? RedesignTokens.Card.border : TL.c(\.border, 0.6)
+        box.fill = TL.c(\.background)
+        box.border = TL.c(\.border)
         heading.color = TL.c(\.foreground)
         includeLabel.color = TL.c(\.foreground)
         headIcon.strokeColor = TL.c(\.iconMuted)
@@ -157,13 +163,17 @@ final class FeedbackRequestRowView: TimelineRowView {
             // `WorkLogRow`, then the panel's `pt-2 pb-1 pl-5`.
             return 2 + 24 + 2 + (expanded ? 8 + preview.height(forWidth: max(1, width - 20)) + 4 : 0) + 8
         }
-        let inner = max(1, width - 2 - 32)
-        var h: CGFloat = 1 + 16 + 20 + 4 + intro.height(forWidth: inner)
-        if hasSwitch { h += 12 + switchHeight(inner) }
-        h += 12 + preview.height(forWidth: inner)
-        if !note.isHidden { h += 12 + note.height(forWidth: inner) }
-        return h + 12 + 28 + 16 + 1 + 8
+        let inner = Self.textWidth(width)
+        // The card's border and `p-1`, the `min-h-9` header, then the box: border, `pt-2`, rows `gap-2.5`, `pb-2.5`.
+        var h: CGFloat = 5 + 36 + 1 + 8 + intro.height(forWidth: inner)
+        if hasSwitch { h += 10 + switchHeight(inner) }
+        h += 10 + preview.height(forWidth: inner)
+        if !note.isHidden { h += 10 + note.height(forWidth: inner) }
+        return h + 10 + 32 + 10 + 1 + 5 + 8
     }
+
+    /// The box's rows sit `px-2.5` in it, and its text `px-1` further in.
+    private static func textWidth(_ width: CGFloat) -> CGFloat { max(1, width - 10 - 2 - 20 - 8) }
 
     override func layout() {
         super.layout()
@@ -175,37 +185,40 @@ final class FeedbackRequestRowView: TimelineRowView {
             if expanded { preview.frame = NSRect(x: 20, y: 28 + 8, width: max(1, bounds.width - 20), height: preview.height(forWidth: max(1, bounds.width - 20))) }
             return
         }
-        let inner = max(1, bounds.width - 2 - 32)
+        let inner = Self.textWidth(bounds.width)
         card.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - 8)
-        let x: CGFloat = 17
-        var y: CGFloat = 17
-        headIcon.frame = NSRect(x: x, y: y + 3, width: 14, height: 14)
-        heading.frame = NSRect(x: x + 14 + 6, y: y, width: max(0, inner - 20), height: 20)
-        y += 20 + 4
+        // Header: `min-h-9 px-2.5 pb-1 gap-2`, the icon and title centered above the padding.
+        headIcon.frame = NSRect(x: 5 + 10, y: 5 + 8, width: 16, height: 16)
+        heading.frame = NSRect(x: 5 + 10 + 16 + 8, y: 5 + 6, width: max(0, bounds.width - 10 - 20 - 24), height: 20)
+        box.frame = NSRect(x: 5, y: 5 + 36, width: max(0, bounds.width - 10), height: max(0, bounds.height - 8 - 5 - 36 - 5))
+        let rowX: CGFloat = 5 + 1 + 10, x = rowX + 4
+        var y: CGFloat = 5 + 36 + 1 + 8
         let ih = intro.height(forWidth: inner)
         intro.frame = NSRect(x: x, y: y, width: inner, height: ih)
         y += ih
         if hasSwitch {
-            y += 12
+            y += 10
             let size = includeSwitch.intrinsicContentSize, h = switchHeight(inner)
             includeLabel.frame = NSRect(x: x, y: y + (h - 20 - includeHint.height(forWidth: max(1, inner - size.width - 12))) / 2, width: max(0, inner - size.width - 12), height: 20)
             includeHint.frame = NSRect(x: x, y: includeLabel.frame.maxY, width: max(0, inner - size.width - 12), height: includeHint.height(forWidth: max(1, inner - size.width - 12)))
             includeSwitch.frame = NSRect(x: x + inner - size.width, y: y + (h - size.height) / 2, width: size.width, height: size.height)
             y += h
         }
-        y += 12
+        y += 10
         let ph = preview.height(forWidth: inner)
         preview.frame = NSRect(x: x, y: y, width: inner, height: ph)
         y += ph
         if !note.isHidden {
             let nh = note.height(forWidth: inner)
-            note.frame = NSRect(x: x, y: y + 12, width: inner, height: nh)
-            y += 12 + nh
+            note.frame = NSRect(x: x, y: y + 10, width: inner, height: nh)
+            y += 10 + nh
         }
-        y += 12
+        y += 10
+        // `flex justify-end gap-1`: Send, then Don't send at the end.
         let sw = send.intrinsicContentSize.width, dw = decline.intrinsicContentSize.width
-        send.frame = NSRect(x: x + inner - sw, y: y, width: sw, height: 28)
-        decline.frame = NSRect(x: x + inner - sw - 8 - dw, y: y, width: dw, height: 28)
+        let rowEnd = rowX + inner + 8
+        decline.frame = NSRect(x: rowEnd - dw, y: y, width: dw, height: 32)
+        send.frame = NSRect(x: decline.frame.minX - 4 - sw, y: y, width: sw, height: 32)
     }
 }
 

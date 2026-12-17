@@ -59,6 +59,31 @@ public struct HtmlRenderReference: Sendable, Hashable {
         return Self.clamp(min(cap, contentHeight ?? Self.measured(heights, width)))
     }
 
+    /// `htmlRenderHeightFollower` (htmlRender.ts at 6347, #57793): a page that sizes itself from its frame can chase
+    /// the frame forever. Once reported heights change direction four times within a second, the frame keeps the
+    /// taller of the last two for the rest of the page's life. Flips count after the 20,000 fit cap.
+    public struct HeightFollower: Sendable {
+        private var previous: Double?
+        private var direction: Double = 0
+        private var flips: [Double] = []
+        private var held: Double?
+        public init() {}
+
+        /// `reported` is the page's height, `now` in milliseconds.
+        public mutating func follow(_ reported: Double, now: Double) -> Double {
+            if let held { return held }
+            let height = min(20_000, max(HtmlRenderReference.minHeight, reported.rounded(.up)))
+            let next: Double = previous.map { height > $0 ? 1 : height < $0 ? -1 : 0 } ?? 0
+            if next != 0, next == -direction {
+                flips = flips.filter { now - $0 < 1000 } + [now]
+                if flips.count >= 4 { held = max(height, previous ?? height) }
+            }
+            if next != 0 { direction = next }
+            previous = height
+            return held ?? height
+        }
+    }
+
     /// `htmlRenderFileName` (:135-143).
     public var fileName: String {
         let name = title.replacing(/[\\\/:*?"<>|\p{Cc}]+/, with: " ").replacing(/\s+/, with: " ")
