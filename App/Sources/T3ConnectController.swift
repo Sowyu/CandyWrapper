@@ -316,11 +316,14 @@ final class T3ConnectController {
         discovering = true
         changed()
         Task {
+            let generation = await account.generation
             // `refreshManagedTunnelUsage` (managedRelayState.ts:174-180): the environments and the T3 Chat plan together.
             async let link = try? account.t3ChatLink()
             do {
-                machines = try await account.discover()
+                let listed = try await account.discover()
+                machines = listed
                 discoveryError = nil
+                adopt(listed, listedIn: generation)
                 t3ChatLink = await link
             } catch CloudSessionError.signedOut {
                 signedIn = nil
@@ -333,6 +336,31 @@ final class T3ConnectController {
             discovering = false
             changed()
             refreshAccountPage()
+        }
+    }
+
+    /// `adoptDiscoveredEnvironments` (layer.ts:122-185, #49797): every listing saves the account's compatible
+    /// machines that aren't saved or removed here, and connects them, one after another with no toast, as T3
+    /// registers them in a loop. It rides on listings that already happen (launch, sign-in, app activation,
+    /// the Connections page), so it adds no timer.
+    private func adopt(_ listed: [T3ConnectMachine], listedIn generation: Int) {
+        // T3 applies this device's own environment first, or the account's listing of it would be saved as a
+        // T3 Connect one (layer.ts:224-240). The catalog must be loaded too, or restoreSaved would connect twice.
+        // ponytail: an unknown primary (first launch, server still starting) skips this listing; the next
+        // activation lists again. Wait on the primary with a deadline if first launches miss machines.
+        guard let account, let primary = environments.primaryId, environments.catalogReady,
+              listed.contains(where: { m in !environments.saved.contains { $0.environmentId == m.environmentId } }) else { return }
+        let catalog = environments.catalog
+        Task {
+            do {
+                for saved in try await account.adopt(listed, listedIn: generation, skipping: primary, to: catalog) {
+                    environments.addedRelay(saved)
+                }
+            } catch {
+                // T3 logs a failed save and moves on; the next listing tries again.
+                NSLog("T3 Connect: could not save the account's machines: %@", "\(error)")
+            }
+            changed()
         }
     }
 
