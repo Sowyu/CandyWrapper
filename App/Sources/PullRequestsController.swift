@@ -1411,7 +1411,7 @@ final class ThreadPullRequestsController {
             r.set(displayKey: link.displayKey, title: d?.title ?? link.title,
                   trackerIcon: IssueListLogic.trackerIcon(link.tracker), trackerName: IssueListLogic.providerName(link.tracker),
                   stateIcon: state.map(IssueListLogic.icon), stateColor: state.map(IssueListLogic.color), stateName: state?.name,
-                  commentCount: d?.commentCount ?? 0)
+                  commentCount: d?.commentCount ?? 0, assignees: d?.assignees ?? [])
             r.open.action = { [weak self] in self?.openIssue(link) }
             return r
         }
