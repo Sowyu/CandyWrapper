@@ -83,6 +83,7 @@ final class OpenInController {
         case "kiro": .brandKiro
         case "trae": .brandTrae
         case "zed": .brandZed
+        case "devin": .brandDevin
         default: .squareArrowOutUpRight
         }
     }
