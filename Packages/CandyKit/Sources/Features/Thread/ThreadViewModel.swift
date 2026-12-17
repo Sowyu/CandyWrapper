@@ -97,6 +97,8 @@ public final class ThreadViewModel {
     public var onOpenAttachment: ((JSONValue, _ download: Bool) -> Void)?
     public let audioPlayback = InlineAudioPlayback()
     public var attachmentMediaURL: (@Sendable (_ attachmentId: String) async -> URL?)?
+    /// A sent video's first frame at a pixel side.
+    public var attachmentVideoFrame: (@Sendable (_ attachmentId: String, _ side: Int) async -> CGImage?)?
     public var attachmentImage: (@Sendable (_ attachmentId: String, _ side: Int, _ cover: Bool) async -> CGImage?)?
     /// A click on a sent image: the message's images and the one clicked.
     public var onExpandImage: (([ExpandedImagePreviewView.Item], Int) -> Void)?

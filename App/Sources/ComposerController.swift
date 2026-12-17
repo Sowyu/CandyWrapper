@@ -5071,7 +5071,11 @@ extension ComposerController {
             else { self.expandDraftFile(attachment) }
             return true
         }
-        composer.imageShelf.onExpand = { [weak self] id in self?.expandDraftImage(id) }
+        composer.imageShelf.onExpand = { [weak self] id in
+            guard let self else { return }
+            if let video = currentAttachments.first(where: { $0.id == id && Self.isPreviewableVideo($0) }) { expandDraftFile(video) }
+            else { expandDraftImage(id) }
+        }
         composer.queuedShelf.onExpand = { [weak self] id in self?.expandQueuedImage(id) }
         composer.queuedShelf.onRemove = { [weak self] id in self?.removeQueuedAttachment(id) }
         panel.model.onOpenAttachment = { [weak self] file, download in self?.openSentAttachment(file, download: download) }
@@ -5109,6 +5113,14 @@ extension ComposerController {
         panel.model.attachmentImage = { [weak self] id, side, cover in
             guard let source = await self?.attachmentSource(id, queued: true) else { return nil }
             return await ComposerImageIO.thumbnail(source, side: side, cover: cover, measurementKey: id)
+        }
+        // c7a6f43eae: a sent video shows its frame from the local copy while that is still here, as T3 keeps the blob
+        // preview through the upload; otherwise AVFoundation reads the signed asset by range, as `preload="metadata"` does.
+        panel.model.attachmentVideoFrame = { [weak self] id, side in
+            let local = await MainActor.run { self?.sentFiles[id].flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } }
+            if let local { return await ComposerImageIO.videoFrame(local, side: side, cover: false) }
+            guard let remote = await self?.mediaAttachmentURL(id) else { return nil }
+            return await ComposerImageIO.videoFrame(remote, side: side, cover: false)
         }
         panel.model.onExpandImage = { [weak self] items, index in self?.presentPreview(items, index: index) }
         panel.stashBadge.onToggleMenu = { [weak self] in self?.toggleStashMenu() }
@@ -5254,8 +5266,12 @@ extension ComposerController {
         persistDraftAttachments()
         let attachments = currentAttachments
         let hidden = questionRequestId != nil
+        // Videos follow the images in the media row with their first frame (`isPreviewableComposerVideo`,
+        // composerAttachmentFiles.ts:199-204 at 6360): a draft restored after a relaunch reads the copy kept on disk.
         composer.imageTiles = hidden ? [] : attachments.filter { $0.kind == .image }.map {
             ComposerImageShelfView.Tile(id: $0.id, name: $0.name, status: $0.status, fileURL: $0.fileURL, source: $0.snapShotSource)
+        } + attachments.filter(Self.isPreviewableVideo).map {
+            ComposerImageShelfView.Tile(id: $0.id, name: $0.name, status: $0.status, fileURL: $0.fileURL, video: true)
         }
         composer.queuedTiles = hidden ? [] : queuedTiles
         composer.attachmentCount = questionRequestId == nil ? attachments.count : 0
@@ -6186,6 +6202,10 @@ extension ComposerController {
     }
 
     /// The draft file preview dialog (ChatComposer.tsx:7399-7434): `Draft › name`, Remove drops the file.
+    static func isPreviewableVideo(_ a: ComposerAttachment) -> Bool {
+        a.kind == .file && !a.needsReattach && isPlayableVideoMime(a.mimeType)
+    }
+
     private func expandDraftFile(_ attachment: ComposerAttachment) {
         guard let window = panel.window else { return }
         var host: ModalHost?

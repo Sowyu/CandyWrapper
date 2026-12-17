@@ -23,9 +23,33 @@ final class ThreadMediaAttachmentView: DSView {
     private let viewer = UUID()
     private var onOpen: (() -> Void)?
     private var windowObserver: NSObjectProtocol?
-    init(id: String, name: String, audio: Bool, loader: (@Sendable (String) async -> URL?)?, playback: InlineAudioPlayback? = nil, onOpen: (() -> Void)? = nil) {
+    /// A video's first frame behind its play control, as `<video preload="metadata">` shows (MediaVideoPlayer.tsx).
+    private var poster: AsyncImageView?
+    init(id: String, name: String, audio: Bool, loader: (@Sendable (String) async -> URL?)?, playback: InlineAudioPlayback? = nil,
+         frame: (@Sendable (String, Int) async -> CGImage?)? = nil, onOpen: (() -> Void)? = nil) {
         self.id = id; self.name = name; self.audio = audio; self.loader = loader; self.playback = playback; self.onOpen = onOpen
         super.init(frame: .zero)
+        if !audio, let frame {
+            let poster = AsyncImageView()
+            poster.cover = false
+            poster.cacheable = true
+            poster.wantsLayer = true
+            poster.layer?.backgroundColor = NSColor.black.cgColor
+            poster.layer?.cornerRadius = 8
+            poster.layer?.masksToBounds = true
+            let id = id
+            poster.set(key: "video-frame:" + id, fallbackText: "") { side in await frame(id, side) }
+            // With a frame to show, the control is the play glyph over it instead of the name.
+            poster.onLoad = { [weak self] in
+                guard let self, self.poster?.image != nil else { return }
+                open.title = nil
+                open.variant = .overlay
+                open.setAccessibilityLabel("Play \(name)")
+                needsLayout = true
+            }
+            addSubview(poster)
+            self.poster = poster
+        }
         addSubview(open); addSubview(save)
         open.title = name
         open.action = { [weak self] in self?.begin() }
@@ -128,8 +152,14 @@ final class ThreadMediaAttachmentView: DSView {
     }
     override func layout() {
         super.layout()
-        open.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(32, bounds.height - 28))
-        player?.frame = open.frame
+        let media = NSRect(x: 0, y: 0, width: bounds.width, height: max(32, bounds.height - 28))
+        poster?.frame = media
+        if poster?.image != nil {
+            open.frame = NSRect(x: (media.midX - 20).rounded(), y: (media.midY - 20).rounded(), width: 40, height: 40)
+        } else {
+            open.frame = media
+        }
+        player?.frame = media
         save.frame = NSRect(x: 0, y: bounds.height - 24, width: min(bounds.width, save.intrinsicContentSize.width), height: 24)
     }
 }

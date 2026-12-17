@@ -83,6 +83,7 @@ final class UserMediaBlockView: DSView {
         videoViews = videos.map { value in
             let view = ThreadMediaAttachmentView(id: value["id"]?.stringValue ?? "", name: value["name"]?.stringValue ?? "", audio: false,
                                                  loader: model?.attachmentMediaURL, playback: model?.audioPlayback,
+                                                 frame: model?.attachmentVideoFrame,
                                                  onOpen: { [weak self] in self?.model?.onOpenAttachment?(value, false) })
             clip.addSubview(view)
             return view
