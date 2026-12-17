@@ -5,7 +5,8 @@ import Foundation
 /// video, an image or a host upload, or a `<video>` tag, becomes its own attachment. A `<table>` of only rows and
 /// cells with media in a cell stays one table, each cell split on its own (`mediaTableAt`, #25988). Where a line
 /// scan cannot tell a fence nested in a list or a code span opened on an earlier line, `markdownFlowLineLookup` asks
-/// the CommonMark block scan.
+/// the CommonMark block scan. Prose that cites footnotes keeps the whole body's numbers, and the notes follow in one
+/// last segment (`splitPullRequestBody`, 6360 web pullRequestMarkdown.logic.ts:30-122).
 public enum PullRequestBodySegments {
     public enum Media: String, Sendable { case video, image, unknown }
 
@@ -19,7 +20,12 @@ public enum PullRequestBodySegments {
         case attachment(url: String, media: Media, label: String?)
         /// Rows of cells. Cells never hold a table, so this nests one level at most.
         case table([[Cell]])
+        /// Prose that shows the body's footnotes this way, once media splits the body.
+        case footnoted(String, MarkdownFootnotes.Mode)
     }
+
+    /// Where a prose run starts in the body, in UTF-16 units.
+    private struct Run { let offset: Int; let inCell: Bool }
 
     /// More lifted media than this and the rest stay links, so one body cannot start hundreds of reads.
     static let maxAttachments = 64
@@ -124,14 +130,18 @@ public enum PullRequestBodySegments {
 
     public static func split(_ body: String) -> [Segment] {
         var attachments = 0
-        return withDefinitions(split(body, attachments: &attachments, inCell: false), body: body)
+        var runs: [Run] = []
+        let segments = split(body, base: 0, attachments: &attachments, runs: &runs, inCell: false)
+        return withFootnotes(withDefinitions(segments, body: body), runs: runs, body: body)
     }
 
     /// `splitBodyAt`. `attachments` counts across the table cells too; a cell never looks for a table, which is the
-    /// depth limit, and matches T3, whose `tableRows` gives up on any table tag inside a cell.
-    private static func split(_ body: String, attachments: inout Int, inCell: Bool) -> [Segment] {
+    /// depth limit, and matches T3, whose `tableRows` gives up on any table tag inside a cell. `base` is where `body`
+    /// starts in the whole body, and `runs` gets one entry per prose segment, in reading order.
+    private static func split(_ body: String, base: Int, attachments: inout Int, runs: inout [Run], inCell: Bool) -> [Segment] {
         var segments: [Segment] = []
         var markdown: [String] = []
+        var markdownStart = base
         var tableScannedThrough = -1
         struct Fence { let char: unichar; let length: Int; let flushLeft: Bool; let itemIndent: Int }
         var openFence: Fence?
@@ -145,7 +155,9 @@ public enum PullRequestBodySegments {
             var end = trimmed.endIndex
             while end > trimmed.startIndex, trimmed[trimmed.index(before: end)].isWhitespace { end = trimmed.index(before: end) }
             segments.append(.markdown(String(trimmed[..<end])))
+            runs.append(Run(offset: markdownStart + text.utf16.count - trimmed.utf16.count, inCell: inCell))
         }
+        // A lone `\r` ends a line as `\n` does and keeps its length, so offsets still match the body.
         let lines = body.replacingOccurrences(of: "\r\n", with: "\u{1}").replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\u{1}", with: "\r\n").components(separatedBy: "\n")
         // The CommonMark flow of the body, parsed once on first need and only where a line scan cannot tell.
@@ -154,10 +166,15 @@ public enum PullRequestBodySegments {
             if lookup == nil { lookup = MarkdownChunks.flowLineLookup(body) }
             return lookup!(line)
         }
+        var starts: [Int] = []
+        starts.reserveCapacity(lines.count)
+        var at = base
+        for line in lines { starts.append(at); at += line.utf16.count + 1 }
         var index = 0
         while index < lines.count {
             defer { index += 1 }
             let line = lines[index]
+            if markdown.isEmpty { markdownStart = starts[index] }
             if openPre { openPre = !test(preEnd, line); markdown.append(line); continue }
             if openComment { if line.contains("-->") { openComment = false }; markdown.append(line); continue }
             if let f = openFence, f.itemIndent > 0, !line.trimmingCharacters(in: .whitespaces).isEmpty, indentColumns(line) < f.itemIndent {
@@ -207,11 +224,15 @@ public enum PullRequestBodySegments {
             if test(commentStart, line) { openComment = !line.contains("-->"); markdown.append(line); continue }
             if test(preStart, bare) { openPre = !test(preEnd, line); markdown.append(line); continue }
             if !inCell, index > tableScannedThrough, test(tableStart, line) {
-                let table = mediaTable(lines, at: index, attachments: &attachments)
+                let table = mediaTable(lines, at: index, offset: starts[index], attachments: &attachments, runs: &runs)
                 // Never read again, so a table inside an unusable one is not tried on its own.
                 tableScannedThrough = table.end
                 if let rows = table.rows {
+                    // The prose above the table is read before its cells.
+                    let cells = runs[table.firstRun...]
+                    runs.removeSubrange(table.firstRun...)
                     flush(); segments.append(.table(rows))
+                    runs += cells
                     index = table.end
                     continue
                 }
@@ -297,7 +318,8 @@ public enum PullRequestBodySegments {
     /// `mediaTableAt`: the table opening at `start`, through its matching close. `end` is the last line looked at even
     /// when the table is not usable. Lifting attachments out of a table's cells would tear it apart, so `rows` is set
     /// only when a cell holds media.
-    private static func mediaTable(_ lines: [String], at start: Int, attachments: inout Int) -> (end: Int, rows: [[Cell]]?) {
+    private static func mediaTable(_ lines: [String], at start: Int, offset: Int, attachments: inout Int, runs: inout [Run])
+        -> (end: Int, rows: [[Cell]]?, firstRun: Int) {
         let last = min(start + tableMaxLines, lines.count) - 1
         var depth = 0
         var end = start
@@ -307,17 +329,17 @@ public enum PullRequestBodySegments {
             if depth <= 0 || end == last { break }
             end += 1
         }
-        guard depth == 0, test(tableEnd, lines[end]) else { return (end, nil) }
-        let before = attachments
-        guard let rows = tableRows(lines[start...end].joined(separator: "\n"), attachments: &attachments),
+        let before = attachments, firstRun = runs.count
+        guard depth == 0, test(tableEnd, lines[end]) else { return (end, nil, firstRun) }
+        guard let rows = tableRows(lines[start...end].joined(separator: "\n"), offset: offset, attachments: &attachments, runs: &runs),
               rows.contains(where: { $0.contains { $0.segments.contains { if case .attachment = $0 { true } else { false } } } })
-        else { attachments = before; return (end, nil) }
-        return (end, rows)
+        else { attachments = before; runs.removeSubrange(firstRun...); return (end, nil, firstRun) }
+        return (end, rows, firstRun)
     }
 
     /// `tableRows`: cells of a table made only of rows and cells, or nil when anything else is in it, like a caption,
     /// text between cells or a nested table.
-    private static func tableRows(_ html: String, attachments: inout Int) -> [[Cell]]? {
+    private static func tableRows(_ html: String, offset: Int, attachments: inout Int, runs: inout [Run]) -> [[Cell]]? {
         let ns = html as NSString
         func blank(_ r: NSRange) -> Bool { ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         var rows: [[Cell]] = []
@@ -335,7 +357,8 @@ public enum PullRequestBodySegments {
                 if content.components(separatedBy: "\n").contains(where: {
                     test(indentedCode, $0) && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }) { return nil }
-                row?.append(Cell(header: tag == "th", segments: split(content, attachments: &attachments, inCell: true)))
+                let segments = split(content, base: offset + open.contentStart, attachments: &attachments, runs: &runs, inCell: true)
+                row?.append(Cell(header: tag == "th", segments: segments))
                 cell = nil
             } else {
                 guard blank(NSRange(location: cursor, length: m.range.location - cursor)) else { return nil }
@@ -378,7 +401,7 @@ public enum PullRequestBodySegments {
                 switch s {
                 case .markdown(let t): n + (t.contains("[") ? 1 : 0)
                 case .table(let rows): n + rows.joined().reduce(0) { $0 + users($1.segments) }
-                case .attachment: n
+                case .attachment, .footnoted: n
                 }
             }
         }
@@ -391,6 +414,58 @@ public enum PullRequestBodySegments {
             }
         }
         return segments.map(lead)
+    }
+
+    /// `FOOTNOTE_PREFIX_MAX_ADDED_LENGTH`.
+    static let footnotePrefixMaxUTF16 = 256 * 1024
+
+    /// Each run that cites a note leads with one-line stubs of every note and the calls before it, so numbers and ids
+    /// match the whole body, and one last segment shows the notes. Past the budget the body stays one document.
+    private static func withFootnotes(_ segments: [Segment], runs: [Run], body: String) -> [Segment] {
+        guard segments.count > 1, body.contains("[^") else { return segments }
+        let labels = MarkdownFootnotes.labels(body)
+        guard let probe = labels.first else { return segments }
+        let stubs = labels.map { "[^\($0)]: ." }.joined(separator: "\n")
+        let u = Array(body.utf16)
+        let tables = tableOpen.matches(in: body, range: NSRange(location: 0, length: u.count)).map(\.range.location)
+        var lineIsMarkdown: [Int: Bool] = [:]
+        // A cell's text is raw HTML until a blank line ends the table's HTML block, even across lifted media, so the
+        // block a call there would sit in, read from the table's start, tells which.
+        func readAsMarkdown(_ start: Int) -> Bool {
+            var lineStart = start
+            while lineStart > 0, u[lineStart - 1] != 10, u[lineStart - 1] != 13 { lineStart -= 1 }
+            if let known = lineIsMarkdown[lineStart] { return known }
+            let lines = MD.lines(Array(u[(tables.last { $0 < start } ?? 0)..<start]) + Array("[^\(probe)]".utf16)).lines
+            let last = lines.count - 1
+            let isMarkdown = !MarkdownBlockScan.scan(lines).leaves.contains { $0.kind == .html && $0.first <= last && last <= $0.last }
+            lineIsMarkdown[lineStart] = isMarkdown
+            return isMarkdown
+        }
+        var cited: [String] = []
+        var next = 0, added = 0
+        func cite(_ segment: Segment) -> Segment {
+            switch segment {
+            case .table(let rows):
+                return .table(rows.map { $0.map { Cell(header: $0.header, segments: $0.segments.map(cite)) } })
+            case .markdown(let text):
+                let run = runs[next]
+                next += 1
+                guard text.contains("[^"), !run.inCell || readAsMarkdown(run.offset) else { return segment }
+                let citations = MarkdownFootnotes.citations(text, labels: labels)
+                guard !citations.isEmpty else { return segment }
+                // The comment closes the last stub, so a run that opens with indented code stays code.
+                let seed = cited.isEmpty ? "<!-- -->" : cited.map { "[^\($0)]" }.joined(separator: " ")
+                let prefix = "\(stubs)\n\n\(seed)\n\n"
+                added += prefix.utf16.count
+                let mode: MarkdownFootnotes.Mode = cited.isEmpty ? .omit : .omitSeeded
+                if added <= footnotePrefixMaxUTF16 { cited += citations }
+                return .footnoted(prefix + (text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text), mode)
+            case .attachment, .footnoted: return segment
+            }
+        }
+        let stubbed = segments.map(cite)
+        if added > footnotePrefixMaxUTF16 { return [.markdown(body.trimmingCharacters(in: .whitespacesAndNewlines))] }
+        return cited.isEmpty ? segments : stubbed + [.footnoted(body, .only)]
     }
 }
 

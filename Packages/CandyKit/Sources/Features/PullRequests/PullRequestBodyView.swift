@@ -30,6 +30,10 @@ final class PullRequestBodyView: DSView {
             switch segment {
             case .markdown(let t):
                 return markdownPart(t, preservesLineBreaks)
+            case .footnoted(let t, let mode):
+                let m = markdownPart(t, preservesLineBreaks)
+                m.document.blocks = MarkdownFootnotes.applying(mode, to: m.document.blocks)
+                return m
             case .table(let rows):
                 return PullRequestBodyTableView(rows.map { $0.map { cell in
                     let v = PullRequestBodyView()

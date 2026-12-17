@@ -143,8 +143,7 @@ struct MarkdownMD4Rows6360Tests {
     }
 
     /// 35d6cb6146 (#53478, codexMarkdownDirectives.test.ts): a citation in a footnote's indented continuation becomes
-    /// a link. The scanner never treats indented lines as code, so this holds; the footnote itself still drops its
-    /// continuation paragraph, which MarkdownFootnotes doesn't read yet.
+    /// a link. The scanner never treats indented lines as code, so this holds.
     @Test func footnoteContinuationCitationIsALink() {
         let cite = ":codex-file-citation{path=\"src/app.ts\" line_range_start=\"3\"}"
         #expect(CodexDirectives.rendering("[^1]: Summary\n\n    Updated \(cite).")

@@ -24,7 +24,7 @@ final class ComposerController {
     }
 
     private let panel: ThreadPanelView
-    private weak var sidebar: SidebarContentView?
+    private(set) weak var sidebar: SidebarContentView?
     var composer: ComposerView { panel.composer }
     let environments: Environments
     /// The dictation error pill's Settings: Settings, Voice.
