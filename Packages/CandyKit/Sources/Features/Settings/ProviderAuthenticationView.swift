@@ -97,12 +97,12 @@ public final class ProviderAuthenticationView: DSView, SettingsGroupRow {
             if methods.count > 1 {
                 let ids = [""] + methods.compactMap { $0["id"]?.stringValue }
                 let select = SelectView(options: ["Provider default"] + methods.compactMap { $0["name"]?.stringValue }, selected: ids.firstIndex(of: method), size: .sm)
-                // Sized to its label, at least `min-w-40` (settingsLayout.tsx:548); without a size it drew only the chevron.
+                // `w-44` (ProviderAuthenticationSection.tsx:217); without a width it drew only the chevron.
                 select.alignItemWithTrigger = false
                 select.popupAlign = .end
                 select.ditherSettings = true
-                select.fitsContent = true
-                select.onChange = { [weak self] in self?.method = ids[$0] }; actions.append(select)
+                select.onChange = { [weak self] in self?.method = ids[$0] }
+                actions.append(McpFixedWidth(select, width: 176))
             }
             if !unavailable {
                 let retry = ["failed", "cancelled"].contains(phase)

@@ -87,12 +87,21 @@ public final class ProjectSettingsView: ScopedSettingsPage {
             let select: @MainActor (String) -> Void = { [weak self] key in
                 self?.context.selectScope?(SettingsScopeSelection(machine: scope.selection.machine, project: key)) }
             let entries = SettingsProjectList.entries(scope)
-            if let list = scopeNotice as? SettingsProjectListView { list.reload(entries, select: select); return }
+            // 6316's import card and the environment's default actions follow the list (ProjectsSettings.tsx:61-90).
+            let importing = configureImport() == nil ? [] : [importSection]
+            if let list = scopeNotice as? SettingsProjectListView {
+                list.reload(entries, select: select)
+                if body.count != 2 + importing.count { body = [list] + importing + [actions] }
+                updateActions()
+                return
+            }
             let list = SettingsProjectListView(entries: entries, select: select)
             list.onDelete = { [weak self] key in self?.confirmListDelete(key) }
             if let add = context.addProject { list.onAddProject = { add() } }
             scopeNotice = list
-            body = [list]
+            body = [list] + importing + [actions]
+            setHidden(actions, false)
+            updateActions()
             return
         }
         if let choices, DesignGeometry.usesClassic(self) {
@@ -201,18 +210,27 @@ public final class ProjectSettingsView: ScopedSettingsPage {
         return scope.connected.first { $0.id == scope.primaryId } ?? scope.connected.first
     }
 
-    /// The empty state, the import card, "Your projects" and the environment's default actions, `gap-4` apart.
-    private func showChooser() {
-        let choices = SettingsProjectChoicesView(context: context)
-        let projects = SettingsSectionView(title: "Your projects", rows: [choices], variant: .plain)
-        scopeNotice = choices
+    /// Points the import row at the machine it opens onboarding on, or returns nil when none is connected.
+    private func configureImport() -> SettingsScopeEnvironment? {
         let environment = importEnvironment
         importRow.detail = environment?.label ?? ""
         (importRow.control as? ButtonView)?.action = { [weak self] in
             guard let id = self?.importEnvironment?.id else { return }
             self?.context.openWelcome?(id)
         }
+        return environment
+    }
+
+    /// The empty state, the import card, "Your projects" and the environment's default actions, `gap-4` apart.
+    private func showChooser() {
+        let choices = SettingsProjectChoicesView(context: context)
+        let projects = SettingsSectionView(title: "Your projects", rows: [choices], variant: .plain)
+        scopeNotice = choices
+        let environment = configureImport()
+        // ProjectsSettings.tsx:61: the chooser's own `gap-4` column sits inside the page's `gap-8`, so the sentence
+        // above keeps its 32pt.
         gap = 16
+        chooserEmpty.topPadding = 16
         body = [chooserEmpty] + (environment == nil ? [] : [importSection]) + (choices.count > 0 ? [projects] : []) + [actions]
         setHidden(actions, false)
         updateActions()
