@@ -48,6 +48,7 @@ struct TerminalStateTests {
         #expect(reuse(["setup-abc", "term-2"], "setup-abc", [], []) == "term-2")
         #expect(reuse(["setup-abc"], "setup-abc", [], []) == nil)
         #expect(ProjectScript.terminalInput("npm test") == " npm test\r")
+        #expect(ProjectScript.terminalInput("npm i\r\nnpm test\nls") == " npm i\rnpm test\rls\r")
     }
 
     @Test func drawerEnsureAndClose() {

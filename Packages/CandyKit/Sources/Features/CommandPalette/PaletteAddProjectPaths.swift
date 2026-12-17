@@ -334,7 +334,8 @@ public enum PaletteAddProjectPaths {
 
     private static let pageRoutes: [PageRoute] = {
         @Sendable func labels(_ h: String) -> [Substring] { h.split(separator: ".") }
-        let github = #"^/([^/]+/[^/]+)/(?:tree|blob)/[^/]"#
+        // A pasted pull request, issue or commit page clones its repository too (6360 definition.ts:31, #57995).
+        let github = #"^/([^/]+/[^/]+)/(?:tree|blob|pull|issues|commit)/[^/]"#
         let gitlab = #"^/([^/]+(?:/[^/]+)+?)/-/"#
         let bitbucket = #"^/([^/]+/[^/]+)/src/[^/]"#
         let forgejo = #"^/([^/]+(?:/[^/]+)+?)/src/(?:branch|tag|commit)/[^/]"#

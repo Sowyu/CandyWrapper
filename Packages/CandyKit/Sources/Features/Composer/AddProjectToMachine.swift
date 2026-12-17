@@ -61,11 +61,21 @@ public enum AddProjectToMachine {
 
     public enum CloneProtocol: String, Sendable { case ssh, https }
 
-    private struct ParsedUrl { var proto: CloneProtocol; var host: String; var path: String; var customPort: Bool }
+    private struct ParsedUrl { var proto: CloneProtocol; var host: String; var path: String; var customPort: Bool; var scp = false }
 
-    private static let scpLike = try! NSRegularExpression(pattern: #"^(?:[^@/\s]+@)?([^:/\s]+):(?!/)(.+)$"#)
-    private static let sshUrl = try! NSRegularExpression(pattern: #"^ssh://(?:[^@/\s]+@)?([^:/\s]+)(:\d+)?/(.+)$"#)
-    private static let httpsUrl = try! NSRegularExpression(pattern: #"^https?://(?:[^@/\s]+@)?([^:/\s]+)(:\d+)?/(.+)$"#)
+    // shared/src/cloneUrl.ts:5-8 at 6360. Userinfo may contain `@`; the last one before the first slash separates the host.
+    private static let scpLike = try! NSRegularExpression(pattern: #"^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s\[\]]+):(?!//)(.+)$"#)
+    private static let sshUrl = try! NSRegularExpression(pattern: #"^ssh://(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?/(.+)$"#)
+    private static let httpsUrl = try! NSRegularExpression(pattern: #"^https?://(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?/(.+)$"#)
+    private static let windowsDrive = try! NSRegularExpression(pattern: #"^[a-zA-Z]:(?:[/\\]|$)"#)
+    private static let azureSshPath = try! NSRegularExpression(pattern: #"^v3/([^/?#]+)/([^/?#]+)/([^/?#]+)$"#)
+    private static let azureHttpsPath = try! NSRegularExpression(pattern: #"^([^/?#]+)/([^/?#]+)/_git/([^/?#]+)$"#)
+    private static let legacyAzureHost = try! NSRegularExpression(pattern: #"^([^.]+)\.visualstudio\.com$"#, options: .caseInsensitive)
+    private static let legacyAzurePath = try! NSRegularExpression(pattern: #"^(?:DefaultCollection/)?([^/?#]+)/_git/([^/?#]+)$"#,
+                                                                  options: .caseInsensitive)
+    private static let bitbucketHost = try! NSRegularExpression(pattern: #"^(?:(?:alt)?ssh\.)?bitbucket\.org$"#, options: .caseInsensitive)
+    /// `encodeURIComponent`'s unreserved set.
+    private static let uriComponent = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
 
     private static func groups(_ regex: NSRegularExpression, _ s: String) -> [String?]? {
         let ns = s as NSString
@@ -75,9 +85,10 @@ public enum AddProjectToMachine {
 
     private static func parse(_ url: String) -> ParsedUrl? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if groups(windowsDrive, trimmed) != nil { return nil }
         if let g = groups(sshUrl, trimmed) { return ParsedUrl(proto: .ssh, host: g[0]!, path: g[2]!, customPort: g[1] != nil) }
         if let g = groups(httpsUrl, trimmed) { return ParsedUrl(proto: .https, host: g[0]!, path: g[2]!, customPort: g[1] != nil) }
-        if let g = groups(scpLike, trimmed) { return ParsedUrl(proto: .ssh, host: g[0]!, path: g[1]!, customPort: false) }
+        if let g = groups(scpLike, trimmed) { return ParsedUrl(proto: .ssh, host: g[0]!, path: g[1]!, customPort: false, scp: true) }
         return nil
     }
 
@@ -85,12 +96,46 @@ public enum AddProjectToMachine {
     public static func cloneUrlProtocol(_ url: String) -> CloneProtocol? { parse(url)?.proto }
 
     /// `cloneUrlForProtocol`: the URL rewritten to the other protocol, since the other machine may only have SSH
-    /// keys or only an HTTPS credential helper. Nil when it cannot be rewritten safely, such as a custom port.
+    /// keys or only an HTTPS credential helper. Nil when it cannot be rewritten safely, such as a custom port
+    /// (shared/src/cloneUrl.ts:76-123 at 6360).
     public static func cloneUrl(_ url: String, for proto: CloneProtocol) -> String? {
         guard let parsed = parse(url) else { return nil }
         if parsed.proto == proto { return url.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if parsed.customPort { return nil }
-        return proto == .ssh ? "git@\(parsed.host):\(parsed.path)" : "https://\(parsed.host)/\(parsed.path)"
+        if parsed.customPort || (parsed.scp && parsed.path.hasPrefix("/")) { return nil }
+        // SCP treats a raw URL query or fragment as part of the host or repository path.
+        if parsed.proto == .https, url.contains(where: { $0 == "?" || $0 == "#" }) { return nil }
+        // Azure's transports use different hosts and put the repository marker in different places.
+        let host = parsed.host.lowercased()
+        if parsed.proto == .ssh, host == "ssh.dev.azure.com" {
+            return groups(azureSshPath, parsed.path).map { "https://dev.azure.com/\($0[0]!)/\($0[1]!)/_git/\($0[2]!)" }
+        }
+        if parsed.proto == .https, host == "dev.azure.com" {
+            return groups(azureHttpsPath, parsed.path).map { "git@ssh.dev.azure.com:v3/\($0[0]!)/\($0[1]!)/\($0[2]!)" }
+        }
+        // Legacy organizations: `{org}@vs-ssh.visualstudio.com:v3/{org}/{project}/{repo}` over SSH,
+        // `https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` over HTTPS (#57994).
+        if parsed.proto == .ssh, host == "vs-ssh.visualstudio.com" {
+            return groups(azureSshPath, parsed.path).map { "https://\($0[0]!).visualstudio.com/\($0[1]!)/_git/\($0[2]!)" }
+        }
+        if parsed.proto == .https, let org = groups(legacyAzureHost, parsed.host)?[0] {
+            return groups(legacyAzurePath, parsed.path).map { "\(org)@vs-ssh.visualstudio.com:v3/\(org)/\($0[0]!)/\($0[1]!)" }
+        }
+        // Bitbucket Cloud serves SSH only from `ssh.bitbucket.org` and HTTPS only from `bitbucket.org`.
+        let target = groups(bitbucketHost, parsed.host) != nil ? (proto == .ssh ? "ssh.bitbucket.org" : "bitbucket.org") : parsed.host
+        // SCP paths are literal; URI paths use percent escapes.
+        if proto == .ssh { return parsed.path.removingPercentEncoding.map { "git@\(target):\($0)" } }
+        let path: String
+        if parsed.scp {
+            let segments = parsed.path.split(separator: "/", omittingEmptySubsequences: false)
+                .map { $0.addingPercentEncoding(withAllowedCharacters: uriComponent) }
+            guard !segments.contains(nil) else { return nil }
+            path = segments.map { $0! }.joined(separator: "/")
+        } else {
+            // Git sends an ssh:// path's space, `#`, `?` and lone `%` as typed.
+            path = parsed.path.replacingOccurrences(of: #"%(?![\da-fA-F]{2})"#, with: "%25", options: .regularExpression)
+                .replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: " ", with: "%20")
+        }
+        return "https://\(target)/\(path)"
     }
 
     /// The URL the clone uses (AddProjectToMachineDialog.tsx:86-90): the picked protocol's form, else the source's.

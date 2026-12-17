@@ -22,6 +22,38 @@ struct AddProjectToMachineTests {
         #expect(A.cloneUrl("http://127.0.0.1:8080/demo.git", for: .ssh) == nil)
         #expect(A.cloneUrl("ssh://git@host.example/team/repo.git", for: .https) == "https://host.example/team/repo.git")
         #expect(A.remoteUrl(source: "git@github.com:a/b.git", protocol: .https) == "https://github.com/a/b.git")
+    }
+
+    /// The `cloneUrlForProtocol` table of 6360 shared/src/cloneUrl.test.ts (#57994 for visualstudio.com).
+    @Test func cloneUrlForProtocolTable() {
+        let cases: [(String, A.CloneProtocol, String?)] = [
+            ("git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo", .https, "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo"),
+            ("https://dev.azure.com/Fabrikam/Project1/_git/fab_repo", .ssh, "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"),
+            ("https://Fabrikam@dev.azure.com/Fabrikam/Project1/_git/fab_repo", .ssh, "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"),
+            ("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo", .ssh, "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo"),
+            ("https://Fabrikam.visualstudio.com/DefaultCollection/Project1/_git/fab_repo", .ssh,
+             "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo"),
+            ("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo", .https, "https://Fabrikam.visualstudio.com/Project1/_git/fab_repo"),
+            ("https://bitbucket.org/workspace/repo.git", .ssh, "git@ssh.bitbucket.org:workspace/repo.git"),
+            ("git@ssh.bitbucket.org:workspace/repo.git", .https, "https://bitbucket.org/workspace/repo.git"),
+            ("ssh://git@gitlab.com/group/sub/repo.git", .https, "https://gitlab.com/group/sub/repo.git"),
+            ("git@[2001:db8::1]:org/repo.git", .https, "https://[2001:db8::1]/org/repo.git"),
+            ("[2001:db8::1]:org/repo.git", .https, "https://[2001:db8::1]/org/repo.git"),
+            ("ssh://git@[2001:db8::1]/org/repo.git", .https, "https://[2001:db8::1]/org/repo.git"),
+            ("https://[2001:db8::1]/org/repo.git", .ssh, "git@[2001:db8::1]:org/repo.git"),
+            ("ssh://git@host.example/team/repo%20name#1?.git", .https, "https://host.example/team/repo%20name%231%3F.git"),
+            ("ssh://git@host.example/team/my spec#100%.git", .https, "https://host.example/team/my%20spec%23100%25.git"),
+            ("https://token@github.com/a/b.git", .https, "https://token@github.com/a/b.git"),
+            ("https://token@github.com/a/b.git", .ssh, "git@github.com:a/b.git"),
+            ("C:/repos/app", .https, nil),
+        ]
+        for (url, proto, expected) in cases { #expect(A.cloneUrl(url, for: proto) == expected, "\(url)") }
+        for (literal, encoded) in [("my repo.git", "my%20repo.git"), ("repo%20name.git", "repo%2520name.git"), ("repo#1?.git", "repo%231%3F.git")] {
+            let scp = "git@host.example:team/\(literal)", https = "https://host.example/team/\(encoded)"
+            #expect(A.cloneUrl(https, for: .ssh) == scp)
+            #expect(A.cloneUrl(scp, for: .https) == https)
+            #expect(A.cloneUrl("ssh://git@host.example/team/\(encoded)", for: .https) == https)
+        }
         #expect(A.remoteUrl(source: "http://127.0.0.1:8080/demo.git", protocol: .ssh) == "http://127.0.0.1:8080/demo.git")
         #expect(A.remoteUrl(source: "/local/repo", protocol: nil) == "/local/repo")
     }

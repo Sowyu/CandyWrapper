@@ -301,6 +301,10 @@ final class DiffStatView: DSView {
         return unit(1_000_000_000, "b")
     }
 
+    /// `useDiffTotalFormat` (6360 DiffStatLabel.tsx:20-30, #58156): exact counts below 100,000, then 123k, so a total
+    /// beside a label stays on its row.
+    static func total(_ value: Int) -> String { value < 100_000 ? value.formatted() : compact(value) }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setShouldSmoothFonts(FontRuntime.smoothing)
