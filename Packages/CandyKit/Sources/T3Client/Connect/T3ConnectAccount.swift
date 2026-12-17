@@ -106,6 +106,21 @@ public actor T3ConnectAccount {
         return try catalog.addRelay(machine.record, accountId: accountId, machine: machine.machine)
     }
 
+    /// Counts sign-outs. A listing saves only in the generation it started in, so one still in flight
+    /// can't undo the sign-out cleanup (registry.ts:597-625 `relayGeneration`).
+    public private(set) var generation = 0
+
+    /// Saves every compatible machine of a listing taken in `generation` that isn't saved or removed here
+    /// (`EnvironmentCatalog.adoptRelay`). A sign-out since then saves nothing.
+    public func adopt(_ machines: [T3ConnectMachine], listedIn generation: Int, skipping: String?,
+                      to catalog: EnvironmentCatalog) async throws -> [EnvironmentRegistration] {
+        guard generation == self.generation, let accountId = try await clerk.accountId() else { return [] }
+        // Checked again after the await: the catalog write below runs without a suspension, so it lands
+        // either before a sign-out's cleanup, which then removes it, or not at all.
+        guard generation == self.generation else { return [] }
+        return try catalog.adoptRelay(machines, accountId: accountId, skipping: skipping)
+    }
+
     /// The account page's "Deregister": `DELETE /v1/client/environment-links/:id`. Works while the host
     /// is offline. Local connections are not changed (T3ConnectUserProfilePage.tsx).
     public func deregister(environmentId: String) async throws {
@@ -118,6 +133,7 @@ public actor T3ConnectAccount {
     /// what the catalog removed and changed, for the app to close their sessions.
     @discardableResult
     public func signOut(catalog: EnvironmentCatalog) async throws -> (removed: [String], updated: [EnvironmentRegistration]) {
+        generation += 1
         await clerk.signOut()
         await authorizer.reset()
         return try catalog.removeRelay()

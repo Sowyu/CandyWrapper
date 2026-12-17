@@ -41,9 +41,11 @@ enum FakeT3Connect {
     final class Server: @unchecked Sendable {
         private let lock = NSLock()
         private var email = "you@example.com"
-        private var linked: [(id: String, label: String, host: String, online: Bool)] = [
-            ("fake-env-studio", "Studio", "studio.fake.invalid", true),
-            ("fake-env-buildbox", "Build box", "buildbox.fake.invalid", false),
+        /// Two machines the app adopts on sign-in (one online, one offline) and one on an old protocol it skips.
+        private var linked: [(id: String, label: String, host: String, online: Bool, protocolVersion: Int)] = [
+            ("fake-env-studio", "Studio", "studio.fake.invalid", true, 2),
+            ("fake-env-buildbox", "Build box", "buildbox.fake.invalid", false, 2),
+            ("fake-env-old", "Old laptop", "old.fake.invalid", true, 1),
         ]
 
         var send: HTTPSend {
@@ -125,7 +127,7 @@ enum FakeT3Connect {
                 guard let m = lock.withLock({ linked.first { $0.id == parts[2] } }) else { return (404, "{}", [:]) }
                 if parts[3] == "status" {
                     let offline = m.online ? "" : #","error":"No answer","offlineReason":"tunnel_released""#
-                    return (200, #"{"environmentId":"\#(m.id)","endpoint":\#(Self.endpoint(m.host)),"status":"\#(m.online ? "online" : "offline")","checkedAt":"2026-10-10T10:00:00.000Z","descriptor":{"environmentId":"\#(m.id)","label":"\#(m.label)","serverVersion":"0.0.46","orchestrationProtocolVersion":2,"platform":{"os":"darwin","arch":"arm64","machine":"mac-studio"},"capabilities":{}}\#(offline)}"#, [:])
+                    return (200, #"{"environmentId":"\#(m.id)","endpoint":\#(Self.endpoint(m.host)),"status":"\#(m.online ? "online" : "offline")","checkedAt":"2026-10-10T10:00:00.000Z","descriptor":{"environmentId":"\#(m.id)","label":"\#(m.label)","serverVersion":"0.0.46","orchestrationProtocolVersion":\#(m.protocolVersion),"platform":{"os":"darwin","arch":"arm64","machine":"mac-studio"},"capabilities":{}}\#(offline)}"#, [:])
                 }
                 return (403, #"{"_tag":"RelayEnvironmentConnectNotAuthorizedError","code":"environment_connect_not_authorized","reason":"environment_link_not_found","traceId":"fake-trace"}"#, [:])
             }

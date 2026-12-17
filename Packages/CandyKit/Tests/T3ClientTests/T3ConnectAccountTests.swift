@@ -249,6 +249,79 @@ struct T3ConnectAccountTests {
     }
 
     /// Writes registrations without tokens (the catalog's `add` needs the Keychain).
+    // MARK: Adoption (layer.ts `adoptDiscoveredEnvironments`, #49797)
+
+    private func machine(_ id: String, host: String, online: Bool = true, protocolVersion: Int = 2) throws -> T3ConnectMachine {
+        let record = try JSONDecoder().decode(RelayEnvironmentRecord.self, from: Data(recordJSON(id, id, host: host).utf8))
+        let status = try JSONDecoder().decode(RelayEnvironmentStatus.self,
+                                              from: Data(statusJSON(id, host: host, online: online, protocolVersion: protocolVersion).utf8))
+        return T3ConnectMachine(record: record, availability: online ? .online : .offline, status: status)
+    }
+
+    @Test func aListingAdoptsEachCompatibleUnsavedMachineOnce() async throws {
+        let (catalog, dir) = tempCatalog()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try write(catalog, [EnvironmentRegistration(environmentId: "env-saved", label: "Paired", httpBaseURL: URL(string: "http://10.0.0.3:3773")!)])
+        let account = try account(MemoryClerkStore(ClerkFixture.signedIn))
+        let listed = [try machine("env-1", host: "a.tunnel.example"), try machine("env-2", host: "b.tunnel.example", online: false),
+                      try machine("env-saved", host: "s.tunnel.example"), try machine("env-old", host: "o.tunnel.example", protocolVersion: 3),
+                      try machine("env-here", host: "h.tunnel.example"),
+                      T3ConnectMachine(record: try machine("env-checking", host: "c.tunnel.example").record, availability: .checking)]
+        let generation = await account.generation
+
+        let adopted = try await account.adopt(listed, listedIn: generation, skipping: "env-here", to: catalog)
+        #expect(adopted.map(\.environmentId) == ["env-1", "env-2"])
+        #expect(adopted.allSatisfy { $0.isRelayOnly && $0.enabled && $0.relay?.accountId == "user_1" })
+        // A machine saved over another route gets no T3 Connect route.
+        let paired = try #require(catalog.load().first { $0.environmentId == "env-saved" })
+        #expect(paired.relay == nil && paired.routes.map(\.absoluteString) == ["http://10.0.0.3:3773"])
+        #expect(catalog.load().map(\.environmentId) == ["env-saved", "env-1", "env-2"])
+        // The same listing again saves nothing new.
+        #expect(try await account.adopt(listed, listedIn: generation, skipping: "env-here", to: catalog).isEmpty)
+        #expect(catalog.load().count == 3)
+    }
+
+    @Test func aRemovedMachineStaysAwayUntilSignOut() async throws {
+        let (catalog, dir) = tempCatalog()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let account = try account(MemoryClerkStore(ClerkFixture.signedIn))
+        let listed = [try machine("env-1", host: "a.tunnel.example"), try machine("env-2", host: "b.tunnel.example")]
+        _ = try await account.adopt(listed, listedIn: await account.generation, skipping: nil, to: catalog)
+
+        try catalog.remove(environmentId: "env-1")
+        #expect(catalog.removedIds() == ["env-1"])
+        #expect(try await account.adopt(listed, listedIn: await account.generation, skipping: nil, to: catalog).isEmpty)
+        #expect(catalog.load().map(\.environmentId) == ["env-2"])
+        // Other writes keep the record.
+        try catalog.setEnabled(false, environmentId: "env-2")
+        #expect(catalog.removedIds() == ["env-1"])
+        // Adding it by hand clears the record; removing it again sets it.
+        try catalog.addRelay(listed[0].record, accountId: "user_1")
+        #expect(catalog.removedIds().isEmpty)
+        try catalog.remove(environmentId: "env-1")
+
+        // A listing taken before the sign-out saves nothing after it.
+        let before = await account.generation
+        try await account.signOut(catalog: catalog)
+        #expect(await account.generation == before + 1)
+        #expect(catalog.removedIds().isEmpty && catalog.load().isEmpty)
+        #expect(try await account.adopt(listed, listedIn: before, skipping: nil, to: catalog).isEmpty)
+        // The next sign-in's listing adds every machine again, the removed one too.
+        let signedInAgain = try self.account(MemoryClerkStore(ClerkFixture.signedIn))
+        let again = try await signedInAgain.adopt(listed, listedIn: await signedInAgain.generation, skipping: nil, to: catalog)
+        #expect(again.map(\.environmentId) == ["env-1", "env-2"])
+    }
+
+    @Test func removalRecordsStayOutOfTheFileWhenEmptyAndReloadFromDisk() throws {
+        let (catalog, dir) = tempCatalog()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try write(catalog, [EnvironmentRegistration(environmentId: "env-1", label: "A", httpBaseURL: URL(string: "http://10.0.0.3:3773")!)])
+        #expect(!String(decoding: try Data(contentsOf: catalog.file), as: UTF8.self).contains("removedEnvironmentIds"))
+        try catalog.remove(environmentId: "env-1")
+        #expect(String(decoding: try Data(contentsOf: catalog.file), as: UTF8.self).contains(#""removedEnvironmentIds""#))
+        #expect(EnvironmentCatalog(file: catalog.file, credentials: catalog.credentials).removedIds() == ["env-1"])
+    }
+
     private func write(_ catalog: EnvironmentCatalog, _ all: [EnvironmentRegistration]) throws {
         try FileManager.default.createDirectory(at: catalog.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let e = JSONEncoder()

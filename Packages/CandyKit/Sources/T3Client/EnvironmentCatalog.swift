@@ -120,6 +120,9 @@ public struct EnvironmentCatalog: Sendable {
         static let currentVersion = 1
         var version = Document.currentVersion
         var environments: [EnvironmentRegistration] = []
+        /// Ids removed on this device, so T3 Connect adoption doesn't save them again (storageDocument.ts
+        /// `removedEnvironmentIds`). Optional, so older documents decode and an empty list stays out of the file.
+        var removedEnvironmentIds: [String]?
     }
 
     private struct Header: Decodable { var version: Int }
@@ -145,18 +148,23 @@ public struct EnvironmentCatalog: Sendable {
     /// A document from a newer version stays where it is (a downgrade must not wipe it).
     public func load() -> [EnvironmentRegistration] { locked { read() } }
 
-    private func read() -> [EnvironmentRegistration] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
+    /// The ids removed on this device that T3 Connect adoption skips.
+    public func removedIds() -> [String] { locked { readDocument().removedEnvironmentIds ?? [] } }
+
+    private func read() -> [EnvironmentRegistration] { readDocument().environments }
+
+    private func readDocument() -> Document {
+        guard let data = try? Data(contentsOf: file) else { return Document() }
         if let header = try? JSONDecoder.catalog.decode(Header.self, from: data), header.version > Document.currentVersion {
-            return (try? JSONDecoder.catalog.decode(Document.self, from: data))?.environments ?? []
+            return (try? JSONDecoder.catalog.decode(Document.self, from: data)) ?? Document()
         }
         if let document = try? JSONDecoder.catalog.decode(Document.self, from: data) {
-            return document.environments
+            return document
         }
         let aside = file.deletingLastPathComponent()
             .appending(path: file.deletingPathExtension().lastPathComponent + ".corrupt-\(Int(Date().timeIntervalSince1970)).json")
         try? FileManager.default.moveItem(at: file, to: aside)
-        return []
+        return Document()
     }
 
     /// Saves the token for the registration's route, then the registration, and returns what was saved.
@@ -167,6 +175,7 @@ public struct EnvironmentCatalog: Sendable {
         try locked {
             let route = registration.httpBaseURL
             var all = read()
+            let removed = readDocument().removedEnvironmentIds
             if knownAddressOnly {
                 try Pairing.assertKnownAddress(environmentId: registration.environmentId, route: route, saved: all)
             }
@@ -188,7 +197,8 @@ public struct EnvironmentCatalog: Sendable {
             } else {
                 all.append(saved)
             }
-            try write(all)
+            // Registering by hand clears the removal record (storageDocument.ts `registerConnectionInCatalog`).
+            try write(all, removed: removed?.filter { $0 != registration.environmentId })
             return saved
         }
     }
@@ -196,41 +206,71 @@ public struct EnvironmentCatalog: Sendable {
     /// Saves a machine from the T3 Connect account (`RelayConnectionRegistration`). A machine already
     /// saved over direct routes keeps them and gains the relay route last, as T3 ranks relay last
     /// (routes.ts:110-117). New machines start switched on.
+    /// Adding a machine by hand clears its removal record.
     @discardableResult
     public func addRelay(_ record: RelayEnvironmentRecord, accountId: String, machine: String? = nil) throws -> EnvironmentRegistration {
         try locked {
-            guard let tunnel = URL(string: record.endpoint.httpBaseUrl), tunnel.host != nil else {
-                throw RelayError(.invalidResponse("Relay returned an environment without an endpoint."), action: .connect)
-            }
-            var all = read()
-            let link = RelayLink(accountId: accountId, endpoint: record.endpoint)
-            var saved: EnvironmentRegistration
-            if let i = all.firstIndex(where: { $0.environmentId == record.environmentId }) {
-                saved = all[i]
-                let direct = saved.routes.filter { !saved.isRelayRoute($0) && EnvironmentRoute.origin($0) != EnvironmentRoute.origin(tunnel) }
-                saved.relay = link
-                saved.routes = direct + [tunnel]
-                saved.machine = machine ?? saved.machine
-                all[i] = saved
-            } else {
-                saved = EnvironmentRegistration(environmentId: record.environmentId, label: record.label, httpBaseURL: tunnel, machine: machine)
-                saved.relay = link
-                all.append(saved)
-            }
-            try write(all)
+            let document = readDocument()
+            var all = document.environments
+            let saved = try Self.upsertRelay(record, accountId: accountId, machine: machine, into: &all)
+            try write(all, removed: document.removedEnvironmentIds?.filter { $0 != record.environmentId })
             return saved
         }
     }
 
+    /// T3 Connect adoption (layer.ts `adoptDiscoveredEnvironments`, registry.ts:618-625): saves each listed
+    /// machine that is compatible, not saved under any route, not removed on this device and not `skipping`
+    /// (this device's own environment, which the account also lists). One write for the whole listing.
+    /// Returns the registrations it saved, in listing order.
+    public func adoptRelay(_ machines: [T3ConnectMachine], accountId: String, skipping: String?) throws -> [EnvironmentRegistration] {
+        try locked {
+            let document = readDocument()
+            var all = document.environments
+            let removed = Set(document.removedEnvironmentIds ?? [])
+            var adopted: [EnvironmentRegistration] = []
+            for m in machines where m.environmentId != skipping && m.availability != .checking && m.unsupportedReason == nil
+                && !removed.contains(m.environmentId) && !all.contains(where: { $0.environmentId == m.environmentId }) {
+                // One bad endpoint skips that machine only, as T3 logs and goes on.
+                if let saved = try? Self.upsertRelay(m.record, accountId: accountId, machine: m.machine, into: &all) { adopted.append(saved) }
+            }
+            if !adopted.isEmpty { try write(all) }
+            return adopted
+        }
+    }
+
+    private static func upsertRelay(_ record: RelayEnvironmentRecord, accountId: String, machine: String?,
+                                    into all: inout [EnvironmentRegistration]) throws -> EnvironmentRegistration {
+        guard let tunnel = URL(string: record.endpoint.httpBaseUrl), tunnel.host != nil else {
+            throw RelayError(.invalidResponse("Relay returned an environment without an endpoint."), action: .connect)
+        }
+        let link = RelayLink(accountId: accountId, endpoint: record.endpoint)
+        var saved: EnvironmentRegistration
+        if let i = all.firstIndex(where: { $0.environmentId == record.environmentId }) {
+            saved = all[i]
+            let direct = saved.routes.filter { !saved.isRelayRoute($0) && EnvironmentRoute.origin($0) != EnvironmentRoute.origin(tunnel) }
+            saved.relay = link
+            saved.routes = direct + [tunnel]
+            saved.machine = machine ?? saved.machine
+            all[i] = saved
+        } else {
+            saved = EnvironmentRegistration(environmentId: record.environmentId, label: record.label, httpBaseURL: tunnel, machine: machine)
+            saved.relay = link
+            all.append(saved)
+        }
+        return saved
+    }
+
     /// Sign-out or an account switch (managedAuth.tsx:46-57): machines reached only through T3 Connect
     /// are forgotten, the rest lose their relay route. `keepingAccount` keeps the links of that account.
-    /// Returns the removed ids and the registrations that changed.
+    /// Sign-out and a switch also forget the removal records, so the next listing adds every machine again
+    /// (registry.ts:1181-1182). Returns the removed ids and the registrations that changed.
     @discardableResult
     public func removeRelay(keepingAccount: String? = nil) throws -> (removed: [String], updated: [EnvironmentRegistration]) {
         try locked {
+            let document = readDocument()
             var removed: [String] = [], updated: [EnvironmentRegistration] = []
             var kept: [EnvironmentRegistration] = []
-            for var r in read() {
+            for var r in document.environments {
                 guard let link = r.relay, link.accountId != keepingAccount else { kept.append(r); continue }
                 if r.isRelayOnly {
                     removed.append(r.environmentId)
@@ -241,17 +281,23 @@ public struct EnvironmentCatalog: Sendable {
                 updated.append(r)
                 kept.append(r)
             }
-            guard !removed.isEmpty || !updated.isEmpty else { return ([], []) }
-            try write(kept)
+            let changed = !removed.isEmpty || !updated.isEmpty
+            let forget = (keepingAccount == nil || changed) && document.removedEnvironmentIds != nil
+            guard changed || forget else { return ([], []) }
+            try write(kept, removed: forget ? [] : nil)
             return (removed, updated)
         }
     }
 
-    /// Forgets the registration and every route's token. There is no server-side logout (protocol.md 4.7).
+    /// Forgets the registration and every route's token, and records the removal so T3 Connect adoption
+    /// leaves the machine out (storageDocument.ts `removeConnectionFromCatalog`). There is no server-side
+    /// logout (protocol.md 4.7).
     public func remove(environmentId: String) throws {
         try locked {
-            let routes = read().first { $0.environmentId == environmentId }?.routes ?? []
-            try write(read().filter { $0.environmentId != environmentId })
+            let document = readDocument()
+            let routes = document.environments.first { $0.environmentId == environmentId }?.routes ?? []
+            try write(document.environments.filter { $0.environmentId != environmentId },
+                      removed: (document.removedEnvironmentIds ?? []).filter { $0 != environmentId } + [environmentId])
             for route in routes {
                 try credentials.delete(environmentId: EnvironmentRoute.connectionId(environmentId: environmentId, route))
             }
@@ -323,13 +369,16 @@ public struct EnvironmentCatalog: Sendable {
         return try credentials.load(environmentId: EnvironmentRoute.connectionId(environmentId: environmentId, route))
     }
 
-    private func write(_ environments: [EnvironmentRegistration]) throws {
-        if let data = try? Data(contentsOf: file), let header = try? JSONDecoder.catalog.decode(Header.self, from: data),
+    /// `removed` nil keeps the stored removal records.
+    private func write(_ environments: [EnvironmentRegistration], removed: [String]? = nil) throws {
+        let existing = try? Data(contentsOf: file)
+        if let existing, let header = try? JSONDecoder.catalog.decode(Header.self, from: existing),
            header.version > Document.currentVersion {
             throw CatalogError.newerVersion(header.version)
         }
+        let removed = removed ?? existing.flatMap { try? JSONDecoder.catalog.decode(Document.self, from: $0) }?.removedEnvironmentIds
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONEncoder.catalog.encode(Document(environments: environments))
+        let data = try JSONEncoder.catalog.encode(Document(environments: environments, removedEnvironmentIds: removed?.isEmpty == false ? removed : nil))
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
