@@ -86,6 +86,8 @@ public struct PreviewSessionSnapshot: Codable, Sendable, Equatable {
     public var automationOwner: String?
     public var reveal: Bool?
     public var revealRequest: RevealRequest?
+    /// The tab whose page opened this one as a popup; the panel returns to it when the popup closes (6347, #50431).
+    public var openerTabId: String?
     public var updatedAt: String
 
     public init(threadId: String, tabId: String, navStatus: PreviewNavStatus = .idle, canGoBack: Bool = false, canGoForward: Bool = false,
@@ -248,6 +250,8 @@ public enum PreviewURL {
                                              "sms:", "ssh:", "tel:", "view-source:", "ws:", "wss:"]
 
     public static func isLoopbackHost(_ host: String) -> Bool { loopbackHosts.contains(host) || host == "[::1]" }
+    /// `isWildcardHost` (hostClassification.ts:185).
+    public static func isWildcardHost(_ host: String) -> Bool { host == "0.0.0.0" || host == "::" || host == "[::]" }
 
     /// `host` (with its port) of a parsed URL, as `new URL(u).host` gives it.
     static func hostWithPort(_ c: URLComponents) -> String? {
@@ -262,13 +266,32 @@ public enum PreviewURL {
     /// http and https pass. Nil where T3 throws.
     // ponytail: Foundation's URL parser, not WHATWG's; the server normalizes again, so only the
     // scheme, host case and empty path are fixed up here
+    // 6347 preview.ts:197-247: protocol-relative and single-slash or slashless http(s) addresses keep
+    // their host, spaces encode as %20, and loopback, wildcard and *.localhost hosts default to http.
     public static func normalize(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        let proto = explicitProtocol(trimmed)
+        if let proto, nonWebSchemes.contains(proto) { return nil }
         let useHttp = trimmed.range(of: #"^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::|/|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
-        let candidate = trimmed.range(of: #"^[a-z][a-z\d+.-]*://"#, options: [.regularExpression, .caseInsensitive]) != nil ? trimmed : "\(useHttp ? "http" : "https")://\(trimmed)"
-        guard var c = URLComponents(string: candidate), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        let hasExplicitScheme = hasSchemeWithAuthority(trimmed) || ((proto == "http:" || proto == "https:") && !isBareHostPort(trimmed))
+        var candidate: String
+        if hasExplicitScheme, let proto, proto == "http:" || proto == "https:" {
+            // WHATWG skips any run of slashes after a special scheme: http:host and http:/host are http://host.
+            candidate = proto + "//" + trimmed.dropFirst(proto.count).drop(while: { $0 == "/" || $0 == "\\" })
+        } else if hasExplicitScheme {
+            candidate = trimmed
+        } else {
+            candidate = "\(useHttp ? "http" : "https")://" + trimmed.drop(while: { $0 == "/" })
+        }
+        candidate = candidate.replacingOccurrences(of: " ", with: "%20")
+        guard var c = URLComponents(string: candidate), var scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = c.host, !host.isEmpty else { return nil }
+        // RFC 6761 keeps every *.localhost name on loopback. An explicit :443 stays as a non-default http port.
+        let bare = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")).replacingOccurrences(of: #"\.+$"#, with: "", options: .regularExpression)
+        let loopback = isLoopbackHost(bare) || bare.hasPrefix("127.") && bare.split(separator: ".").count == 4
+            || bare == "0.0.0.0" || bare == "::" || bare.hasSuffix(".localhost")
+        if !hasExplicitScheme && !useHttp && loopback { scheme = "http" }
         c.scheme = scheme
         c.host = host.lowercased()
         if c.path.isEmpty { c.path = "/" }
@@ -300,27 +323,48 @@ public enum PreviewURL {
         return isValidSearchTemplate(custom) ? custom : defaultSearchTemplate
     }
 
-    /// `resolveAddressBarInput` (preview.ts:147-185): an address, or a search for the text with the
+    static func explicitProtocol(_ s: String) -> String? {
+        s.range(of: #"^[A-Za-z][A-Za-z\d+.-]*:"#, options: .regularExpression).map { s[$0].lowercased() }
+    }
+    static func hasSchemeWithAuthority(_ s: String) -> Bool {
+        s.range(of: #"^(?:[a-z][a-z\d+.-]*://|https?:/)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    static func isBareHostPort(_ s: String) -> Bool { s.range(of: #"^[^/?#:@]+:\d+(?:[/?#]|$)"#, options: .regularExpression) != nil }
+    static let localhostName = #"(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?"#
+    static let addressHost = #"^(?:\#(localhostName)|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$"#
+
+    /// `resolveAddressBarInput` (6347 preview.ts:147-195): an address, or a search for the text with the
     /// engine's template. Nil for empty input or an explicit unsupported scheme.
     public static func resolveAddressBarInput(_ rawInput: String, searchTemplate: String = defaultSearchTemplate) -> String? {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.range(of: #"^[a-z][a-z\d+.-]*://"#, options: [.regularExpression, .caseInsensitive]) != nil {
-            return normalize(trimmed)
-        }
-        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
-            let proto = trimmed.range(of: #"^[A-Za-z][A-Za-z\d+.-]*:"#, options: .regularExpression).map { trimmed[$0].lowercased() }
-            let bareHostPort = trimmed.range(of: #"^[^/?#:@]+:\d+(?:[/?#]|$)"#, options: .regularExpression) != nil
-            if let proto, nonWebSchemes.contains(proto) || !bareHostPort {
-                guard proto == "http:" || proto == "https:" else { return nil }
-                return normalize(trimmed)
+        if trimmed.isEmpty || hasSchemeWithAuthority(trimmed) { return normalize(trimmed) }
+        let protocolRelative = trimmed.range(of: #"^//[^/?#\\\s]"#, options: .regularExpression) != nil
+        let address = protocolRelative ? String(trimmed.dropFirst(2)) : trimmed
+        if address.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            // Text with spaces is a search unless it starts with a localhost name (port optional) or an
+            // IP address and a port, then a path, query or fragment.
+            if let m = address.range(of: #"^([^/?#:@]+|\[[^/?#@]+\])(:\d+)?[/?#]"#, options: .regularExpression) {
+                let head = address[m].dropLast()
+                let hasPort = head.range(of: #":\d+$"#, options: .regularExpression) != nil && !head.hasSuffix("]")
+                let host = hasPort ? String(head.replacingOccurrences(of: #":\d+$"#, with: "", options: .regularExpression)) : String(head)
+                let pattern = hasPort ? addressHost : "^\(localhostName)$"
+                if host.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil, let url = normalize(trimmed) { return url }
             }
-            let authority = String(trimmed.split(whereSeparator: { "/?#".contains($0) }).first ?? "")
+        } else {
+            let proto = explicitProtocol(trimmed)
+            if let proto, nonWebSchemes.contains(proto) || !isBareHostPort(trimmed) {
+                if proto == "http:" || proto == "https:" { return normalize(trimmed) }
+                if nonWebSchemes.contains(proto) { return nil }
+                // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
+                return fillSearchTemplate(searchTemplate, trimmed)
+            }
+            let authority = String(address.prefix(while: { !"/?#".contains($0) }))
             let withoutUser = authority.replacingOccurrences(of: #"^[^@]*@"#, with: "", options: .regularExpression)
             let host = withoutUser.replacingOccurrences(of: #":\d+$"#, with: "", options: .regularExpression)
             let hasPort = host.count < withoutUser.count
-            let addressHost = host.range(of: #"^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let isAddress = host.range(of: addressHost, options: [.regularExpression, .caseInsensitive]) != nil
             let dotted = host.range(of: #"^[^.]+(?:\.[^.]+)+\.?$"#, options: .regularExpression) != nil
-            if hasPort || addressHost || dotted, let url = normalize(trimmed) { return url }
+            if hasPort || isAddress || dotted, let url = normalize(trimmed) { return url }
         }
         return fillSearchTemplate(searchTemplate, trimmed)
     }
@@ -385,7 +429,8 @@ public enum PreviewStream {
     public enum Input: Sendable, Equatable {
         case takeControl
         case releaseControl
-        case dialog(accept: Bool, promptText: String?)
+        /// An HTTP Basic Auth challenge answers with its id, username and password (6347 serverBrowserStream.ts, #35046).
+        case dialog(accept: Bool, promptText: String?, authChallengeId: String? = nil, username: String? = nil, password: String? = nil)
         case mouse(action: String, x: Double, y: Double, button: MouseButton, buttons: Int, clickCount: Int, modifiers: Int)
         case wheel(x: Double, y: Double, deltaX: Double, deltaY: Double, modifiers: Int)
         case key(action: String, key: String, code: String, keyCode: Int?, text: String?, modifiers: Int)
@@ -404,9 +449,12 @@ public enum PreviewStream {
             case .stopLoading: return .object(["type": .string("stopLoading")])
             case .takeControl: return .object(["type": .string("takeControl")])
             case .releaseControl: return .object(["type": .string("releaseControl")])
-            case .dialog(let accept, let promptText):
+            case .dialog(let accept, let promptText, let authChallengeId, let username, let password):
                 var o: [String: JSONValue] = ["type": .string("dialog"), "accept": .bool(accept)]
                 if let promptText { o["promptText"] = .string(promptText) }
+                if let authChallengeId { o["authChallengeId"] = .string(authChallengeId) }
+                if let username { o["username"] = .string(username) }
+                if let password { o["password"] = .string(password) }
                 return .object(o)
             case .mouse(let action, let x, let y, let button, let buttons, let clickCount, let modifiers):
                 return .object(["type": .string("mouse"), "action": .string(action), "x": .number(x), "y": .number(y),
@@ -446,6 +494,8 @@ public enum PreviewStream {
             public var type: String
             public var message: String
             public var defaultValue: String
+            /// Set when `type` is "auth": the page's HTTP Basic Auth challenge.
+            public var authChallengeId: String? = nil
         }
         public var canOperate: Bool
         public var controller: Controller
@@ -546,7 +596,7 @@ public enum PreviewStream {
                 case .none, .null?: dialog = nil
                 case .object(let d)?:
                     guard let t = d["type"]?.stringValue, let m = d["message"]?.stringValue, let v = d["defaultValue"]?.stringValue else { return nil }
-                    dialog = Control.Dialog(type: t, message: m, defaultValue: v)
+                    dialog = Control.Dialog(type: t, message: m, defaultValue: v, authChallengeId: d["authChallengeId"]?.stringValue)
                 default: return nil
                 }
                 return .control(Control(canOperate: canOperate, controller: controller, generation: generation, dialog: dialog))

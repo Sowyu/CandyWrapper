@@ -73,7 +73,7 @@ final class IssueDetailBinding {
         v.onPickAssignees = { [weak self] anchor in self?.pick(.issueAssignees, from: anchor) }
         v.onReact = { [weak self] id, content, reacted, bar in self?.react(id, content, reacted, bar) }
         v.onLoadOlder = { [weak self] in self?.loadOlder() }
-        v.onComment = { [weak self] text in self?.comment(text) }
+        v.onComment = { [weak self] text, audience in self?.comment(text, audience: audience) }
         v.onToggleLink = { [weak self] in self?.toggleLink() }
         v.onShowLinkedThreads = { [weak self] in if let url = self?.detail?.url { self?.onSearchThreads?(url) } }
         v.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
@@ -194,9 +194,9 @@ final class IssueDetailBinding {
         }
     }
 
-    private func comment(_ text: String) {
+    private func comment(_ text: String, audience: String?) {
         guard let ref = target?.ref else { return }
-        write("issues.comment", IssueWrites.comment(ref, body: text), failure: "The comment could not be posted") { [weak self] ok in
+        write("issues.comment", IssueWrites.comment(ref, body: text, audience: audience), failure: "The comment could not be posted") { [weak self] ok in
             if ok { self?.view.commentPosted() } else { self?.view.commentFailed() }
         }
     }

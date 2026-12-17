@@ -95,6 +95,8 @@ public struct IssueComment: Codable, Hashable, Sendable {
     public var createdAt: String
     public var url: String?
     public var reactions: [PullRequestReaction]?
+    /// Hidden from the customer: a Jira Service Management internal note (6347 issue.ts:164, #39942).
+    public var `internal`: Bool?
     public init(id: String, author: PullRequestActor?, body: String, createdAt: String, url: String? = nil, reactions: [PullRequestReaction]? = nil) {
         self.id = id; self.author = author; self.body = body; self.createdAt = createdAt; self.url = url; self.reactions = reactions
     }
@@ -185,7 +187,11 @@ public struct IssueDetail: Codable, Hashable, Sendable {
     public var body: String
     public var reactions: [PullRequestReaction]?
     public var comments: [IssueComment]
+    /// A new comment here is an internal note unless its audience is public (6347 issue.ts:282, #39942).
+    public var commentAudiences: Bool?
     public var commentsCursor: String?
+    /// The issue was read but its comments were not, so `comments` is not the conversation (6347 issue.ts:286).
+    public var commentsUnavailable: Bool?
     public var events: [IssueEvent]
     public var linkedPullRequests: [IssueLinkedPullRequest]
 
@@ -321,8 +327,15 @@ public struct IssueLinkedThreadsResult: Codable, Hashable, Sendable {
 public struct IssueTrackerConnectionList: Codable, Hashable, Sendable {
     public struct Connection: Codable, Hashable, Sendable {
         public struct Credential: Codable, Hashable, Sendable {
+            /// What the tracker must be told beside the secret, like a Jira site and the account's email (6347 issue.ts, #38003).
+            public struct Field: Codable, Hashable, Sendable {
+                public var key: String
+                public var label: String
+                public var placeholder: String?
+            }
             public var label: String
             public var helpUrl: String?
+            public var fields: [Field]?
         }
         public struct Scope: Codable, Hashable, Sendable {
             public var key: String
@@ -340,6 +353,8 @@ public struct IssueTrackerConnectionList: Codable, Hashable, Sendable {
         public var detail: String?
         public var workspace: String?
         public var scopes: [Scope]
+        /// What was saved for each of `credential.fields`.
+        public var fields: [String: String]?
     }
     public struct Binding: Codable, Hashable, Sendable {
         public var tracker: String
@@ -368,8 +383,11 @@ public enum IssueWrites {
     }
 
     /// `IssueCommentInput` (issue.ts:363-367).
-    public static func comment(_ ref: IssueRef, body: String) -> JSONValue {
-        var o = ref.json; o["body"] = .string(String(body.prefix(65_536))); return .object(o)
+    /// `audience` ("internal" or "public") goes only where the issue keeps internal notes apart (`commentAudiences`).
+    public static func comment(_ ref: IssueRef, body: String, audience: String? = nil) -> JSONValue {
+        var o = ref.json; o["body"] = .string(String(body.prefix(65_536)))
+        if let audience { o["audience"] = .string(audience) }
+        return .object(o)
     }
 
     /// `IssueUpdateInput` (issue.ts:374-381). `labels` and `assignees` are the whole set.

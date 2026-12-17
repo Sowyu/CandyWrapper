@@ -16,8 +16,11 @@ public final class ServerBrowserView: DSView {
     public var onInput: (@MainActor (PreviewStream.Input) -> Void)?
     /// The frame area's size in points, after T3's 150 ms settle (the first size goes at once).
     public var onSizeChange: (@MainActor (CGSize) -> Void)?
-    /// Files for the page's picker; an empty list cancels it.
+    /// Files for the page's picker; an empty list cancels it. The owner clears `fileChooser` once the
+    /// server takes them, so a rejected upload keeps the picker on offer (6347 ServerBrowserSurface, #51341).
     public var onChooseFiles: (@MainActor ([URL]) -> Void)?
+    /// An answer to the picker is on its way: its buttons wait.
+    public var fileChooserBusy = false { didSet { if fileChooserBusy != oldValue { rebuildOverlays() } } }
     public var onRetryHostSetup: (@MainActor () -> Void)?
     public var onReconnect: (@MainActor () -> Void)?
 
@@ -187,6 +190,8 @@ public final class ServerBrowserView: DSView {
             cancel.action = { [weak self] in self?.answerFileChooser([]) }
             let choose = ButtonView("Choose \(fileChooser.multiple ? "files" : "file")", variant: .default, size: .sm)
             choose.action = { [weak self] in self?.pickFiles() }
+            cancel.isEnabled = !fileChooserBusy
+            choose.isEnabled = !fileChooserBusy
             card.buttons = [cancel, choose]
             card.setAccessibilityLabel("Choose files for the page")
             overlays.append(card)
@@ -198,15 +203,28 @@ public final class ServerBrowserView: DSView {
                 if dialog.type == "prompt" {
                     let field = InputView(placeholder: "", text: dialog.defaultValue, size: .default)
                     field.setAccessibilityLabel("Dialog response")
-                    card.field = field
+                    card.fields = [field]
                     promptField = field
                 }
+                // HTTP Basic Auth asks for a username and password (6347 ServerBrowserSurface.tsx, #35046).
+                let username = InputView(placeholder: "Username", text: "", size: .default)
+                let password = SecureInputView(placeholder: "Password")
+                if dialog.type == "auth" {
+                    username.setAccessibilityLabel("Username")
+                    password.setAccessibilityLabel("Password")
+                    card.fields = [username, password]
+                }
+                let challenge = dialog.authChallengeId
                 let dismiss = ButtonView("Dismiss", variant: .outline, size: .sm)
-                dismiss.action = { [weak self] in self?.onInput?(.dialog(accept: false, promptText: nil)) }
+                dismiss.action = { [weak self] in self?.onInput?(.dialog(accept: false, promptText: nil, authChallengeId: challenge)) }
                 let accept = ButtonView("Accept", variant: .default, size: .sm)
                 accept.action = { [weak self] in
                     guard let self else { return }
-                    self.onInput?(.dialog(accept: true, promptText: dialog.type == "prompt" ? (self.promptField?.text ?? "") : nil))
+                    if dialog.type == "auth" {
+                        self.onInput?(.dialog(accept: true, promptText: nil, authChallengeId: challenge, username: username.text, password: password.text))
+                    } else {
+                        self.onInput?(.dialog(accept: true, promptText: dialog.type == "prompt" ? (self.promptField?.text ?? "") : nil))
+                    }
                 }
                 card.buttons = [dismiss, accept]
             } else {
@@ -250,7 +268,7 @@ public final class ServerBrowserView: DSView {
     }
 
     private func answerFileChooser(_ urls: [URL]) {
-        fileChooser = nil
+        guard !fileChooserBusy else { return }
         onChooseFiles?(urls)
     }
 
@@ -626,7 +644,7 @@ public final class AgentCursorView: DSView {
 final class OverlayCard: DSView {
     var message = "" { didSet { text.text = message } }
     var note: String? { didSet { noteLabel.text = note ?? ""; noteLabel.isHidden = note == nil } }
-    var field: NSView? { didSet { oldValue?.removeFromSuperview(); field.map(addSubview) } }
+    var fields: [NSView] = [] { didSet { oldValue.forEach { $0.removeFromSuperview() }; fields.forEach(addSubview) } }
     var buttons: [ButtonView] = [] { didSet { oldValue.forEach { $0.removeFromSuperview() }; buttons.forEach(addSubview) } }
     private let text = TextBlockView()
     private let noteLabel = LabelView("", font: DSFont.ui(12))
@@ -647,7 +665,7 @@ final class OverlayCard: DSView {
 
     func height(forWidth w: CGFloat) -> CGFloat {
         var h = 12 + text.height(forWidth: w - 26)
-        if field != nil { h += 8 + 32 }
+        h += CGFloat(fields.count) * 40
         if note != nil { h += 8 + 16 }
         if !buttons.isEmpty { h += 8 + 28 }
         return h + 12 + 1
@@ -667,7 +685,7 @@ final class OverlayCard: DSView {
         let th = text.height(forWidth: w)
         text.frame = NSRect(x: 13, y: y, width: w, height: th)
         y += th
-        if let field { field.frame = NSRect(x: 13, y: y + 8, width: w, height: 32); y += 40 }
+        for field in fields { field.frame = NSRect(x: 13, y: y + 8, width: w, height: 32); y += 40 }
         if note != nil { noteLabel.frame = NSRect(x: 13, y: y + 8, width: w, height: 16); y += 24 }
         var x = bounds.width - 13
         for b in buttons.reversed() {

@@ -131,6 +131,13 @@ struct PreviewStateTests {
         #expect(history.entries("project").count == 1)
     }
 
+    @Test func loopbackHistoryKeys() {
+        // 6347 browserHistoryStore.test.ts: [::] shares localhost's history, a host named local does not.
+        #expect(BrowserHistory.visitKey("http://[::]:3000/a") == BrowserHistory.visitKey("http://localhost:3000/a"))
+        #expect(BrowserHistory.visitKey("http://0.0.0.0:3000/a") == BrowserHistory.visitKey("http://127.0.0.1:3000/a"))
+        #expect(BrowserHistory.visitKey("http://local:3000/a") != BrowserHistory.visitKey("http://localhost:3000/a"))
+    }
+
     @Test func history() {
         var h = BrowserHistory()
         h.recordVisit("p", url: "http://localhost:3000/a", at: 1)

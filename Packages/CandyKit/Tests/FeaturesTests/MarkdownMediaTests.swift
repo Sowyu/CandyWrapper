@@ -5,6 +5,20 @@ import Testing
 /// Markdown images, favicons and find in thread's text (partials items 6, 7, 14, 16).
 @MainActor
 struct MarkdownMediaTests {
+    /// 6347 pullRequestReferences.test.ts: root-relative uploads resolve against the forge.
+    @Test func changeRequestMedia() {
+        let pr = "https://git.cafe/o/r/pulls/3"
+        let cases: [(String, String?, String)] = [
+            ("/api/attachments/9", pr, "https://git.cafe/api/attachments/9"),
+            ("//cdn.x/a.png", pr, "//cdn.x/a.png"),
+            ("/\\evil/a.png", pr, "/\\evil/a.png"),
+            ("https://x.dev/a.png", pr, "https://x.dev/a.png"),
+            ("./a.png", pr, "./a.png"),
+            ("/api/attachments/9", nil, "/api/attachments/9"),
+        ]
+        for (src, base, want) in cases { #expect(MarkdownImageSource.changeRequestMedia(src, base: base) == want, "\(src)") }
+    }
+
     @Test func classifiesImageSources() {
         #expect(MarkdownImageSource.classify("https://x.dev/a.png", workspaceRoot: "/w") == .direct("https://x.dev/a.png"))
         #expect(MarkdownImageSource.classify("data:image/png;base64,AA==", workspaceRoot: nil) == .direct("data:image/png;base64,AA=="))

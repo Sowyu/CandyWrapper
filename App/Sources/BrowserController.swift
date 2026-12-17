@@ -218,9 +218,14 @@ final class BrowserController {
         guard thread == threadId else { return }
         let surfacesBefore = panel.panelState.surfaces
         let panelTabBefore = panel.panelState.active?.browserTabId
+        // A closed popup returns to the tab that opened it, while that tab is still open (agentOpenedPreviews.ts at 6347, #50431).
+        var openers: [String: String] = [:]
+        for closed in before.sessions.values {
+            if let opener = closed.openerTabId, state.sessions[closed.tabId] == nil, state.sessions[opener] != nil { openers[closed.tabId] = opener }
+        }
         if Set(state.sessions.keys) != Set(before.sessions.keys) || state.panelTabIds.hidden != before.panelTabIds.hidden {
             let tabs = state.panelTabIds
-            if state.listLoaded { panel.mutatePanel { $0.reconcileBrowser(tabIds: tabs.all, hidden: tabs.hidden); return [] } }
+            if state.listLoaded { panel.mutatePanel { $0.reconcileBrowser(tabIds: tabs.all, hidden: tabs.hidden, openers: openers); return [] } }
         }
         // The panel's tab closed: the active tab follows the panel's next surface, not the newest session, so the
         // browser shortcut reopens what the panel shows (`followPreviewSessions`, agentOpenedPreviews.ts at 6316, #53149).
@@ -230,7 +235,7 @@ final class BrowserController {
             states[key] = state
         }
         checkReveals(state, key: key, surfaces: surfacesBefore)
-        if let tab = miniTab[key], state.listLoaded, state.sessions[tab] == nil { miniTab[key] = nil }
+        if let tab = miniTab[key], state.listLoaded, state.sessions[tab] == nil { miniTab[key] = openers[tab] }
         recordTitles(state, since: before)
         render()
     }
@@ -438,9 +443,10 @@ final class BrowserController {
             }
             return
         }
-        // T3 3814 browserTargetResolver.ts resolves loopback to the selected environment's host.
+        // T3 3814 browserTargetResolver.ts resolves loopback to the selected environment's host, and
+        // 6347 does the same for the wildcard [::] (#51763).
         guard var url = URLComponents(string: server.url) else { return }
-        if let host = url.host, PreviewURL.isLoopbackHost(host),
+        if let host = url.host, PreviewURL.isLoopbackHost(host) || PreviewURL.isWildcardHost(host),
            let route = environments.routeInUse(env), EnvironmentRoute.kind(route) != .public,
            let target = route.host, !PreviewURL.isLoopbackHost(target) { url.host = target }
         guard let resolved = url.url else { return }
@@ -689,9 +695,11 @@ final class BrowserController {
     private func upload(_ urls: [URL], mini: Bool) {
         guard let s = mini ? miniStream : panelStream, let chooser = s.chooser, let id = threadId, let env = id.environmentId,
               let shell = environments.session(env) else { return }
-        s.chooser = nil
         let http = shell.http, token = shell.token, tab = s.tabId, thread = id.localId.rawValue
+        let viewer = mini ? panel.miniPlayer.viewer : view.viewer
+        viewer.fileChooserBusy = true
         Task { [weak self] in
+            defer { viewer.fileChooserBusy = false }
             do {
                 let ticket = try await http.webSocketTicket(token: token)
                 guard let url = PreviewStream.httpURL(base: http.baseURL, route: "upload", query: [("threadId", thread), ("tabId", tab), ("chooser", chooser)],
@@ -717,6 +725,8 @@ final class BrowserController {
                     let text = String(decoding: reply, as: UTF8.self)
                     throw NSError(domain: "preview", code: 0, userInfo: [NSLocalizedDescriptionKey: text.isEmpty ? "The upload was refused." : text])
                 }
+                // Only an accepted answer closes the picker; a rejected one leaves the page's chooser open.
+                if s.chooser == chooser { s.chooser = nil; viewer.fileChooser = nil }
             } catch {
                 self?.panel.toasts.show(ToastView(title: "Could not send the files to the page", message: error.localizedDescription, kind: .error))
             }

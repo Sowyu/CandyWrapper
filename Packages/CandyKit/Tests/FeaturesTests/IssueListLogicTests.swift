@@ -175,7 +175,7 @@ extension IssueListLogicTests {
         c.draftKey = "https://github.com/o/r/issues/1"
         #expect(c.box.text == "first")
         var sent: String?
-        c.onSubmit = { sent = $0 }
+        c.onSubmit = { body, _ in sent = body }
         c.submit()
         #expect(sent == "first")
         c.posted()

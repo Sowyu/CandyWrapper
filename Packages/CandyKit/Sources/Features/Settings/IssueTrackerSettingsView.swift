@@ -36,22 +36,38 @@ public enum IssueTrackerSettingsLogic {
     /// `issueTrackerBindingIsFor` (issueTrackers.ts).
     static func binding(_ b: Binding, isFor t: Connection) -> Bool { b.tracker == t.tracker && b.accountId == t.accountId }
 
-    /// `issueTrackerSummary` (issueTrackers.ts).
+    /// `issueTrackerSummary` (6347 client-runtime state/issueTrackers.ts:114-158).
     public static func summary(_ t: Connection, bindings: [String: Binding]) -> String {
-        if !t.connected { return "Not connected. Add a \(t.credential.label.lowercased()) to list its issues." }
+        if !t.connected {
+            // Mid-sentence case, keeping an acronym: "personal API key", "API token".
+            let credential = t.credential.label.split(separator: " ").map { $0 == $0.uppercased() ? String($0) : $0.lowercased() }.joined(separator: " ")
+            return "Not connected. Add your \(credential) to list its issues."
+        }
         guard let account = t.account else { return t.detail ?? "The saved credential was rejected." }
         let linked = bindings.values.filter { binding($0, isFor: t) }.count
         if linked == 0 {
-            return "Connected as \(account) · no projects linked yet. Pick a \(t.scopeNoun) for a project to list its issues."
+            return "Connected as \(account) · no projects linked yet. Link one to a \(t.displayName) \(t.scopeNoun) to list its issues."
         }
         return "Connected as \(account) · \(linked) project\(linked == 1 ? "" : "s") linked"
     }
 
-    /// `issueTrackers.connect` (IssueTrackerSettings.tsx:136-141): a null token disconnects, and `addAccount`
-    /// saves the credential as a new account instead of replacing this one.
-    public static func connect(_ t: Connection, token: String?, addAccount: Bool = false) -> JSONValue {
+    /// The first of the tracker's `credential.fields` left empty, for "Enter the site first." (6347 IssueTrackerSettings.tsx:146-153).
+    public static func missingField(_ t: Connection, values: [String: String]) -> String? {
+        (t.credential.fields ?? []).first { (values[$0.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { "Enter the \($0.label.lowercased()) first." }
+    }
+
+    /// `issueTrackers.connect` (6347 IssueTrackerSettings.tsx:155-171): a null token disconnects, and `addAccount`
+    /// saves the credential as a new account instead of replacing this one. A token goes with every credential field.
+    public static func connect(_ t: Connection, token: String?, addAccount: Bool = false, fields values: [String: String] = [:]) -> JSONValue {
         var o: [String: JSONValue] = ["tracker": .string(t.tracker), "token": token.map { .string($0) } ?? .null]
         if addAccount { o["addAccount"] = .bool(true) } else if let id = t.accountId { o["accountId"] = .string(id) }
+        let fields = t.credential.fields ?? []
+        if token != nil, !fields.isEmpty {
+            o["fields"] = .object(Dictionary(uniqueKeysWithValues: fields.map {
+                ($0.key, JSONValue.string((values[$0.key] ?? "").trimmingCharacters(in: .whitespaces)))
+            }))
+        }
         return .object(o)
     }
 
@@ -130,8 +146,9 @@ final class IssueTrackerRow: DSView, SettingsGroupRow {
     init(tracker: IssueTrackerConnectionList.Connection, summary text: String, details: IssueTrackerDetailsView) {
         self.tracker = tracker
         self.details = details
-        // `TRACKER_ICONS` (:33-35): only Linear has art; others show the dot alone.
-        mark = tracker.tracker == "linear" ? IconView(definition: IconName.brandLinear.definition, size: 18, color: Themed.color(\.foreground, 0.8)) : DSView()
+        // `TRACKER_ICONS` (6347 :44-47): Jira and Linear have art; others show the dot alone.
+        let art: IconName? = ["jira": .brandJira, "linear": .brandLinear][tracker.tracker]
+        mark = art.map { IconView(definition: $0.definition, size: 18, color: Themed.color(\.foreground, 0.8)) } ?? DSView()
         super.init(frame: .zero)
         hoverFill.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(hoverFill)
@@ -227,6 +244,7 @@ final class IssueTrackerRow: DSView, SettingsGroupRow {
 final class IssueTrackerDetailsView: DSView, SettingsGroupRow {
     let credential: SettingsRowView
     let secret: SecretFieldControl
+    private let fieldRows: [SettingsRowView]
     private(set) var projectRows: [SettingsRowView] = []
     private(set) var pickers: [SelectView] = []
     private(set) var accountRow: SettingsRowView?
@@ -238,10 +256,21 @@ final class IssueTrackerDetailsView: DSView, SettingsGroupRow {
 
     init(tracker t: IssueTrackerConnectionList.Connection, bindings: [String: IssueTrackerConnectionList.Binding], projects: [Project],
          canEdit: Bool, busy: Bool, failure: String?, openURL: ((URL) -> Void)?, addAccount: AddAccount? = nil,
+         fieldValues: [String: String] = [:], onField: (@MainActor (String, String) -> Void)? = nil,
          submit: @escaping @MainActor (String?) -> Void, bind: @escaping @MainActor (String, [String]) -> Void) {
         secret = SecretFieldControl(label: t.credential.label, saved: t.connected, enabled: canEdit && !busy)
         credential = SettingsRowView(title: t.credential.label, detail: "Stored on the server.", control: secret)
+        // `CredentialFieldRows` (IssueTrackerSettings.tsx:428-455, 6347): a Jira site and email sit above the token.
+        fieldRows = (t.credential.fields ?? []).map { f in
+            let input = InputView(placeholder: f.placeholder ?? "", text: fieldValues[f.key] ?? "", size: .sm)
+            input.setAccessibilityLabel(f.label)
+            input.frame.size = NSSize(width: 224, height: 28)
+            input.isEnabled = canEdit && !busy
+            input.onChange = { onField?(f.key, $0) }
+            return SettingsRowView(title: f.label, control: input)
+        }
         super.init(frame: .zero)
+        fieldRows.forEach(addSubview)
         // `SecretInput configured={connected} value=""`: a saved credential never comes back.
         secret.input.placeholder = t.connected ? "Stored secret, enter a new value to replace" : "Not set"
         secret.input.onSubmit = { [weak secret] in
@@ -309,7 +338,7 @@ final class IssueTrackerDetailsView: DSView, SettingsGroupRow {
         projectRows.forEach(addSubview)
     }
 
-    private var rows: [SettingsRowView] { [credential] + projectRows }
+    private var rows: [SettingsRowView] { fieldRows + [credential] + projectRows }
 
     func height(forWidth width: CGFloat) -> CGFloat { rows.reduce(0) { $0 + $1.height(forWidth: width) } }
 

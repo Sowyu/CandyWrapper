@@ -473,7 +473,7 @@ public final class PullRequestDetailView: DSView {
     public func setDiff(patches: [String], loading: Bool, error: String?, nextCursor: String? = nil, moreLoading: Bool = false,
                         moreError: String? = nil, commit: String?) {
         code.set(patches: patches, loading: loading, error: error, nextCursor: nextCursor, moreLoading: moreLoading, moreError: moreError,
-                 commit: commit, commits: detail?.commits ?? [])
+                 commit: commit, commits: detail?.commits ?? [], provider: detail?.provider)
     }
 
     /// The Code tab wants the next slice.

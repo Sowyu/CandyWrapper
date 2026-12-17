@@ -23,15 +23,33 @@ struct IssueTrackerSettingsTests {
 
     @Test func summaryFollowsIssueTrackerSummary() throws {
         let off = try Self.connection(["connected": .bool(false), "account": .null])
-        #expect(IssueTrackerSettingsLogic.summary(off, bindings: [:]) == "Not connected. Add a personal api key to list its issues.")
+        #expect(IssueTrackerSettingsLogic.summary(off, bindings: [:]) == "Not connected. Add your personal API key to list its issues.")
         let rejected = try Self.connection(["account": .null])
         #expect(IssueTrackerSettingsLogic.summary(rejected, bindings: [:]) == "The saved credential was rejected.")
         let on = try Self.connection()
         #expect(IssueTrackerSettingsLogic.summary(on, bindings: [:])
-            == "Connected as dev@example.com · no projects linked yet. Pick a team for a project to list its issues.")
+            == "Connected as dev@example.com · no projects linked yet. Link one to a Linear team to list its issues.")
         let one = ["p1": IssueTrackerConnectionList.Binding(tracker: "linear", scope: "ENG"),
                    "p2": IssueTrackerConnectionList.Binding(tracker: "jira", scope: "X")]
         #expect(IssueTrackerSettingsLogic.summary(on, bindings: one) == "Connected as dev@example.com · 1 project linked")
+    }
+
+    /// 6347 IssueTrackerSettings.tsx:143-171: Jira Cloud's site and email go with the token, and an empty one stops it.
+    @Test func jiraCredentialFields() throws {
+        let jira = try Self.connection([
+            "tracker": .string("jira"), "displayName": .string("Jira"), "scopeNoun": .string("project"),
+            "connected": .bool(false), "account": .null,
+            "credential": Self.json(#"{"label":"API token","fields":[{"key":"site","label":"Site","placeholder":"acme.atlassian.net"},{"key":"email","label":"Email"}]}"#),
+        ])
+        #expect(IssueTrackerSettingsLogic.summary(jira, bindings: [:]) == "Not connected. Add your API token to list its issues.")
+        #expect(IssueTrackerSettingsLogic.missingField(jira, values: ["site": " "]) == "Enter the site first.")
+        #expect(IssueTrackerSettingsLogic.missingField(jira, values: ["site": "a"]) == "Enter the email first.")
+        #expect(IssueTrackerSettingsLogic.missingField(jira, values: ["site": "a", "email": "e"]) == nil)
+        #expect(IssueTrackerSettingsLogic.connect(jira, token: "k", fields: ["site": " a ", "email": "e"])
+            == Self.json(#"{"tracker":"jira","token":"k","fields":{"site":"a","email":"e"}}"#))
+        #expect(IssueTrackerSettingsLogic.connect(jira, token: nil, fields: ["site": "a"]) == Self.json(#"{"tracker":"jira","token":null}"#))
+        #expect(IssueListLogic.trackerIcon("jira") == .brandJira)
+        #expect(IssueListLogic.providerName("jira") == "Jira")
     }
 
     @Test func payloadsAndPickerSelection() throws {

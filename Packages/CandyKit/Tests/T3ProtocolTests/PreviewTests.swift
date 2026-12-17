@@ -101,6 +101,40 @@ struct PreviewTests {
         #expect(!PreviewURL.isValidSearchTemplate("https://example.com/?q="))
         #expect(!PreviewURL.isValidSearchTemplate("https://%s@example.com/"))
         #expect(PreviewURL.normalize("127.0.0.1:3000/x") == "http://127.0.0.1:3000/x")
+        // 6347 preview.test.ts: addresses users type, including spaces, protocol-relative and slashless schemes.
+        let opens: [(String, String)] = [
+            ("//127.0.0.1:44605/health", "http://127.0.0.1:44605/health"), ("//example.com/docs", "https://example.com/docs"),
+            ("127.0.0.1:3000/path", "http://127.0.0.1:3000/path"), ("my-box.tailnet.ts.net", "https://my-box.tailnet.ts.net/"),
+            (" https://example.com/a b ", "https://example.com/a%20b"), ("localhost:3000?q=a b", "http://localhost:3000/?q=a%20b"),
+            ("127.0.0.1:3000#a b", "http://127.0.0.1:3000/#a%20b"), ("example.com:8080", "https://example.com:8080/"),
+            ("[::1]:3000", "http://[::1]:3000/"), ("app.localhost:5173", "http://app.localhost:5173/"),
+            ("app.localhost:5173/hello world", "http://app.localhost:5173/hello%20world"),
+            ("api.dev.localhost:3000#my section", "http://api.dev.localhost:3000/#my%20section"),
+            ("app.localhost/hello world", "http://app.localhost/hello%20world"), ("localhost?q=a b", "http://localhost/?q=a%20b"),
+            ("localhost./health", "http://localhost./health"), ("localhost.?debug=1", "http://localhost./?debug=1"),
+            ("192.168.1.5:3000", "https://192.168.1.5:3000/"),
+            ("127.0.0.1:44605/my file?probe=1", "http://127.0.0.1:44605/my%20file?probe=1"), ("localhost:3000/a b", "http://localhost:3000/a%20b"),
+            ("[::1]:3000/docs/read me.html", "http://[::1]:3000/docs/read%20me.html"),
+            ("192.168.1.5:3000/search?q=a b", "https://192.168.1.5:3000/search?q=a%20b"),
+            ("http:127.0.0.1:44605/health", "http://127.0.0.1:44605/health"), ("https:example.com/path", "https://example.com/path"),
+            ("http:8080", "https://http:8080/"), ("https:8443/health", "https://https:8443/health"),
+        ]
+        for (input, expected) in opens { #expect(PreviewURL.resolveAddressBarInput(input) == expected, "\(input)") }
+        let searches = ["localhost:3000 is not responding", "-a.localhost:3000/hello world", "10.0.0.0/8 vs 172.16.0.0/12",
+                        "16:9/4:3 ratio", "127.0.0.0/8 loopback range", "1.1.1.1/ dns", "user@localhost:3000/a b", "localhost:3000\\a b",
+                        "//eslint-disable-next-line", "what is https://example.com", "what is 10:30", "std::vector", "note: buy milk"]
+        for input in searches {
+            #expect(PreviewURL.resolveAddressBarInput(input) == PreviewURL.fillSearchTemplate(PreviewURL.defaultSearchTemplate, input), "\(input)")
+        }
+        let normalized: [(String, String)] = [
+            ("127.0.0.2:3000/path", "http://127.0.0.2:3000/path"), ("127.0.0.2.example.com:3000", "https://127.0.0.2.example.com:3000/"),
+            ("0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"), ("[::]#health", "http://[::]/#health"),
+            ("http:/127.0.0.1:44605/health?probe=1", "http://127.0.0.1:44605/health?probe=1"), ("https:/example.com/path", "https://example.com/path"),
+            ("devbox:8080", "https://devbox:8080/"),
+        ]
+        for (input, expected) in normalized { #expect(PreviewURL.normalize(input) == expected, "\(input)") }
+        #expect(PreviewURL.normalize("about:blank") == nil)
+        #expect(PreviewURL.normalize("javascript:alert(1)") == nil)
         #expect(PreviewURL.host(of: "http://localhost:47420/a") == "localhost:47420")
     }
 

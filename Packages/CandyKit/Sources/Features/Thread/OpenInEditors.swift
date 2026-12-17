@@ -6,10 +6,11 @@ import T3Protocol
 /// apps/web/src/editorPreferences.ts and `resolveOpenInOptions` (components/chat/OpenInPicker.tsx:79-196).
 /// Local launches use the server; remote workspace links open through the desktop URL handler.
 public enum OpenInEditors {
-    /// `EDITORS` in order: ids and labels.
+    /// The picker's editors in `editorIconOptions` order, with `EDITORS`' labels. 6347 adds Devin Desktop after
+    /// Antigravity (editorIcons.ts, #44840).
     public static let editors: [(id: String, label: String)] = [
         ("cursor", "Cursor"), ("trae", "Trae"), ("kiro", "Kiro"), ("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"),
-        ("vscodium", "VSCodium"), ("zed", "Zed"), ("antigravity", "Antigravity"), ("idea", "IntelliJ IDEA"), ("aqua", "Aqua"),
+        ("vscodium", "VSCodium"), ("zed", "Zed"), ("antigravity", "Antigravity"), ("devin", "Devin"), ("idea", "IntelliJ IDEA"), ("aqua", "Aqua"),
         ("clion", "CLion"), ("datagrip", "DataGrip"), ("dataspell", "DataSpell"), ("goland", "GoLand"), ("phpstorm", "PhpStorm"),
         ("pycharm", "PyCharm"), ("rider", "Rider"), ("rubymine", "RubyMine"), ("rustrover", "RustRover"), ("webstorm", "WebStorm"),
         ("file-manager", "File Manager"),

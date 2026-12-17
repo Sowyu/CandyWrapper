@@ -28,8 +28,9 @@ def tracker_row(name, summary, usable, rejected=False):
 
 
 connected = section("Issue trackers", tracker_row(
-    "Linear", "Connected as dev@example.com · no projects linked yet. Pick a team for a project to list its issues.", True))
-offline = section("Issue trackers", tracker_row("Linear", "Not connected. Add a personal api key to list its issues.", False))
+    "Linear", "Connected as dev@example.com · no projects linked yet. Link one to a Linear team to list its issues.", True))
+# 6347 issueTrackerSummary (client-runtime state/issueTrackers.ts:114-158) words both lines this way.
+offline = section("Issue trackers", tracker_row("Linear", "Not connected. Add your personal API key to list its issues.", False))
 
 W796 = "display:block;width:796px"
 cases = [

@@ -788,6 +788,18 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
     private let editButton = ButtonView(nil, icon: .pencil, variant: .ghostMuted, size: .iconXs)
     /// The comment a link named: `ring-1 ring-inset ring-primary/40` (PullRequestTimelineTab.tsx:289, #37881).
     var linked = false { didSet { needsDisplay = true } }
+    /// A Jira Service Management internal note: a warning badge after the time and a warning tint
+    /// (6347 IssueDetailPanel.tsx:1007-1021, #39942).
+    var internalNote = false {
+        didSet {
+            guard internalNote != oldValue else { return }
+            if internalNote, internalBadge == nil { let b = BadgeView("Internal note", variant: .warning, size: .sm); addSubview(b); internalBadge = b }
+            internalBadge?.isHidden = !internalNote
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var internalBadge: BadgeView?
     /// `AddToChatButton` (4928 PullRequestSummaryTab.tsx:267): `size="xs" variant="ghost"`, a 12pt glyph.
     private var chatButton: ButtonView?
     var onAddToChat: (() -> Void)?
@@ -885,6 +897,8 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         login.setAccessibilityElement(false)
         addSubview(heading)
         body.cwd = cwd
+        // Any page of the forge resolves its root-relative uploads to the same origin.
+        body.changeRequestURL = c.url
         // Comments break lines where the host does, as the description does (PullRequestDetailPanel.tsx:302).
         if hasBody { body.setMarkdown(emoji ? GitHubEmoji.expandMarkdown(c.body) : c.body, preservesLineBreaks: lineBreaks) }
         addSubview(body)
@@ -967,6 +981,10 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         login.frame = NSRect(x: x, y: 11, width: lw, height: 16); x += lw + 8
         let tw = ceil(time.textWidth) + 1
         time.frame = NSRect(x: x, y: 11, width: tw, height: 16); x += tw + 8
+        if let internalBadge, internalNote {
+            let bs = internalBadge.intrinsicContentSize
+            internalBadge.frame = NSRect(x: x, y: 19 - bs.height / 2, width: ceil(bs.width), height: bs.height); x += ceil(bs.width) + 8
+        }
         let rw = reactionBar.isHidden ? 0 : reactionBar.width
         reactionBar.frame = NSRect(x: bounds.width - 12 - rw, y: 7, width: rw, height: 24)
         var right = bounds.width - 12 - (rw > 0 ? rw + 8 : 0)
@@ -1043,12 +1061,13 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
 
     override func updateLayer() {
         layer?.cornerRadius = DesignGeometry.radius(10, in: self)
-        layer?.borderColor = linked ? Themed.color(\.primary, 0.4).cgColor(in: self) : Themed.color(\.border, 0.6).cgColor(in: self)
+        layer?.borderColor = linked ? Themed.color(\.primary, 0.4).cgColor(in: self)
+            : internalNote ? Themed.color(\.warning, 0.32).cgColor(in: self) : Themed.color(\.border, 0.6).cgColor(in: self)
         chevron.strokeColor = Themed.color(\.mutedForeground)
         location.color = Themed.color(\.mutedForeground)
         replyCount.color = Themed.color(\.mutedForeground)
         outdated.color = Themed.color(\.mutedForeground)
-        layer?.backgroundColor = Themed.color(\.background).cgColor(in: self)
+        layer?.backgroundColor = Themed.color(internalNote ? \.warningSurface : \.background).cgColor(in: self)
         headFill.backgroundColor = Themed.color(\.muted, 0.25).cgColor(in: self)
         login.color = Themed.color(\.foreground)
         time.color = Themed.color(\.mutedForeground)
@@ -1305,6 +1324,7 @@ final class TimelineEventRow: DSView, StackItem {
         if let text = e.body {
             let m = MarkdownView()
             m.cwd = cwd
+            m.changeRequestURL = e.url
             m.setMarkdown(emoji ? GitHubEmoji.expandMarkdown(text) : text, preservesLineBreaks: lineBreaks)
             body = m
             addSubview(m)
@@ -1625,6 +1645,7 @@ final class PullRequestDescriptionItem: DSView, StackItem, FocusWithinObserver {
     func set(_ d: PullRequestDetail) {
         detail = d
         view.cwd = d.workspaceRoot
+        view.changeRequestURL = d.url
         // PullRequestMarkdown.tsx (#26060): GitHub, Forgejo and Azure DevOps keep single line breaks.
         // GitHub's `:alias:` emoji render in prose (pullRequestMarkdown.logic.ts, #39315).
         let body = d.provider == "github" ? GitHubEmoji.expandMarkdown(d.body) : d.body

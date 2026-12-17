@@ -148,6 +148,7 @@ public enum PullRequestDetailLogic {
         case "github": "gh pr checkout \(number)"
         case "gitlab": "glab mr checkout \(number)"
         case "azure-devops": "az repos pr checkout --id \(number)"
+        case "gitcafe": "cafe pr checkout \(number)" // 6347 source-control-gitcafe definition.ts:114
         default: nil
         }
     }

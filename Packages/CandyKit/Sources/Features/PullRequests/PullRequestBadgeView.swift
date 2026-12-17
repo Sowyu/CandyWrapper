@@ -47,7 +47,7 @@ public struct SidebarPullRequestBadge: Equatable, Sendable {
         // `useLinkedThreadPullRequest`'s fallback (ThreadStatusIndicators.tsx:95-96): the linked pull request, then
         // the one the server found for the thread's branch.
         // ponytail: shows the fallback at once as "status pending"; T3 waits for `linkedPullRequestDetailAtom`. Query the detail per row once a host is testable
-        guard let legacy = thread.linkedPullRequest ?? thread.branchPullRequest else { return nil }
+        guard let legacy = thread.linkedPullRequest ?? thread.shownBranchPullRequest else { return nil }
         self.init(glyph: .unknown, tone: nil, text: "\(legacy.number)", label: "PR #\(legacy.number), status pending", opensList: false)
         self.legacy = (legacy.number, legacy.url)
     }
@@ -64,7 +64,7 @@ extension SidebarPullRequestBadge {
     public static func search(_ thread: ThreadShell, query: String) -> SidebarPullRequestBadge? {
         guard PaletteSearch.pullRequestMatches(ThreadPullRequests.searchTerms(thread), query: query) else { return nil }
         if ThreadPullRequests.badge(ThreadPullRequests.visible(thread.pullRequests ?? [])) != nil { return SidebarPullRequestBadge(thread) }
-        let stored = [thread.linkedPullRequest, thread.branchPullRequest].compactMap { $0 }.first { r in
+        let stored = [thread.linkedPullRequest, thread.shownBranchPullRequest].compactMap { $0 }.first { r in
             PaletteSearch.pullRequestMatches(["#\(r.number)", "\(r.repository)#\(r.number)", r.url], query: query)
         }
         guard let stored else { return nil }

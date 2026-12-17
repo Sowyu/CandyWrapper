@@ -7,7 +7,7 @@ import T3Store
 /// panel is session state (`PULL_REQUESTS_PANEL_REF`, not persisted), half the window wide by default.
 public final class PullRequestsPageContainer: DSView, DitherBandPage {
     public var bandLeading: DitherStripLeading? { page.bandTitle }
-    public var bandTrailing: NSView? { nil }
+    public var bandTrailing: NSView? { page.bandControls }
     public let page = PullRequestsPageView()
     public let toasts = ToastViewport()
     let rightPanel = RightPanelView()

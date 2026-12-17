@@ -59,7 +59,8 @@ public final class IssueDetailView: DSView {
     /// (comment id or nil for the issue, content, reacted, the bar to tell of a refusal).
     public var onReact: ((String?, String, Bool, PullRequestReactionBarView) -> Void)?
     public var onLoadOlder: (() -> Void)?
-    public var onComment: ((String) -> Void)?
+    /// A new comment and, on an issue with a customer, its audience ("internal" or "public").
+    public var onComment: ((String, String?) -> Void)?
     public var onToggleLink: (() -> Void)?
     public var onShowLinkedThreads: (() -> Void)?
     public var onOpenPullRequest: ((IssueLinkedPullRequest) -> Void)?
@@ -113,7 +114,7 @@ public final class IssueDetailView: DSView {
         activity.onLoadOlder = { [weak self] in self?.onLoadOlder?() }
         activity.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
         activity.onReact = { [weak self] id, content, reacted, bar in self?.onReact?(id, content, reacted, bar) }
-        composer.onSubmit = { [weak self] text in self?.onComment?(text) }
+        composer.onSubmit = { [weak self] text, audience in self?.onComment?(text, audience) }
         showLoading(seed: nil)
     }
 
@@ -160,6 +161,7 @@ public final class IssueDetailView: DSView {
         composer.isHidden = !m.detail.capabilities.comment
         composer.blocked = m.access.comment ? nil : (m.access.blocked ?? "You cannot comment here.")
         if issueChanged { composer.draftKey = m.detail.url }
+        composer.audiences = m.detail.commentAudiences == true
         // Room for the floating composer, so the last comment scrolls clear of it (`pb-32`).
         stack.document.insets = NSEdgeInsets(top: 0, left: 0, bottom: m.detail.capabilities.comment ? 128 : 16, right: 0)
         stack.reload()
@@ -722,7 +724,10 @@ final class IssueActivityItem: DSView, StackItem {
         olderButton.isHidden = m.nextCursor == nil
         olderButton.title = m.loadingOlder ? "Loading…" : "Load older comments"
         olderButton.isEnabled = !m.loadingOlder && !m.refreshing
-        let items = IssueListLogic.timeline(comments: m.comments, events: m.detail.events)
+        // The issue was read but its comments were not (6347 IssueDetailPanel.tsx, GitCafe #39158).
+        let unavailable = m.detail.commentsUnavailable == true
+        let items = unavailable ? [] : IssueListLogic.timeline(comments: m.comments, events: m.detail.events)
+        emptyLabel.text = unavailable ? "Comments could not be loaded." : "Nothing has happened here yet."
         emptyLabel.isHidden = !items.isEmpty
         rows.forEach { $0.removeFromSuperview() }
         rows = items.map { item -> StackItem in
@@ -732,6 +737,7 @@ final class IssueActivityItem: DSView, StackItem {
                                             url: c.url, reactions: c.reactions)
                 let card = CommentCard(pr, nowMs: m.nowMs, cwd: m.cwd ?? "", canReact: m.access.react, headingLevel: 3)
                 card.reactionBar.isHidden = c.reactions == nil
+                card.internalNote = c.internal == true
                 card.reactionBar.onToggle = { [weak self, weak card] content, reacted in
                     guard let card else { return }
                     self?.onReact?(c.id, content, reacted, card.reactionBar)
@@ -807,8 +813,16 @@ public final class IssueCommentComposerView: DSView {
     let box = TextareaView(placeholder: "Leave a comment")
     private let send = ComposerPrimaryButton()
     private let card = CALayer()
-    var onSubmit: ((String) -> Void)?
+    /// The text and, where the issue has a customer, its audience: "internal" or "public".
+    var onSubmit: ((String, String?) -> Void)?
     public var blocked: String? { didSet { update() } }
+    /// Jira Service Management keeps internal notes apart from customer replies: each comment is an internal
+    /// note unless the viewer picks a reply to the customer (6347 IssueCommentComposer.tsx:142-180, #39942).
+    public var audiences = false { didSet { if audiences != oldValue { update(); needsDisplay = true; superview?.needsLayout = true } } }
+    let audienceButton = ButtonView("Internal note", variant: .ghost, size: .xs)
+    /// Each draft's audience; a posted comment goes back to an internal note (#45030).
+    static var draftAudiences: [String: String] = [:]
+    var audience: String { draftKey.flatMap { Self.draftAudiences[$0] } ?? "internal" }
     public var submitting = false { didSet { update() } }
     /// Unsent comments per issue, in memory like T3's kept-alive `commentDrafts` atom, so leaving an
     /// issue keeps what you typed (#46405, client-runtime/src/state/issues.ts:54-127 at 6316).
@@ -845,14 +859,31 @@ public final class IssueCommentComposerView: DSView {
         send.stageArt = false
         send.face = .send
         send.action = { [weak self] in self?.submit() }
+        audienceButton.trailingIcon = .chevronDown
+        audienceButton.trailingIconSize = 12
+        audienceButton.action = { [weak self] in self?.showAudienceMenu() }
         addSubview(box)
         addSubview(send)
+        addSubview(audienceButton)
         update()
+    }
+
+    private func showAudienceMenu() {
+        let pick = { [weak self] (value: String) in
+            guard let self, let key = self.draftKey, !self.submitting else { return }
+            Self.draftAudiences[key] = value == "internal" ? nil : value
+            self.update()
+            self.needsDisplay = true
+        }
+        let items = [MenuItem.radio("Internal note", checked: audience == "internal") { _ in pick("internal") },
+                     MenuItem.radio("Reply to customer", checked: audience == "public") { _ in pick("public") }]
+        MenuPopupView.show(items, from: audienceButton, placement: PopupPlacement(side: .bottom, align: .start, sideOffset: 4))
     }
 
     /// The post landed: its draft goes unless it changed meanwhile (`finishIssueCommentPost`).
     func posted() {
-        if let sent, Self.drafts[sent.key] == sent.body { Self.drafts[sent.key] = nil }
+        if let sent, Self.drafts[sent.key] == sent.body { Self.drafts[sent.key] = nil; Self.draftAudiences[sent.key] = nil }
+        needsDisplay = true
         if sent?.key == draftKey { box.text = draftKey.flatMap { Self.drafts[$0] } ?? "" }
         sent = nil
         submitting = false
@@ -866,19 +897,25 @@ public final class IssueCommentComposerView: DSView {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, blocked == nil, !submitting else { return }
         if let draftKey { sent = (draftKey, text) }
         submitting = true
-        onSubmit?(text)
+        onSubmit?(text, audiences ? audience : nil)
     }
 
     private func update() {
         box.placeholder = blocked ?? "Leave a comment"
         box.isEnabled = blocked == nil && !submitting
+        audienceButton.isHidden = !audiences
+        audienceButton.isEnabled = blocked == nil && !submitting
+        audienceButton.title = audience == "internal" ? "Internal note" : "Reply to customer"
+        audienceButton.setAccessibilityLabel(audienceButton.title ?? "")
+        needsDisplay = true
         send.isEnabled = blocked == nil && !submitting && !box.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         send.tooltip = submitting ? "Posting comment" : "Comment"
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         // `pt-3 pb-1` box, capped at 16rem, then the `pb-2.5` row with the 32px button.
-        min(256, max(40, box.height(forWidth: width - 28))) + 12 + 4 + 32 + 10 + 2
+        // With the audience row, two full lines stay above it (`min-h-[calc(2lh+1rem)]`).
+        min(256, max(audiences ? 56 : 40, box.height(forWidth: width - 28))) + 12 + 4 + 32 + 10 + 2
     }
 
     public override func layout() {
@@ -887,11 +924,14 @@ public final class IssueCommentComposerView: DSView {
         let bh = bounds.height - 12 - 4 - 32 - 10 - 2
         box.frame = NSRect(x: 14, y: 13, width: max(0, bounds.width - 28), height: max(0, bh))
         send.frame = NSRect(x: bounds.width - 11 - 32, y: bounds.height - 11 - 32, width: 32, height: 32)
+        let ab = audienceButton.intrinsicContentSize
+        audienceButton.frame = NSRect(x: 11, y: send.frame.midY - ab.height / 2, width: ab.width, height: ab.height)
     }
 
     public override func updateLayer() {
         card.cornerRadius = DesignGeometry.radius(ComposerView.radius, in: self)
-        card.backgroundColor = Themed.color(\.card).cgColor(in: self)
+        // An internal note tints the card (`bg-warning-surface`).
+        card.backgroundColor = (audiences && audience == "internal" ? Themed.color(\.warningSurface) : Themed.color(\.card)).cgColor(in: self)
         card.borderWidth = 1
         card.borderColor = Themed.color(\.border).cgColor(in: self)
         card.shadowOpacity = 1

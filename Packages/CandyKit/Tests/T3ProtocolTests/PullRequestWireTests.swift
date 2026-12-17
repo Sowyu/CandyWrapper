@@ -132,6 +132,11 @@ struct PullRequestWireTests {
         #expect(ChangeRequestURL.reference("az repos pr checkout --id 17") == "17")
         #expect(ChangeRequestURL.reference("https://github.com/o/r/pull/3") == "https://github.com/o/r/pull/3")
         #expect(ChangeRequestURL.reference("hello") == nil)
+        // 6347 pullRequestLinkInput.test.ts: every host's checkout command.
+        let commands: [(String, String)] = [("gh pr co 42", "42"), ("gh co 42", "42"), ("fj pr checkout 42", "42"), ("cafe pr checkout #42", "42"),
+                                            ("cafe pr checkout https://git.cafe/acme/api/pulls/7", "https://git.cafe/acme/api/pulls/7"),
+                                            ("tea pulls checkout 5", "5"), ("gt pr co 6", "6")]
+        for (input, expected) in commands { #expect(ChangeRequestURL.reference(input) == expected, "\(input)") }
         #expect(ChangeRequestURL.url(kind: "gitlab", host: "gitlab.com", repository: "g/r", number: 1) == "https://gitlab.com/g/r/-/merge_requests/1")
         #expect(ChangeRequestURL.canonicalRepositoryKey("org.visualstudio.com/proj/_git/repo") == "dev.azure.com/org/proj/_git/repo")
     }
