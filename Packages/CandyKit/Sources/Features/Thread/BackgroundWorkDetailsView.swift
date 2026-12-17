@@ -32,6 +32,8 @@ public final class BackgroundWorkDetailsBody: DSView {
     public var onOpenThread: ((ThreadId) -> Void)?
     /// A watched pull request's row was clicked.
     public var onOpenWatch: ((ThreadPullRequestLink) -> Void)?
+    /// Output or the watch toggle changed the content's height, so whoever holds it lays out again.
+    var onHeightChange: (() -> Void)?
     let watchRows: [WatchRow]
     /// Show N more / Show less beside the watch heading, past `watchPreviewLimit` (`WATCH_PREVIEW_LIMIT`). The list
     /// starts open, as T3's does.
@@ -48,19 +50,35 @@ public final class BackgroundWorkDetailsBody: DSView {
     private let headings: [LabelView]
     private let rules: [Separator]
 
-    init(sections: BackgroundWorkDetails.Sections, childState: @escaping (ThreadId) -> ChildState,
-         watchLinks: [ThreadPullRequestLink], subscribeOutput: Subscribe?) {
+    /// Under the thread's status line (6360 BackgroundWorkDetails.tsx:226-373, #57935) rather than in the dialog:
+    /// `text-xs` rows hang off a rail (`BackgroundWorkBranchRow`), "Subagents" is a small muted heading shown only
+    /// beside other work, sections sit `pt-1` apart with no rules, and the content scrolls past `max-h-96`.
+    public let inline: Bool
+    /// Draws every branch row's spine and rounded elbow as one path, so where they meet never darkens twice.
+    private let rails = CAShapeLayer()
+
+    public init(sections: BackgroundWorkDetails.Sections, childState: @escaping (ThreadId) -> ChildState,
+         watchLinks: [ThreadPullRequestLink], subscribeOutput: Subscribe?, inline: Bool = false) {
+        self.inline = inline
         // Rows waiting on the user come first.
         let agents = sections.agents.map { row -> (BackgroundWorkDetails.Row, ChildState) in
             (row, row.childThreadId.map(childState) ?? ChildState())
         }.sorted { ($0.1.request != nil ? 0 : 1) < ($1.1.request != nil ? 0 : 1) }
-        agentRows = agents.map { AgentRow(row: $0.0, state: $0.1) }
-        commandBlocks = sections.other.map { CommandBlock(row: $0, subscribe: subscribeOutput, compact: sections.other.count + sections.agents.count > 1) }
+        agentRows = agents.map { AgentRow(row: $0.0, state: $0.1, inline: inline) }
+        commandBlocks = sections.other.map {
+            CommandBlock(row: $0, subscribe: subscribeOutput, compact: sections.other.count + sections.agents.count > 1, inline: inline)
+        }
         var headings: [LabelView] = [], blocks: [NSView] = []
         func heading(_ text: String) -> LabelView {
-            let l = LabelView(text, font: TL.font(14, .bold)); l.lineHeight = 28; headings.append(l); return l
+            let l = inline ? LabelView(text, font: TL.font(12, .medium)) : LabelView(text, font: TL.font(14, .bold))
+            l.lineHeight = inline ? 20 : 28; headings.append(l); return l
         }
-        if !agentRows.isEmpty { blocks.append(heading("Subagents")); blocks.append(contentsOf: agentRows as [NSView]) }
+        if !agentRows.isEmpty {
+            // Inline, the heading shows only when other work follows; screen readers still hear it.
+            let shown = !inline || !sections.other.isEmpty || !sections.watches.isEmpty
+            if shown { blocks.append(heading("Subagents")) }
+            blocks.append(contentsOf: agentRows as [NSView])
+        }
         if !commandBlocks.isEmpty { blocks.append(Separator()); blocks.append(contentsOf: commandBlocks as [NSView]) }
         var watchRows: [WatchRow] = []
         if !sections.watches.isEmpty {
@@ -88,6 +106,18 @@ public final class BackgroundWorkDetailsBody: DSView {
         scroll.documentView = document
         addSubview(scroll)
         blocks.forEach(document.addSubview)
+        if inline {
+            maxHeight = 384
+            rails.fillColor = nil
+            rails.lineWidth = 1
+            rails.opacity = 0.45
+            rails.actions = ["path": NSNull(), "strokeColor": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+            document.wantsLayer = true
+            document.layer?.addSublayer(rails)
+            setAccessibilityElement(true)
+            setAccessibilityRole(.group)
+            setAccessibilityLabel("Background work")
+        }
         for block in commandBlocks {
             // Output arriving grows the dialog up to `maxHeight`, then the content scrolls.
             block.onResize = { [weak self] in
@@ -95,6 +125,7 @@ public final class BackgroundWorkDetailsBody: DSView {
                 self?.needsLayout = true
                 self?.superview?.needsLayout = true
                 self?.superview?.superview?.needsLayout = true
+                self?.onHeightChange?()
             }
         }
         for row in agentRows {
@@ -125,6 +156,7 @@ public final class BackgroundWorkDetailsBody: DSView {
         needsLayout = true
         superview?.needsLayout = true
         superview?.superview?.needsLayout = true
+        onHeightChange?()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -134,7 +166,7 @@ public final class BackgroundWorkDetailsBody: DSView {
         return switch v {
         case let l as LabelView: l.lineHeight ?? 28
         case let w as WatchRow: w.height
-        case is Separator: 17
+        case is Separator: inline ? 4 : 17
         case let r as AgentRow: r.height
         case let c as CommandBlock: c.height(forWidth: width)
         case let p as Padded: p.height(forWidth: width)
@@ -142,7 +174,15 @@ public final class BackgroundWorkDetailsBody: DSView {
         }
     }
 
-    func contentHeight(forWidth width: CGFloat) -> CGFloat { blocks.reduce(0) { $0 + blockHeight($1, width: width) } }
+    /// Inline, the rows sit `ps-6` in from the rail and the content ends `mb-1.5` above whatever follows.
+    /// The height it takes at `width`, capped at `maxHeight`.
+    func height(forWidth width: CGFloat) -> CGFloat { min(maxHeight, contentHeight(forWidth: width)) }
+
+    func contentHeight(forWidth width: CGFloat) -> CGFloat {
+        blocks.reduce(0) { $0 + blockHeight($1, width: width - (inline && isBranch($1) ? 24 : 0)) } + (inline ? 6 : 0)
+    }
+
+    private func isBranch(_ v: NSView) -> Bool { v is AgentRow || v is CommandBlock }
 
     public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: min(maxHeight, contentHeight(forWidth: bounds.width)))
@@ -159,10 +199,23 @@ public final class BackgroundWorkDetailsBody: DSView {
         scroll.frame = bounds
         let width = bounds.width
         var y: CGFloat = 0
+        let lastBranch = watchRows.isEmpty ? blocks.last(where: isBranch) : nil
+        let rail = CGMutablePath()
         for v in blocks {
-            let h = blockHeight(v, width: width)
-            let inset: CGFloat = v is LabelView ? 8 : 0
+            let branch = inline && isBranch(v)
+            let inset: CGFloat = inline ? (branch || v is LabelView || v is WatchRow ? 24 : 0) : v is LabelView ? 8 : 0
+            let h = blockHeight(v, width: width - inset)
             v.frame = NSRect(x: inset, y: y, width: width - inset, height: h)
+            if branch {
+                // `BackgroundWorkBranchRow`: a spine at `start-2.5` from 1pt above the row to its foot (not under the
+                // last row), and an elbow `rounded-es-md` from the top to just past the middle, `w-3` wide.
+                let x: CGFloat = 10.5, top = y - 1, foot = top + (h + 1) / 2 + 1 - 0.5, r: CGFloat = 6
+                if v !== lastBranch { rail.move(to: CGPoint(x: x, y: top)); rail.addLine(to: CGPoint(x: x, y: y + h)) }
+                rail.move(to: CGPoint(x: x, y: top))
+                rail.addLine(to: CGPoint(x: x, y: foot - r))
+                rail.addQuadCurve(to: CGPoint(x: x + r, y: foot), control: CGPoint(x: x, y: foot))
+                rail.addLine(to: CGPoint(x: x + 12 - 0.5, y: foot))
+            }
             // The toggle sits at the right of the watch heading (`flex justify-between px-2`).
             if let watchToggle, v === headings.last, !watchRows.isEmpty {
                 let tw = ceil(watchToggle.intrinsicContentSize.width)
@@ -172,11 +225,17 @@ public final class BackgroundWorkDetailsBody: DSView {
             y += h
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(y, bounds.height))
+        if inline {
+            rails.frame = document.bounds
+            rails.path = rail
+            rails.strokeColor = TL.c(\.mutedForeground).cgColor(in: self)
+        }
     }
 
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
     private func restyle() {
-        headings.forEach { $0.color = TL.c(\.foreground) }
+        headings.forEach { $0.color = inline ? TL.c(\.mutedForeground, 0.75) : TL.c(\.foreground) }
+        needsLayout = true
         let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         rules.forEach { $0.rule.fill = redesign ? RedesignTokens.Surface.rim(dark: effectiveAppearance.isDark) : TL.c(\.border, 0.7) }
     }
@@ -207,19 +266,23 @@ public final class BackgroundWorkDetailsBody: DSView {
 
     /// A subagent (`ThreadDetailsControl part="backgroundAgent"`): its title, and "Open approval" or "Open question"
     /// in `text-info-foreground` when it waits on the user, else its status. Opens the child.
+    /// Inline (6360 ThreadDetailsControl.tsx:24-25): `h-5.5 px-1.5 text-xs`, the title muted until hovered, the status
+    /// at 70%.
     final class AgentRow: ControlView {
         let row: BackgroundWorkDetails.Row
         let child: ChildState
-        let title = LabelView("", font: TL.font(14))
+        let inline: Bool
+        let title: LabelView
         let trailing = LabelView("", font: TL.font(12))
-        let height: CGFloat = 32
-        init(row: BackgroundWorkDetails.Row, state child: ChildState) {
-            self.row = row; self.child = child
+        var height: CGFloat { inline ? 22 : 32 }
+        init(row: BackgroundWorkDetails.Row, state child: ChildState, inline: Bool = false) {
+            self.row = row; self.child = child; self.inline = inline
+            title = LabelView("", font: TL.font(inline ? 12 : 14))
             super.init(frame: .zero)
             scalesWhenPressed = false
             wantsLayer = true
             title.text = ThreadRelationships.subagentDisplayTitle(row.agentTitle ?? row.title)
-            title.lineHeight = 20; trailing.lineHeight = 16
+            title.lineHeight = inline ? 16 : 20; trailing.lineHeight = 16
             trailing.text = switch child.request {
             case .approval?: "Open approval"
             case .userInput?: "Open question"
@@ -235,21 +298,25 @@ public final class BackgroundWorkDetailsBody: DSView {
         override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
         override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
         private func restyle() {
-            title.color = TL.c(\.foreground)
-            trailing.color = child.request != nil ? TL.c(\.infoForeground) : TL.c(\.mutedForeground)
+            let lit = state.hovered && row.childThreadId != nil
+            title.color = inline && !lit ? TL.c(\.mutedForeground) : TL.c(\.foreground)
+            trailing.color = child.request != nil ? TL.c(\.infoForeground) : TL.c(\.mutedForeground, inline ? 0.7 : 1)
             trailing.isUnderlined = child.request != nil && state.hovered
             let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-            let lit = state.hovered && row.childThreadId != nil
+            let dark = effectiveAppearance.isDark
             layer?.cornerRadius = redesign ? RedesignTokens.Radius.control : 6
-            layer?.backgroundColor = !lit ? nil
-                : redesign ? RedesignTokens.State.fill(RedesignTokens.State.hover, dark: effectiveAppearance.isDark).cgColor
+            layer?.backgroundColor = !(lit || (inline && state.activeOrPressed && row.childThreadId != nil)) ? nil
+                : redesign ? RedesignTokens.State.fill(RedesignTokens.State.hover, dark: dark).cgColor
+                : inline ? (dark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.035)).cgColor
                 : TL.c(\.accent, 0.5).cgColor(in: self)
         }
         override func layout() {
             super.layout()
             let tw = ceil(trailing.textWidth)
-            trailing.frame = NSRect(x: bounds.width - 8 - tw, y: 8, width: tw, height: 16)
-            title.frame = NSRect(x: 8, y: 6, width: max(0, trailing.frame.minX - 8 - 8), height: 20)
+            let pad: CGFloat = inline ? 6 : 8, gap: CGFloat = inline ? 6 : 8
+            let lh = title.lineHeight ?? 20
+            trailing.frame = NSRect(x: bounds.width - pad - tw, y: (bounds.height - 16) / 2, width: tw, height: 16)
+            title.frame = NSRect(x: pad, y: (bounds.height - lh) / 2, width: max(0, trailing.frame.minX - gap - pad), height: lh)
         }
         override var isFlipped: Bool { true }
     }
@@ -334,9 +401,11 @@ public final class BackgroundWorkDetailsBody: DSView {
 
     /// One command or task (`space-y-1.5 px-2 py-1.5 text-sm`): the title and status, then the code block with
     /// `$ command` on `bg-foreground/5` and the output under a border, `font-mono text-xs`.
+    /// Inline (6360): `space-y-1 px-1.5 py-0.5 text-xs`, the title in muted `font-medium`.
     final class CommandBlock: DSView {
         let row: BackgroundWorkDetails.Row
-        let title = LabelView("", font: TL.font(14, .medium))
+        let inline: Bool
+        let title: LabelView
         let status = LabelView("", font: TL.tabular(12))
         /// The output's height changed, so the dialog measures again.
         var onResize: (() -> Void)?
@@ -352,10 +421,11 @@ public final class BackgroundWorkDetailsBody: DSView {
         /// `resizable="compact"` when the dialog lists more than this task: the output keeps to 12 lines.
         private let compact: Bool
 
-        init(row: BackgroundWorkDetails.Row, subscribe: Subscribe?, compact: Bool) {
-            self.row = row; self.subscribe = subscribe; self.compact = compact
+        init(row: BackgroundWorkDetails.Row, subscribe: Subscribe?, compact: Bool, inline: Bool = false) {
+            self.row = row; self.subscribe = subscribe; self.compact = compact; self.inline = inline
+            title = LabelView("", font: TL.font(inline ? 12 : 14, .medium))
             super.init(frame: .zero)
-            title.text = row.title; title.lineHeight = 20
+            title.text = row.title; title.lineHeight = inline ? 16 : 20
             status.lineHeight = 16
             command.text = row.command ?? ""; command.font = DSFont.mono(12); command.lineHeight = 16
             // `line-clamp-4`.
@@ -382,15 +452,19 @@ public final class BackgroundWorkDetailsBody: DSView {
         var hasBox: Bool { row.command != nil || row.outputItemId != nil }
         var showsOutput: Bool { row.outputItemId != nil && !buffer.text.isEmpty }
 
+        /// Side padding, top and bottom padding, the title's line and the gap under it.
+        private var metrics: (pad: CGFloat, edge: CGFloat, titleHeight: CGFloat, gap: CGFloat) { inline ? (6, 2, 16, 4) : (8, 6, 20, 6) }
+
         func height(forWidth width: CGFloat) -> CGFloat {
-            let inner = width - 16
-            var h: CGFloat = 6
-            if !row.commandAsTitle { h += 20 + (hasBox ? 6 : 0) }
+            let m = metrics
+            let inner = width - 2 * m.pad
+            var h = m.edge
+            if !row.commandAsTitle { h += m.titleHeight + (hasBox ? m.gap : 0) }
             if hasBox {
                 if row.command != nil { h += 6 + command.height(forWidth: inner - 24 - 14 - statusWidth) + 6 }
                 if showsOutput { h += 1 + 6 + output.height(forWidth: inner - 24) + 6 }
             }
-            return h + 6
+            return h + m.edge
         }
         private var statusWidth: CGFloat { row.commandAsTitle ? ceil(status.textWidth) + 8 : 0 }
 
@@ -433,7 +507,7 @@ public final class BackgroundWorkDetailsBody: DSView {
             box.backgroundColor = TL.c(\.codeBackground).cgColor(in: self)
             commandFill.backgroundColor = TL.c(\.foreground, 0.05).cgColor(in: self)
             outputRule.backgroundColor = TL.c(\.border).cgColor(in: self)
-            title.color = TL.c(\.foreground)
+            title.color = inline ? TL.c(\.mutedForeground) : TL.c(\.foreground)
             status.color = TL.c(\.mutedForeground)
             dollar.color = TL.c(\.mutedForeground)
             command.color = TL.c(\.codeForeground)
@@ -442,14 +516,15 @@ public final class BackgroundWorkDetailsBody: DSView {
 
         override func layout() {
             super.layout()
-            let x: CGFloat = 8, inner = bounds.width - 16
-            var y: CGFloat = 6
+            let m = metrics
+            let x = m.pad, inner = bounds.width - 2 * m.pad
+            var y = m.edge
             if !row.commandAsTitle {
                 let sw = ceil(status.textWidth)
                 let tw = min(ceil(title.textWidth), inner - sw - 8)
-                title.frame = NSRect(x: x, y: y, width: max(0, tw), height: 20)
-                status.frame = NSRect(x: x + tw + 8, y: y + 2, width: sw, height: 16)
-                y += 20 + (hasBox ? 6 : 0)
+                title.frame = NSRect(x: x, y: y, width: max(0, tw), height: m.titleHeight)
+                status.frame = NSRect(x: x + tw + 8, y: y + (m.titleHeight - 16) / 2, width: sw, height: 16)
+                y += m.titleHeight + (hasBox ? m.gap : 0)
             }
             guard hasBox else { box.frame = .zero; return }
             let top = y

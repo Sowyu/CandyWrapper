@@ -64,6 +64,10 @@ final class ComposerController {
     private var declineInFlight = false
     /// The background work Stop is stopping (`backgroundWorkStops`, useThreadLifecycle.tsx:426-473).
     private var backgroundWorkStop: BackgroundWorkPresentation.StopRequest?
+    /// The thread whose background work details hang open under its status line (default themes, 6360 #57935),
+    /// and what the open panel was built from, so it rebuilds only when that changes.
+    private var inlineDetailsThread: ThreadId?
+    private var inlineDetailsBuiltFrom: (BackgroundWorkDetails.Sections, [BackgroundWorkDetailsBody.ChildState], [ThreadPullRequestLink])?
     private var recoveryErrors: [ThreadId: String] = [:]
     private var recoveryResetWork: DispatchWorkItem?
     private var recoveryResetKey: String?
@@ -7245,6 +7249,8 @@ extension ComposerController {
         let plain = !ThemeRuntime.isDither(dark: panel.effectiveAppearance.isDark)
         let split = plain && all != nil ? thread.map { BackgroundWorkPresentation.split($0.backgroundTasks, awaitedMarked: $0.marksAwaitedWork) } : nil
         let presentation = split.map(\.background) ?? all
+        var inlineDetails: (ThreadShell, BackgroundWorkDetails.Sections)?
+        defer { showInlineDetails(inlineDetails) }
         panel.showsBackgroundWork = presentation != nil
         panel.showsUserAction = split?.userAction != nil
         guard let thread, all != nil else { probeOutput(nil); return }
@@ -7308,14 +7314,19 @@ extension ComposerController {
         if !ThemeRuntime.isDither(dark: panel.effectiveAppearance.isDark) {
             let activity = BackgroundWorkPresentation.activity(presentation, turnItems: projection?.turnItems ?? [])
             // No Open: the row's subagent link is enough (ThreadActivityBanners.tsx at 4928, #37079).
-            let actions = (details.repeatsLine ? [] : ["Details"]) + [stopping ? "Stopping..." : "Stop"]
+            // Details opens the work under the line and reads Hide while open (6360 BackgroundWorkDetails.tsx:178-260).
+            let open = !details.repeatsLine && inlineDetailsThread == thread.id
+            if open { inlineDetails = (thread, details) }
+            let actions = (details.repeatsLine ? [] : [open ? "Hide" : "Details"]) + [stopping ? "Stopping..." : "Stop"]
             banner.apply(.init(variant: .neutral, icon: activity.commandsOnly ? .terminal : .circleDashed,
                                title: activity.title, description: activity.detail, actions: actions,
                                elapsedStartedAt: activity.startedAt?.date?.timeIntervalSince1970))
             banner.disabledActions = stopping || !environments.canOperate(thread.id.environmentId) ? [actions.count - 1] : []
-            banner.onAction = { index in
-                guard let index else { return }
-                if index == actions.count - 1 { stopWork() } else { openDetails() }
+            banner.onAction = { [weak self] index in
+                guard let index, let self else { return }
+                if index == actions.count - 1 { stopWork(); return }
+                inlineDetailsThread = open ? nil : thread.id
+                updateBackgroundWorkBanner(shellThread)
             }
         }
         // Redesign's indicator: the short label, and the banner's links and Stop in its menu.
@@ -7335,10 +7346,9 @@ extension ComposerController {
 
     /// The "Background work" dialog (6316 BackgroundWorkDetails.tsx:207-356). Its command output streams only while
     /// a block shows, through the open thread's subscription, and stops when the dialog closes.
-    private func presentBackgroundWorkDetails(_ thread: ThreadShell, _ sections: BackgroundWorkDetails.Sections) {
-        guard let window = panel.window else { return }
+    private func detailsChildState() -> (ThreadId) -> BackgroundWorkDetailsBody.ChildState {
         let threads = sidebar?.snapshot?.threads ?? []
-        let sheet = BackgroundWorkDetailsDialog(sections: sections, childState: { child in
+        return { child in
             let shell = threads.first { $0.id == child || $0.id.localId == child }
             let request: PendingSubagentRequest? = switch shell?.pendingRuntimeRequest?.kind {
             case .userInput?: .userInput
@@ -7346,7 +7356,33 @@ extension ComposerController {
             default: .approval
             }
             return .init(status: (shell?.activityRunStatus ?? shell?.status)?.rawValue, request: request)
-        }, watchLinks: thread.pullRequests ?? [], subscribeOutput: panel.model.commandOutput)
+        }
+    }
+
+    /// The default themes' details under the status line. Rows open their thread in place; nil closes the panel.
+    private func showInlineDetails(_ open: (ThreadShell, BackgroundWorkDetails.Sections)?) {
+        guard let (thread, sections) = open else {
+            inlineDetailsBuiltFrom = nil
+            panel.backgroundWorkDetails = nil
+            return
+        }
+        let childState = detailsChildState()
+        let children = sections.agents.map { $0.childThreadId.map(childState) ?? .init() }
+        let links = thread.pullRequests ?? []
+        if let built = inlineDetailsBuiltFrom, panel.backgroundWorkDetails != nil,
+           built.0 == sections, built.1 == children, built.2 == links { return }
+        inlineDetailsBuiltFrom = (sections, children, links)
+        let body = BackgroundWorkDetailsBody(sections: sections, childState: childState, watchLinks: links,
+                                             subscribeOutput: panel.model.commandOutput, inline: true)
+        body.onOpenWatch = { [weak self] link in self?.openPullRequest?(link) }
+        body.onOpenThread = { [weak self] child in self?.openThread?(child) }
+        panel.backgroundWorkDetails = body
+    }
+
+    private func presentBackgroundWorkDetails(_ thread: ThreadShell, _ sections: BackgroundWorkDetails.Sections) {
+        guard let window = panel.window else { return }
+        let sheet = BackgroundWorkDetailsDialog(sections: sections, childState: detailsChildState(),
+                                                watchLinks: thread.pullRequests ?? [], subscribeOutput: panel.model.commandOutput)
         sheet.body.maxHeight = max(160, window.frame.height - 64 - 52 - 40)
         let host = ModalHost.present(sheet.dialog, in: window)
         sheet.body.onOpenWatch = { [weak self, weak host] link in
