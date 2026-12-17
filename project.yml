@@ -88,6 +88,8 @@ targets:
         NSQuitAlwaysKeepsWindows: true
         # Dictation asks for the microphone on the first press of the composer's mic, never earlier.
         NSMicrophoneUsageDescription: CandyWrapper records your voice while you dictate into the composer, and sends the recording to the environment you chose in Settings > Voice to turn it into text.
+        # Apple Speech (macOS 26): asked the first time a recording is transcribed on this Mac, never earlier.
+        NSSpeechRecognitionUsageDescription: CandyWrapper transcribes your dictation on this Mac when you choose Apple Speech.
         # Sparkle (B6, B7): one signed feed on the `appcast` release of Sowyu/CandyWrapper, checked hourly,
         # nothing downloads until the user asks (T3's autoDownload false, DesktopUpdates.ts:933-934). An empty
         # feed URL turns the updater off, as T3 does for development builds (DesktopUpdates.ts:258-273).

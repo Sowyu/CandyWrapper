@@ -25,6 +25,8 @@ public final class BadgeView: DSView {
     public var size: Size = .default { didSet { restyle(); invalidateIntrinsicContentSize() } }
     public var title: String { didSet { label.text = title; invalidateIntrinsicContentSize() } }
     public var icon: IconName? { didSet { updateIcon() } }
+    /// A lucide glyph outside the generated set; `icon` wins when both are set.
+    public var iconDefinition: IconDefinition? { didSet { updateIcon() } }
     /// `--label` for the `label` variant.
     public var labelColor: NSColor = .systemBlue { didSet { restyle() } }
 
@@ -83,7 +85,7 @@ public final class BadgeView: DSView {
 
     private func updateIcon() {
         iconView?.removeFromSuperview()
-        iconView = icon.map { IconView(name: $0, size: 12) }
+        iconView = icon.map { IconView(name: $0, size: 12) } ?? iconDefinition.map { IconView(definition: $0, size: 12) }
         if let iconView {
             iconView.alphaValue = 0.8  // `[&_svg]:opacity-80`
             addSubview(iconView)

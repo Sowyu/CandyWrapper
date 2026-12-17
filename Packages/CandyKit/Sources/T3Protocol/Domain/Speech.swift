@@ -12,6 +12,9 @@ public enum Speech {
     public static let downloadPath = "api/voice/models/download"
     public static let selectPath = "api/voice/models/select"
     public static let cancelPath = "api/voice/models/cancel"
+    public static let removePath = "api/voice/models/remove"
+    /// `{path}`: a model file, or a folder to search, on the environment's disk (`supportsModelLinking`).
+    public static let linkPath = "api/voice/models/link"
     public static let unloadPath = "api/voice/models/unload"
     public static let accelerationPath = "api/voice/acceleration"
     public static let unloadTimeoutPath = "api/voice/model-unload-timeout"
@@ -87,7 +90,15 @@ public enum Speech {
                 d["id"]?.stringValue.map { Gpu(id: $0, name: d["name"]?.stringValue ?? $0) }
             } ?? []
             modelUnloadTimeout = json["modelUnloadTimeout"]?.stringValue ?? "never"
+            supportsModelLinking = json["supportsModelLinking"]?.boolValue ?? false
+            // Older servers leave it out; the client derives it from the hardware (contracts speech.ts:323-333).
+            benchmarkTier = json["benchmarkTier"]?.stringValue
+                ?? (acceleration == "cpu" || (acceleration == "auto" && gpuDevices.isEmpty) ? "cpu" : "accelerated")
         }
+
+        /// "cpu" or "accelerated": which benchmark times apply to this environment.
+        public var benchmarkTier: String
+        public var supportsModelLinking: Bool
     }
 
     /// One `EnvironmentSpeechModel` of `GET /api/voice/models`.
@@ -99,6 +110,23 @@ public enum Speech {
         public var state: String
         public var downloaded: Double
         public var active: Bool
+        public var description: String
+        public var languages: [String]
+        public var supportsLanguageDetection: Bool
+        public var supportsStreaming: Bool
+        public var supportsTranslation: Bool
+        /// The catalog's own pick (`recommended`), shown when no benchmark ranks the models.
+        public var recommended: Bool
+        /// Word error percent by language, from `?benchmarks=1`.
+        public var errorPercent: [String: Double]
+        /// `benchmark.accuracy[language].grade`.
+        public var grade: [String: String]
+        /// Seconds to transcribe 30 s of audio: `secondsPer30s.cpu` and `.accelerated`, or the older scalar
+        /// with `cpuSecondsPer30s` (contracts speech.ts:209-245).
+        public var cpuSecondsPer30s: Double?
+        public var acceleratedSecondsPer30s: Double?
+        /// A file outside T3 Code's model folder this model is used from.
+        public var linkedFrom: String?
 
         public init(_ json: JSONValue) {
             id = json["id"]?.stringValue ?? ""
@@ -107,7 +135,32 @@ public enum Speech {
             state = json["state"]?.stringValue ?? "downloadable"
             downloaded = json["downloaded"]?.doubleValue ?? 0
             active = json["active"]?.boolValue ?? false
+            description = json["description"]?.stringValue ?? ""
+            languages = json["languages"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            supportsLanguageDetection = json["supportsLanguageDetection"]?.boolValue ?? false
+            supportsStreaming = json["supportsStreaming"]?.boolValue ?? false
+            supportsTranslation = json["supportsTranslation"]?.boolValue ?? false
+            recommended = json["recommended"]?.boolValue ?? false
+            linkedFrom = json["linkedFrom"]?.stringValue
+            let benchmark = json["benchmark"]
+            var errors: [String: Double] = [:], grades: [String: String] = [:]
+            for (language, entry) in benchmark?["accuracy"]?.objectValue ?? [:] {
+                if let e = entry["errorPercent"]?.doubleValue { errors[language] = e }
+                if let g = entry["grade"]?.stringValue { grades[language] = g }
+            }
+            errorPercent = errors
+            grade = grades
+            let times = benchmark?["secondsPer30s"]
+            if let object = times?.objectValue {
+                cpuSecondsPer30s = object["cpu"]?.doubleValue
+                acceleratedSecondsPer30s = object["accelerated"]?.doubleValue
+            } else {
+                acceleratedSecondsPer30s = times?.doubleValue
+                cpuSecondsPer30s = benchmark?["cpuSecondsPer30s"]?.doubleValue
+            }
         }
+
+        public func seconds(_ tier: String) -> Double? { tier == "cpu" ? cpuSecondsPer30s : acceleratedSecondsPer30s }
 
         public static func list(_ json: JSONValue) -> [Model] { json["models"]?.arrayValue?.map(Model.init) ?? [] }
     }
@@ -118,25 +171,51 @@ public enum Speech {
     public enum AudioChoice: Equatable, Sendable {
         case unset, off
         case environment(String)
-        /// A destination this app can't send to yet (Apple Speech, a cloud provider), which T3 desktop may have written.
+        /// A cloud provider the environment forwards audio to (`kind: "cloud"`, contracts settings.ts:415-431). OpenRouter
+        /// names its model, since it has no default.
+        case cloud(environmentId: String, provider: String, model: String?)
+        /// Apple Speech on this Mac (`kind: "device"`, voiceConsent.ts:21-25 at 6347): the audio never leaves it.
+        case device
+        /// A destination this app doesn't know, from a newer T3.
         case unsupported
 
         public init(_ client: ClientSettings) {
             let raw = client["voiceAudioGrant"]
+            let destination = raw["destination"]
+            let id = destination?["environmentId"]?.stringValue
             if raw == .null { self = .unset }
             else if raw.stringValue == "off" { self = .off }
-            else if raw["destination"]?["kind"]?.stringValue == "environment", let id = raw["destination"]?["environmentId"]?.stringValue { self = .environment(id) }
+            else if destination?["kind"]?.stringValue == "environment", let id { self = .environment(id) }
+            else if destination?["kind"]?.stringValue == "device" { self = .device }
+            else if destination?["kind"]?.stringValue == "cloud", let id, let provider = destination?["provider"]?.stringValue,
+                    Speech.cloudProviders.contains(provider), provider != "openrouter" || destination?["model"]?.stringValue != nil {
+                self = .cloud(environmentId: id, provider: provider, model: provider == "openrouter" ? destination?["model"]?.stringValue : nil)
+            }
             else { self = .unsupported }
         }
 
         /// The client patch that records this choice.
         public var patch: [String: JSONValue] {
+            let grantId = JSONValue.string(UUID().uuidString.lowercased())
             switch self {
-            case .unset, .unsupported: ["voiceAudioGrant": .null]
-            case .off: ["voiceAudioGrant": .string("off")]
+            case .unset, .unsupported: return ["voiceAudioGrant": .null]
+            case .off: return ["voiceAudioGrant": .string("off")]
+            case .device:
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(["kind": .string("device")])])]
             case .environment(let id):
-                ["voiceAudioGrant": .object(["id": .string(UUID().uuidString.lowercased()),
-                                             "destination": .object(["kind": .string("environment"), "environmentId": .string(id)])])]
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(["kind": .string("environment"), "environmentId": .string(id)])])]
+            case .cloud(let id, let provider, let model):
+                var d: [String: JSONValue] = ["kind": .string("cloud"), "environmentId": .string(id), "provider": .string(provider)]
+                if provider == "openrouter" { d["model"] = .string(model ?? Speech.defaultOpenRouterModel) }
+                return ["voiceAudioGrant": .object(["id": grantId, "destination": .object(d)])]
+            }
+        }
+
+        /// The environment the audio goes to, for an environment or a cloud choice.
+        public var environmentId: String? {
+            switch self {
+            case .environment(let id), .cloud(let id, _, _): id
+            default: nil
             }
         }
     }
@@ -145,9 +224,9 @@ public enum Speech {
     /// Mac and transcribes (`localDefaultEnvironmentId`, useEnvironmentSpeechInput.ts:150-200). A first press grants it.
     public static func destination(_ choice: AudioChoice, primaryId: String?, primaryTranscribesHere: Bool) -> (environmentId: String?, firstUse: Bool) {
         switch choice {
-        case .environment(let id): (id, false)
+        case .environment(let id), .cloud(let id, _, _): (id, false)
         case .unset: primaryTranscribesHere ? (primaryId, true) : (nil, false)
-        case .off, .unsupported: (nil, false)
+        case .off, .device, .unsupported: (nil, false)
         }
     }
 

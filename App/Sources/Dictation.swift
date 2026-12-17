@@ -42,6 +42,11 @@ final class DictationSession {
     private weak var composer: ComposerView?
     private var mark: ComposerView.InsertionMark?
     private var environmentId: String?
+    /// A cloud destination: the environment forwards the recording to this provider with its stored key.
+    private var cloud: (provider: String, model: String?)?
+    /// Apple Speech on this Mac: the locale it prepared, so the recording never leaves the Mac.
+    private var device = false
+    private var appleLocale: Locale?
     private var attach: ((URL) -> Void)?
     private var stream: SpeechStream?
     private var locale = "auto"
@@ -117,22 +122,53 @@ final class DictationSession {
 
     /// `attach` is set for Raw audio: the recording becomes a WAV attachment and no environment hears it
     /// (`attachRecording`, useEnvironmentSpeechInput.ts:410-422).
-    func start(owner: String, composer: ComposerView, environmentId: String?, grantFirstUse: Bool, attach: ((URL) -> Void)? = nil) {
+    /// `inline`: the environment runs on this Mac, so a missing model downloads beside the mic instead of in a dialog.
+    func start(owner: String, composer: ComposerView, environmentId: String?, grantFirstUse: Bool, inline: Bool = false,
+               cloud: (provider: String, model: String?)? = nil, device: Bool = false, attach: ((URL) -> Void)? = nil) {
         // A failed transcription keeps its audio: the next press sends it again (ComposerSpeechButton.tsx:107-110).
         if case .error(let code, _, _) = phase, code == "transcription-failed", ownerKey == owner, !samples.isEmpty, attach == nil {
             return transcribe()
         }
         if phase == .recording || phase.isBusyPhase { return }
+        // A download already running reports in its dialog, or beside the mic when inline (useEnvironmentSpeechInput.ts:571-575).
+        if attach == nil, setup.downloading, setupEnvironmentId == environmentId {
+            if !setupInline { showSetup(composer: composer) }
+            return
+        }
         reset()
         ownerKey = owner
         self.composer = composer
         self.environmentId = environmentId
+        self.cloud = attach == nil ? cloud : nil
+        self.device = attach == nil && device
+        self.appleLocale = nil
         self.attach = attach
         if grantFirstUse, let environmentId { ClientSettingsStore.shared.update(Speech.AudioChoice.environment(environmentId).patch) }
         set(.starting)
         work = Task { [weak self] in
             guard let self else { return }
-            if attach == nil {
+            if attach == nil, device {
+                // Apple Speech prepares its locale first, downloading it on first use (browserVoiceInput.ts:189-211).
+                let language = ClientSettingsStore.shared.current["speechLanguage"].stringValue ?? "auto"
+                guard #available(macOS 26, *) else {
+                    return self.set(.error(code: "unavailable", message: AppleSpeech.Failure.unavailable.message, settings: true))
+                }
+                do {
+                    let prepared = try await AppleSpeech.prepare(language)
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    self.appleLocale = prepared
+                    self.locale = prepared.language.languageCode?.identifier ?? "auto"
+                } catch {
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    let failure = error as? AppleSpeech.Failure ?? .unavailable
+                    return self.set(.error(code: "unavailable", message: failure.message, settings: true))
+                }
+            } else if attach == nil, cloud != nil {
+                // Cloud recordings skip the model check and the stream: the key is checked when the upload lands
+                // (useEnvironmentSpeechInput.ts:629-632 at 6347).
+                let intent = ClientSettingsStore.shared.current["speechLanguage"].stringValue ?? "auto"
+                self.locale = Speech.effectiveLanguage(languages: Speech.cloudLanguages, detects: true, intent: intent)
+            } else if attach == nil {
                 // The environment's model must be on disk first; T3's setup dialog offers the download (VoiceInputSetup).
                 let status = try? await self.request("GET", Speech.statusPath).map(Speech.Status.init)
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
@@ -140,7 +176,8 @@ final class DictationSession {
                     return self.set(.error(code: "unavailable", message: "Voice transcription is not available.", settings: true))
                 }
                 if status.state == "missing-model" {
-                    return self.set(.error(code: "unavailable", message: "Download the speech model in Settings → Voice first.", settings: true))
+                    // The first-run setup offers the download; the press records nothing (useEnvironmentSpeechInput.ts:650-653).
+                    return await self.beginSetup(status, inline: inline)
                 }
                 let client = ClientSettingsStore.shared.current
                 let streamingOn = client["speechStreaming"].boolValue != false
@@ -220,8 +257,232 @@ final class DictationSession {
     func cancel(owner: String? = nil) {
         if let owner, owner != ownerKey { return }
         guard phase != .idle else { return }
+        // Escape forgets an inline setup; the environment's download carries on (useEnvironmentSpeechInput.ts:793-797).
+        if setupInline { endSetup() }
         reset()
         set(.idle)
+    }
+
+    // MARK: First-run setup (useEnvironmentSpeechInput.ts:453-610, VoiceInputSetup.tsx at 6347)
+
+    private var setup = VoiceSetupState()
+    private var setupInline = false
+    private var setupEnvironmentId: String?
+    private var setupStatus: Speech.Status?
+    private var setupRequest = 0
+    private var setupHost: ModalHost?
+    private weak var setupDialog: VoiceInputSetupDialog?
+    private weak var setupComposer: ComposerView?
+    private var setupOwner: String?
+    /// Polls the catalog once a second while a download runs and someone watches it (useEnvironmentSpeechInput.ts:340-367).
+    private var setupPoll: Timer?
+    var showToast: ((String, String) -> Void)?
+    var openVoiceSettingsAnchor: ((String) -> Void)?
+
+    private func beginSetup(_ status: Speech.Status, inline: Bool) async {
+        guard let composer, let owner = ownerKey else { return }
+        setupRequest += 1
+        let request = setupRequest
+        setupStatus = status
+        setupEnvironmentId = environmentId
+        setupComposer = composer
+        setupOwner = owner
+        setupInline = inline
+        var fresh = VoiceSetupState()
+        fresh.environmentLabel = environmentId.flatMap { environments?.label($0) }
+        // ponytail: assumes settings write until the server refuses; read the auth session's scopes if a viewer hits it
+        fresh.canManage = true
+        fresh.supported = status.supported
+        setup = fresh
+        if inline { set(.starting); composer.setDictationPill(.download(percent: nil)) } else { set(.idle); showSetup(composer: composer) }
+        guard await loadSetupCatalog(status, request: request) else { return }
+        if setup.model == nil, setupInline {
+            // Without a model to download there is a choice to make, which needs the dialog.
+            return openSetupAfterInline()
+        }
+        if setupInline { await downloadSetupModel() }
+    }
+
+    /// `loadSetupCatalog`: offers the model `chooseSetupModel` picks. False when a newer request took over.
+    private func loadSetupCatalog(_ status: Speech.Status, request: Int) async -> Bool {
+        let catalog = try? await self.setupCall("GET", Speech.modelsPath + "?benchmarks=1")
+        guard request == setupRequest else { return false }
+        let client = ClientSettingsStore.shared.current
+        let choice = Speech.chooseSetupModel(catalog.map { Speech.Model.list($0 ?? .null) } ?? [], selectedModelId: status.modelId,
+                                             intent: client["speechLanguage"].stringValue ?? "auto",
+                                             preferred: Speech.preferredLanguages(), benchmarkTier: status.benchmarkTier)
+        setup.model = choice?.model
+        setup.recommended = choice?.recommended ?? false
+        setup.language = choice?.language
+        setup.catalogFailed = catalog == nil
+        setup.error = choice != nil ? nil : catalog != nil
+            ? "No model matches your language. Choose a model or change the language in Voice settings."
+            : "Could not load transcription models. Check the connection and try again."
+        syncSetup()
+        return true
+    }
+
+    private func downloadSetupModel() async {
+        guard let modelId = setup.model?.id, !setup.downloading else { return }
+        setupRequest += 1
+        let request = setupRequest
+        setup.downloading = true
+        setup.error = nil
+        syncSetup()
+        do {
+            let reply = try await self.setupCall("POST", Speech.downloadPath, body: .object(["modelId": .string(modelId)]), timeout: 30 * 60)
+            guard request == setupRequest else { return }
+            let outcome = Speech.downloadOutcome(reply, modelId: modelId)
+            if outcome == "needs-selection" {
+                do { _ = try await self.setupCall("POST", Speech.selectPath, body: .object(["modelId": .string(modelId)])) } catch {
+                    guard request == setupRequest else { return }
+                    return failSetup("The model downloaded, but this environment could not select it. Try again.")
+                }
+            }
+            guard request == setupRequest else { return }
+            let next = try? await self.setupCall("GET", Speech.statusPath).map(Speech.Status.init)
+            guard request == setupRequest else { return }
+            let ready = outcome != "incomplete" && next?.supported == true && next?.modelId == modelId && next?.state != "missing-model"
+            if ready, setupInline {
+                endSetup()
+                if phase == .starting { set(.idle) }
+                showToast?("Voice input is ready", "Press the microphone to start dictating.")
+                return
+            }
+            // A failed inline download opens the dialog, which explains it and offers the retry.
+            setup.downloading = false
+            if ready { setup.step = 1; setup.error = nil } else { setup.error = "The model is not ready. Try downloading it again." }
+            openSetupAfterInline()
+        } catch {
+            guard request == setupRequest else { return }
+            failSetup("Could not download the model. Check this environment's connection and try again.")
+        }
+    }
+
+    private func failSetup(_ message: String) {
+        setup.downloading = false
+        setup.error = message
+        openSetupAfterInline()
+    }
+
+    private func openSetupAfterInline() {
+        if setupInline {
+            setupInline = false
+            if phase == .starting { set(.idle) }
+        }
+        syncSetup()
+        if let composer = setupComposer { showSetup(composer: composer) }
+    }
+
+    private func cancelSetupDownload() {
+        guard let modelId = setup.model?.id else { return }
+        setupRequest += 1
+        let wasInline = setupInline
+        setup.downloading = false
+        closeSetup()
+        if wasInline { endSetup(); if phase == .starting { set(.idle) } }
+        Task { [weak self] in
+            do { _ = try await self?.setupCall("POST", Speech.cancelPath, body: .object(["modelId": .string(modelId)])) } catch {
+                self?.setup.error = String(describing: error)
+            }
+        }
+    }
+
+    private func retrySetupCatalog() {
+        guard let status = setupStatus else { return }
+        setupRequest += 1
+        let request = setupRequest
+        Task { [weak self] in _ = await self?.loadSetupCatalog(status, request: request) }
+    }
+
+    private func showSetup(composer: ComposerView) {
+        if let setupDialog { setupDialog.state = setup; return }
+        guard let window = composer.window else { return }
+        let dialog = VoiceInputSetupDialog(state: setup)
+        dialog.onDownload = { [weak self] in Task { await self?.downloadSetupModel() } }
+        dialog.onCancelDownload = { [weak self] in self?.cancelSetupDownload() }
+        dialog.onRetryCatalog = { [weak self] in self?.retrySetupCatalog() }
+        dialog.onOpenSettings = { [weak self] anchor in
+            self?.closeSetup()
+            if anchor.isEmpty { self?.openVoiceSettings?() } else { self?.openVoiceSettingsAnchor?(anchor) }
+        }
+        dialog.onStartRecording = { [weak self] in
+            guard let self, let composer = self.setupComposer, let owner = self.setupOwner, let env = self.setupEnvironmentId else { return }
+            self.closeSetup()
+            self.endSetup()
+            self.start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false)
+        }
+        let host = ModalHost.present(dialog, in: window)
+        dialog.onClose = { [weak host] in host?.close() }
+        host.onDismiss = { [weak self] in
+            self?.setupHost = nil
+            self?.syncSetupPoll()
+        }
+        setupHost = host
+        setupDialog = dialog
+        syncSetupPoll()
+    }
+
+    private func closeSetup() {
+        setupHost?.close()
+        setupHost = nil
+        syncSetupPoll()
+    }
+
+    /// Forgets the setup once it's done or abandoned.
+    private func endSetup() {
+        setupRequest += 1
+        setup = VoiceSetupState()
+        setupInline = false
+        setupStatus = nil
+        setupEnvironmentId = nil
+        syncSetupPoll()
+    }
+
+    /// Shows the setup state in the dialog and, when inline, in the pill beside the mic.
+    private func syncSetup() {
+        setupDialog?.state = setup
+        if setupInline, setup.downloading, let composer = setupComposer, phase == .starting {
+            let model = setup.model
+            let percent = model.flatMap { $0.downloaded > 0 ? Speech.downloadPercent($0.downloaded, $0.size) : nil }
+            composer.setDictationPill(.download(percent: percent))
+        }
+        syncSetupPoll()
+    }
+
+    private func syncSetupPoll() {
+        let watching = setupHost != nil || setupInline
+        if watching, setup.downloading, setup.model != nil {
+            guard setupPoll == nil else { return }
+            setupPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated { DictationSession.shared.pollSetupDownload() }
+            }
+        } else {
+            setupPoll?.invalidate()
+            setupPoll = nil
+        }
+    }
+
+    private var polling = false
+    private func pollSetupDownload() {
+        guard !polling, let id = setup.model?.id else { return }
+        polling = true
+        Task { [weak self] in
+            let json = try? await self?.setupCall("GET", Speech.modelsPath)
+            guard let self else { return }
+            self.polling = false
+            guard self.setup.downloading, let model = json.flatMap({ Speech.Model.list($0 ?? .null).first { $0.id == id } }) else { return }
+            self.setup.model = model
+            self.syncSetup()
+        }
+    }
+
+    /// Setup requests go to the setup's environment, which outlives a cancelled recording.
+    private func setupCall(_ method: String, _ path: String, body: JSONValue? = nil, timeout: TimeInterval = 10) async throws -> JSONValue? {
+        guard let env = setupEnvironmentId, let session = environments?.session(env) else { throw EnvironmentHTTPError.network("offline") }
+        var http = session.http
+        http.timeout = timeout
+        return try await http.send(method, path, body: body?.utf8, contentType: body == nil ? nil : "application/json", token: session.token)
     }
 
     private func reset() {
@@ -253,6 +514,9 @@ final class DictationSession {
 
     private func transcribe() {
         let owner = ownerKey
+        let cloud = cloud
+        let appleLocale = device ? appleLocale : nil
+        let recorded = samples
         set(.transcribing)
         // Kept in `self.stream` too, so Escape while it transcribes closes the socket.
         let stream = self.stream
@@ -262,8 +526,12 @@ final class DictationSession {
             do {
                 // A stream that broke along the way falls back to the upload, which has the same samples.
                 var text: String
-                if let streamed = try? await stream?.finish() { text = streamed } else {
-                    text = try await self.request("POST", Speech.transcribePath, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
+                if let appleLocale {
+                    guard #available(macOS 26, *) else { throw AppleSpeech.Failure.unavailable }
+                    text = try await AppleSpeech.transcribe(wav: Speech.wav(samples: recorded), locale: appleLocale)
+                } else if let streamed = try? await stream?.finish() { text = streamed } else {
+                    let path = cloud.map { Speech.cloudTranscribePath($0.provider, model: $0.model) } ?? Speech.transcribePath
+                    text = try await self.request("POST", path, body: body, contentType: "application/octet-stream", timeout: 130)?["text"]?.stringValue ?? ""
                 }
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
                 if self.cleansUp(text) {
@@ -278,6 +546,14 @@ final class DictationSession {
                 guard !Task.isCancelled, self.ownerKey == owner else { return }
                 let reason: String? = if case EnvironmentHTTPError.status(_, let body?) = error { body.reason ?? body.tag } else { nil }
                 let code = reason == "speech_busy" ? "still-transcribing" : "transcription-failed"
+                if appleLocale != nil {
+                    return self.set(.error(code: code, message: "Apple Speech could not transcribe.", settings: false))
+                }
+                if let cloud {
+                    // Key and model problems are fixed in Settings › Voice; the rest can be retried with the same audio.
+                    let fix = ["missing-key", "unreadable-key", "rejected-key", "model-unavailable"].contains(reason ?? "")
+                    return self.set(.error(code: code, message: Speech.cloudFailureMessage(provider: cloud.provider, reason: reason), settings: fix))
+                }
                 self.set(.error(code: code, message: Speech.failureMessage(reason: reason), settings: false))
             }
         }
@@ -344,11 +620,11 @@ final class DictationSession {
             openVoiceSettings?()
         } else if code == "transcription-failed", !samples.isEmpty {
             transcribe()
-        } else if let owner = ownerKey, let composer, environmentId != nil || attach != nil {
-            let env = environmentId, attach = attach
+        } else if let owner = ownerKey, let composer, environmentId != nil || attach != nil || device {
+            let env = environmentId, attach = attach, cloud = cloud, device = device
             reset()
             set(.idle)
-            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false, attach: attach)
+            start(owner: owner, composer: composer, environmentId: env, grantFirstUse: false, cloud: cloud, device: device, attach: attach)
         }
     }
 
@@ -370,8 +646,14 @@ extension DictationPhase {
 extension ComposerController {
     /// The environment this composer dictates to, if any: the chosen one, or before any choice its own environment when
     /// that runs on this Mac (`useVoiceTranscriptionDestination`).
-    var dictationDestination: (environmentId: String, firstUse: Bool)? {
+    var dictationDestination: (environmentId: String, firstUse: Bool, cloud: (provider: String, model: String?)?)? {
         let choice = Speech.AudioChoice(ClientSettingsStore.shared.current)
+        // A cloud grant needs its environment to announce `cloudVoiceTranscription` (useEnvironmentSpeechInput.ts:173-176).
+        if case .cloud(let id, let provider, let model) = choice {
+            guard config(id)?.capabilities.contains("cloudVoiceTranscription") == true,
+                  environments.state(id)?.status == .connected else { return nil }
+            return (id, false, (provider, provider == "openrouter" ? model : nil))
+        }
         let local: Bool = {
             guard let env = environments.primaryId, config(env)?.capabilities.contains("voiceTranscription") == true,
                   let host = environments.routeInUse(env)?.host else { return false }
@@ -380,7 +662,7 @@ extension ComposerController {
         let d = Speech.destination(choice, primaryId: environments.primaryId, primaryTranscribesHere: local)
         guard let id = d.environmentId, config(id)?.capabilities.contains("voiceTranscription") == true,
               environments.state(id)?.status == .connected else { return nil }
-        return (id, d.firstUse)
+        return (id, d.firstUse, nil)
     }
 
     /// The selected model takes recorded audio (`acceptsAudio`, ChatComposer.tsx:2283-2290): no open question, a known
@@ -390,6 +672,11 @@ extension ComposerController {
               let selection = selectedModel,
               let provider = config(env)?.providers.first(where: { $0.instanceId == selection.instanceId }) else { return false }
         return provider.models.contains { $0.slug == selection.model && $0.supportsAudioInput }
+    }
+
+    /// Apple Speech is chosen and this Mac has it (`onDevice`, useEnvironmentSpeechInput.ts:185 at 6347).
+    var dictationOnDevice: Bool {
+        Speech.AudioChoice(ClientSettingsStore.shared.current) == .device && AppleSpeech.isAvailable
     }
 
     /// Raw audio is on and the model takes it: the mic records an attachment instead of a transcript.
@@ -404,7 +691,7 @@ extension ComposerController {
         let owns = owner != nil && session.ownerKey == owner && session.phase != .idle
         // A recording can't outlive its draft (ownerChanged): switching drafts drops it.
         if !owns, session.phase != .idle, session.ownerKey != nil, session.isComposer(composer) { session.cancel() }
-        composer.showsDictation = owns || dictationRawAudio || dictationDestination != nil
+        composer.showsDictation = owns || dictationRawAudio || dictationDestination != nil || dictationOnDevice
         composer.dictation.phase = owns ? session.phase : .idle
         composer.dictation.isDisabled = !owns && session.phase != .idle
         composer.dictation.shortcutLabel = ActiveKeymap.label(for: "composer.dictation")
@@ -427,6 +714,7 @@ extension ComposerController {
             return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false,
                                  attach: { [weak self] url in self?.attachDroppedFiles([url]) })
         }
+        if dictationOnDevice { return session.start(owner: owner, composer: composer, environmentId: nil, grantFirstUse: false, device: true) }
         guard let destination = dictationDestination else { return }
         // The first press with a model that takes audio records the choice as off and says where to turn it on
         // (useEnvironmentSpeechInput.ts:615-626).
@@ -436,7 +724,10 @@ extension ComposerController {
                                             actionTitle: "Voice settings", action: { DictationSession.shared.openVoiceSettings?() }),
                                   timeout: 8)
         }
-        session.start(owner: owner, composer: composer, environmentId: destination.environmentId, grantFirstUse: destination.firstUse)
+        // On this Mac the recommended model downloads beside the mic (`clientHost && inlineSetup`, ChatComposer.tsx:2308).
+        let host = environments.routeInUse(destination.environmentId)?.host
+        session.start(owner: owner, composer: composer, environmentId: destination.environmentId, grantFirstUse: destination.firstUse,
+                      inline: ["127.0.0.1", "localhost", "::1"].contains(host ?? ""), cloud: destination.cloud)
     }
 
     func setUpDictation() {
