@@ -61,8 +61,9 @@ public struct Archive: Sendable {
         return [".zip", ".jar", ".tar", ".gz", ".tgz"].contains { lower.hasSuffix($0) }
     }
 
-    public static func open(_ data: Data, name: String) throws(Failure) -> Archive {
-        guard data.count <= maxBytes else { throw .tooLarge }
+    /// `allowLarge` is Load anyway: the file limit goes; the expanded-size and entry limits stay.
+    public static func open(_ data: Data, name: String, allowLarge: Bool = false) throws(Failure) -> Archive {
+        guard allowLarge || data.count <= maxBytes else { throw .tooLarge }
         let lower = name.lowercased()
         let bytes = [UInt8](data.prefix(4))
         if lower.hasSuffix(".zip") || lower.hasSuffix(".jar") || bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]) || bytes.starts(with: [0x50, 0x4B, 0x05, 0x06]) {

@@ -20,6 +20,9 @@ public final class LargeTextFileView: DSView {
 
     private let file: URL?
     private let sizeBytes: Int
+    private let allowLarge: Bool
+    private let onLoadAnyway: (@MainActor () -> Void)?
+    private var loadAnyway: ButtonView?
     private let status = LabelView("", font: DSFont.ui(12))
     private let statusBorder = CALayer()
     private let scroll = NSScrollView()
@@ -35,9 +38,13 @@ public final class LargeTextFileView: DSView {
     private var pageOrder: [Int] = []
 
     /// A nil `file` is one past `LargeTextIndex.maxBytes`, which shows T3's limit instead of downloading.
-    public init(file: URL?, sizeBytes: Int, preview: String) {
+    /// `onLoadAnyway` downloads a file past the limit and indexes it up to `LargeTextIndex.loadAnywayBytes`
+    /// (6360 LargeTextViewer.tsx `allowLargeFile`, #49470); `allowLarge` is that second view.
+    public init(file: URL?, sizeBytes: Int, preview: String, allowLarge: Bool = false, onLoadAnyway: (@MainActor () -> Void)? = nil) {
         self.file = file
         self.sizeBytes = sizeBytes
+        self.allowLarge = allowLarge
+        self.onLoadAnyway = allowLarge || sizeBytes > LargeTextIndex.loadAnywayBytes ? nil : onLoadAnyway
         var lines = preview.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
         // The 1 MB read ends inside a line.
         if lines.count > 1 { lines.removeLast() }
@@ -70,8 +77,9 @@ public final class LargeTextFileView: DSView {
 
     private func startIndexing() {
         guard let file else { return }
+        let limit = allowLarge ? LargeTextIndex.loadAnywayBytes : LargeTextIndex.maxBytes
         indexTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Result { try LargeTextIndex.build(file) }
+            let result = Result { try LargeTextIndex.build(file, limit: limit) }
             await MainActor.run { [weak self] in self?.indexed(result) }
         }
     }
@@ -100,7 +108,16 @@ public final class LargeTextFileView: DSView {
             }
         case .failure(let error):
             if error is CancellationError { return }
-            showFailure((error as? LargeTextIndex.Failure ?? .unreadable).message, muted: false)
+            let failure = error as? LargeTextIndex.Failure ?? .unreadable
+            showFailure(failure.message, muted: false)
+            if failure == .tooLarge, let onLoadAnyway {
+                let button = ButtonView("Load anyway", variant: .outline, size: .xs)
+                button.action = onLoadAnyway
+                addSubview(button)
+                loadAnyway = button
+                failureState?.action = StateAction("Load anyway", handler: onLoadAnyway)
+                syncFailure()
+            }
         }
         rows.needsDisplay = true
         needsLayout = true
@@ -130,6 +147,7 @@ public final class LargeTextFileView: DSView {
     private func syncFailure() {
         guard let failure, let failureState else { return }
         failure.isHidden = redesign
+        loadAnyway?.isHidden = redesign
         failureState.isHidden = !redesign
         let hideStrip = redesign && !failureMuted
         status.isHidden = hideStrip
@@ -202,6 +220,10 @@ public final class LargeTextFileView: DSView {
         // `absolute right-4 bottom-3`.
         spinner?.frame = NSRect(x: w - 16 - 16, y: bounds.height - 12 - 16, width: 16, height: 16)
         failure?.frame = NSRect(x: 24, y: 40 + 24, width: max(0, w - 48), height: 16)
+        if let loadAnyway {
+            let size = loadAnyway.intrinsicContentSize
+            loadAnyway.frame = NSRect(x: ((w - size.width) / 2).rounded(), y: 40 + 24 + 16 + 12, width: size.width, height: size.height)
+        }
         let stateTop: CGFloat = statusBorder.isHidden ? 0 : 40
         failureState?.frame = NSRect(x: 0, y: stateTop, width: w, height: max(0, bounds.height - stateTop))
     }

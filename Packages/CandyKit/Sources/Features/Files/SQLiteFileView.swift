@@ -35,15 +35,28 @@ final class SQLiteFileView: DSView {
         picker.onChange = { [weak self] index in self?.select(table: index, page: 0) }
         [picker, previous, next, range, status, notice, message].forEach { $0.isHidden = true; addSubview($0) }
         lines.forEach { $0.isHidden = true }
+        load(url, allowLarge: false)
+    }
+
+    private func load(_ url: URL, allowLarge: Bool) {
         show(Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20)))
         tasks.append(Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(SQLitePreview, Int), SQLitePreview.Failure> in
-                guard let data = await ArchiveFileView.download(url, limit: SQLitePreview.maxBytes) else { return .failure(.tooLarge) }
-                do throws(SQLitePreview.Failure) { return .success((try SQLitePreview(data), data.count)) } catch { return .failure(error) }
+            enum Outcome { case opened(SQLitePreview, Int), fetch(ArchiveFileView.FetchFailure), database(SQLitePreview.Failure) }
+            let result = await Task.detached(priority: .userInitiated) { () -> Outcome in
+                switch await ArchiveFileView.fetch(url, limit: allowLarge ? Int.max : SQLitePreview.maxBytes) {
+                case .failure(let failure): return .fetch(failure)
+                case .success(let data):
+                    do throws(SQLitePreview.Failure) { return .opened(try SQLitePreview(data, allowLarge: allowLarge), data.count) }
+                    catch { return .database(error) }
+                }
             }.value
             guard !Task.isCancelled, let self else { return }
             switch result {
-            case .success(let (database, size)):
+            case .fetch(let failure):
+                self.show(ArchiveFileView.fetchFailure(failure, tooLarge: SQLitePreview.Failure.tooLarge.message) { [weak self] in
+                    self?.load(url, allowLarge: true)
+                })
+            case .opened(let database, let size):
                 self.database = database
                 self.sizeBytes = size
                 if database.tables.isEmpty {
@@ -56,7 +69,7 @@ final class SQLiteFileView: DSView {
                 [self.picker, self.previous, self.next, self.range, self.status, self.notice].forEach { $0.isHidden = false }
                 self.lines.forEach { $0.isHidden = false }
                 self.select(table: 0, page: 0)
-            case .failure(let failure):
+            case .database(let failure):
                 self.show(FileFailureView(message: failure.message, attemptedPath: nil, cwd: nil))
             }
         })

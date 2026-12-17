@@ -1375,6 +1375,7 @@ final class ThreadController {
         }
         terminal.openBrowserLink = { [weak self] url in self?.browser.openLink(url) ?? false }
         terminal.availableEditors = { [weak self] env in self?.composer.config(env)?.availableEditors }
+        terminal.homeDirectory = { [weak self] env in self?.composer.config(env)?.homeDirectory }
         pullRequests.openIntegratedBrowser = { [weak self] url in self?.browser.openURL(url.absoluteString) }
         pullRequests.openBrowserLink = { [weak self] url in self?.browser.openLink(url) ?? false }
         WorkDetailLinks.open = { [weak self] url in self?.browser.openLink(url) ?? false }
@@ -1810,6 +1811,7 @@ final class ThreadController {
         }
         panel.model.windowsHost = id.environmentId.flatMap { serverUpdates.descriptor($0)?.platform?.os } == "windows"
         panel.model.serverOrigin = id.environmentId.flatMap { environments.routeInUse($0) }?.absoluteString
+        panel.model.homeDirectory = id.environmentId.flatMap { composer.config($0) }?.homeDirectory
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }
@@ -1880,6 +1882,7 @@ final class ThreadController {
         // panel just as early, and a side chat or subagent tab in it waits for the thread it belongs to.
         automations.sync()
         sideChats.sync()
+        pullRequests.sync()
         syncVisit()
         terminal.show(id)
         scripts.show(id)

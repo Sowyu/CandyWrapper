@@ -1066,6 +1066,9 @@ public final class ThreadDetailsCardView: DSView {
         let grip = ThreadDetailsGripView()
         grip.setAccessibilityLabel("Move \(ThreadDetailsItems.Order.block(id)?.label ?? id)")
         grip.onDrag = { [weak self] phase, y in self?.dragChanged(id, phase, y) }
+        grip.setAccessibilityCustomActions([("Move up", -1), ("Move down", 1)].map { name, step in
+            NSAccessibilityCustomAction(name: name) { [weak self] in self?.moveBlock(id, by: step) ?? false }
+        })
         content.addSubview(grip)
         grips[id] = grip
         return grip
@@ -1111,6 +1114,14 @@ public final class ThreadDetailsCardView: DSView {
             ClientSettingsStore.shared.update(["threadDetailsOrder": ThreadDetailsItems.Order.move(order, finished.id, to: target)])
         }
         updateGripAlpha()
+    }
+
+    /// A grip's VoiceOver actions: one place past the shown block above or below.
+    @discardableResult
+    func moveBlock(_ id: String, by step: Int) -> Bool {
+        guard let from = blockFrames.firstIndex(where: { $0.id == id }), blockFrames.indices.contains(from + step) else { return false }
+        ClientSettingsStore.shared.update(["threadDetailsOrder": ThreadDetailsItems.Order.move(order, id, to: blockFrames[from + step].id)])
+        return true
     }
 
     private func showDrag(from: Int, to: Int?, label: String, y: CGFloat) {

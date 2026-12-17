@@ -30,6 +30,49 @@ struct RelayListEnvironmentsResponse: Codable, Sendable {
     var environments: [RelayEnvironmentRecord]
 }
 
+/// One entry of `GET /v2/client/devices`: `RelayClientDeviceRecord` (6360 relay.ts:86-104), a phone
+/// that gets notifications from the account's environments.
+public struct RelayClientDeviceRecord: Codable, Sendable, Equatable {
+    public struct Notifications: Codable, Sendable, Equatable {
+        public var enabled: Bool
+        public var notifyOnApproval: Bool
+        public var notifyOnInput: Bool
+        public var notifyOnCompletion: Bool
+        public var notifyOnFailure: Bool
+        public init(enabled: Bool, notifyOnApproval: Bool = false, notifyOnInput: Bool = false,
+                    notifyOnCompletion: Bool = false, notifyOnFailure: Bool = false) {
+            self.enabled = enabled; self.notifyOnApproval = notifyOnApproval; self.notifyOnInput = notifyOnInput
+            self.notifyOnCompletion = notifyOnCompletion; self.notifyOnFailure = notifyOnFailure
+        }
+    }
+    public struct LiveActivities: Codable, Sendable, Equatable {
+        public var enabled: Bool
+        public init(enabled: Bool) { self.enabled = enabled }
+    }
+    public var deviceId: String
+    public var label: String
+    /// `ios` or `android`.
+    public var platform: String
+    /// The schema checks an Int of at least 18; JSON can still carry any number, so it stays a Double.
+    public var iosMajorVersion: Double?
+    public var appVersion: String?
+    public var notifications: Notifications
+    public var liveActivities: LiveActivities
+    public var updatedAt: String
+
+    public init(deviceId: String, label: String, platform: String, iosMajorVersion: Double? = nil, appVersion: String? = nil,
+                notifications: Notifications, liveActivities: LiveActivities, updatedAt: String) {
+        self.deviceId = deviceId; self.label = label; self.platform = platform; self.iosMajorVersion = iosMajorVersion
+        self.appVersion = appVersion; self.notifications = notifications; self.liveActivities = liveActivities
+        self.updatedAt = updatedAt
+    }
+}
+
+/// `RelayListDevicesResponse` (relay.ts:107-109).
+struct RelayListDevicesResponse: Codable, Sendable {
+    var devices: [RelayClientDeviceRecord]
+}
+
 /// `POST /v1/environments/:id/status`: `RelayEnvironmentStatusResponse` (relay.ts:834-843).
 public struct RelayEnvironmentStatus: Codable, Sendable, Equatable {
     public var environmentId: String

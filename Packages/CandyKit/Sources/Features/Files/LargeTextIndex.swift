@@ -26,6 +26,7 @@ public struct LargeTextIndex: Sendable, Equatable {
     /// every offset under the 256 MB limit.
     public private(set) var starts: [UInt32] = [0]
     public private(set) var size = 0
+    private var limit = maxBytes
     public var count: Int { starts.count - 1 }
     /// UTF-8, or the legacy encoding the bytes read as once they stop being UTF-8 (`checkEncoding`, largeText.worker.ts
     /// at 6347). Lines that are not that encoding either fail as not UTF-8 when shown.
@@ -34,10 +35,14 @@ public struct LargeTextIndex: Sendable, Equatable {
     public init() {}
 
     /// Indexes `url` in 1 MB reads, off the main thread.
-    public static func build(_ url: URL) throws -> LargeTextIndex {
+    /// Load anyway's ceiling: line starts are 32-bit offsets.
+    public static let loadAnywayBytes = Int(UInt32.max)
+
+    public static func build(_ url: URL, limit: Int = maxBytes) throws -> LargeTextIndex {
         guard let handle = try? FileHandle(forReadingFrom: url) else { throw Failure.unreadable }
         defer { try? handle.close() }
         var index = LargeTextIndex()
+        index.limit = min(limit, loadAnywayBytes)
         var cr = false
         var pending = Data()
         var legacy: FilePreviewText.LegacyDetector?
@@ -62,7 +67,7 @@ public struct LargeTextIndex: Sendable, Equatable {
     }
 
     mutating func append(_ chunk: Data, cr: inout Bool) throws {
-        guard size + chunk.count <= Self.maxBytes else { throw Failure.tooLarge }
+        guard size + chunk.count <= limit else { throw Failure.tooLarge }
         try chunk.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             for (i, byte) in raw.enumerated() {
                 let pos = size + i

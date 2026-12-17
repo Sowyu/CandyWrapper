@@ -21,7 +21,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
 
     let scroll = NSScrollView()
     private let document = FlippedFileView()
-    private let cwd: String?
+    private let links: MarkdownPiecesIndex.FileLinkBase
     private let imageBase: String?
     private let source: String
     private let whole: Bool
@@ -47,8 +47,9 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
     private var pendingReveal = false
     private(set) var allSelected = false
 
-    init(markdown text: String, cwd: String?, imageBase: String? = nil, whole: Bool = false) {
-        self.cwd = cwd
+    init(markdown text: String, cwd: String?, imageBase: String? = nil, whole: Bool = false, home: String? = nil, windowsDrivePaths: Bool? = nil) {
+        let links = MarkdownPiecesIndex.FileLinkBase(cwd: cwd, home: home, windowsDrivePaths: windowsDrivePaths)
+        self.links = links
         self.imageBase = imageBase
         self.source = text
         self.whole = whole
@@ -72,7 +73,7 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
             self.spinner.isHidden = true
             self.onReady?()
             let pieces = split.chunks.indices.map { Self.pieceText(split.chunks, $0, split.definitions) }
-            let index = await Task.detached(priority: .utility) { MarkdownPiecesIndex.build(pieces, math: math) }.value
+            let index = await Task.detached(priority: .utility) { MarkdownPiecesIndex.build(pieces, math: math, links: links) }.value
             self.indexed(index)
         }
     }
@@ -199,7 +200,9 @@ public final class ChunkedMarkdownFileView: NSView, NSMenuItemValidation {
             view = pre
         } else {
             let markdown = MarkdownView()
-            markdown.cwd = cwd
+            markdown.cwd = links.cwd
+            markdown.homeDirectory = links.home
+            markdown.windowsDrivePaths = links.windowsDrivePaths
             markdown.imageBaseDir = imageBase
             if whole {
                 markdown.setMarkdown(Self.pieceText(chunks, i, definitions))

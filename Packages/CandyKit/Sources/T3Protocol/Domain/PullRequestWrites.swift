@@ -50,16 +50,21 @@ public struct PullRequestReviewCommentDraft: Hashable, Sendable, Identifiable {
     public var path: String
     public var oldPath: String?
     public var position: PullRequestReviewPosition
+    /// The first line of a comment on a range that ends at `position` (6360 pullRequest.ts:928-932), sent only to a
+    /// host with `review.rangeComment`.
+    public var startPosition: PullRequestReviewPosition?
     public var body: String
-    public init(id: String, path: String, oldPath: String? = nil, position: PullRequestReviewPosition, body: String) {
-        self.id = id; self.path = path; self.oldPath = oldPath; self.position = position; self.body = body
+    public init(id: String, path: String, oldPath: String? = nil, position: PullRequestReviewPosition,
+                startPosition: PullRequestReviewPosition? = nil, body: String) {
+        self.id = id; self.path = path; self.oldPath = oldPath; self.position = position; self.startPosition = startPosition; self.body = body
     }
 
     /// A persisted draft: the wire shape plus its local `id` (`isPendingComment`, pullRequestReviewStore.ts:39-41 at 5258).
     public init?(stored json: JSONValue) {
         guard let id = json["id"]?.stringValue, let path = json["path"]?.stringValue, let body = json["body"]?.stringValue,
               let position = json["position"].flatMap(PullRequestReviewPosition.init(json:)) else { return nil }
-        self.init(id: id, path: path, oldPath: json["oldPath"]?.stringValue, position: position, body: body)
+        self.init(id: id, path: path, oldPath: json["oldPath"]?.stringValue, position: position,
+                  startPosition: json["startPosition"].flatMap(PullRequestReviewPosition.init(json:)), body: body)
     }
 
     public var stored: JSONValue {
@@ -72,6 +77,7 @@ public struct PullRequestReviewCommentDraft: Hashable, Sendable, Identifiable {
     public var json: JSONValue {
         var o: [String: JSONValue] = ["path": .string(path), "position": position.json, "body": .string(body)]
         if let oldPath, oldPath != path { o["oldPath"] = .string(oldPath) }
+        if let startPosition { o["startPosition"] = startPosition.json }
         return .object(o)
     }
 }

@@ -20,7 +20,8 @@ final class RTFFileView: DSView {
     /// `officePreviewMaxBytes("rtf")`.
     nonisolated static let maxBytes = 8 * 1024 * 1024
 
-    init(source: String) {
+    init(source: String, allowLarge: Bool = false) {
+        let limit = allowLarge ? Int.max : Self.maxBytes
         super.init(frame: .zero)
         page.actions = ["frame": NSNull()]
         document.wantsLayer = true
@@ -38,12 +39,12 @@ final class RTFFileView: DSView {
         [scroll, notice].forEach(addSubview)
         task = Task { [weak self] in
             let parsed = await Task.detached(priority: .userInitiated) { () -> Parsed in
-                guard source.utf8.count <= Self.maxBytes, let data = source.data(using: .utf8) else { return Parsed(text: nil) }
+                guard source.utf8.count <= limit, let data = source.data(using: .utf8) else { return Parsed(text: nil) }
                 return Parsed(text: Self.parse(data))
             }.value.text
             guard !Task.isCancelled, let self else { return }
             guard let parsed else {
-                let view = FileFailureView(message: source.utf8.count > Self.maxBytes ? "This file is too large to preview." : "Could not parse this file.",
+                let view = FileFailureView(message: source.utf8.count > limit ? "This file is too large to preview." : "Could not parse this file.",
                                            attemptedPath: nil, cwd: nil)
                 self.failure = view
                 self.subviews.forEach { $0.isHidden = true }

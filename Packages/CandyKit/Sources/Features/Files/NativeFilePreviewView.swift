@@ -81,7 +81,7 @@ final class NativeFilePreviewView: DSView {
         case .failed:
             if office {
                 title.text = "No preview for this file"
-                explanation.stringValue = (Self.quickLookDraws(name) ? "Could not read this file." : "macOS can't preview OpenDocument spreadsheets or presentations.")
+                explanation.stringValue = (Self.quickLookDraws(name) ? "Could not read this file." : "macOS can't preview OpenDocument presentations.")
                     + " Save it or open it in another app."
                 explanation.isHidden = false
             } else {

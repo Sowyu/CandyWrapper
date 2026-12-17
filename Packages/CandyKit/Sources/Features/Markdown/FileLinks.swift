@@ -101,13 +101,13 @@ public enum FileLinks {
     }
 
     /// `resolveInlineCodeFileLinkMeta` (markdown-links.ts). `cwd` is the thread's worktree or the project root.
-    public static func resolveInlineCode(_ codeText: String, cwd: String?) -> FileLinkMeta? {
+    public static func resolveInlineCode(_ codeText: String, cwd: String?, home: String? = nil) -> FileLinkMeta? {
         guard let candidate = inlineCodeCandidate(codeText) else { return nil }
         // Chat messages anchor relative paths at the workspace root (baseDir == cwd), so the
         // "names from the workspace root" rule picks the same base either way.
         // T3 validates the candidate as a Markdown destination before resolving it
         // (apps/web/src/markdown-links.ts:47-54). A leading slash alone is not enough.
-        return resolveLink(candidate, cwd: cwd)
+        return resolveLink(candidate, cwd: cwd, home: home)
     }
 
     // MARK: Links
@@ -172,9 +172,9 @@ public enum FileLinks {
     }
 
     /// `resolveMarkdownFileLinkMeta` for a link destination.
-    public static func resolveLink(_ href: String, cwd: String?) -> FileLinkMeta? {
+    public static func resolveLink(_ href: String, cwd: String?, home: String? = nil) -> FileLinkMeta? {
         guard let target = parseLink(href) else { return nil }
-        var meta = resolve(format(target.path, target.line, target.column), cwd: cwd)
+        var meta = resolve(format(target.path, target.line, target.column), cwd: cwd, home: home)
         // The chip shows a range as `L42–64`, and find in thread matches that label (#39308).
         if target.line != nil { meta?.endLine = endLine(href) }
         return meta
@@ -240,11 +240,11 @@ public enum FileLinks {
 
     // MARK: Resolution
 
-    static func resolve(_ pathWithPosition: String, cwd: String?) -> FileLinkMeta? {
+    static func resolve(_ pathWithPosition: String, cwd: String?, home: String? = nil) -> FileLinkMeta? {
         let target: String
         if isRelativeFilePath(pathWithPosition) {
             guard let cwd else { return nil }
-            target = resolveAgainst(pathWithPosition, cwd: cwd)
+            target = resolveAgainst(pathWithPosition, cwd: cwd, home: home)
         } else {
             target = pathWithPosition
         }
@@ -254,13 +254,15 @@ public enum FileLinks {
                             basename: basename(position.path), line: position.line, column: position.column)
     }
 
-    /// `resolvePathLinkTarget` (fileLinks.ts:91-108): `~/`, or `~\` under a Windows cwd, from the home inferred
-    /// from cwd, else joined onto cwd.
-    public static func resolveAgainst(_ raw: String, cwd: String) -> String {
+    /// `resolvePathLinkTarget` (6360 fileLinks.ts:138-160): `~/`, or `~\` under a Windows cwd, under the host's
+    /// `homeDirectory` (ServerConfig, #56165), else the home inferred from cwd; anything else joins onto cwd.
+    public static func resolveAgainst(_ raw: String, cwd: String, home: String? = nil) -> String {
         let position = splitPosition(raw)
         var path = position.path
         if path.hasPrefix("~/") || (isWindowsStyle(cwd) && path.hasPrefix("~\\")) {
-            if let home = inferHome(cwd) { path = join(home, String(path.dropFirst(2)), windows: isWindowsStyle(home)) }
+            if let home = home.flatMap({ $0.isEmpty ? nil : $0 }) ?? inferHome(cwd) {
+                path = join(home, String(path.dropFirst(2)), windows: isWindowsStyle(home))
+            }
         } else if !isAbsolutePath(path) {
             path = join(cwd, path, windows: isWindowsStyle(cwd))
         }

@@ -79,6 +79,60 @@ public struct UnifiedDiff: Sendable {
         return String(decoding: bytes[start..<start + Int(line.length)], as: UTF8.self)
     }
 
+    /// `hideWhitespaceChanges` (diffRendering.ts:153-214 at 6360): each hunk that both adds and removes lines is
+    /// diffed again with what `git diff -w` ignores (space, tab, CR, LF) taken out, so a line that only changed
+    /// whitespace becomes context showing its new text. A one-sided hunk stays, since a fresh diff of it can move
+    /// changed lines onto repeated context. File counts stay the host's.
+    /// The most changed lines, old and new together, a hunk may have for the whitespace filter to re-diff it.
+    static let whitespaceDiffLimit = 2_000
+
+    public func hidingWhitespaceChanges() -> UnifiedDiff {
+        var d = self
+        func stripped(_ line: Line) -> [UInt8] {
+            let start = Int(line.start)
+            return bytes[start..<start + Int(line.length)].filter { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D && $0 != 0x0A }
+        }
+        for f in d.files.indices {
+            for h in d.files[f].hunks.indices {
+                let hunk = d.files[f].hunks[h]
+                let hunkLines = hunk.lines.map { lines[$0] }
+                guard hunkLines.contains(where: { $0.kind == .addition }), hunkLines.contains(where: { $0.kind == .deletion }) else { continue }
+                let old = hunkLines.filter { $0.kind != .addition }, new = hunkLines.filter { $0.kind != .deletion }
+                let oldKeys = old.map(stripped), newKeys = new.map(stripped)
+                // Only the lines between the common start and end are diffed.
+                var lo = 0, oldEnd = oldKeys.count, newEnd = newKeys.count
+                while lo < oldEnd, lo < newEnd, oldKeys[lo] == newKeys[lo] { lo += 1 }
+                while oldEnd > lo, newEnd > lo, oldKeys[oldEnd - 1] == newKeys[newEnd - 1] { oldEnd -= 1; newEnd -= 1 }
+                // ponytail: `difference(from:)` is Myers, whose trace grows with the square of the edit, so past
+                // `whitespaceDiffLimit` changed lines the hunk stays as the host sent it; a linear-space diff if that matters.
+                guard (oldEnd - lo) + (newEnd - lo) <= Self.whitespaceDiffLimit else { continue }
+                var removed = Set<Int>(), inserted = Set<Int>()
+                for change in Array(newKeys[lo..<newEnd]).difference(from: Array(oldKeys[lo..<oldEnd])) {
+                    switch change {
+                    case .remove(let offset, _, _): removed.insert(lo + offset)
+                    case .insert(let offset, _, _): inserted.insert(lo + offset)
+                    }
+                }
+                let first = d.lines.count
+                var i = 0, j = 0
+                while i < old.count || j < new.count {
+                    if i < old.count, removed.contains(i) || j >= new.count {
+                        var line = old[i]; line.kind = .deletion; line.newNumber = 0
+                        d.lines.append(line); i += 1
+                    } else if j < new.count, inserted.contains(j) || i >= old.count {
+                        var line = new[j]; line.kind = .addition; line.oldNumber = 0
+                        d.lines.append(line); j += 1
+                    } else {
+                        var line = new[j]; line.kind = .context; line.oldNumber = old[i].oldNumber
+                        d.lines.append(line); i += 1; j += 1
+                    }
+                }
+                d.files[f].hunks[h].lines = first..<d.lines.count
+            }
+        }
+        return d
+    }
+
     public var additions: Int { files.reduce(0) { $0 + $1.additions } }
     public var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
@@ -218,12 +272,12 @@ private struct Parser {
                                         start: Int32(textStart), length: Int32(r.upperBound - textStart))
             switch kind {
             case .context:
-                line.oldNumber = Int32(oldNumber); line.newNumber = Int32(newNumber)
+                line.oldNumber = Int32(clamping: oldNumber); line.newNumber = Int32(clamping: newNumber)
                 oldNumber += 1; newNumber += 1; oldLeft -= 1; newLeft -= 1
             case .addition:
-                line.newNumber = Int32(newNumber); newNumber += 1; newLeft -= 1; file.additions += 1
+                line.newNumber = Int32(clamping: newNumber); newNumber += 1; newLeft -= 1; file.additions += 1
             case .deletion:
-                line.oldNumber = Int32(oldNumber); oldNumber += 1; oldLeft -= 1; file.deletions += 1
+                line.oldNumber = Int32(clamping: oldNumber); oldNumber += 1; oldLeft -= 1; file.deletions += 1
             }
             lines.append(line)
         }
@@ -249,7 +303,8 @@ private struct Parser {
         var old = (1, 1), new = (1, 1)
         for token in parts[1].split(separator: " ") {
             guard let sign = token.first, sign == "-" || sign == "+" else { continue }
-            let nums = token.dropFirst().split(separator: ",").map { Int($0) }
+            // Bounded like the Int32 line numbers, so hunk arithmetic on a hostile header cannot overflow.
+            let nums = token.dropFirst().split(separator: ",").map { Int($0).map { min(max($0, 0), Int(Int32.max)) } }
             guard let start = nums.first ?? nil else { return nil }
             let count = nums.count > 1 ? (nums[1] ?? 1) : 1
             if sign == "-" { old = (start, count) } else { new = (start, count) }

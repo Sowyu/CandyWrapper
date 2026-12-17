@@ -12,9 +12,9 @@ extension WebFrameSuites {
         typealias F = ThreadWebFrameView
 
         /// `FILE_PREVIEW_SCROLL_SCRIPT` (packages/shared/src/htmlRender/filePreviewScroll.js at 6360), which the server
-        /// appends to every served workspace page. A window that never shows gets no animation frames, so here the
-        /// report waits on a timer instead of `requestAnimationFrame`.
-        static let pageScript = #"<script>(function(){var host=window.parent;if(host!==window){var frame=0;window.addEventListener("scroll",function(){if(frame)return;frame=setTimeout(function(){frame=0;host.postMessage({jsonrpc:"2.0",method:"t3/notifications/file-preview-scroll",params:{x:scrollX,y:scrollY}},"*");});},{passive:true});window.addEventListener("message",function(e){var d=e.data;if(e.source!==host||!d||d.jsonrpc!=="2.0"||d.method!=="t3/file-preview/restore-scroll")return;var p=d.params||{};if(typeof p.x!=="number"||typeof p.y!=="number")return;window.scrollTo({left:p.x,top:p.y,behavior:"instant"});host.postMessage({jsonrpc:"2.0",method:"t3/notifications/file-preview-scroll-restored"},"*");});}})();</script>"#
+        /// appends to every served workspace page. A window that never shows gets no animation frames and, on a
+        /// busy Mac, no scroll events, so here a timer reports the place whenever it changed.
+        static let pageScript = #"<script>(function(){var host=window.parent;if(host!==window){var last=0;setInterval(function(){if(scrollY===last)return;last=scrollY;host.postMessage({jsonrpc:"2.0",method:"t3/notifications/file-preview-scroll",params:{x:scrollX,y:scrollY}},"*");},50);window.addEventListener("message",function(e){var d=e.data;if(e.source!==host||!d||d.jsonrpc!=="2.0"||d.method!=="t3/file-preview/restore-scroll")return;var p=d.params||{};if(typeof p.x!=="number"||typeof p.y!=="number")return;window.scrollTo({left:p.x,top:p.y,behavior:"instant"});host.postMessage({jsonrpc:"2.0",method:"t3/notifications/file-preview-scroll-restored"},"*");});}})();</script>"#
 
         @Test func readsOnlyFiniteScrollReports() {
             func report(_ x: JSONValue, _ y: JSONValue, method: String = F.filePreviewScrollMethod) -> JSONValue {
@@ -39,6 +39,7 @@ extension WebFrameSuites {
             server.pages["/second.html"] = tall + Self.pageScript
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
             let frame = F(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            frame.budgeted = false
             window.contentView?.addSubview(frame)
             defer { frame.release() }
             var reports: [CGPoint] = []

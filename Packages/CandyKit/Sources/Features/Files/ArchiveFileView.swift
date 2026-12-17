@@ -52,23 +52,34 @@ final class ArchiveFileView: DSView {
         [tableHeader, scroll, back, heading, count, empty].forEach(addSubview)
         [scroll, tableHeader, back, heading, count].forEach { $0.isHidden = true }
         headerLine.isHidden = true
-        let spinner = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
-        show(spinner)
+        load(url, allowLarge: false)
+    }
+
+    private func load(_ url: URL, allowLarge: Bool) {
+        let name = name
+        show(Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20)))
         tasks.append(Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(Archive, Int), Archive.Failure> in
-                guard let data = await Self.download(url, limit: Archive.maxBytes) else { return .failure(.tooLarge) }
-                do throws(Archive.Failure) { return .success((try Archive.open(data, name: name), data.count)) } catch { return .failure(error) }
+            enum Outcome { case opened(Archive, Int), fetch(FetchFailure), archive(Archive.Failure) }
+            let result = await Task.detached(priority: .userInitiated) { () -> Outcome in
+                switch await Self.fetch(url, limit: allowLarge ? Int.max : Archive.maxBytes) {
+                case .failure(let failure): return .fetch(failure)
+                case .success(let data):
+                    do throws(Archive.Failure) { return .opened(try Archive.open(data, name: name, allowLarge: allowLarge), data.count) }
+                    catch { return .archive(error) }
+                }
             }.value
             guard !Task.isCancelled, let self else { return }
             switch result {
-            case .success(let (archive, size)):
+            case .opened(let archive, let size):
                 self.archive = archive
                 self.count.text = "\(archive.entries.count.formatted()) \(archive.entries.count == 1 ? "entry" : "entries") · \(ComposerFileRow.formatSize(size))"
                 [self.scroll, self.tableHeader, self.back, self.heading, self.count].forEach { $0.isHidden = false }
                 self.headerLine.isHidden = false
                 self.show(nil)
                 self.showFolder()
-            case .failure(let failure):
+            case .fetch(let failure):
+                self.show(Self.fetchFailure(failure, tooLarge: Archive.Failure.tooLarge.message) { [weak self] in self?.load(url, allowLarge: true) })
+            case .archive(let failure):
                 self.show(FileFailureView(message: failure.message, attemptedPath: nil, cwd: nil))
             }
         })
@@ -77,18 +88,35 @@ final class ArchiveFileView: DSView {
     deinit { tasks.forEach { $0.cancel() } }
 
     /// The file's bytes, or nil when it can't be read or passes `limit`.
-    nonisolated static func download(_ url: URL, limit: Int) async -> Data? {
+    nonisolated static func download(_ url: URL, limit: Int) async -> Data? { try? await fetch(url, limit: limit).get() }
+
+    enum FetchFailure: Error { case unreadable, tooLarge(sizeBytes: Int?) }
+
+    /// The file's bytes, or why not: the server's size when it passes `limit`, which Load anyway lifts.
+    nonisolated static func fetch(_ url: URL, limit: Int) async -> Result<Data, FetchFailure> {
         guard let (bytes, response) = try? await URLSession.shared.bytes(from: url),
-              ((response as? HTTPURLResponse)?.statusCode ?? 0) / 100 == 2, response.expectedContentLength <= limit else { return nil }
+              ((response as? HTTPURLResponse)?.statusCode ?? 0) / 100 == 2 else { return .failure(.unreadable) }
+        let expected = response.expectedContentLength
+        let size = expected > 0 && expected <= Int64(Int.max) ? Int(expected) : nil
+        guard expected <= Int64(limit) else { return .failure(.tooLarge(sizeBytes: size)) }
         var data = Data()
-        if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
+        // Load anyway has no limit, and a size a server only claims must not reserve memory for it.
+        if let size { data.reserveCapacity(min(size, Archive.maxBytes)) }
         do {
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > limit { return nil }
+                if data.count > limit { return .failure(.tooLarge(sizeBytes: size)) }
             }
-        } catch { return nil }
-        return data
+        } catch { return .failure(.unreadable) }
+        return .success(data)
+    }
+
+    /// The failure view for `fetch`: past the limit it offers Load anyway (6360 BinaryViewer.tsx, #49470).
+    static func fetchFailure(_ failure: FetchFailure, tooLarge: String, loadAnyway: @escaping @MainActor () -> Void) -> FileFailureView {
+        switch failure {
+        case .unreadable: FileFailureView(message: "Could not read this file.", attemptedPath: nil, cwd: nil)
+        case .tooLarge(let size): FileFailureView(message: tooLarge, attemptedPath: nil, cwd: nil, loadAnyway: (size, loadAnyway))
+        }
     }
 
     /// The rows of `folder`: its files, and its subfolders with the size of everything under them.

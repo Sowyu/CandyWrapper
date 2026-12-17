@@ -35,7 +35,22 @@ public final class PullRequestCodeView: DSView {
     private let filePane = FileListPane(sizing: .pullRequestCode, resizeLabel: "Resize PR Code files", listLabel: "Pull request files")
     private let loadMoreFiles = ButtonView("Load more files", variant: .outline, size: .xs)
     private var hideTestsTooltip: TooltipController?
+    // The diff options (PullRequestCodeTab.tsx:1742-1846 at 6360): at `@lg` the whitespace, layout and wrap toggles,
+    // below it a "Diff options" menu; then Collapse all files.
+    private let optionsButton = ButtonView(nil, icon: .settings2, variant: .ghost, size: .iconSm)
+    private let whitespaceToggle = ToggleView(nil, icon: .pilcrow, variant: .ghost, size: .sm, pressed: false)
+    private let layoutToggle = ToggleGroupView(variant: .segmented, items: [(nil, .rows3), (nil, .columns2)], selected: 0)
+    private let wrapToggle = ToggleView(nil, icon: .textWrap, variant: .ghost, size: .sm, pressed: true)
+    private let collapseButton = ButtonView(nil, icon: .chevronsDownUp, variant: .ghost, size: .iconSm)
+    private var optionTooltips: [TooltipController] = []
+    /// A press overrides the setting; until then the setting rules and follows its changes (#45415).
+    private var ignoreWhitespaceOverride: Bool?
+    private var wrapOverride: Bool?
+    private var settingsObserver: Int?
+    private var ignoreWhitespace: Bool { ignoreWhitespaceOverride ?? ClientSettingsStore.shared.current.bool("diffIgnoreWhitespace") }
     private var testFileCount = 0
+    /// The diff as the host's patch has it, before any context expansion.
+    private var shownDiff = UnifiedDiff("")
     // Withheld files (#37007): left out of the paged diff, each loadable on its own.
     private var omitted: [String: (additions: Int, deletions: Int)] = [:]
     private var withheldReadable = false
@@ -44,6 +59,11 @@ public final class PullRequestCodeView: DSView {
     private var withheldNotices: [String: PullRequestWithheldFileNotice] = [:]
     /// "Load diff" or "Retry" on a withheld file: read it with `path`.
     var onLoadWithheld: ((String) -> Void)?
+    /// Expanding context reads both sides of the file from the host (PullRequestCodeTab.tsx:720-725, 1292-1297 at 6360).
+    var loadFileContents: DiffListView.FileContentsLoader? {
+        get { list.loadDiffFiles }
+        set { list.loadDiffFiles = newValue }
+    }
     private var hiddenTestFileCount = 0
     private let orphanChevron = IconView(name: .chevronRight, size: 14)
     private let orphanRule = CALayer()
@@ -157,6 +177,7 @@ public final class PullRequestCodeView: DSView {
         list.onUserToggle = { [weak self] file, collapsed in
             guard let self, self.paths.indices.contains(file) else { return }
             self.foldChoices[self.paths[file]] = collapsed
+            self.applyDiffOptions()
         }
         list.annotationView = { [weak self] a in self?.annotationView(a) }
         list.onNearEnd = { [weak self] in
@@ -166,6 +187,87 @@ public final class PullRequestCodeView: DSView {
         reviewObserver = NotificationCenter.default.addObserver(forName: PullRequestReviewStore.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateAnnotations() }
         }
+        setUpDiffOptions()
+    }
+
+    private func setUpDiffOptions() {
+        [optionsButton, whitespaceToggle, layoutToggle, wrapToggle, collapseButton].forEach(addSubview)
+        for b in [optionsButton, collapseButton] { b.iconSize = 14 }
+        for t in [whitespaceToggle, wrapToggle] { t.iconSize = 14 }
+        layoutToggle.items.forEach { $0.iconSize = 14 }
+        layoutToggle.invalidateIntrinsicContentSize()
+        let top = PopupPlacement(side: .top, align: .center, sideOffset: 4)
+        optionTooltips = [TooltipController.attach(to: whitespaceToggle, text: "", placement: top),
+                          TooltipController.attach(to: wrapToggle, text: "", placement: top),
+                          TooltipController.attach(to: collapseButton, text: "", placement: top),
+                          TooltipController.attach(to: optionsButton, text: "Diff options", placement: top)]
+        optionsButton.setAccessibilityLabel("Diff options")
+        layoutToggle.items[0].setAccessibilityLabel("Stacked diff view")
+        layoutToggle.items[1].setAccessibilityLabel("Split diff view")
+        whitespaceToggle.onPressedChange = { [weak self] in self?.changeIgnoreWhitespace($0) }
+        wrapToggle.onPressedChange = { [weak self] in self?.wrapOverride = $0; self?.applyDiffOptions() }
+        layoutToggle.onChange = { [weak self] index in
+            guard let self else { return }
+            guard let index else { applyDiffOptions(); return }
+            ClientSettingsStore.shared.update(["diffLayout": .string(index == 0 ? "stacked" : "split")])
+            applyDiffOptions()
+        }
+        collapseButton.action = { [weak self] in
+            guard let self else { return }
+            list.setAllCollapsed(!list.allCollapsed)
+            applyDiffOptions()
+        }
+        optionsButton.action = { [weak self] in self?.showOptionsMenu() }
+        settingsObserver = ClientSettingsStore.shared.observe { [weak self] keys in
+            guard let self else { return }
+            if keys.contains("diffIgnoreWhitespace"), ignoreWhitespaceOverride == nil { changeIgnoreWhitespace(nil) }
+            if keys.contains("diffLayout") || keys.contains("wordWrap") { applyDiffOptions() }
+        }
+        applyDiffOptions()
+    }
+
+    /// `changeIgnoreWhitespace`: the diff is filtered again and the draft and selection go (:1527-1531).
+    private func changeIgnoreWhitespace(_ next: Bool?) {
+        if let next { ignoreWhitespaceOverride = next }
+        draft = nil
+        rebuildDiff()
+        updateAnnotations()
+        applyDiffOptions()
+    }
+
+    private func applyDiffOptions() {
+        let c = ClientSettingsStore.shared.current
+        let split = c.string("diffLayout") == "split"
+        let wrap = wrapOverride ?? c.bool("wordWrap")
+        list.style = split ? .split : .unified
+        list.wrap = wrap
+        layoutToggle.selectedIndex = split ? 1 : 0
+        wrapToggle.isPressed = wrap
+        whitespaceToggle.isPressed = ignoreWhitespace
+        let ws = ignoreWhitespace ? "Show whitespace changes" : "Hide whitespace changes"
+        optionTooltips[0].text = ws
+        whitespaceToggle.setAccessibilityLabel(ws)
+        optionTooltips[1].text = wrap ? "Disable line wrapping" : "Enable line wrapping"
+        wrapToggle.setAccessibilityLabel(wrap ? "Disable diff line wrapping" : "Enable diff line wrapping")
+        let all = list.allCollapsed
+        collapseButton.icon = all ? .chevronsUpDown : .chevronsDownUp
+        optionTooltips[2].text = all ? "Expand all files" : "Collapse all files"
+        collapseButton.setAccessibilityLabel(optionTooltips[2].text)
+    }
+
+    /// Below `@lg` (32rem): the three options as checkbox and radio items.
+    private func showOptionsMenu() {
+        let split = ClientSettingsStore.shared.current.string("diffLayout") == "split"
+        var stacked = MenuItem.radio("Stacked", checked: !split) { _ in ClientSettingsStore.shared.update(["diffLayout": .string("stacked")]) }
+        stacked.closesOnClick = true
+        var splitItem = MenuItem.radio("Split", checked: split) { _ in ClientSettingsStore.shared.update(["diffLayout": .string("split")]) }
+        splitItem.closesOnClick = true
+        let items = [MenuItem.checkbox("Hide whitespace changes", checked: ignoreWhitespace) { [weak self] in self?.changeIgnoreWhitespace($0) },
+                     MenuItem.checkbox("Wrap lines", checked: wrapOverride ?? ClientSettingsStore.shared.current.bool("wordWrap")) { [weak self] in
+                         self?.wrapOverride = $0; self?.applyDiffOptions()
+                     },
+                     .separator, stacked, splitItem]
+        MenuPopupView.show(items, from: optionsButton, placement: .dropdown)
     }
 
     func reset() {
@@ -261,6 +363,7 @@ public final class PullRequestCodeView: DSView {
     private func rebuildDiff() {
         let joined = patches.joined(separator: patches.allSatisfy { $0.hasSuffix("\n") } ? "" : "\n")
         var full = UnifiedDiff(PullRequestDetailLogic.splicingWithheld(joined, loaded: withheldLoaded))
+        if ignoreWhitespace { full = full.hidingWhitespaceChanges() }
         // A withheld file's header counts come from the host's stats (:1152-1159).
         for i in full.files.indices where full.files[i].hunks.isEmpty && full.files[i].additions == 0 && full.files[i].deletions == 0 {
             if let stat = omitted[full.files[i].path] { full.files[i].additions = stat.additions; full.files[i].deletions = stat.deletions }
@@ -281,6 +384,7 @@ public final class PullRequestCodeView: DSView {
             if version != draft.fileVersion, version != nil || nextCursor == nil { self.draft = nil }
         }
         paths = diff.files.map(\.path)
+        shownDiff = diff
         list.setDiff(diff, collapsedByDefault: false)
         onDiff?(diff)
         filePane.tree.changes = Dictionary(diff.files.map { ($0.path, $0.change) }, uniquingKeysWith: { a, b in a == b ? a : .change })
@@ -342,19 +446,56 @@ public final class PullRequestCodeView: DSView {
         for t in d.reviewThreads { threadCards[t.id]?.update(t) }
         let offer = PullRequestWriteLogic.composerOffer(d)
         if d.capabilities.review.inlineComment && !offer.verdicts.isEmpty {
-            list.onLineClick = { [weak self] target in self?.startDraft(target) }
+            list.onLineClick = { [weak self] target in self?.beginComment(start: nil, end: target, explains: false) }
+            // A drag over the line numbers selects a range (`onLineSelectionEnd`, PullRequestCodeTab.tsx at 6360).
+            list.onLineRange = { [weak self] start, end in self?.beginComment(start: start, end: end, explains: true) }
         } else {
             list.onLineClick = nil
+            list.onLineRange = nil
         }
         updateAnnotations()
     }
 
-    private func startDraft(_ target: DiffLineTarget) {
+    /// "Comments must be anchored to a line within the diff." (#50527): a selection that ends on a line the host's
+    /// patch doesn't hold, like one shown by expanding context.
+    public var onToast: ((String) -> Void)?
+
+    /// Where a target sits in the host's patch: its hunk and its index in the diff's lines, nil for an expanded line.
+    private func sourceLine(_ t: DiffLineTarget) -> (hunk: Int, index: Int)? {
+        guard let file = shownDiff.files.first(where: { $0.path == t.path }) else { return nil }
+        for (h, hunk) in file.hunks.enumerated() {
+            for i in hunk.lines {
+                let l = shownDiff.lines[i]
+                if t.right ? (l.kind != .deletion && Int(l.newNumber) == t.newLine) : (l.kind != .addition && Int(l.oldNumber) == t.oldLine) {
+                    return (h, i)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// `beginComment` with `resolveDiffReviewAnchor` (reviewCommentContext.ts:412-433 at 6360): the comment sits on the
+    /// selection's last line; with `rangeComment` a selection inside one hunk also names its first line, in order.
+    private func beginComment(start: DiffLineTarget?, end: DiffLineTarget, explains: Bool) {
+        guard commit == nil, draft == nil else { return }
+        guard let last = sourceLine(end) else {
+            if explains { onToast?("Comments must be anchored to a line within the diff.") }
+            return
+        }
+        var target = end, first: DiffLineTarget?
+        if let start, detail?.capabilities.review.rangeComment == true, start.path == end.path,
+           let s = sourceLine(start), s.index != last.index, s.hunk == last.hunk {
+            (first, target) = s.index < last.index ? (start, end) : (end, start)
+        }
+        startDraft(target, start: first)
+    }
+
+    private func startDraft(_ target: DiffLineTarget, start: DiffLineTarget? = nil) {
         guard commit == nil else { return }
         let line = target.right ? target.newLine : target.oldLine
         let view = PullRequestDraftCommentView(rangeLabel: "\(target.path):\(line)")
         view.onCancel = { [weak self] in self?.draft = nil; self?.updateAnnotations() }
-        view.onComment = { [weak self] body in self?.addPending(target, body) }
+        view.onComment = { [weak self] body in self?.addPending(target, start: start, body) }
         view.onResize = { [weak self] in self?.list.reloadAnnotations() }
         draft = (target, view, Self.fileVersion(list.diff, path: target.path))
         updateAnnotations()
@@ -362,17 +503,19 @@ public final class PullRequestCodeView: DSView {
     }
 
     /// "Add to review": the draft becomes a pending comment (lines 1040-1052).
-    private func addPending(_ t: DiffLineTarget, _ body: String) {
+    private func addPending(_ t: DiffLineTarget, start: DiffLineTarget? = nil, _ body: String) {
         guard let reviewKey else { return }
-        let position: PullRequestReviewPosition = switch t.kind {
-        case .addition: .added(newLine: t.newLine)
-        case .deletion: .deleted(oldLine: t.oldLine)
-        case .context: .context(oldLine: t.oldLine, newLine: t.newLine, side: t.right ? "right" : "left")
+        func position(_ t: DiffLineTarget) -> PullRequestReviewPosition {
+            switch t.kind {
+            case .addition: .added(newLine: t.newLine)
+            case .deletion: .deleted(oldLine: t.oldLine)
+            case .context: .context(oldLine: t.oldLine, newLine: t.newLine, side: t.right ? "right" : "left")
+            }
         }
         let store = PullRequestReviewStore.shared
         draft = nil
         store.add(reviewKey, PullRequestReviewCommentDraft(id: store.nextId(), path: t.path, oldPath: t.oldPath == t.path ? nil : t.oldPath,
-                                                           position: position, body: body))
+                                                           position: position(t), startPosition: start.map(position), body: body))
     }
 
     /// `buildFileDiffContentVersion`: what the file's hunks say, nil when the diff lacks the file.
@@ -581,20 +724,28 @@ public final class PullRequestCodeView: DSView {
         var right = w - 16
         // The commit menu gives way first (`shrink-[999]`, #39875): the counts keep their width.
         let countsWidth = ceil(counts.textWidth) + (hiddenTestsShown ? ceil(hiddenTestsLink.textWidth) + 1 : 0)
-        let controls: CGFloat = (paths.isEmpty ? 0 : 36) + (hideTestsToggle.isHidden ? 0 : 36)
+        // `flex shrink-0 items-center gap-1`, right to left: the file tree, Hide test files, Collapse all files, then
+        // wrap, layout and whitespace from `@lg` (32rem) or the Diff options menu below it.
+        let wide = w >= 512
+        treeToggle.isHidden = paths.isEmpty
+        collapseButton.isHidden = paths.isEmpty
+        optionsButton.isHidden = wide
+        [whitespaceToggle, layoutToggle, wrapToggle].forEach { $0.isHidden = !wide }
+        let group = layoutToggle.intrinsicContentSize
+        var trailing: [(NSView, CGFloat, CGFloat)] = []
+        for v in [treeToggle, hideTestsToggle, collapseButton, wrapToggle] where !v.isHidden { trailing.append((v, 28, 28)) }
+        if wide { trailing.append((layoutToggle, group.width, group.height)); trailing.append((whitespaceToggle, 28, 28)) }
+        else { trailing.append((optionsButton, 28, 28)) }
+        let controls = trailing.map { $0.1 + 4 }.reduce(0, +)
         if !scope.isHidden {
             let room = w - 32 - controls - 12 - countsWidth
             let sw = max(0, min(256, ceil(scope.intrinsicContentSize.width), room))
             scope.frame = NSRect(x: x, y: 8, width: sw, height: 24); x += sw + 12
         }
-        // `fileKeys.length > 0`: the toggle sits last, after Hide test files.
-        treeToggle.isHidden = paths.isEmpty
-        if !treeToggle.isHidden {
-            treeToggle.frame = NSRect(x: right - 28, y: 6, width: 28, height: 28); right -= 28 + 8
+        for (v, cw, ch) in trailing {
+            v.frame = NSRect(x: right - cw, y: (40 - ch) / 2, width: cw, height: ch); right -= cw + 4
         }
-        if !hideTestsToggle.isHidden {
-            hideTestsToggle.frame = NSRect(x: right - 28, y: 6, width: 28, height: 28); right -= 28 + 8
-        }
+        right -= 4
         hiddenTestsLink.isHidden = !hiddenTestsShown
         if !hiddenTestsShown {
             counts.frame = NSRect(x: x, y: 12, width: max(0, right - x), height: 16)

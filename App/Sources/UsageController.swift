@@ -451,6 +451,7 @@ final class UsageController {
         var lm = UsageLimitsModel()
         lm.pools = UsageLimitsLogic.pools(UsageLimitsLogic.accounts(envs), nowMs: limitsNowMs)
         lm.notices = UsageLimitsLogic.notices(envs)
+        lm.quotaSources = UsageLimitsLogic.quotaSources(envs)
         lm.externalLinks = UsageLimitsLogic.externalUsageLinks(envs)
         lm.nowMs = limitsNowMs
         lm.resetStatus = resetStatus

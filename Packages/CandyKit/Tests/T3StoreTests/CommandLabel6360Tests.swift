@@ -151,4 +151,21 @@ import Testing
         #expect(commandProgramName(String(repeating: "a", count: 200_000)) == String(repeating: "a", count: CommandLabel.labelScanLimit))
         #expect(Date().timeIntervalSince(started) < 5)
     }
+
+    /// Timeline rows are built on background threads, whose stacks are 512 KB, and the command box reads all of a command.
+    @Test(arguments: ["\"$(", "$(", "${a:-", "`", "(", "{ ", "bash -c \"", "bash -c '", "\"${a:-", "<(", "if true; then "])
+    func deepNestingFitsABackgroundStack(open: String) {
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            for prefix in ["echo ", "bash -c ", "bash -lc '"] {
+                let command = prefix + String(repeating: open, count: 100_000)
+                _ = commandDisplayText(command)
+                _ = commandProgramName(command)
+            }
+            done.signal()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        #expect(done.wait(timeout: .now() + 30) == .success)
+    }
 }

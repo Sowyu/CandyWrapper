@@ -73,17 +73,24 @@ def meta(children, tone=""):
     if "bg-black/[0.035]" in tone:
         base = base.replace("bg-transparent", "").replace("h-6", "h-5")
     return f'<button type="button" class="{base} {tone}">{children}</button>'
-pr_row = ('<div style="width:246px"><div class="pb-1.5">'
-          + control("row", f'{lucide("git-pull-request-arrow", "size-4 shrink-0 text-emerald-600 dark:text-emerald-300/90")}'
-                    '<span class="min-w-0 flex-1 text-left line-clamp-2 whitespace-normal leading-4.5">Add login redirect</span>', "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px")
-          + '<div class="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground">'
-          '<span class="me-1 shrink-0 tabular-nums">#42</span>'
-          + meta(lucide("circle-check", "size-3.5 text-emerald-600 dark:text-emerald-300/90"))
+# ThreadDetailsPrRow.tsx:552-620 at 6360 (#53571): a `heading` part with `#42` and the title on one line, the checks
+# summary under it (`checks` part), the watch eye and the action beside them. tailwind-merge drops the classes the
+# parts override, so they go here by hand.
+HEADING = g["PARTS"]["row"].replace("h-8", "h-5") + " border-0 pe-1.5 h-5 focus-visible:ring-1 focus-visible:ring-offset-0"
+CHECKS = META.replace("h-6", "h-5").replace("font-medium", "") + " ms-7 min-w-0 border-0 ps-2 font-normal focus-visible:ring-1 focus-visible:ring-offset-0"
+pr_row = ('<div style="width:246px"><div class="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1">'
+          '<div class="flex min-w-0 grow basis-36 flex-col">'
+          f'<button type="button" class="{CTRL} {HEADING}">'
+          f'{lucide("git-pull-request-arrow", "size-4 shrink-0 text-emerald-600 dark:text-emerald-300/90")}'
+          '<span class="flex min-w-0 items-center gap-1"><span class="shrink-0 tabular-nums">#42</span>'
+          '<span class="truncate">Add login redirect</span></span></button>'
+          f'<button type="button" class="{CTRL} {CHECKS}">'
+          f'{lucide("circle-check", "size-3.5 text-emerald-600 dark:text-emerald-300/90")}'
+          '<span class="min-w-0 truncate tabular-nums">All checks passed</span></button></div>'
           + f'<button type="button" class="{CTRL} {ICON_PART} group/watch">{lucide("eye", "size-3.5 group-hover/watch:hidden")}</button>'
-          '<span class="flex-1"></span>'
           # ThreadDetailsControl.tsx:62-71 (4928): the primary tone is a faint pill, no longer bg-primary.
           + meta("Merge", "bg-black/[0.035] text-foreground/80 hover:text-foreground hover:!bg-black/[0.06] data-pressed:!bg-black/[0.06] dark:bg-white/[0.08] dark:hover:!bg-white/[0.12] dark:data-pressed:!bg-white/[0.12] h-5 focus-visible:ring-1 focus-visible:ring-offset-0")
-          + '</div></div></div>')
+          + '</div></div>')
 cases.append({"name": "pr.merge", "html": pr_row, "native": {"kind": "pr"}})
 
 # PullRequestReviewOutcomeAvatarBadge, #25829. A solid sandbox avatar avoids network and font variation.

@@ -34,7 +34,11 @@ public struct SourceControlDiscoveryItem: Equatable, Sendable {
         installHint = json["installHint"]?.stringValue ?? ""
         implemented = json["implemented"]?.boolValue ?? true
         auth = provider ? (json["auth"] ?? .object([:])) : nil
+        appSignIn = json["appSignIn"]?.boolValue == true
     }
+
+    /// The server signs in through the host's app (6360); older servers never send it.
+    public var appSignIn = false
 
     public static func list(_ result: JSONValue) -> (vcs: [SourceControlDiscoveryItem], providers: [SourceControlDiscoveryItem]) {
         ((result["versionControlSystems"]?.arrayValue ?? []).map { .init($0, provider: false) },
@@ -150,6 +154,7 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
 
     /// The environment discovery inspects (the representative, `environment`).
     private var environmentId: String? { context.scope.representative?.id }
+    private var signInView: SourceControlAppSignInView?
 
     public override func refresh() {
         if discoveryEnabled, environmentId != scannedEnvironment { discovery = nil; discoveryError = nil; scannedEnvironment = environmentId; scan() }
@@ -397,7 +402,17 @@ public final class SourceControlSettingsView: ScopedSettingsPage {
                     ? GitHubAccountsView(context: context, environmentId: env,
                                          accounts: (item.auth?["accounts"]?.arrayValue ?? []).compactMap(GitHubDiscoveredAccount.init), onSaved: rescan)
                     : nil
-                return discoveryRow(item, details: GitHubDetailsView(token: GitHubTokenView(context: context, environmentId: env, onSaved: rescan), accounts: accounts))
+                // Kept across rebuilds (`key={sign-in-${environmentId}}`), so a pending code survives a settings change.
+                var signIn: SourceControlAppSignInView?
+                if item.appSignIn {
+                    let view = signInView?.environmentId == env ? signInView! : SourceControlAppSignInView(context: context, environmentId: env, account: nil, onChanged: rescan)
+                    view.account = optionValue(item.auth?["account"])?.stringValue
+                    view.onHeightChange = { [weak self] in self?.onHeightChange?() }
+                    view.sync()
+                    signIn = view
+                }
+                signInView = signIn
+                return discoveryRow(item, details: GitHubDetailsView(signIn: signIn, token: GitHubTokenView(context: context, environmentId: env, onSaved: rescan), accounts: accounts))
             default:
                 return discoveryRow(item, details: nil)
             }

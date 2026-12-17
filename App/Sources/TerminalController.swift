@@ -764,6 +764,8 @@ final class TerminalController {
     var openBrowserLink: ((URL) -> Bool)?
     /// The editors an environment's server reports (`serverConfig.availableEditors`).
     var availableEditors: ((String) -> [String]?)?
+    /// The environment's home folder, which `~/` paths name (6360 terminal-links.ts, #56165).
+    var homeDirectory: ((String) -> String?)?
     private func openLink(_ link: String, cwd: String, threadId: ThreadId, surface: TerminalSurfaceView) {
         if TerminalLinks.isURL(link) {
             if let url = URL(string: link), openBrowserLink?(url) != true { SystemBrowser.open(url, threadId.environmentId) }
@@ -771,8 +773,9 @@ final class TerminalController {
         }
         guard let env = threadId.environmentId else { return }
         // An OSC 8 `file://` URI names its file, with any `#L` position (4928 terminal-links.ts:163-170, #36025).
-        let target = link.lowercased().hasPrefix("file://") ? FileLinks.resolveLink(link, cwd: cwd)?.targetPath ?? link
-            : FileLinks.resolveAgainst(link, cwd: cwd)
+        let home = homeDirectory?(env)
+        let target = link.lowercased().hasPrefix("file://") ? FileLinks.resolveLink(link, cwd: cwd, home: home)?.targetPath ?? link
+            : FileLinks.resolveAgainst(link, cwd: cwd, home: home)
         let defaults = UserDefaults.standard
         guard let editor = OpenInEditors.preferred(available: availableEditors?(env) ?? [], last: defaults.string(forKey: OpenInEditors.lastEditorKey)) else {
             surface.apply(.message("No available editor can open \(target) in environment \(env)."))

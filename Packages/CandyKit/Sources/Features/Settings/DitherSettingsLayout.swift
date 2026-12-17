@@ -157,7 +157,7 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         case .threads: .threads
         case .browser, .devices: .tools
         case .worktrees: .projects
-        case .access: .machines
+        case .access, .secrets: .machines
         case .maintenance: .advanced
         case .about: .about
         case .general: .general

@@ -26,5 +26,13 @@ import Testing
         #expect(config.serverTime?.epochMs == T3Timestamp.parseEpochMs("2026-11-19T10:00:00.000Z"))
         let old = try JSONDecoder().decode(ServerProviderConfig.self, from: Data(#"{"providers":[]}"#.utf8))
         #expect(old.serverTime == nil)
+        #expect(old.homeDirectory == nil && old.windowsDrivePaths == nil)
+    }
+
+    /// contracts server.ts at 6360: `homeDirectory` (#56165) and `environment.capabilities.windowsDrivePaths`.
+    @Test func configDecodesHomeAndDrivePaths() throws {
+        let json = #"{"providers":[],"homeDirectory":"/home/acme/alice","environment":{"capabilities":{"windowsDrivePaths":false}}}"#
+        let config = try JSONDecoder().decode(ServerProviderConfig.self, from: Data(json.utf8))
+        #expect(config.homeDirectory == "/home/acme/alice" && config.windowsDrivePaths == false)
     }
 }

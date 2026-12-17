@@ -50,6 +50,8 @@ public struct ThemeCardDefinition: Equatable, Sendable {
 final class ThemePreviewCircleView: DSView {
     var colors: [ThemeColorRole: String] = [:] { didSet { if colors != oldValue { needsDisplay = true } } }
     var mode: ThemeAppearance = .light { didSet { if mode != oldValue { needsDisplay = true } } }
+    /// `border-2 border-background`; a variant option's `scale-[0.43]` ball has a thinner one.
+    var borderWidth: CGFloat = 2
 
     struct Key: Hashable, Sendable {
         let colors: [ThemeColorRole: String]
@@ -128,7 +130,7 @@ final class ThemePreviewCircleView: DSView {
         Themed.color(\.background).setFill()
         NSBezierPath(ovalIn: ball).fill()
         NSGraphicsContext.restoreGraphicsState()
-        let inner = ball.insetBy(dx: 2, dy: 2)
+        let inner = ball.insetBy(dx: borderWidth, dy: borderWidth)
         if let image {
             ctx.saveGState()
             ctx.addEllipse(in: inner)
@@ -258,11 +260,18 @@ final class ThemeCircleButton: ControlView {
     private let focus = CAShapeLayer()
     private let badge: ThemeCircleBadgeView
     let mode: ThemeAppearance
+    /// 68 for a card's circle; 56 for a collection's variant trigger (ThemeSettings.tsx:192, `size-14`, no hover scale,
+    /// a `size-4` badge at `-bottom-0.5 -right-0.5`).
+    let side: CGFloat
+    /// Called when the pointer enters or keyboard focus arrives, the trigger's `onMouseEnter` and `onFocus`.
+    var onEngage: (@MainActor () -> Void)?
+    var onBlur: (@MainActor () -> Void)?
 
-    init(mode: ThemeAppearance, colors: [ThemeColorRole: String], label: String) {
+    init(mode: ThemeAppearance, colors: [ThemeColorRole: String], label: String, side: CGFloat = 68) {
         self.mode = mode
-        badge = ThemeCircleBadgeView(icon: mode == .light ? .sun : .moon)
-        super.init(frame: NSRect(x: 0, y: 0, width: 68, height: 68))
+        self.side = side
+        badge = ThemeCircleBadgeView(icon: mode == .light ? .sun : .moon, iconSize: side == 68 ? 12 : 10)
+        super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         scalesWhenPressed = false
         ball.mode = mode
         ball.colors = colors
@@ -279,8 +288,22 @@ final class ThemeCircleButton: ControlView {
         restyle()
     }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 68, height: 68) }
-    override func stateDidChange(from old: State) { super.stateDidChange(from: old); restyle() }
+    override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
+    override func stateDidChange(from old: State) {
+        super.stateDidChange(from: old)
+        if state.hovered, !old.hovered { onEngage?() }
+        restyle()
+    }
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { onEngage?() }
+        return took
+    }
+    override func resignFirstResponder() -> Bool {
+        let gave = super.resignFirstResponder()
+        if gave { onBlur?() }
+        return gave
+    }
 
     private func restyle() {
         ring.isHidden = !isPicked
@@ -293,14 +316,15 @@ final class ThemeCircleButton: ControlView {
     override func layout() {
         super.layout()
         // `hover:scale-105` (not when picked), around the center.
-        let s: CGFloat = state.hovered && !isPicked ? 1.05 : 1
+        let s: CGFloat = state.hovered && !isPicked && side == 68 ? 1.05 : 1
         ball.frame = NSRect(x: bounds.midX - 28 * s - 2, y: bounds.midY - 28 * s - 2, width: 56 * s + 4, height: 56 * s + 4)
         ring.frame = bounds
         // ThemeSettings.tsx: the 56pt hit area's 2pt focus outline sits 5pt inside the edge.
         focus.frame = bounds
         focus.path = CGPath(ellipseIn: NSRect(x: bounds.midX - 23, y: bounds.midY - 23, width: 46, height: 46), transform: nil)
-        // `bottom-0.5 right-0.5 size-5`.
-        badge.frame = NSRect(x: bounds.width - 2 - 20, y: bounds.height - 2 - 20, width: 20, height: 20)
+        // `bottom-0.5 right-0.5 size-5`, or the trigger's `-bottom-0.5 -right-0.5 size-4`.
+        badge.frame = side == 68 ? NSRect(x: bounds.width - 2 - 20, y: bounds.height - 2 - 20, width: 20, height: 20)
+            : NSRect(x: bounds.width + 2 - 16, y: bounds.height + 2 - 16, width: 16, height: 16)
     }
 }
 
@@ -319,8 +343,10 @@ final class ThemeCircleRingView: DSView {
 /// `size-3` sun or moon.
 final class ThemeCircleBadgeView: DSView {
     private let icon: IconView
-    init(icon name: IconName) {
-        icon = IconView(name: name, size: 12, strokeColor: Themed.color(\.foreground))
+    private let iconSize: CGFloat
+    init(icon name: IconName, iconSize: CGFloat = 12) {
+        self.iconSize = iconSize
+        icon = IconView(name: name, size: iconSize, strokeColor: Themed.color(\.foreground))
         super.init(frame: .zero)
         addSubview(icon)
     }
@@ -340,7 +366,7 @@ final class ThemeCircleBadgeView: DSView {
     }
     override func layout() {
         super.layout()
-        icon.frame = NSRect(x: bounds.midX - 6, y: bounds.midY - 6, width: 12, height: 12)
+        icon.frame = NSRect(x: bounds.midX - iconSize / 2, y: bounds.midY - iconSize / 2, width: iconSize, height: iconSize)
     }
 }
 
@@ -359,12 +385,14 @@ final class ThemeLibraryCardView: ControlView {
     let card: ThemeCardDefinition
     private let decoration = BoxDecorationLayer()
     private(set) var circles: [ThemeCircleButton] = []
+    /// A collection's light and dark variant pickers, in place of the circles.
+    private(set) var picker: ThemeVariantPickerView?
     private let titleButton = ThemeCardTitleButton()
     /// The experimental Redesign theme carries a flask before its name.
     private let badge: IconView?
     private(set) var buttons: [ButtonView] = []
 
-    init(card: ThemeCardDefinition, picked: [ThemeAppearance], actions: Actions) {
+    init(card: ThemeCardDefinition, picked: [ThemeAppearance], actions: Actions, variants: ThemeVariantNavigation? = nil) {
         self.card = card
         badge = card.id == ThemeDefinition.dither.id ? IconView(name: .flaskConical, size: 14, strokeColor: Themed.color(\.mutedForeground)) : nil
         super.init(frame: .zero)
@@ -374,34 +402,43 @@ final class ThemeLibraryCardView: ControlView {
         decoration.host = self
         layer?.addSublayer(decoration)
         layer?.masksToBounds = false
-        for preview in card.previews {
-            let c = ThemeCircleButton(mode: preview.mode, colors: preview.colors, label: card.label)
-            c.isPicked = picked.contains(preview.mode)
-            c.action = { actions.useMode(preview.mode) }
-            circles.append(c)
-            addSubview(c)
+        if let variants {
+            let picker = ThemeVariantPickerView(variants)
+            self.picker = picker
+            addSubview(picker)
+        } else {
+            for preview in card.previews {
+                let c = ThemeCircleButton(mode: preview.mode, colors: preview.colors, label: card.label)
+                c.isPicked = picked.contains(preview.mode)
+                c.action = { actions.useMode(preview.mode) }
+                circles.append(c)
+                addSubview(c)
+            }
         }
-        titleButton.text = card.label
+        let title = variants?.collectionLabel ?? card.label
+        titleButton.text = title
         titleButton.action = actions.use
-        titleButton.setAccessibilityLabel("Use \(card.label) theme")
+        titleButton.setAccessibilityLabel(variants.map { "Use \($0.collectionLabel), \(card.label) variant" } ?? "Use \(card.label) theme")
         addSubview(titleButton)
         func icon(_ name: IconName, _ label: String, _ tip: String, _ run: (@MainActor @Sendable () -> Void)?, _ variant: ButtonView.Variant = .ghost) {
             guard let run else { return }
             let b = ButtonView(nil, icon: name, variant: variant, size: .iconXs)
-            b.setAccessibilityLabel("\(label) \(card.label)")
+            b.setAccessibilityLabel(label)
             b.action = run
             TooltipController.attach(to: b, text: tip)
             buttons.append(b)
             addSubview(b)
         }
-        icon(.copy, "Duplicate", "Duplicate theme", actions.duplicate)
-        icon(.penLine, "Edit", "Edit theme", actions.edit)
-        icon(.upload, "Export", "Export theme file", actions.export)
-        icon(.trash2, "Remove", "Remove theme", actions.remove, .ghostDestructive)
+        icon(.copy, "Duplicate \(card.label)", "Duplicate theme", actions.duplicate)
+        icon(.penLine, "Edit \(card.label)", "Edit theme", actions.edit)
+        icon(.upload, "Export \(card.label)", "Export theme file", actions.export)
+        icon(.trash2, variants.map { "Remove themes from \($0.collectionLabel)" } ?? "Remove \(card.label)",
+             variants == nil ? "Remove theme" : "Remove themes", actions.remove, .ghostDestructive)
         action = actions.use
-        TooltipController.attach(to: self, text: card.previews.count > 1 ? "Use for both light and dark" : "Use for \(card.previews[0].mode.rawValue) mode only")
+        TooltipController.attach(to: self, text: variants != nil ? "Use the first variants for light and dark"
+            : card.previews.count > 1 ? "Use for both light and dark" : "Use for \(card.previews[0].mode.rawValue) mode only")
         setAccessibilityRole(.group)
-        setAccessibilityLabel(card.label)
+        setAccessibilityLabel(title)
         restyle()
     }
 
@@ -421,6 +458,8 @@ final class ThemeLibraryCardView: ControlView {
     override func layout() {
         super.layout()
         decoration.layout(boxSize: bounds.size)
+        // `relative h-20` inside the 1pt border.
+        picker?.frame = NSRect(x: 1, y: 1, width: bounds.width - 2, height: 80)
         let total = CGFloat(circles.count) * 68 + CGFloat(max(0, circles.count - 1)) * 10
         var x = (bounds.width - total) / 2
         for c in circles {
@@ -462,6 +501,10 @@ final class ThemeCardGridView: DSView, SettingsGroupRow {
     var cards: [ThemeLibraryCardView] = [] {
         didSet {
             for card in cards {
+                // A collection card rebuilt after picking a variant keeps its fan open under the pointer.
+                if let picker = card.picker, let old = oldValue.first(where: { $0.picker?.collectionId == picker.collectionId })?.picker {
+                    picker.setOpen(old.openMode, animated: false)
+                }
                 guard let old = oldValue.first(where: { $0.card.id == card.card.id }) else { continue }
                 for circle in card.circles {
                     if let previous = old.circles.first(where: { $0.mode == circle.mode }) { circle.ball.adoptPicture(from: previous.ball) }

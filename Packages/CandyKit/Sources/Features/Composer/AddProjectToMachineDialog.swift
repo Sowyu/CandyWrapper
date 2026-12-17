@@ -41,13 +41,27 @@ public enum AddProjectToMachineDialog {
     @discardableResult
     public static func present(in window: NSWindow, source: Source, targets: [AddProjectToMachine.Target], initialTargetId: String?,
                                defaultDestination: @escaping @MainActor (AddProjectToMachine.Target) -> String,
-                               listFiles: (@MainActor () async throws -> (files: [AddProjectToMachine.IgnoredFile], truncated: Bool))?,
+                               listFiles: (@MainActor (_ query: String?) async throws -> (files: [AddProjectToMachine.IgnoredFile], truncated: Bool))?,
+                               searchesFiles: Bool = false,
                                submit: @escaping @MainActor (Submission) async throws -> Void) -> ModalHost {
         let dialog = DialogView(title: "Add to another machine",
                                 message: "Clone \(source.displayName) and bring the local files git does not track.")
         dialog.maxWidth = 576 // `sm:max-w-xl`
         let form = AddProjectToMachineForm(source: source, targets: targets, initialTargetId: initialTargetId,
-                                           defaultDestination: defaultDestination, listsFiles: listFiles != nil)
+                                           defaultDestination: defaultDestination, listsFiles: listFiles != nil,
+                                           searchesFiles: listFiles != nil && searchesFiles)
+        // `ignoredFileSearch` servers filter by path before their 200-file cap, so a search finds files past it.
+        form.onSearch = { [weak form] query in
+            guard let listFiles else { return }
+            Task { @MainActor [weak form] in
+                do {
+                    let result = try await listFiles(query)
+                    form?.searchLoaded(query, files: result.files, truncated: result.truncated)
+                } catch {
+                    form?.searchFailed(query, (error as? LocalizedError)?.errorDescription ?? "Could not list ignored files.")
+                }
+            }
+        }
         dialog.panelContent = [form]
         let cancel = ButtonView("Cancel", variant: .outline)
         let clone = ButtonView("")
@@ -90,7 +104,7 @@ public enum AddProjectToMachineDialog {
         if let listFiles {
             Task { @MainActor [weak form] in
                 do {
-                    let result = try await listFiles()
+                    let result = try await listFiles(nil)
                     form?.filesLoaded(result.files, truncated: result.truncated)
                 } catch {
                     form?.filesFailed((error as? LocalizedError)?.errorDescription ?? "Could not list ignored files.")
@@ -111,14 +125,34 @@ final class AddProjectToMachineForm: DSView {
     private let targets: [AddProjectToMachine.Target]
     private let defaultDestination: @MainActor (AddProjectToMachine.Target) -> String
     private let listsFiles: Bool
+    private let searchesFiles: Bool
+    /// Asks for the files matching a query; the answer comes back through `searchLoaded`.
+    var onSearch: ((String) -> Void)?
     private(set) var target: AddProjectToMachine.Target?
     private var proto: AddProjectToMachine.CloneProtocol?
     private var pathOverride: String?
-    private var files: [AddProjectToMachine.IgnoredFile] = []
-    private var truncated = false
-    private var filesState: FilesState = .loading
+    /// The unfiltered listing, which the default picks and the count come from.
+    private var allFiles: [AddProjectToMachine.IgnoredFile] = []
+    private var allTruncated = false
+    private var allState: FilesState = .loading
     enum FilesState: Equatable { case loading, loaded, failed(String) }
-    private var picked: Set<String>?
+    /// What the search box holds, and the trimmed query sent 120 ms after typing stops (`useDebouncedValue`).
+    private var query = ""
+    private var sentQuery = ""
+    private var debounce: DispatchWorkItem?
+    private var searched: (query: String, files: [AddProjectToMachine.IgnoredFile], truncated: Bool, state: FilesState)?
+    private var searching: Bool { searchesFiles && !sentQuery.isEmpty }
+    private var current: (files: [AddProjectToMachine.IgnoredFile], truncated: Bool, state: FilesState) {
+        guard searching else { return (allFiles, allTruncated, allState) }
+        guard let searched, searched.query == sentQuery else { return ([], false, .loading) }
+        return (searched.files, searched.truncated, searched.state)
+    }
+    /// The shown files.
+    private var files: [AddProjectToMachine.IgnoredFile] { current.files }
+    private var truncated: Bool { current.truncated }
+    /// Keyed by path with the file kept, so picks made under one search survive the next.
+    private var picked: [String: AddProjectToMachine.IgnoredFile]?
+    private let search = InputView(placeholder: "Search ignored files", size: .sm)
     var submitting = false
     var error: String? { didSet { errorText.text = error ?? ""; errorText.isHidden = error == nil; changed() } }
 
@@ -163,11 +197,12 @@ final class AddProjectToMachineForm: DSView {
     }
 
     init(source: AddProjectToMachineDialog.Source, targets: [AddProjectToMachine.Target], initialTargetId: String?,
-         defaultDestination: @escaping @MainActor (AddProjectToMachine.Target) -> String, listsFiles: Bool) {
+         defaultDestination: @escaping @MainActor (AddProjectToMachine.Target) -> String, listsFiles: Bool, searchesFiles: Bool = false) {
         self.source = source
         self.targets = targets
         self.defaultDestination = defaultDestination
         self.listsFiles = listsFiles
+        self.searchesFiles = searchesFiles
         target = targets.first { $0.environmentId == initialTargetId } ?? targets.first
         proto = AddProjectToMachine.cloneUrlProtocol(source.remoteUrl)
         sourceIcon = IconView(definition: EnvironmentMachineIcon.definition(source.machine), size: 14)
@@ -210,8 +245,21 @@ final class AddProjectToMachineForm: DSView {
         folder.onSubmit = { [weak self] in self?.onSubmit?() }
         allButton.action = { [weak self] in
             guard let self else { return }
-            self.picked = AddProjectToMachine.toggleAll(self.files, selected: self.selected)
+            self.picked = AddProjectToMachine.toggleShown(self.files, selected: self.selected)
             self.syncFiles()
+        }
+        search.setAccessibilityLabel("Search ignored files")
+        search.setAccessibilityRole(.textField)
+        search.setAccessibilitySubrole(.searchField)
+        search.onChange = { [weak self] text in self?.queryChanged(text) }
+        // Enter would otherwise submit the clone.
+        search.onSubmit = {}
+        // Esc clears a search and keeps the dialog open (98f2a92fc1); with nothing typed it closes the dialog.
+        search.takesEscape = { [weak self] in
+            guard let self, !self.query.isEmpty else { return false }
+            self.search.text = ""
+            self.queryChanged("")
+            return true
         }
         listBox.host = listFrame
         listFrame.layer?.addSublayer(listBox)
@@ -229,7 +277,7 @@ final class AddProjectToMachineForm: DSView {
         for v in [sourceIcon, sourceLabel, sourcePath, arrowTop, arrowLine, arrowHead, arrowBottom, targetSelect, targetIcon, targetLabel, targetPath,
                   cloneLabel, protocolToggle, urlLabel, folderLabel, folder] as [NSView] { addSubview(v) }
         if listsFiles {
-            for v in [filesLabel, summary, allButton, status, listFrame, truncatedNote, footnote] as [NSView] { addSubview(v) }
+            for v in [filesLabel, summary, allButton, search, status, listFrame, truncatedNote, footnote] as [NSView] { addSubview(v) }
         }
         addSubview(errorText)
         restyle()
@@ -240,7 +288,43 @@ final class AddProjectToMachineForm: DSView {
 
     // MARK: State
 
-    private var selected: Set<String> { picked ?? AddProjectToMachine.defaultSelection(files) }
+    private var selected: [String: AddProjectToMachine.IgnoredFile] {
+        if let picked { return picked }
+        let defaults = AddProjectToMachine.defaultSelection(allFiles)
+        return Dictionary(allFiles.filter { defaults.contains($0.path) }.map { ($0.path, $0) }) { a, _ in a }
+    }
+
+    private var showsSearch: Bool { searchesFiles && (allTruncated || !query.isEmpty) }
+
+    private func queryChanged(_ text: String) {
+        query = String(text.prefix(256))
+        debounce?.cancel()
+        let send = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            sentQuery = query.trimmingCharacters(in: .whitespaces)
+            if searching, searched?.query != sentQuery {
+                searched = nil
+                onSearch?(sentQuery)
+            }
+            syncFiles()
+        }
+        debounce = send
+        if text.isEmpty { send.perform() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: send) }
+        syncFiles()
+    }
+
+    /// A search's answer; one for a query that changed since is dropped.
+    func searchLoaded(_ query: String, files: [AddProjectToMachine.IgnoredFile], truncated: Bool) {
+        guard query == sentQuery else { return }
+        searched = (query, files, truncated, .loaded)
+        syncFiles()
+    }
+
+    func searchFailed(_ query: String, _ message: String) {
+        guard query == sentQuery else { return }
+        searched = (query, [], false, .failed(message))
+        syncFiles()
+    }
 
     private var sshUrl: String? { AddProjectToMachine.cloneUrl(source.remoteUrl, for: .ssh) }
     private var httpsUrl: String? { AddProjectToMachine.cloneUrl(source.remoteUrl, for: .https) }
@@ -250,7 +334,7 @@ final class AddProjectToMachineForm: DSView {
 
     /// Submitting before the file list loads would quietly skip the default env copies
     /// (AddProjectToMachineDialog.tsx:120-125).
-    var unavailable: Bool { target == nil || (listsFiles && filesState == .loading) }
+    var unavailable: Bool { target == nil || (listsFiles && allState == .loading) }
 
     /// The request, or nil after showing why there is none.
     func submission() -> AddProjectToMachineDialog.Submission? {
@@ -258,19 +342,18 @@ final class AddProjectToMachineForm: DSView {
         let path = destinationPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { error = "Choose a folder on the other machine."; return nil }
         error = nil
-        let picks = selected
-        return .init(target: target, remoteUrl: remoteUrl, destinationPath: path, files: files.filter { picks.contains($0.path) }.map(\.path))
+        return .init(target: target, remoteUrl: remoteUrl, destinationPath: path, files: selected.keys.sorted())
     }
 
     func filesLoaded(_ files: [AddProjectToMachine.IgnoredFile], truncated: Bool) {
-        self.files = files
-        self.truncated = truncated
-        filesState = .loaded
+        allFiles = files
+        allTruncated = truncated
+        allState = .loaded
         syncFiles()
     }
 
     func filesFailed(_ message: String) {
-        filesState = .failed(message)
+        allState = .failed(message)
         syncFiles()
     }
 
@@ -302,18 +385,20 @@ final class AddProjectToMachineForm: DSView {
 
     private func syncFiles() {
         let picks = selected
+        let (files, truncated, filesState) = current
         arrowBottom.text = AddProjectToMachine.filesCaption(picks.count)
         let copyable = files.filter { !$0.tooLarge }
         summary.isHidden = copyable.isEmpty
         allButton.isHidden = copyable.isEmpty
-        summary.text = AddProjectToMachine.selectionSummary(files, selected: picks)
-        allButton.title = picks.count == copyable.count ? "None" : "All"
+        summary.text = AddProjectToMachine.selectionSummary(picks, total: allFiles.count)
+        allButton.title = copyable.allSatisfy { picks[$0.path] != nil } ? "None" : "All"
+        search.isHidden = !showsSearch
         switch filesState {
         case .failed(let message):
             status.text = message
             status.color = Themed.color(\.destructiveForeground)
         case .loaded where files.isEmpty:
-            status.text = "No ignored files to copy."
+            status.text = searching ? "No ignored files match." : "No ignored files to copy."
             status.color = Themed.color(\.contrastMutedForeground)
         case .loading:
             status.text = "Finding ignored files\u{2026}"
@@ -331,7 +416,7 @@ final class AddProjectToMachineForm: DSView {
                 row.onToggle = { [weak self] on in
                     guard let self else { return }
                     var next = self.selected
-                    if on { next.insert(file.path) } else { next.remove(file.path) }
+                    if !on { next[file.path] = nil } else if next.count < AddProjectToMachine.copiedFilesMaxCount { next[file.path] = file }
                     self.picked = next
                     self.syncFiles()
                 }
@@ -339,9 +424,9 @@ final class AddProjectToMachineForm: DSView {
                 return row
             }
         }
-        for row in rows { row.checked = picks.contains(row.file.path) }
+        for row in rows { row.checked = picks[row.file.path] != nil }
         truncatedNote.isHidden = !truncated
-        truncatedNote.text = "Showing the first \(files.count) files."
+        truncatedNote.text = "Showing the first \(files.count) files." + (searchesFiles ? " Search to find the rest." : "")
         changed()
     }
 
@@ -437,6 +522,10 @@ final class AddProjectToMachineForm: DSView {
             }
             put(filesLabel, NSRect(x: 0, y: y + 4, width: max(0, x), height: 16))
             y += 24 + 6
+            if !search.isHidden {
+                put(search, NSRect(x: 0, y: y, width: w, height: 28))
+                y += 28 + 6
+            }
             if listFrame.isHidden {
                 put(status, NSRect(x: 0, y: y, width: w, height: 16))
                 y += 16

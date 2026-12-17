@@ -30,6 +30,10 @@ public enum PDFFind {
     public static func includes(_ text: String, _ query: String) -> Bool {
         let needle = fold(query).replacing(spaces, with: " ")
         guard !needle.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        // pdfLayout.ts: an ASCII page with no hyphen wrap skips the fold and regex passes.
+        if !needle.contains(" "), text.utf8.allSatisfy({ $0 < 0x80 }), !text.contains("-\n") {
+            return text.lowercased().contains(needle)
+        }
         var page = fold(text)
         page = page.replacing(letterHyphen) { "\($0.output[1].substring ?? "")" }
         page = page.replacing(cjkWrap) { "\($0.output[1].substring ?? "")" }

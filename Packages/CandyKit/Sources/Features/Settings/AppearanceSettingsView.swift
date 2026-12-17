@@ -105,7 +105,8 @@ public final class AppearanceSettingsView: SettingsPageBase {
             let custom = lib.customThemes + lib.environmentThemes.filter { theme in !lib.customThemes.contains { $0.id == theme.id } }
             let next = ThemeGridContent(picked: [self.ringed(nil)] + (Self.gridBuiltIns + custom).map { self.ringed($0.id) },
                                         custom: custom.map(ThemeCardDefinition.init), accent: ThemeRuntime.ditherAccent.id,
-                                        redesign: Self.ordered(lib.redesignAppearances))
+                                        redesign: Self.ordered(lib.redesignAppearances),
+                                        collections: custom.map { $0.collection?.id }, variants: self.collectionVariant)
             guard next != shown, let grid else { return }
             shown = next
             grid.cards = self.themeCards(custom)
@@ -156,6 +157,9 @@ public final class AppearanceSettingsView: SettingsPageBase {
         var accent = ""
         /// The appearances Redesign paints, which take the cards' rings away.
         var redesign: [ThemeAppearance] = []
+        /// Each card's collection and each collection card's shown variant.
+        var collections: [String?] = []
+        var variants: [String: Int] = [:]
     }
 
     /// The themes under Redesign. Redesign has no card here, on or off: the notice above the grid says it is on and
@@ -173,19 +177,79 @@ public final class AppearanceSettingsView: SettingsPageBase {
                 use: { lib.keepingRedesign { lib.setTheme(theme.id) } }, useMode: { a in lib.keepingRedesign { lib.assignHalf(a, theme.id) } },
                 duplicate: { editor.open(.init(editingThemeId: nil, seedThemeId: theme.id, seedName: "\(theme.label) copy", initialAppearance: appearance)) })))
         }
-        for theme in custom {
-            var actions = ThemeLibraryCardView.Actions(
+        let saved = lib.customThemes
+        func actions(_ theme: ThemeDefinition, group: [ThemeDefinition]) -> ThemeLibraryCardView.Actions {
+            ThemeLibraryCardView.Actions(
                 use: { lib.keepingRedesign { lib.use(theme) } }, useMode: { a in lib.keepingRedesign { lib.assignHalf(a, theme.id) } },
                 duplicate: { editor.open(.init(editingThemeId: nil, seedThemeId: theme.id, seedName: "\(theme.label) copy", initialAppearance: appearance)) },
                 edit: { editor.open(.init(editingThemeId: theme.id, seedThemeId: nil, seedName: nil, initialAppearance: appearance)) },
                 export: { [weak self] in self?.exportTheme(theme) },
-                remove: { [weak self] in self?.confirmRemoveTheme(theme) })
-            if !lib.customThemes.contains(where: { $0.id == theme.id }) {
-                actions.edit = nil; actions.export = nil; actions.remove = nil
+                remove: { [weak self] in self?.confirmRemoveTheme(theme, collection: group) })
+        }
+        // Published themes the user hasn't saved come first (ThemeSettings.tsx:815-842), with no edit, export or remove.
+        for theme in custom where !saved.contains(where: { $0.id == theme.id }) {
+            var a = actions(theme, group: [theme])
+            a.edit = nil; a.export = nil; a.remove = nil
+            cards.append(ThemeLibraryCardView(card: ThemeCardDefinition(theme), picked: ringed(theme.id), actions: a))
+        }
+        for group in Self.collectionGroups(saved) {
+            guard group.count > 1, let collection = group[0].collection else {
+                cards.append(ThemeLibraryCardView(card: ThemeCardDefinition(group[0]), picked: ringed(group[0].id), actions: actions(group[0], group: group)))
+                continue
             }
-            cards.append(ThemeLibraryCardView(card: ThemeCardDefinition(theme), picked: ringed(theme.id), actions: actions))
+            cards.append(collectionCard(group, collection: collection, actions: actions))
         }
         return cards
+    }
+
+    /// `customThemeCollections` (ThemeSettings.tsx:757-770): saved themes grouped by collection, in first-seen order.
+    static func collectionGroups(_ themes: [ThemeDefinition]) -> [[ThemeDefinition]] {
+        var order: [String] = [], groups: [String: [ThemeDefinition]] = [:]
+        for theme in themes {
+            let key = theme.collection.map { "collection:\($0.id)" } ?? "theme:\(theme.id)"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(theme)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    /// The variant each collection card shows, by collection id: `CustomThemeCollectionCard`'s `variantIndex`.
+    private var collectionVariant: [String: Int] = [:]
+
+    /// `CustomThemeCollectionCard` (ThemeSettings.tsx:462-527): the card's buttons act on the shown variant; the card
+    /// itself uses the first light and first dark variants.
+    private func collectionCard(_ themes: [ThemeDefinition], collection: ThemeDefinition.Collection,
+                                actions: (ThemeDefinition, [ThemeDefinition]) -> ThemeLibraryCardView.Actions) -> ThemeLibraryCardView {
+        let lib = self.themes
+        let active = themes.firstIndex { !ringed($0.id).isEmpty } ?? 0
+        let index = min(collectionVariant[collection.id] ?? active, themes.count - 1)
+        let theme = themes[index]
+        var a = actions(theme, themes)
+        let firstLight = themes.first { $0.modes.contains(.light) }, firstDark = themes.first { $0.modes.contains(.dark) }
+        a.use = { [weak self] in
+            lib.keepingRedesign {
+                lib.batch {
+                    if let firstLight { lib.assignHalf(.light, firstLight.id) }
+                    if let firstDark { lib.assignHalf(.dark, firstDark.id) }
+                }
+            }
+            self?.collectionVariant[collection.id] = 0
+            self?.binder.refresh()
+        }
+        let labels = ThemeVariantNavigation.variantLabels(themes.map(\.label))
+        let nav = ThemeVariantNavigation(
+            collectionId: collection.id,
+            collectionLabel: collection.label,
+            options: themes.enumerated().flatMap { i, variant in
+                ThemeCardDefinition(variant).previews.map { .init(themeIndex: i, label: labels[i], activeModes: ringed(variant.id), preview: $0) }
+            },
+            onSelectAndUse: { [weak self] i, mode in
+                guard i < themes.count else { return }
+                self?.collectionVariant[collection.id] = i
+                lib.keepingRedesign { lib.assignHalf(mode, themes[i].id) }
+                self?.binder.refresh()
+            })
+        return ThemeLibraryCardView(card: ThemeCardDefinition(theme), picked: ringed(theme.id), actions: a, variants: nav)
     }
 
     /// "Create theme" starts from the theme on screen for the current appearance.
@@ -236,30 +300,47 @@ public final class AppearanceSettingsView: SettingsPageBase {
             let title = imported.count == 1 ? "\(first.label) \(verb)" : "\(imported.count) themes \(verb)"
             self.context.toast?(title, imported.map(\.label).joined(separator: ", "), .success)
         }
-        dialog.confirmUpdate = { [weak self] name, answer in
+        dialog.confirmUpdate = { [weak dialog] name, answer in
             let alert = DialogView(kind: .alertDialog, title: "Update “\(name)”?",
                                    message: "This replaces its installed variants, including any local edits. Variants no longer in the extension will be removed.")
             let cancel = ButtonView("Cancel", variant: .outline), update = ButtonView("Update theme")
             alert.footerButtons = [cancel, update]
-            guard let host = self?.context.presentDialog?(alert) else { return answer(false) }
+            // The Add a theme dialog holds the page's one modal slot, so the confirm nests over it.
+            guard let window = dialog?.window else { return answer(false) }
+            let host = ModalHost.present(alert, in: window)
             cancel.action = { [weak host] in host?.close(); answer(false) }
             update.action = { [weak host] in host?.close(); answer(true) }
         }
         dialog.window?.makeFirstResponder(dialog.searchField.input)
     }
 
-    /// The single-theme removal dialog (ThemeSettings.tsx:933-1037).
-    private func confirmRemoveTheme(_ theme: ThemeDefinition) {
-        let dialog = DialogView(kind: .alertDialog, title: "Remove “\(theme.label)”?", message: "You can bring it back anytime by importing its JSON file.")
+    /// The removal dialog (ThemeSettings.tsx:965-1043): one theme, or a collection's variants to tick, none ticked.
+    private func confirmRemoveTheme(_ theme: ThemeDefinition, collection: [ThemeDefinition]) {
+        let many = collection.count > 1
+        let label = theme.collection?.label ?? theme.label
+        let dialog = DialogView(kind: .alertDialog, title: many ? "Remove themes from “\(label)”?" : "Remove “\(theme.label)”?",
+                                message: many ? "Select the variants you want to remove. You can restore them by importing the extension again."
+                                    : "You can bring it back anytime by importing its JSON file.")
         let cancel = ButtonView("Cancel", variant: .outline)
-        let remove = ButtonView("Remove theme", variant: .destructive)
+        let remove = ButtonView(many ? "Remove selected" : "Remove theme", variant: .destructive)
+        var ids: Set<String> = many ? [] : [theme.id]
+        if many {
+            remove.isEnabled = false
+            dialog.panelContent = [ThemeRemovalGridView(themes: collection) { [weak remove, weak dialog] picked in
+                ids = picked
+                remove?.isEnabled = !picked.isEmpty
+                remove?.title = picked.isEmpty ? "Remove selected" : "Remove selected (\(picked.count))"
+                dialog?.needsLayout = true
+            }]
+        }
         dialog.footerButtons = [cancel, remove]
         guard let host = context.presentDialog?(dialog) else { return }
         cancel.action = { [weak host] in host?.close() }
         remove.action = { [weak self, weak host] in
+            guard !ids.isEmpty else { return }
             host?.close()
             guard let themes = self?.themes else { return }
-            themes.keepingRedesign { themes.removeThemes([theme.id]) }
+            themes.keepingRedesign { themes.removeThemes(ids) }
         }
     }
 
@@ -497,14 +578,17 @@ public final class AppearanceSettingsView: SettingsPageBase {
         let families = installedFamilies
         Task { [weak picker] in
             let options = await families.value
-            picker?.options = options
+            // The default font comes first, found by its displayed name or by "default" (8cce58541c).
+            picker?.optionKeys = ["default"] + options.map { _ in "" }
+            picker?.optionTrailingDetails = ["default"] + options.map { _ in nil }
+            picker?.options = [defaultFamily] + options
         }
         let input = picker.input
         input.size = .sm
         picker.frame.size = NSSize(width: 176, height: 28)
         picker.onChange = { [weak self, weak picker] i in
             guard let picker else { return }
-            self?.context.writeClient?([family: .string(picker.options[i])])
+            self?.context.writeClient?([family: .string(i == 0 ? "" : picker.options[i])])
         }
         input.frame.size = NSSize(width: 176, height: 28)
         input.setAccessibilityLabel("\(title ?? SettingsSearch.title(id)) family")

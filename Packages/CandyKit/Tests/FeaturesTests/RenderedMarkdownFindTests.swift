@@ -76,6 +76,21 @@ struct RenderedMarkdownFindTests {
         #expect(text.contains("First"))
         #expect(text.contains("Note"))
     }
+
+    /// ChunkedMarkdown.test.ts at 6360 (#50954, #51470, #56323): a piece below the viewport counts file chips by their
+    /// labels, and inline drive paths stay code on a host that can't open them.
+    @Test func findTextCountsFileChipLabels() {
+        let markdown = "See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`."
+        for (drivePaths, expected) in [(false, "See C:\\ci\\src\\app.ts, c:\\x\\app.ts and app.ts."),
+                                       (true, "See app.ts · ci/src, app.ts · c:/x and app.ts · repo/src.")] {
+            let index = MarkdownPiecesIndex.build([markdown], math: false,
+                                                  links: .init(cwd: "/repo", windowsDrivePaths: drivePaths))
+            #expect(index.text[0] == expected)
+        }
+        let home = MarkdownPiecesIndex.build(["Open [~/notes.md](~/notes.md)"], math: false,
+                                             links: .init(cwd: "/home/acme/alice/repo", home: "/home/acme/alice"))
+        #expect(home.text[0] == "Open notes.md")
+    }
 }
 
 @MainActor

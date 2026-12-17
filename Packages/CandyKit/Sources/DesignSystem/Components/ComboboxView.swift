@@ -16,6 +16,14 @@ public final class ComboboxView: DSView {
         }
     }
     public private(set) var selectedIndex: Int?
+    /// Other text each option matches when typed, such as a model id (`CatalogCombobox` filters by name or id).
+    public var optionKeys: [String] = []
+    /// A second line under each option, such as the id of a model whose name differs from it.
+    public var optionDetails: [String?] = []
+    /// Small text at an option's end, like the font picker's "default".
+    public var optionTrailingDetails: [String?] = []
+    /// What the list says when nothing matches.
+    public var emptyText = "No results."
     public let input: InputView
     public final var onChange: (@MainActor (Int) -> Void)?
 
@@ -62,9 +70,10 @@ public final class ComboboxView: DSView {
     }
 
     /// Items matching the input text: case-insensitive substring, base-ui's default `contains` filter.
-    static func filter(_ options: [String], _ query: String) -> [Int] {
+    static func filter(_ options: [String], _ query: String, keys: [String] = []) -> [Int] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return options.indices.filter { q.isEmpty || options[$0].range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let matches = { (s: String) in s.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return options.indices.filter { q.isEmpty || matches(options[$0]) || (keys.indices.contains($0) && matches(keys[$0])) }
     }
 
     private func toggle() {
@@ -76,8 +85,13 @@ public final class ComboboxView: DSView {
     func showList(filter: Bool) {
         guard let host = popupHost else { return }
         filtersList = filter
-        shown = filter ? Self.filter(options, input.text) : Array(options.indices)
-        let items = shown.map { MenuItem(options[$0], kind: .radio($0 == selectedIndex)) }
+        shown = filter ? Self.filter(options, input.text, keys: optionKeys) : Array(options.indices)
+        let items = shown.map { i in
+            var item = MenuItem(options[i], kind: .radio(i == selectedIndex))
+            item.subtitle = optionDetails.indices.contains(i) ? optionDetails[i] : nil
+            item.trailingDetail = optionTrailingDetails.indices.contains(i) ? optionTrailingDetails[i] : nil
+            return item
+        }
         if let list, list.hostPopup.map({ p in host.popups.contains { $0 === p } }) == true {
             list.setItems(items)
             if let p = list.hostPopup { host.reposition(p) }
@@ -85,7 +99,7 @@ public final class ComboboxView: DSView {
             let view = MenuPopupView(items: items, style: kind == .combobox ? .combobox : .autocomplete)
             view.minimumWidth = bounds.width
             view.maximumHeight = 368 // `max-h-[min(var(--available-height),23rem)]`
-            view.emptyText = "No results."
+            view.emptyText = emptyText
             view.onChoose = { [weak self] i in self?.choose(i) }
             // Combobox triggers get no `data-pressed`; focus never leaves the input.
             let popup = host.open(view, trigger: self, placement: .dropdown, pressesTrigger: false, returnsFocus: false)

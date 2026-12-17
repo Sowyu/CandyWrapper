@@ -2032,9 +2032,14 @@ public final class ThreadPanelView: DSView {
             container: canvas.size,
             preview: .init(width: width, position: origin.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) }, source: source),
             padding: viewportWidth < 640 ? 12 : 48, maxChatWidth: ThreadChatWidth.current(dither: false),
-            composerHeight: composerShown && !isDraft ? composer.preferredHeight + 20 : 0,
+            composerHeight: composerShown && !isDraft ? composer.preferredHeight + threadStripHeight + 20 : 0,
             detailsCard: inlineDetails == nil ? nil : details.map(card), findBar: floating)
         return r.frame == nil ? nil : (r, device)
+    }
+
+    /// What the context strip adds under a started thread's composer, in flow above the 20px spacer (ChatView.tsx:4596 at 6360).
+    private var threadStripHeight: CGFloat {
+        !isDraft && showsContextStrip && ClientSettingsStore.shared.current.bool("persistComposerContextStrip") ? 32 : 0
     }
 
     /// `clear`: the room left of Redesign's sheet, `chat` without one.
@@ -2082,7 +2087,7 @@ public final class ThreadPanelView: DSView {
             let heroHeight = hero.height(forWidth: width)
             hero.frame = NSRect(x: x, y: y - (dither ? 6 : 16) - heroHeight, width: width, height: heroHeight)
         } else {
-            y = chatHeight - 20 - height
+            y = chatHeight - 20 - threadStripHeight - height
         }
         composer.frame = NSRect(x: x, y: y, width: width, height: height)
         composer.isHidden = !composerShown || chat == 0
@@ -2228,7 +2233,7 @@ public final class ThreadPanelView: DSView {
         let stackCap = bannerStack.hasStack ? (ComposerDesign.uses3814(dark: effectiveAppearance.isDark) ? bannerStack.height(width: bannerWidth) : ComposerBannerStackView.peekHeight) : 0
         let approvalsHeight = placeChildApprovals(shown: docked, x: bannerX, width: bannerWidth, bottom: top - stackCap)
         let above = max(y - top + stackCap + approvalsHeight, badgeShown ? stashBadge.preferredHeight - overlap : 0)
-        let inset = docked ? 8 + above + height + 20 : 0
+        let inset = docked ? 8 + above + height + threadStripHeight + 20 : 0
         if timeline.bottomInset != inset {
             timeline.bottomInset = inset
             // The drawer's cap counts the composer, measured here after the drawer was placed.

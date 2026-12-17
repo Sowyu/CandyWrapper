@@ -28,6 +28,7 @@ final class WorkflowInboxView: DSView {
     /// The detail run's steps (`workflows.get`), nil while they load.
     var detail: WorkflowRunDetail? { didSet { if detail != oldValue { rebuildDetail() } } }
     var detailError: String? { didSet { if detailError != oldValue { rebuildDetail() } } }
+    var unlistedParent: WorkflowRun? { didSet { if unlistedParent != oldValue { rebuildDetail() } } }
     var canAnswer = true { didSet { if canAnswer != oldValue { rebuildDetail() } } }
     var ownSessionId: String?
     var agentModel: ((WorkflowThreadTarget) -> WorkflowAgentModel?)?
@@ -442,7 +443,9 @@ final class WorkflowInboxView: DSView {
         feed.hidesQuestions = context != nil
         feed.ownSessionId = ownSessionId
         feed.agentModel = agentModel
-        feed.set(node: node, parent: node?.run.parentRunId.flatMap { model.nodeById[$0]?.run }, detail: matchingDetail(row.runId),
+        let parentId = node?.run.parentRunId
+        let parent = parentId.flatMap { model.nodeById[$0]?.run } ?? (unlistedParent?.runId == parentId ? unlistedParent : nil)
+        feed.set(node: node, parent: parent, detail: matchingDetail(row.runId),
                  error: detailError, notHere: false, nowMs: clock())
     }
 

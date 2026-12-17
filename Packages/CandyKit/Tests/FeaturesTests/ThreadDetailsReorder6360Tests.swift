@@ -29,4 +29,20 @@ struct ThreadDetailsReorder6360Tests {
         card.layoutSubtreeIfNeeded()
         #expect(card.openIn.frame.minY < card.branch.frame.minY && card.branch.frame.minY < card.runContext.frame.minY)
     }
+
+    /// VoiceOver's Move up and Move down step past the next shown block and stop at the ends.
+    @Test func gripActionsMoveOnePlace() {
+        let saved = ClientSettingsStore.shared.current["threadDetailsOrder"]
+        defer { ClientSettingsStore.shared.update(["threadDetailsOrder": saved]) }
+        ClientSettingsStore.shared.update(["threadDetailsOrder": .array([])])
+        let card = ThreadDetailsCardView(frame: NSRect(x: 0, y: 0, width: ThreadDetailsCardView.width, height: 600))
+        card.showsOpenIn = true
+        card.layoutSubtreeIfNeeded()
+        #expect(!card.moveBlock("environment", by: -1))
+        #expect(card.moveBlock("openIn", by: -1))
+        card.layoutSubtreeIfNeeded()
+        #expect(card.openIn.frame.minY < card.runContext.frame.minY || card.openIn.frame.minY < card.workspace.frame.minY)
+        #expect(card.moveBlock("openIn", by: 1))
+        #expect(ThreadDetailsItems.Order.isDefault(card.order))
+    }
 }

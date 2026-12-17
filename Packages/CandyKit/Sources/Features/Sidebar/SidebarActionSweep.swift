@@ -8,8 +8,9 @@ import T3Store
 /// release there applies nothing.
 extension SidebarListView {
     /// `resolveSidebarSweepKeys` (Sidebar.logic.ts:481-491 at 6347).
-    static func sweepIds(_ order: [ThreadId], from origin: ThreadId, to target: ThreadId,
-                         canApply: (ThreadId) -> Bool) -> [ThreadId] {
+    /// The pull request list's close sweep uses it too.
+    nonisolated static func sweepIds<Key: Equatable>(_ order: [Key], from origin: Key, to target: Key,
+                                                     canApply: (Key) -> Bool) -> [Key] {
         guard let a = order.firstIndex(of: origin), let b = order.firstIndex(of: target) else { return [] }
         return order[min(a, b)...max(a, b)].filter(canApply)
     }

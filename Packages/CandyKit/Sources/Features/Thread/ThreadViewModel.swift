@@ -95,6 +95,8 @@ public final class ThreadViewModel {
     public var windowsHost = false
     /// The thread server's address: thread routes on it open inside the app (ChatMarkdown.tsx at 6360, e67464b51d).
     public var serverOrigin: String?
+    /// The host's home folder, which `~/` file links name (6360, #56165).
+    public var homeDirectory: String?
     /// File chip clicks in messages (`MarkdownView.onOpenFile`); nil shows the chip's copy menu.
     public var openFile: ((FileLinkMeta, _ inEditor: Bool) -> Void)?
     /// "Run in terminal" on shell code blocks in finished assistant answers (ChatView.tsx:5105-5116, 11385).

@@ -323,6 +323,7 @@ final class UserMessageRowView: TimelineRowView {
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
         markdown.windowsDrivePaths = context.model?.windowsDrivePaths
+        markdown.homeDirectory = context.model?.homeDirectory
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
@@ -888,6 +889,7 @@ final class AssistantMessageRowView: TimelineRowView {
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
         markdown.windowsDrivePaths = context.model?.windowsDrivePaths
+        markdown.homeDirectory = context.model?.homeDirectory
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile
@@ -1197,6 +1199,7 @@ final class PlanRowView: TimelineRowView {
         markdown.inlineSkills = context.model?.inlineSkills ?? []
         markdown.cwd = context.markdownCwd
         markdown.windowsDrivePaths = context.model?.windowsDrivePaths
+        markdown.homeDirectory = context.model?.homeDirectory
         markdown.offersOpenInDiff = !context.guest
         markdown.audioPlayback = context.model?.audioPlayback
         markdown.onOpenFile = context.model?.openFile

@@ -190,6 +190,8 @@ public final class PullRequestSummaryView: DSView {
     var onPickLabels: ((NSView) -> Void)? { get { meta.onPickLabels } set { meta.onPickLabels = newValue } }
     /// The description editor's Save (`pullRequests.update` with `body`).
     var onSaveBody: ((String) -> Void)? { get { markdown.onSave } set { markdown.onSave = newValue } }
+    /// Signs host media the description embeds (`github-media`).
+    var signMedia: ((String) async -> URL?)? { get { markdown.signMedia } set { markdown.signMedia = newValue } }
     /// A comment rewritten (`pullRequests.updateComment`).
     var onSaveComment: ((PullRequestComment, String) -> Void)? { get { commentList.onSave } set { commentList.onSave = newValue } }
     /// A reaction pressed on a comment: (comment id, content, reacted, the bar to tell of a refusal).
@@ -630,6 +632,9 @@ final class CommentsItem: DSView, StackItem {
                                addsToChat: onAddToChat != nil && !reply && PullRequestDetailLogic.chatSubject(c, d),
                                lineBreaks: PullRequestDetailLogic.hardLineBreaks(d.provider), emoji: d.provider == "github")
         card.onAddToChat = { [weak self] in self?.onAddToChat?(c.id) }
+        card.linkAuthor(PullRequestDetailLogic.authorProfileURL(c.author, provider: d.provider, repositoryURL: d.url)) { [weak self] url in
+            self?.onOpenURL?(url)
+        }
         // A rebuilt list keeps the cards the reader opened (T3 keys them by detail and comment).
         card.onResize = { [weak self, weak card] in
             guard let self, let card else { return }
@@ -828,9 +833,16 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
     var onEdit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onSave: ((String) -> Void)?
+    /// Links the author to `url`, opened through `open` so "Open links in" applies (#43015); nil leaves plain text.
+    func linkAuthor(_ url: String?, open: @escaping (String) -> Void) {
+        loginLink.onClick = url.map { u in { open(u) } }
+        loginLink.setAccessibilityLabel(url == nil ? nil : "Open \(login.text)'s profile")
+    }
     private let headFill = CALayer()
     private let avatar = PullRequestAvatarView()
+    /// The author, a link to their profile where the host has one (6360 PullRequestSummaryTab.tsx:137-146).
     private let login = LabelView("", font: DSFont.ui(12, weight: .medium))
+    private lazy var loginLink = LabelLinkTarget(login)
     private let time = LabelView("", font: DSFont.ui(12))
     private let state = LabelView("", font: DSFont.ui(12))
     /// The author line is a heading for VoiceOver: `<h2>` in the Summary and Timeline, `<h3>` in the issue
@@ -913,6 +925,7 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
             state.text = path
         }
         for l in [login, time, state] { l.lineHeight = 16; addSubview(l) }
+        addSubview(loginLink)
         addSubview(avatar)
         heading.label = [login.text, time.text, state.text].filter { !$0.isEmpty }.joined(separator: ", ")
         login.setAccessibilityElement(false)
@@ -1000,6 +1013,7 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         var x: CGFloat = 34
         let lw = ceil(login.textWidth) + 1
         login.frame = NSRect(x: x, y: 11, width: lw, height: 16); x += lw + 8
+        loginLink.frame = login.frame
         let tw = ceil(time.textWidth) + 1
         time.frame = NSRect(x: x, y: 11, width: tw, height: 16); x += tw + 8
         if let internalBadge, internalNote {
@@ -1033,6 +1047,7 @@ final class CommentCard: DSView, StackItem, FocusWithinObserver {
         avatar.frame = NSRect(x: x, y: top + 4, width: 16, height: 16); x += 16 + 6
         let lw = ceil(login.textWidth) + 1
         login.frame = NSRect(x: x, y: top + 4, width: lw, height: 16); x += lw + 8
+        loginLink.frame = login.frame
         let tw = ceil(time.textWidth) + 1
         time.frame = NSRect(x: x, y: top + 4, width: tw, height: 16); x += tw + 8
         heading.frame = NSRect(x: 13, y: top + 4, width: max(0, time.frame.maxX - 13), height: 16)
@@ -1703,7 +1718,8 @@ final class ReviewThreadRow: DSView, StackItem {
 /// The Description section (PullRequestSummaryTab.tsx:826-865): the Markdown with the pencil beside it
 /// where the reader may rewrite it, or the editor (`allowEmpty`: saving nothing clears it).
 final class PullRequestDescriptionItem: DSView, StackItem, FocusWithinObserver {
-    let view = MarkdownView()
+    let view = PullRequestBodyView()
+    var signMedia: ((String) async -> URL?)? { get { view.signMedia } set { view.signMedia = newValue } }
     /// The pencil fades in while the section body (`div.group`, PullRequestSummaryTab.tsx:827) is hovered.
     private var hover: HoverGroup?
     private var focusWithin = false
@@ -1726,6 +1742,7 @@ final class PullRequestDescriptionItem: DSView, StackItem, FocusWithinObserver {
         editButton.alphaValue = 0
         addSubview(editButton)
         hover = HoverGroup(self) { [weak self] _ in self?.revealEdit() }
+        view.onHeightChange = { [weak self] in self?.onResize?() }
     }
 
     func set(_ d: PullRequestDetail) {

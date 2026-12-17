@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import ImageIO
+import WebKit
 
 /// A Jupyter notebook drawn natively (NotebookPreview.tsx at 6347): the cell count, language and size, the
 /// "saved outputs only" notice, then each cell in a bordered section, 20 at a time. The file parses off the main
@@ -19,7 +20,7 @@ final class NotebookFileView: DSView {
     private var task: Task<Void, Never>?
     private let sizeBytes: Int
 
-    init(text: String, sizeBytes: Int) {
+    init(text: String, sizeBytes: Int, allowLarge: Bool = false) {
         self.sizeBytes = sizeBytes
         super.init(frame: .zero)
         status.lineHeight = 16
@@ -28,12 +29,15 @@ final class NotebookFileView: DSView {
         scroll.useT3Scrollbars(.overlay)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(mountVisibleOutputs), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
         [scroll, status, notice].forEach(addSubview)
         [empty, more].forEach { $0.isHidden = true; document.addSubview($0) }
         more.action = { [weak self] in self?.showMore() }
         task = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> Result<Notebook, Notebook.Failure> in
-                do throws(Notebook.Failure) { return .success(try Notebook.open(Data(text.utf8))) } catch { return .failure(error) }
+                do throws(Notebook.Failure) { return .success(try Notebook.open(Data(text.utf8), allowLarge: allowLarge)) } catch { return .failure(error) }
             }.value
             guard !Task.isCancelled, let self else { return }
             switch result {
@@ -99,6 +103,15 @@ final class NotebookFileView: DSView {
             y += size.height + 20
         }
         document.frame = NSRect(x: 0, y: 0, width: w, height: max(scroll.frame.height, y + 4))
+        mountVisibleOutputs()
+    }
+
+    /// HTML outputs get their frame once they come within 800 px of the viewport, as T3 mounts them on sight.
+    @objc private func mountVisibleOutputs() {
+        let near = document.visibleRect.insetBy(dx: 0, dy: -800)
+        for cell in cells where cell.frame.intersects(near) {
+            for output in cell.htmlOutputs where output.convert(output.bounds, to: document).intersects(near) { output.wanted = true }
+        }
     }
 
     override func updateLayer() {
@@ -153,6 +166,15 @@ final class NotebookCellView: DSView {
                 let view = NotebookOutputText(text)
                 addSubview(view)
                 outputs.append((view, border))
+            case .html(let html):
+                let view = NotebookHTMLOutput(html, name: "Cell \(number) HTML output")
+                view.onHeight = { [weak self] in
+                    var up = self?.superview
+                    while let next = up, !(next is NotebookFileView) { up = next.superview }
+                    up?.needsLayout = true
+                }
+                addSubview(view)
+                outputs.append((view, border))
             case .image(let data):
                 let view = NSImageView()
                 view.imageScaling = .scaleProportionallyDown
@@ -205,7 +227,10 @@ final class NotebookCellView: DSView {
         return min(360, ceil(layout.usageBoundsForTextContainer.height) + 16)
     }
 
+    var htmlOutputs: [NotebookHTMLOutput] { outputs.compactMap { $0.view as? NotebookHTMLOutput } }
+
     private func outputHeight(_ view: NSView, width: CGFloat) -> CGFloat {
+        if let html = view as? NotebookHTMLOutput { return html.height }
         if let text = view as? NotebookOutputText { return text.height(forWidth: max(0, width - 2 - 32)) + 32 }
         // `max-h-96 max-w-full p-4 object-contain`, padding inside the 384.
         guard let image = (view as? NSImageView)?.image else { return 32 }
@@ -234,7 +259,9 @@ final class NotebookCellView: DSView {
         for (view, border) in outputs {
             border.frame = CGRect(x: 0, y: y, width: w, height: 1)
             let h = outputHeight(view, width: w)
-            view.frame = NSRect(x: 17, y: y + 1 + 16, width: max(0, w - 34), height: h - 32)
+            // The HTML frame is `block w-full`; its body has the 16 px padding.
+            view.frame = view is NotebookHTMLOutput ? NSRect(x: 1, y: y + 1, width: max(0, w - 2), height: h)
+                : NSRect(x: 17, y: y + 1 + 16, width: max(0, w - 34), height: h - 32)
             y += 1 + h
         }
     }
@@ -288,5 +315,117 @@ final class NotebookOutputText: NSTextView {
         let h = ceil(layout.usedRect(for: container).height)
         measured = (width, h)
         return h
+    }
+}
+
+/// A `text/html` output in its sandboxed frame (`DocumentPages` with `output`, 6360 DocumentPages.tsx): T3's sanitized
+/// HTML on the app's colors, JavaScript off and a policy that loads nothing but data URL images. The web view exists
+/// while the output is wanted and on screen; until it reports its height the output holds T3's 80 px estimate.
+final class NotebookHTMLOutput: DSView, WKNavigationDelegate {
+    private let html: String
+    private let name: String
+    private var web: NotebookHTMLWebView?
+    private var measuredWidth: CGFloat = 0
+    private(set) var height: CGFloat = 80
+    var onHeight: (() -> Void)?
+    /// Set once the output nears the viewport; it then keeps a frame whenever it is on screen.
+    var wanted = false { didSet { if wanted != oldValue { sync() } } }
+
+    init(_ html: String, name: String) {
+        self.html = html
+        self.name = name
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); sync() }
+    override func viewDidHide() { super.viewDidHide(); sync() }
+    override func viewDidUnhide() { super.viewDidUnhide(); sync() }
+
+    private func sync() {
+        guard wanted, window != nil, !isHiddenOrHasHiddenAncestor else { tearDown(); return }
+        guard web == nil else { return }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let web = NotebookHTMLWebView(frame: bounds, configuration: configuration)
+        web.setValue(false, forKey: "drawsBackground")
+        web.navigationDelegate = self
+        web.allowsBackForwardNavigationGestures = false
+        web.autoresizingMask = [.width, .height]
+        web.setAccessibilityLabel(name)
+        addSubview(web)
+        self.web = web
+        load()
+    }
+
+    private func tearDown() {
+        guard let web else { return }
+        web.navigationDelegate = nil
+        web.stopLoading()
+        web.removeFromSuperview()
+        self.web = nil
+    }
+
+    private func load() {
+        guard let web else { return }
+        var colors: [String] = []
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            colors = [Themed.color(\.background), Themed.color(\.foreground), Themed.color(\.card), Themed.color(\.border)].map(Self.css)
+        }
+        web.loadHTMLString(DocumentHTML.page(html, colors: colors, dark: effectiveAppearance.isDark, output: true), baseURL: nil)
+    }
+
+    static func css(_ color: NSColor) -> String {
+        let s = color.usingColorSpace(.sRGB) ?? color
+        func v(_ x: CGFloat) -> Int { Int((min(max(x, 0), 1) * 255).rounded()) }
+        return "rgb(\(v(s.redComponent)) \(v(s.greenComponent)) \(v(s.blueComponent)) / \(String(format: "%.3f", s.alphaComponent)))"
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        load()
+    }
+
+    override func layout() {
+        super.layout()
+        // The body reflows at a new width, so its height is measured again.
+        if web != nil, bounds.width != measuredWidth { measure() }
+    }
+
+    /// The body's height plus a classic horizontal scrollbar's, which belongs to the frame outside the body (#53178).
+    private func measure() {
+        guard let web else { return }
+        measuredWidth = bounds.width
+        let script = "Math.ceil(document.body.getBoundingClientRect().height) + Math.max(0, innerHeight - document.documentElement.clientHeight)"
+        web.evaluateJavaScript(script) { [weak self] value, _ in
+            MainActor.assumeIsolated {
+                guard let self, let number = value as? NSNumber else { return }
+                let h = number.doubleValue
+                // An untrusted page reports this number: only a finite, sane height is taken.
+                guard h.isFinite, h > 0, h < 1_000_000, CGFloat(h) != self.height else { return }
+                self.height = CGFloat(h)
+                self.onHeight?()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === web else { return }
+        measure()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        // Only our own page: the sanitized HTML has no links, and nothing else may navigate the frame.
+        decisionHandler(webView === web && action.navigationType == .other && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+    }
+}
+
+/// A vertical wheel scrolls the notebook; a sideways one scrolls a wide table inside the frame.
+final class NotebookHTMLWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
 }

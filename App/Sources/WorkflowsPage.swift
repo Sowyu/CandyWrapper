@@ -256,6 +256,7 @@ final class WorkflowsPageController {
         page.onCloseLinked = { [weak self] in self?.releaseLinked() }
         environments.observeShell { [weak self] in self?.shellChanged() }
         page.onOpenDefinitions = { [weak self] in self?.page.go(.definitions(file: nil)) }
+        page.onFileMenu = { [weak self] file, view, event in self?.showFileMenu(file, from: view, event: event) }
         page.agentModel = { [weak self] t in self?.agentModel(t) }
         page.onModeChange = { [weak self] mode in
             guard let self else { return }
@@ -318,6 +319,37 @@ final class WorkflowsPageController {
     private var definitionsTask: Task<Void, Never>?
     /// `snapshot.definition.revision` when the files were last read (server.ts:2256-2265 reads again on a change).
     private var definitionsRevision: Double?
+
+    /// `showFileMenu` (6360 WorkflowsPage.tsx:155-187, #51940): Copy path, then the host's Open, Reveal and Open with
+    /// (fileContextMenu.ts), on the file in the definitions directory of the machine the files were read from.
+    private func showFileMenu(_ file: String, from view: NSView, event: NSEvent) {
+        guard let env = definitionsEnvironment, let directory = page.definitionsView.files?.directory else { return }
+        let path = (directory as NSString).appendingPathComponent(file)
+        let available = config(env)?.availableEditors ?? []
+        var items = [ThreadMenuItem("copy-path", "Copy path")]
+        if available.contains("file-manager") {
+            items.append(ThreadMenuItem("open", "Open"))
+            if let config = config(env), let reveal = OpenInEditors.revealLabel(config) { items.append(ThreadMenuItem("reveal", reveal)) }
+        }
+        let editors = OpenInEditors.options(available: available).filter { $0.id != "file-manager" }
+        if !editors.isEmpty { items.append(ThreadMenuItem("editors", "Open with", children: editors.map { ThreadMenuItem($0.id, $0.label) })) }
+        let menu = SidebarCommands.nativeMenu(items) { [weak self] action in
+            guard let self else { return }
+            if action == "copy-path" {
+                NSPasteboard.general.clearContents()
+                if !NSPasteboard.general.setString(path, forType: .string) {
+                    page.toasts.show(ToastView(title: "Failed to copy path", message: "An error occurred.", kind: .error))
+                }
+                return
+            }
+            let editor = action == "open" || action == "reveal" ? "file-manager" : action
+            Task { [weak self] in
+                do { _ = try await self?.environments.request(env, "shell.openInEditor", OpenInEditors.launchInput(cwd: path, editor: editor, reveal: action == "reveal")) }
+                catch { self?.page.toasts.show(ToastView(title: action == "reveal" ? "Unable to reveal file" : "Could not open file", message: path, kind: .error)) }
+            }
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
 
     /// `workflows.getDefinition`. A failed read keeps what was read before on screen.
     private func readDefinitions() {
@@ -531,10 +563,27 @@ final class WorkflowsPageController {
                 guard !Task.isCancelled, let self, self.page.shownRunId == runId else { return }
                 self.page.detail = detail
                 self.page.detailError = nil
+                self.readUnlistedParent(of: detail.run, env: env)
             } catch {
                 guard !Task.isCancelled, let self, self.page.shownRunId == runId else { return }
                 self.page.detailError = Self.message(error)
             }
+        }
+    }
+
+    /// "Part of" for a run whose parent the listing no longer holds: that run is read on its own
+    /// (6360 WorkflowRunFeed.tsx `parentDetail`, #49903). Nothing shows while it loads or if it fails.
+    private func readUnlistedParent(of run: WorkflowRun, env: String) {
+        guard let parentId = run.parentRunId, store.snapshot?.runs.contains(where: { $0.runId == parentId }) != true else {
+            page.unlistedParent = nil
+            return
+        }
+        guard page.unlistedParent?.runId != parentId, let supervisor = environments.session(env)?.supervisor else { return }
+        Task { [weak self] in
+            guard let json = try? await supervisor.request(WorkflowsRPC.get, payload: WorkflowsRPC.runInput(parentId)),
+                  let parent = try? JSONDecoder().decode(WorkflowRunDetail.self, from: JSONEncoder().encode(json)),
+                  let self, self.page.shownRunId == run.runId else { return }
+            self.page.unlistedParent = parent.run
         }
     }
 

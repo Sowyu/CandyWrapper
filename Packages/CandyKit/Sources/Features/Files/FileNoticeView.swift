@@ -5,7 +5,14 @@ import DesignSystem
 /// wrapping onto more lines in a narrow panel as T3's does.
 final class FileNoticeView: DSView {
     private let label = NSTextField(wrappingLabelWithString: "")
-    private let text: String
+    var text: String {
+        didSet {
+            guard text != oldValue else { return }
+            // Styled now, so height(forWidth:) measures the new text before updateLayer runs.
+            label.attributedStringValue = styled(Themed.color(\.warningForeground))
+            needsDisplay = true
+        }
+    }
 
     init(_ text: String) {
         self.text = text

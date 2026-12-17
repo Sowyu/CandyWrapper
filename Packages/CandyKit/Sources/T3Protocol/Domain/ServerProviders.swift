@@ -461,6 +461,11 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     public var platformOS: String?
     /// `ServerConfig.cwd`: where the server runs; the Welcome page's install terminal starts there.
     public var cwd: String?
+    /// `ServerConfig.homeDirectory` (6360 contracts server.ts:1112, #56165): the server user's home, which `~/` file
+    /// links name. Older servers omit it.
+    public var homeDirectory: String?
+    /// `environment.capabilities.windowsDrivePaths`: false when the host can't open `C:\x`, nil when it doesn't say.
+    public var windowsDrivePaths: Bool?
     /// `environment.label`: the descriptor's name for the host.
     public var environmentLabel: String?
     /// `availableEditors`: the editor ids the server found on its machine (`EditorId`, e.g. `file-manager`).
@@ -483,6 +488,8 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
     /// `directEndpoints[].httpBaseUrl` (server.ts:618-619): LAN and tailnet addresses the host reports. Empty while it
     /// listens on loopback only (DirectEndpoints.ts:52-59). Hints: check each answers as this environment.
     public var directEndpoints: [String] = []
+    /// The `directEndpoints` of kind `tailnet`: this machine's Tailscale interface (contracts server.ts:1085-1086).
+    public var tailnetEndpoints: Set<String> = []
     /// `serverTime` (4928 contracts server.ts, #36420): the host's clock when it built the config, so live timers count
     /// against host timestamps despite clock skew. Only a subscription's first snapshot is fresh. Absent before 4928.
     public var serverTime: T3Timestamp?
@@ -519,7 +526,7 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         case providers, settings, keybindings, environment, keybindingsConfigPath, availableEditors, remoteOpenTargets, shellRevealInFileManager,
              shellRevealInFileManagerKind,
              scratchWorkspaceRoot, newProjectsRoot, lastEventLoopStall, threadFind, threadFindProgressive, threadLinkMetadata, observability, issues,
-             directEndpoints, serverTime, cwd, managedPolicy
+             directEndpoints, serverTime, cwd, managedPolicy, homeDirectory, featureFlags, secretProviderSettings, secretReferences
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,6 +537,8 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         let environment = try? c.decodeIfPresent(JSONValue.self, forKey: .environment)
         platformOS = environment?["platform"]?["os"]?.stringValue
         cwd = try? c.decodeIfPresent(String.self, forKey: .cwd)
+        homeDirectory = (try? c.decodeIfPresent(String.self, forKey: .homeDirectory)).flatMap { $0.isEmpty ? nil : $0 }
+        windowsDrivePaths = environment?["capabilities"]?["windowsDrivePaths"]?.boolValue
         environmentLabel = environment?["label"]?.stringValue
         serverTime = try? c.decodeIfPresent(T3Timestamp.self, forKey: .serverTime)
         managedPolicy = try? c.decodeIfPresent(JSONValue.self, forKey: .managedPolicy)
@@ -542,6 +551,12 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         if try c.decodeIfPresent(Bool.self, forKey: .threadFindProgressive) == true { capabilities.insert("threadFindProgressive") }
         // `threadLinkMetadata` (4928 server.ts:725): `orchestration.getThreadLinkMetadata` answers unloaded thread chips.
         if (try? c.decodeIfPresent(Bool.self, forKey: .threadLinkMetadata)) == true { capabilities.insert(ThreadLinkMetadata.configFlag) }
+        // 6360 server.ts:1155-1160: `featureFlags` (`hasFeatureFlag`) as `featureFlags.<name>`, and the secret settings flags.
+        for (flag, on) in (try? c.decodeIfPresent(JSONValue.self, forKey: .featureFlags))?.objectValue ?? [:] where on.boolValue == true {
+            capabilities.insert("featureFlags.\(flag)")
+        }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretProviderSettings)) == true { capabilities.insert("secretProviderSettings") }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretReferences)) == true { capabilities.insert("secretReferences") }
         keybindingsConfigPath = try? c.decodeIfPresent(String.self, forKey: .keybindingsConfigPath)
         keybindingIssues = (try? c.decodeIfPresent([JSONValue].self, forKey: .issues)) ?? []
         observability = try? c.decodeIfPresent(JSONValue.self, forKey: .observability)
@@ -553,7 +568,9 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         scratchWorkspaceRoot = try? c.decodeIfPresent(String.self, forKey: .scratchWorkspaceRoot)
         newProjectsRoot = try? c.decodeIfPresent(String.self, forKey: .newProjectsRoot)
         lastEventLoopStall = try? c.decodeIfPresent(ServerEventLoopStall.self, forKey: .lastEventLoopStall)
-        directEndpoints = ((try? c.decodeIfPresent([JSONValue].self, forKey: .directEndpoints)) ?? []).compactMap { $0["httpBaseUrl"]?.stringValue }
+        let endpoints = (try? c.decodeIfPresent([JSONValue].self, forKey: .directEndpoints)) ?? []
+        directEndpoints = endpoints.compactMap { $0["httpBaseUrl"]?.stringValue }
+        tailnetEndpoints = Set(endpoints.compactMap { $0["kind"]?.stringValue == "tailnet" ? $0["httpBaseUrl"]?.stringValue : nil })
     }
 }
 

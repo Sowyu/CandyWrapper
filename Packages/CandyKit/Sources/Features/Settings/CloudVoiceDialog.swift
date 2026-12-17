@@ -66,6 +66,23 @@ final class CloudVoiceDialog: DialogView {
         keyField.revealLabel = "Show key"
         keyField.onChange = { [weak self] _ in self?.apply() }
         keyField.onSubmit = { [weak self] in self?.submit() }
+        referenceField.setAccessibilityLabel("\(Speech.cloudCompany(provider)) API key reference")
+        referenceField.onChange = { [weak self] _ in self?.apply() }
+        referenceField.onSubmit = { [weak self] in self?.submit() }
+        sourceSelect.setAccessibilityLabel("\(Speech.cloudCompany(provider)) API key source")
+        if let saved = savedReference, let i = sources.firstIndex(where: { $0.id == saved["provider"]?.stringValue }) {
+            sourceId = sources[i].id
+            sourceSelect.selectedIndex = i + 1
+            referenceField.text = saved["reference"]?.stringValue ?? ""
+        }
+        sourceSelect.onChange = { [weak self] i in
+            guard let self else { return }
+            self.sourceId = i > 0 && i <= self.sources.count ? self.sources[i - 1].id : nil
+            self.keyField.text = ""
+            self.referenceField.text = ""
+            self.error = ""
+            self.apply()
+        }
         codeField.setAccessibilityLabel("Code from OpenRouter")
         codeField.onChange = { [weak self] _ in self?.apply() }
         codeField.onSubmit = { [weak self] in self?.finishSignIn() }
@@ -89,6 +106,7 @@ final class CloudVoiceDialog: DialogView {
     func dismiss() {
         guard !busy else { return }
         keyField.text = ""
+        referenceField.text = ""
         codeField.text = ""
         signIn = nil
         if let activeObserver { NotificationCenter.default.removeObserver(activeObserver); self.activeObserver = nil }
@@ -117,12 +135,30 @@ final class CloudVoiceDialog: DialogView {
     }
 
     private var savedValue: Bool? { if case .value(let v) = saved { v } else { nil } }
-    private var draft: String { keyField.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var credential: String? { Speech.isApiKey(draft) ? draft : nil }
+    private var draft: String { (sourceId == nil ? keyField.text : referenceField.text).trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The key, or a reference into a secret provider (`secretRequestReference`), as the environment takes it.
+    private var credential: JSONValue? {
+        guard let sourceId else { return Speech.isApiKey(draft) ? .string(draft) : nil }
+        guard sources.contains(where: { $0.id == sourceId }), SecretProviders.isOnePasswordReference(draft) else { return nil }
+        return .object(["provider": .string(sourceId), "reference": .string(draft)])
+    }
+    /// The saved credential when it reads from a provider this environment still has.
+    private var savedReference: JSONValue? {
+        let existing = context.configs[environmentId]?.settings.raw["cloudSpeechCredentials"]?[provider]
+        guard SecretProviders.isReference(existing), sources.contains(where: { $0.id == existing?["provider"]?.stringValue }) else { return nil }
+        return existing
+    }
+    /// Providers a key can be read from (`configuredSecretSources`), for those who manage this environment.
+    private lazy var sources: [(id: String, label: String)] = canManage ? SecretProviders.sources(context.configs[environmentId]) : []
+    private var sourceId: String?
+    private let referenceField = InputView(placeholder: SecretProviders.onePasswordPlaceholder)
+    private lazy var sourceSelect = SelectView(options: ["Value"] + sources.map(\.label), selected: 0, size: .sm)
+    private lazy var keyRow = SecretSourceRow(select: sourceSelect, field: keyField)
     /// Fixed providers edit the key only when nothing is saved or this device already uses them.
     private var editingKey: Bool { canManage && savedValue != nil && (routed || active || savedValue == false) }
     private var keyReady: Bool { !draft.isEmpty ? credential != nil : savedValue == true }
-    private var canSubmit: Bool { routed ? keyReady && (!active || credential != nil) : credential != nil }
+    private var keyChanged: Bool { credential != nil && credential != savedReference }
+    private var canSubmit: Bool { routed ? keyReady && (!active || keyChanged) : credential != nil }
 
     private func destination() -> Speech.AudioChoice {
         .cloud(environmentId: environmentId, provider: provider, model: routed ? currentModel ?? Speech.defaultOpenRouterModel : nil)
@@ -140,7 +176,7 @@ final class CloudVoiceDialog: DialogView {
 
     private func submit() {
         guard canSubmit, !busy else { return }
-        if let credential { return saveKey(.string(credential), thenEnable: !active) }
+        if let credential, !routed || keyChanged { return saveKey(credential, thenEnable: !active) }
         if !active { enable() }
         dismiss()
     }
@@ -313,8 +349,12 @@ final class CloudVoiceDialog: DialogView {
         var rows: [NSView] = []
         if !routed { rows.append(keyLabel) }
         keyField.isEnabled = !busy
-        rows.append(keyField)
-        if !draft.isEmpty, credential == nil { keyHint.text = "Enter an API key, not a URL or secret reference." }
+        referenceField.isEnabled = !busy
+        sourceSelect.isEnabled = !busy
+        if sources.isEmpty { rows.append(keyField) } else { keyRow.field = sourceId == nil ? keyField : referenceField; rows.append(keyRow) }
+        if !draft.isEmpty, credential == nil {
+            keyHint.text = sourceId != nil ? SecretProviders.onePasswordInvalid : "Enter an API key, not a URL or secret reference."
+        }
         else if active, !routed { keyHint.text = "Updating the key keeps dictation enabled." }
         else if routed, savedValue == true { keyHint.text = "Leave blank to keep the saved key." }
         else { keyHint.text = "" }
@@ -354,6 +394,7 @@ final class CloudVoiceStack: DSView {
     static func height(_ v: NSView, _ width: CGFloat) -> CGFloat {
         if let t = v as? TextBlockView { return t.height(forWidth: width) }
         if let r = v as? CloudVoiceInputRow { return r.intrinsicContentSize.height }
+        if v is SecretSourceRow { return 32 }
         let h = v.intrinsicContentSize.height
         return h > 0 ? h : 20
     }
@@ -373,6 +414,34 @@ final class CloudVoiceStack: DSView {
             v.frame = CGRect(x: 0, y: y, width: w, height: h)
             y += h + 8
         }
+    }
+}
+
+/// The key's source select with its field after it (`flex items-start gap-2`).
+final class SecretSourceRow: DSView {
+    private let select: SelectView
+    var field: NSView {
+        didSet {
+            guard field !== oldValue else { return }
+            oldValue.removeFromSuperview()
+            addSubview(field)
+            needsLayout = true
+        }
+    }
+    init(select: SelectView, field: NSView) {
+        self.select = select
+        self.field = field
+        super.init(frame: .zero)
+        addSubview(select)
+        addSubview(field)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 32) }
+    override func layout() {
+        super.layout()
+        let sw = min(select.intrinsicContentSize.width, bounds.width / 2)
+        select.frame = CGRect(x: 0, y: 0, width: sw, height: 32)
+        field.frame = CGRect(x: sw + 8, y: 0, width: max(0, bounds.width - sw - 8), height: 32)
     }
 }
 

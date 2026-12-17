@@ -508,6 +508,67 @@ public enum PullRequestListLogic {
         return (a, l)
     }
 
+    // MARK: Filter choices (6360 pullRequestList.logic.ts:142-285)
+
+    /// How many loaded matches come before the host's answers.
+    static let hostedChoiceRoom = 15
+
+    static func matches(_ value: String, _ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || value.lowercased().contains(q.lowercased()) || SearchFold.contains(value, q)
+    }
+
+    /// `pullRequestAuthorChoices`: loaded matches keep their counts and lead, then authors only the host found.
+    public static func authorChoices(_ facets: [AuthorFacet], hosted: [PullRequestActor], query: String) -> [AuthorFacet] {
+        let loaded = facets.filter { matches($0.actor.login, query) || matches($0.actor.name ?? "", query) }
+        let known = Dictionary(facets.map { (normalize($0.actor.login), $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set(loaded.map { normalize($0.actor.login) })
+        var added: [AuthorFacet] = []
+        for actor in hosted where seen.insert(normalize(actor.login)).inserted {
+            added.append(known[normalize(actor.login)] ?? AuthorFacet(actor: actor, count: 0, mergedCount: 0))
+        }
+        return Array(loaded.prefix(hostedChoiceRoom)) + added + Array(loaded.dropFirst(hostedChoiceRoom))
+    }
+
+    /// `pullRequestLabelChoices`.
+    public static func labelChoices(_ facets: [LabelFacet], hosted: [PullRequestLabel], query: String) -> [LabelFacet] {
+        let loaded = facets.filter { matches($0.name, query) }
+        let known = Dictionary(facets.map { (normalize($0.name), $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set(loaded.map { normalize($0.name) })
+        var added: [LabelFacet] = []
+        for label in hosted where seen.insert(normalize(label.name)).inserted {
+            added.append(known[normalize(label.name)] ?? LabelFacet(name: label.name, color: label.color, count: 0))
+        }
+        return loaded + added
+    }
+
+    /// `selectedPullRequestAuthor`: an author picked from the host's answer stays shown once the search clears.
+    public static func selectedAuthor(_ facets: [AuthorFacet], hosted: [PullRequestActor], value: String?) -> AuthorFacet? {
+        guard let value else { return nil }
+        let key = normalize(value)
+        return facets.first { normalize($0.actor.login) == key }
+            ?? AuthorFacet(actor: hosted.first { normalize($0.login) == key } ?? PullRequestActor(login: value), count: 0, mergedCount: 0)
+    }
+
+    /// `selectedPullRequestLabels`: a search that hides a chosen label keeps its color and count (#43655).
+    public static func selectedLabels(_ facets: [LabelFacet], hosted: [PullRequestLabel], values: [String]) -> [LabelFacet] {
+        values.map { name in
+            let key = normalize(name)
+            if let f = facets.first(where: { normalize($0.name) == key }) { return f }
+            let h = hosted.first { normalize($0.name) == key }
+            return LabelFacet(name: h?.name ?? name, color: h?.color, count: 0)
+        }
+    }
+
+    /// `rememberHostAnswers`: the host's answers across a picker's searches, newest first, one per name (#43862, #43918).
+    static func remember<Item>(_ seen: [Item], _ hosted: [Item], key: (Item) -> String?) -> [Item] {
+        var answered: [Item] = [], keys = Set<String?>()
+        for item in hosted where keys.insert(key(item)).inserted { answered.append(item) }
+        return answered + seen.filter { !keys.contains(key($0)) }
+    }
+    public static func rememberLabels(_ seen: [PullRequestLabel], _ hosted: [PullRequestLabel]) -> [PullRequestLabel] { remember(seen, hosted) { normalize($0.name) } }
+    public static func rememberAuthors(_ seen: [PullRequestActor], _ hosted: [PullRequestActor]) -> [PullRequestActor] { remember(seen, hosted) { normalize($0.login) } }
+
     // MARK: Overrides
 
     /// `PullRequestListOverride`: what a row says the moment an action is sent.
@@ -581,6 +642,13 @@ public enum PullRequestListLogic {
         let can = byHost[host.lowercased()] ?? (provider == "github" ? ["close", "merge", "ready", "reopen"] : [])
         let forState: [String] = state == "merged" ? [] : state == "closed" ? ["reopen"] : isDraft ? ["close", "ready"] : ["close", "merge"]
         return forState.filter(can.contains)
+    }
+
+    /// The toast after a close sweep (`usePullRequestCloseBatch`, 6360 usePullRequestActions.ts:353-375): a total of
+    /// one reads "pull request" even when it failed (#47464).
+    public static func batchCloseTitle(closed: Int, total: Int, failed: Bool) -> String {
+        failed ? "Closed \(closed) of \(total) pull request\(total == 1 ? "" : "s")"
+            : "Closed \(closed) pull request\(closed == 1 ? "" : "s")"
     }
 
     /// `getSourceControlPresentationForKind(kind).providerName`.
