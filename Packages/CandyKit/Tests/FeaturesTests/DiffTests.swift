@@ -248,6 +248,16 @@ struct DiffTests {
         #expect(choices[0].remote == origin)
         #expect(choices[0].value(selected: "origin/main") == "origin/main")
         #expect(choices[0].value(selected: nil) == "main")
+        // filterBaseRefChoices: label, local or remote name; a blank query keeps every choice (#45446).
+        #expect(DiffBaseRefChoice.filter(choices, query: "  ").count == 3)
+        #expect(DiffBaseRefChoice.filter(choices, query: "RELEASE").map(\.label) == ["origin/release"])
+        #expect(DiffBaseRefChoice.filter(choices, query: "origin/ma").map(\.label) == ["main"])
+        #expect(DiffBaseRefChoice.filter(choices, query: "nope").isEmpty)
+        // shared/git.test.ts refSearchMatches.
+        for (name, query, want) in [("fix/cafe\u{301}", "CAF\u{c9}", true), ("fix/caf\u{e9}", "cafe\u{301}", true),
+                                    ("fix/caf\u{e9}\u{327}", "caf\u{e9}", true), ("ΣΟΦΟΣ", "σοφος", true), ("main", "dev", false)] {
+            #expect(DiffBaseRefChoice.refSearchMatches(name, query) == want, "\(name) \(query)")
+        }
     }
 
     /// A large file tokenizes off the main thread and draws plain until its spans arrive; spans
@@ -354,6 +364,15 @@ struct DiffTests {
         list.tile()
         #expect(list.liveRowViews < 70)
         #expect(list.createdRowViews < 140)
+        // Space pages down by 87.5% of the 800pt viewport, Shift+Space back up (#50803).
+        func space(_ flags: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                             characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+        }
+        list.keyDown(with: space([]))
+        #expect(scroll.scrollView.contentView.bounds.origin.y == 200_700)
+        list.keyDown(with: space(.shift))
+        #expect(scroll.scrollView.contentView.bounds.origin.y == 200_000)
     }
 
     /// VoiceOver hears removed and added lines named (#40152).
@@ -367,5 +386,60 @@ struct DiffTests {
             view.subviews.flatMap { v in (v is DiffLineRowView && !v.isHidden ? [v.accessibilityLabel() ?? ""] : []) + labels(v) }
         }
         #expect(Set(labels(list)).isSuperset(of: ["same", "Removed old", "Added new"]))
+    }
+
+    /// reviewCommentContext.test.ts "restores a queued diff comment on the lines it quotes after the diff
+    /// refreshes" (#51484): a comment follows its lines, and an unmoved one stays when a nearer copy exists.
+    @Test func queuedCommentFollowsItsLines() throws {
+        func patch(_ hunk: [String]) -> UnifiedDiff {
+            UnifiedDiff((["diff --git a/src/app.ts b/src/app.ts", "--- a/src/app.ts", "+++ b/src/app.ts"] + hunk).joined(separator: "\n") + "\n")
+        }
+        let before = patch(["@@ -0,0 +1,3 @@", "+dup", "+keep", "+dup"])
+        func comment(on line: Int) throws -> JSONValue {
+            try #require(DiffReviewContext.record(diff: before, path: "src/app.ts", start: line - 1, end: line - 1, text: "check this",
+                                                  section: "diff", title: "Diff", id: "comment"))
+        }
+        func newLine(_ record: JSONValue?, in diff: UnifiedDiff) -> Int? {
+            record.flatMap { DiffReviewContext.anchor($0, diff: diff)?.line }
+        }
+        let shifted = patch(["@@ -0,0 +1,5 @@", "+new", "+new", "+dup", "+keep", "+dup"])
+        let two = try comment(on: 2), three = try comment(on: 3)
+        let moved = DiffReviewContext.relocate(two, diff: shifted)
+        #expect(newLine(moved, in: shifted) == 4)
+        #expect(moved?["label"]?.stringValue == "app.ts L4")
+        #expect(moved?["contextId"] == two["contextId"])
+        let unmoved = patch(["@@ -1,3 +1,3 @@", "-x", "-y", "-z", "+dup", "+keep", "+dup"])
+        #expect(newLine(DiffReviewContext.relocate(three, diff: unmoved) ?? three, in: unmoved) == 3)
+        #expect(DiffReviewContext.relocate(two, diff: before) == nil)
+        #expect(DiffReviewContext.relocate(two, diff: patch(["@@ -0,0 +1,1 @@", "+other"])) == nil)
+    }
+
+    /// diffFileActions.test.ts at 6360 plus the space (#48637), tilde (#47610) and leading-space (#47410) cases.
+    @Test func changedFilesResolveAgainstTheThreadFolder() {
+        for (file, workspace, repository, want) in [
+            ("frontend/Dockerfile", "/repo/frontend", "/repo", "Dockerfile"),
+            ("frontend/Dockerfile", "/worktrees/feature", "/repo", "frontend/Dockerfile"),
+            ("Frontend/src\\index.ts", "C:\\repo\\frontend", "C:\\repo", "src/index.ts"),
+            ("/repo/frontend/src/index.ts", "/repo/frontend", "/repo/frontend", "src/index.ts"),
+            ("sub/file.txt", "/tmp/repo /sub", "/tmp/repo ", "file.txt"),
+            ("backend/server.ts", "/repo/frontend", "/repo", nil), ("frontend2/app.ts", "/repo/frontend", "/repo", nil),
+            ("frontend/../secret.ts", "/repo/frontend", "/repo", nil), ("/etc/passwd", "/repo/frontend", "/repo", nil),
+        ] as [(String, String, String, String?)] {
+            #expect(DiffFileActions.resolve(file, workspaceRoot: workspace, repositoryRoot: repository) == want, "\(file) in \(workspace)")
+        }
+        // A repository inside the thread's folder: its folder goes in front; `~` folders stay literal.
+        #expect(DiffFileActions.target("src/a.ts", repositoryCwd: "/w/packages/lib", workspaceRoot: "/w")
+                == .init(threadPath: "packages/lib/src/a.ts", absolute: "/w/packages/lib/src/a.ts"))
+        #expect(DiffFileActions.target(" a.ts", repositoryCwd: "/w/~lib", workspaceRoot: "/w")
+                == .init(threadPath: nil, absolute: "/w/~lib/ a.ts"))
+        #expect(DiffFileActions.target("x/ b.ts", repositoryCwd: "/other", workspaceRoot: "/w").threadPath == "x/ b.ts")
+        #expect(DiffFileActions.target("w/ b.ts", repositoryCwd: "/", workspaceRoot: "/w").threadPath == " b.ts")
+    }
+
+    /// Changed images preview the working tree's copy, only when git sent no patch (#44556).
+    @Test func changedImagesPreviewInWorkingTreeScopes() {
+        let diff = UnifiedDiff("diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\ndiff --git a/b.png b/b.png\ndeleted file mode 100644\nBinary files a/b.png and /dev/null differ\ndiff --git a/c.txt b/c.txt\nBinary files a/c.txt and b/c.txt differ\n")
+        #expect(diff.files.map { DiffImagePreviewView.showsPreview($0, workingTree: true) } == [true, false, false])
+        #expect(!DiffImagePreviewView.showsPreview(diff.files[0], workingTree: false))
     }
 }

@@ -254,7 +254,7 @@ public enum WorkLog {
     }
 
     /// `isWorkspaceImagePreviewPath` (packages/shared/src/filePreview.ts:76-85,182-184).
-    static func isWorkspaceImagePath(_ path: String) -> Bool {
+    public static func isWorkspaceImagePath(_ path: String) -> Bool {
         let lower = path.lowercased()
         return [".avif", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".svg", ".webp"].contains { lower.hasSuffix($0) }
     }

@@ -287,8 +287,35 @@ public final class DiffPanelView: DSView {
     public var inlineHeader = true { didSet { needsLayout = true; needsDisplay = true } }
     /// T3 shows refresh only for git sources; turn diffs never change.
     public var showsRefresh = false { didSet { refreshButton.isHidden = !showsRefresh; needsLayout = true } }
-    public var onOpenFile: (@MainActor (String) -> Void)? { didSet { list.onOpenFile = onOpenFile } }
-    public var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)? { didSet { list.onFileMenu = onFileMenu } }
+    public var onOpenFile: (@MainActor (String) -> Void)? {
+        didSet {
+            guard onOpenFile != nil else { list.onOpenFile = nil; return }
+            list.onOpenFile = { [weak self] (path: String) in self?.openChangedFile(path) }
+        }
+    }
+    public var onFileMenu: (@MainActor (String, NSView, NSEvent) -> Void)? {
+        didSet {
+            guard onFileMenu != nil else { list.onFileMenu = nil; return }
+            list.onFileMenu = { [weak self] (path: String, view: NSView, event: NSEvent) in
+                guard let self else { return }
+                self.onFileMenu?(self.repositoryTarget(path)?.absolute ?? path, view, event)
+            }
+        }
+    }
+    /// Opens an absolute path in the preferred editor, for a changed file outside the thread's folder.
+    public var onOpenInEditor: (@MainActor (String) -> Void)?
+
+    /// A Git scope's paths start at its repository's folder (`gitCwd`), which can differ from the thread's.
+    private func repositoryTarget(_ path: String) -> DiffFileActions.Target? {
+        guard gitScope != nil, let repository = gitCwd, let workspaceRoot, repository != workspaceRoot else { return nil }
+        return DiffFileActions.target(path, repositoryCwd: repository, workspaceRoot: workspaceRoot)
+    }
+
+    /// `openDiffFilePrimaryAction`: the file viewer below the thread's folder, else the editor.
+    private func openChangedFile(_ path: String) {
+        guard let target = repositoryTarget(path) else { onOpenFile?(path); return }
+        if let threadPath = target.threadPath { onOpenFile?(threadPath) } else { onOpenInEditor?(target.absolute) }
+    }
 
     public var onReviewComment: ((JSONValue) -> Void)?
     public var onDeleteReviewComment: ((String) -> Void)?
@@ -297,6 +324,8 @@ public final class DiffPanelView: DSView {
     private var reviewDraft: DiffReviewAnnotationView?
     private var reviewDraftAnchor: DiffAnnotation?
     private var editingReviewId: String?
+    /// Counts diff fetches, so an image preview reads its file again after Refresh (#46433).
+    private var imageGeneration = 0
 
     @discardableResult public func handleReviewEscape() -> Bool {
         guard reviewDraft != nil else { return false }
@@ -322,9 +351,22 @@ public final class DiffPanelView: DSView {
             annotations.append(anchor); byId[anchor.id] = record
         }
         if let reviewDraftAnchor { annotations.append(reviewDraftAnchor) }
+        var images: [String: String] = [:]
+        let root = gitCwd ?? workspaceRoot ?? "", generation = imageGeneration
+        let workingTree = (gitScope == .branch || gitScope == .unstaged) && !root.isEmpty
+        for file in list.diff.files where DiffImagePreviewView.showsPreview(file, workingTree: workingTree) {
+            let id = "image:\(generation):\(file.path)"
+            images[id] = file.path
+            annotations.append(DiffAnnotation(path: file.path, right: true, line: 0, id: id))
+        }
         list.annotationView = { [weak self] annotation in
             guard let self else { return nil }
             if annotation.id == self.reviewDraftAnchor?.id { return self.reviewDraft }
+            if let path = images[annotation.id] {
+                let view = DiffImagePreviewView(absolutePath: root.hasSuffix("/") ? root + path : root + "/" + path, alt: path, generation: generation)
+                view.onMeasure = { [weak self] in self?.list.reloadAnnotations() }
+                return view
+            }
             guard let record = byId[annotation.id] else { return nil }
             let card = DiffReviewCommentCardView(text: record["text"]?.stringValue ?? "")
             card.onDelete = { [weak self] in self?.onDeleteReviewComment?(annotation.id) }
@@ -829,7 +871,13 @@ public final class DiffPanelView: DSView {
         scroll.isHidden = onlyHiddenTests
         list.annotations = []
         updateContextLoader()
+        imageGeneration &+= 1
         list.setDiff(diff, collapsedByDefault: collapsed, folds: foldScope.flatMap { Self.folds[$0] } ?? [:])
+        // Queued comments follow the lines they quote after a refresh (AnnotatableCodeView.tsx, #51484). The
+        // composer answers each with new `reviewComments`, which rebuilds the cards.
+        for record in reviewComments where record["sectionId"]?.stringValue == section {
+            if let moved = DiffReviewContext.relocate(record, diff: diff) { onReviewComment?(moved) }
+        }
         rebuildReviewAnnotations()
         fileTree.changes = Dictionary(diff.files.map { ($0.path, $0.change) }, uniquingKeysWith: { a, b in a == b ? a : .change })
         fileTree.model = DiffPanelSearch.tree(diff)
@@ -943,8 +991,9 @@ public final class DiffPanelView: DSView {
 
     /// The comparison target menu: Automatic, then the local branches paired with their remotes and the
     /// remote-only refs (DiffPanel.tsx:826-920).
-    // ponytail: a plain menu without the search field and the per-branch local/remote switch; a choice picks
-    // its local branch when it has one. Port the combobox if users compare against remote branches often.
+    // ponytail: no per-branch local/remote switch, and the search filters the first 100 refs of each kind
+    // here instead of asking the server again with `query`. Port both if users compare against remote
+    // branches often or have more than 100 branches.
     private func showBaseRefMenu(from anchor: NSView? = nil) {
         guard let refLoader, let cwd = gitCwd ?? workspaceRoot else { return }
         let anchor = anchor ?? baseRefButton
@@ -953,18 +1002,29 @@ public final class DiffPanelView: DSView {
             async let local = refLoader(cwd, false)
             async let remote = refLoader(cwd, true)
             let choices = DiffBaseRefChoice.build(local: await local.filter { $0.name != head }, remote: await remote)
-            guard let self, self.gitScope == .branch, self.window != nil else { return }
-            var automatic = MenuItem("Automatic", kind: .radio(selected == nil))
-            automatic.closesOnClick = true
-            automatic.action = { [weak self] in self?.selectBaseRef(nil) }
-            let items = [automatic] + choices.map { choice -> MenuItem in
-                let value = choice.value(selected: selected)
-                var item = MenuItem(choice.label, kind: .radio(value == selected))
-                item.closesOnClick = true
-                item.action = { [weak self] in self?.selectBaseRef(value) }
-                return item
+            guard let self, self.gitScope == .branch, self.window != nil, let host = anchor.popupHost else { return }
+            // `filteredBaseRefItems`: Automatic only while the query is empty, then the matching choices.
+            let items: @MainActor (String) -> [MenuItem] = { [weak self] query in
+                var automatic = MenuItem("Automatic", kind: .radio(selected == nil))
+                automatic.closesOnClick = true
+                automatic.action = { [weak self] in self?.selectBaseRef(nil) }
+                let rows = DiffBaseRefChoice.filter(choices, query: query).map { choice -> MenuItem in
+                    let value = choice.value(selected: selected)
+                    var item = MenuItem(choice.label, kind: .radio(value == selected))
+                    item.closesOnClick = true
+                    item.action = { [weak self] in self?.selectBaseRef(value) }
+                    return item
+                }
+                return (query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [automatic] : []) + rows
             }
-            MenuPopupView.show(items, from: anchor, placement: .dropdown)
+            let menu = MenuPopupView(items: [], style: .combobox)
+            menu.fixedWidth = 288 // `w-72`
+            menu.maximumHeight = 256 + MenuPopupView.searchHeight // the list's `max-h-64` under the search
+            menu.autoHighlight = true // Enter picks the first match (#46400)
+            menu.emptyText = "No matching refs."
+            menu.search = MenuSearch(placeholder: "Search refs...", filter: items)
+            menu.hostPopup = host.open(menu, trigger: anchor, placement: .dropdown, swallowsOutsideClick: true)
+            menu.highlightOnOpen(menu.items.firstIndex { if case .radio(true) = $0.kind { true } else { false } })
         }
     }
 

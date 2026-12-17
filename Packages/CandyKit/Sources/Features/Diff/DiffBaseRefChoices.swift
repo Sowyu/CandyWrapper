@@ -32,3 +32,23 @@ public struct DiffBaseRefChoice: Equatable, Sendable {
         return local?.name ?? remote?.name ?? id
     }
 }
+
+public extension DiffBaseRefChoice {
+    /// `filterBaseRefChoices` (lib/baseRefChoices.ts:50-62): a choice matches on its label, local or remote name.
+    static func filter(_ choices: [DiffBaseRefChoice], query: String) -> [DiffBaseRefChoice] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return choices }
+        return choices.filter { choice in
+            refSearchMatches(choice.label, query) || choice.local.map { refSearchMatches($0.name, query) } == true
+                || choice.remote.map { refSearchMatches($0.name, query) } == true
+        }
+    }
+
+    /// `refSearchMatches` (shared/git.ts:367-378): a code-unit substring match after lowercasing and folding
+    /// final sigma, tried as typed and in NFD.
+    static func refSearchMatches(_ name: String, _ query: String) -> Bool {
+        func fold(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "ς", with: "σ") }
+        func has(_ a: String, _ b: String) -> Bool { (fold(a) as NSString).range(of: fold(b), options: .literal).location != NSNotFound }
+        return has(name, query) || has(name.decomposedStringWithCanonicalMapping, query.decomposedStringWithCanonicalMapping)
+    }
+}

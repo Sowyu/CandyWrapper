@@ -5516,7 +5516,16 @@ extension ComposerController {
         guard target != nil, questionRequestId == nil, let id = record["contextId"]?.stringValue else { return }
         let exists = ComposerContext.referencedIds(composer.text).contains(id)
         menuState.records[id] = record
-        if exists { remember(composer.text); return }
+        if exists {
+            // A comment that moved to other lines brings a new label, and its chips follow (composerDraftStore.ts, #51484).
+            let reference = ComposerContext.reference(ComposerContext.Reference(kind: "review-comment", contextId: id, label: record["label"]?.stringValue ?? "Comment"))
+            var text = composer.text as NSString
+            for token in ComposerInlineTokens.collect(composer.text).reversed() {
+                if case .context(_, id, _) = token.kind, token.source != reference { text = text.replacingCharacters(in: token.range, with: reference) as NSString }
+            }
+            if composer.text != text as String { composer.text = text as String }
+            remember(composer.text); return
+        }
         composer.insertAtCaret(ComposerContext.reference(ComposerContext.Reference(kind: "review-comment", contextId: id, label: record["label"]?.stringValue ?? "Comment")) + " ")
         if !panel.rightPanelSheetOpen { focusComposer() }
     }
