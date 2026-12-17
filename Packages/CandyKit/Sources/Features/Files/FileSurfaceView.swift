@@ -293,6 +293,9 @@ public final class FileSurfaceView: DSView {
         needsLayout = true
     }
 
+    /// The PDF shown, which takes Mod+F when the surface has the keys.
+    public var pdfView: PDFFileView? { body as? PDFFileView }
+
     /// The text the editor holds now (unsaved edits included).
     public var currentText: String? { code?.text }
 
@@ -466,18 +469,14 @@ public final class FileSurfaceView: DSView {
             player.setAccessibilityLabel(path)
             return Centered(player, size: kind == .audio ? NSSize(width: 576, height: 54) : nil, padding: kind == .audio ? 24 : 16)
         case .pdf:
-            let pdf = PDFView()
-            pdf.autoScales = true
-            pdf.displayMode = .singlePageContinuous
-            pdf.backgroundColor = .white
+            let pdf = PDFFileView()
             loadTask = Task { [weak self] in
                 let data = await self?.fetchData?(url)
                 guard !Task.isCancelled, let self, self.body === pdf else { return }
-                guard let data, let document = PDFDocument(data: data) else {
+                guard let data, pdf.show(data) else {
                     self.replaceBody(pdf, with: FileFailureView(message: "Unable to load file preview.", attemptedPath: nil, cwd: nil))
                     return
                 }
-                pdf.document = document
             }
             return pdf
         case .html:
