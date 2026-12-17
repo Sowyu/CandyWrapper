@@ -59,6 +59,8 @@ public struct ConnectionsPageModel: Equatable {
         public var updateAction: UpdateAction?
         /// `ServerUpdateProgress` under the subtitle while an update runs or after it failed.
         public var updateProgress: ServerUpdateState = .idle
+        /// The restarted server's database upgrade step: "Finishing update" in place of "Restarting…".
+        public var updateMigration: DatabaseMigrationProgress?
         /// What failed on the way, while switched on and neither connected nor unsupported (`useConnectionDiagnosis`).
         public var diagnosis: ConnectionDiagnosis?
         /// The supervisor's next retry while it backs off, and its attempt number.
@@ -1104,6 +1106,7 @@ final class EnvironmentRowView: DSView, SettingsGroupRow {
         showsProgress = env.updateProgress != .idle
         if showsProgress {
             progress.state = env.updateProgress
+            progress.migration = env.updateMigration
             install(progress)
         } else {
             progress.state = .idle

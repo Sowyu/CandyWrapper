@@ -133,6 +133,17 @@ public struct EnvironmentHTTP: Sendable {
         try await send("GET", ".well-known/t3/environment", token: nil, as: EnvironmentDescriptor.self)
     }
 
+    /// A restarting server's database upgrade step, from the 503 it answers until it serves
+    /// (`rejectRequestsUntilServing`, httpResponseErrorGuard.ts:113-135 at 6360). Nil for any other answer.
+    public func startupMigration() async -> DatabaseMigrationProgress? {
+        var request = URLRequest(url: baseURL.appending(path: ".well-known/t3/environment"), timeoutInterval: min(timeout, 2.5))
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 503 else { return nil }
+        return DatabaseMigrationProgress.fromStartupStatus(data)
+    }
+
     /// `POST /oauth/token`: redeems a pairing code for a bearer token. Form encoded.
     public func exchangeToken(_ request: TokenExchangeRequest) async throws -> AccessTokenResult {
         try await send("POST", "oauth/token", token: nil, body: request.formBody,

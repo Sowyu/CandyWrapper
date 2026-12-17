@@ -118,6 +118,14 @@ final class ServerUpdates {
 
     func changed() { for o in observers.values { o() } }
 
+    /// The database upgrade step of each server restarting into an update, while it answers 503 with one.
+    private var migrations: [String: DatabaseMigrationProgress] = [:]
+    /// "Finishing update": only while the update waits for the restarted server.
+    func migration(_ environmentId: String) -> DatabaseMigrationProgress? {
+        guard case .running(.resuming, _, _) = state(environmentId) else { return nil }
+        return migrations[environmentId]
+    }
+
     /// The launcher's id of each accepted update that still runs, kept for a pass this app relaunches in.
     private var updateIds: [String: String] = [:]
     func updateId(_ environmentId: String) -> String? { updateIds[environmentId] }
@@ -312,11 +320,22 @@ final class ServerUpdates {
         let continueThreads = caps.threadContinuation && continueThreads(environmentId)
         states[environmentId] = .running(stage: .downloading, fromVersion: from, targetVersion: mismatch.client)
         changed()
+        let http = shell.http
+        // A step left from an earlier run is cleared here: `migration(_:)` shows one only while resuming.
+        migrations[environmentId] = nil
         tasks[environmentId] = Task { [weak self] in
             do {
                 let result = try await ServerUpdater.run(supervisor: shell.supervisor, targetVersion: mismatch.client,
                                                          continueRunningThreads: continueThreads, capabilities: caps,
                                                          channel: switchTarget?.channel, targetDatabaseMigration: switchTarget?.databaseMigration,
+                                                         startupMigration: { await http.startupMigration() },
+                                                         onMigration: { progress in
+                    await MainActor.run {
+                        guard self?.migrations[environmentId] != progress else { return }
+                        self?.migrations[environmentId] = progress
+                        self?.changed()
+                    }
+                },
                                                          onAccepted: { accepted in
                     await MainActor.run { self?.updateIds[environmentId] = accepted.updateId }
                 }) { stage, target in

@@ -12,6 +12,13 @@ public enum ServerUpdateCopy {
         }
     }
 
+    /// A restarted server upgrading its database (DesktopWindow.ts:293-295 at 6360). The hint goes in the tooltip.
+    public static func stageLabel(_ stage: ServerUpdateStage, migration: DatabaseMigrationProgress?) -> String {
+        guard stage == .resuming, let migration else { return stageLabel(stage) }
+        return "Finishing update · step \(migration.current) of \(migration.total)"
+    }
+    public static let longMigrationHint = "This step can take a while."
+
     /// `serverUpdateGuidance`.
     public static func guidance(_ capability: ServerSelfUpdateCapability) -> String {
         capability == .desktopManaged ? "Update the desktop app" : "Update to stay in sync"
@@ -89,6 +96,8 @@ public final class ServerUpdateProgressView: DSView {
     private lazy var loop = LoopingAnimation(view: self, key: "pulse", layer: { [weak self] in self?.state.isRunning == true ? self?.dot : nil }) { Self.pulse() }
 
     public var state: ServerUpdateState = .idle { didSet { if state != oldValue { apply() } } }
+    /// The restarted server's database upgrade step, shown instead of "Restarting…".
+    public var migration: DatabaseMigrationProgress? { didSet { if migration != oldValue { apply() } } }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -109,9 +118,10 @@ public final class ServerUpdateProgressView: DSView {
             setAccessibilityRole(.staticText)
             setAccessibilityRoleDescription("alert")
         case .running(let stage, _, _):
-            label.text = ServerUpdateCopy.stageLabel(stage)
+            label.text = ServerUpdateCopy.stageLabel(stage, migration: migration)
             label.font = DSFont.ui(12, weight: .medium)
-            tip?.text = ""
+            let hint = stage == .resuming && migration?.long == true ? ServerUpdateCopy.longMigrationHint : ""
+            if let tip { tip.text = hint } else if !hint.isEmpty { tip = TooltipController.attach(to: label, text: hint) }
         case .idle:
             label.text = ""
         }

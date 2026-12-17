@@ -185,6 +185,11 @@ public enum UpdateEverythingLogic {
         case providers = "updating providers", waiting, downloading, restarting, done, failed
         /// `isActive` (updateEverything.logic.ts:601).
         public var isActive: Bool { self != .done && self != .failed }
+        /// The popover's words: a restarted server upgrading its database says which step (DesktopWindow.ts:293-295 at 6360).
+        public func label(migration: DatabaseMigrationProgress?) -> String {
+            guard self == .restarting, let migration else { return rawValue }
+            return "finishing update · step \(migration.current) of \(migration.total)"
+        }
     }
 
     /// `UpdateRunMachine` (updateEverything.logic.ts:501-511). `server !== null` is `updatesServer`: it clears once the

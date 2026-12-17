@@ -396,6 +396,7 @@ final class SettingsController {
                 permissions: permissions(id, routeContext: true), iconMenu: iconMenu(id))
             row.updateAction = updateAction
             row.updateProgress = update
+            row.updateMigration = serverUpdates?.migration(id)
             row.diagnosis = diagnosis
             row.attempt = state?.attempt ?? 0
             if state?.phase == .backoff, let at = state?.retryAt { row.retryAt = Date(timeIntervalSinceNow: Self.seconds(at - .now)) }

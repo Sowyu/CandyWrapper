@@ -136,6 +136,35 @@ public struct ServerLifecycleReady: Equatable, Sendable {
 
 public enum ServerUpdateStage: String, Equatable, Sendable { case downloading, installing, resuming }
 
+/// `DatabaseMigrationProgress` (contracts server.ts:1533-1538 at 6360): a restarted server's database upgrade, from the
+/// `{status: "starting", migration}` answer it gives every request until it serves (httpResponseErrorGuard.ts:113-135).
+public struct DatabaseMigrationProgress: Decodable, Equatable, Sendable {
+    public var current: Int, total: Int
+    /// The step is one that takes a while with a lot of chat history.
+    public var long: Bool
+
+    public init(current: Int, total: Int, long: Bool = false) { self.current = current; self.total = total; self.long = long }
+
+    enum CodingKeys: String, CodingKey { case current, total, long }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        current = try c.decode(Int.self, forKey: .current)
+        total = try c.decode(Int.self, forKey: .total)
+        long = try c.decodeIfPresent(Bool.self, forKey: .long) ?? false
+        // `isGreaterThan(0)`; a host's count is untrusted, so a step past the end or an absurd total is refused.
+        guard current > 0, total > 0, current <= total, total <= 100_000 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "migration step out of range"))
+        }
+    }
+
+    /// The body of a starting server's 503: its migration, or nil for anything else.
+    public static func fromStartupStatus(_ data: Data) -> DatabaseMigrationProgress? {
+        struct Status: Decodable { var status: String; var migration: DatabaseMigrationProgress? }
+        guard data.count <= 4096, let s = try? JSONDecoder().decode(Status.self, from: data), s.status == "starting" else { return nil }
+        return s.migration
+    }
+}
+
 /// One environment's update (state/server.ts:62-76). A failure keeps its stage and versions.
 public enum ServerUpdateState: Equatable, Sendable {
     case idle

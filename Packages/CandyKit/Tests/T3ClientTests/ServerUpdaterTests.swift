@@ -71,6 +71,50 @@ struct ServerUpdaterTests {
         #expect(stages.all == [.downloading, .installing, .resuming])
     }
 
+    /// A refused reconnect while the update restarts reads the server's startup answer: "Finishing update" (6360
+    /// DesktopWindow.ts:286-297, httpResponseErrorGuard.ts:113-135).
+    @Test func aRefusedReconnectReadsTheDatabaseUpgradeStep() async throws {
+        let h = Harness([.succeed, .fail(ConnectionFailure.transient("503")), .succeed])
+        let s = ConnectionSupervisor(dependencies: h.dependencies)
+        await s.connect()
+        _ = await eventually { await s.state.phase == .connected }
+        final class Seen: @unchecked Sendable { let lock = NSLock(); var list: [DatabaseMigrationProgress?] = [] }
+        let seen = Seen()
+        let caps = ServerUpdateCapabilities(["serverSelfUpdate": .string("respawn")])
+        let update = Task {
+            try await ServerUpdater.run(supervisor: s, targetVersion: new, continueRunningThreads: false, capabilities: caps,
+                                        nudgeInterval: .milliseconds(10),
+                                        startupMigration: { DatabaseMigrationProgress(current: 3, total: 7, long: true) },
+                                        onMigration: { p in seen.lock.withLock { seen.list.append(p) } }) { _, _ in }
+        }
+        let first = h.lastSocket!
+        // The server drops the socket before its answer: the handoff.
+        _ = try #require(await request(first, "server.updateServer"))
+        first.close()
+        #expect(await eventually { seen.lock.withLock { seen.list.contains(DatabaseMigrationProgress(current: 3, total: 7, long: true)) } })
+        #expect(await eventually { h.lastSocket !== first })
+        let second = h.lastSocket!
+        let lifecycle = try #require(await request(second, "subscribeServerLifecycle"))
+        second.deliver(.chunk(requestId: lifecycle.id, values: [ready(new)]))
+        _ = try await update.value
+    }
+
+    /// `DatabaseMigrationProgress` from a starting server's 503 body; a host's numbers are checked.
+    @Test(arguments: [
+        (#"{"status":"starting","migration":{"current":2,"total":5}}"#, DatabaseMigrationProgress(current: 2, total: 5)),
+        (#"{"status":"starting","migration":{"current":5,"total":5,"long":true}}"#, DatabaseMigrationProgress(current: 5, total: 5, long: true)),
+        (#"{"status":"starting","migration":null}"#, nil),
+        (#"{"status":"starting","migration":{"current":0,"total":5}}"#, nil),
+        (#"{"status":"starting","migration":{"current":6,"total":5}}"#, nil),
+        (#"{"status":"starting","migration":{"current":1.5,"total":5}}"#, nil),
+        (#"{"status":"starting","migration":{"current":1,"total":1e300}}"#, nil),
+        (#"{"status":"ready","migration":{"current":1,"total":5}}"#, nil),
+        (#"{"_tag":"EnvironmentHttpError"}"#, nil),
+    ] as [(String, DatabaseMigrationProgress?)])
+    func startupStatusBody(_ body: String, _ expected: DatabaseMigrationProgress?) {
+        #expect(DatabaseMigrationProgress.fromStartupStatus(Data(body.utf8)) == expected)
+    }
+
     @Test func aRolledBackUpdateFailsWithTheLaunchersReason() async throws {
         let (s, h) = await connected(2)
         let stages = Stages()
