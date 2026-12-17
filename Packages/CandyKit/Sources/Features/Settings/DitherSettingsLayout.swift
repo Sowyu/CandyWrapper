@@ -143,7 +143,7 @@ public enum DitherSettingsSection: String, CaseIterable, Sendable {
         ]
         case .about: return [
             .init(.general, [G("about", "Version and updates", also: ["app-version", "update-track", "privacy-policy", "open-source-licenses",
-                                                                      "nightly-mobile-beta", "cli-command"])]),
+                                                                      "mobile-app", "welcome-page", "cli-command"])]),
         ]
         }
     }

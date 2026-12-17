@@ -33,6 +33,9 @@ public final class InputView: FieldView {
     public var unstyled = false { didSet { dimsWhenDisabled = !unstyled; restyle(); invalidateIntrinsicContentSize() } }
     /// Extra inline padding InputGroup sets next to addons (`ps-2` / `pe-2`), replacing the size padding.
     public var paddingOverride: (leading: CGFloat?, trailing: CGFloat?) = (nil, nil) { didSet { needsLayout = true } }
+    /// `text-center tabular-nums`, as NumberFieldInput has without its steppers: centered by padding the text's start,
+    /// since the field editor scrolls horizontally.
+    public var centersText = false { didSet { configure(); needsLayout = true } }
 
     /// DraftInput: called with the value on Return or when focus leaves.
     public final var onCommit: (@MainActor (String) -> Void)?
@@ -59,6 +62,7 @@ public final class InputView: FieldView {
     private func configure() {
         let m = size.metrics
         font = fontStyle == .mono ? DSFont.mono(m.font, weight: fontWeight) : DSFont.ui(m.font, weight: fontWeight)
+        if centersText { font = font.monospacedDigits }
         lineHeight = m.height - 2
         restyle()
         invalidateIntrinsicContentSize()
@@ -72,8 +76,12 @@ public final class InputView: FieldView {
         super.layout()
         let m = size.metrics
         let border: CGFloat = unstyled ? 0 : 1
-        let leading = paddingOverride.leading ?? m.padding
+        var leading = paddingOverride.leading ?? m.padding
         let trailing = paddingOverride.trailing ?? m.padding
+        if centersText {
+            let width = TextLine(NSAttributedString(string: text, attributes: [.font: font])).width
+            leading = max(leading, (bounds.width - 2 * border - width) / 2)
+        }
         placeEditor(in: NSRect(x: border + leading, y: border, width: max(0, bounds.width - 2 * border - leading - trailing),
                                height: lineHeight))
     }

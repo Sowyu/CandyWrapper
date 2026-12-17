@@ -254,7 +254,8 @@ public final class UsagePageView: DSView {
         let inner = outer - 2 * pad
         let x0 = (bounds.width - outer) / 2 + pad
         breakdownTable.showsShare = viewport >= 640
-        accessQuestion?.setViewport(height: scroll.frame.height)
+        // `70vh` is the window's height, not the scroll area's (UsageAccessDialog.tsx:233).
+        accessQuestion?.setViewport(height: window?.contentView?.bounds.height ?? scroll.frame.height)
         var y: CGFloat = 24
         for (i, s) in sections.enumerated() {
             let h = sectionHeight(s, inner)

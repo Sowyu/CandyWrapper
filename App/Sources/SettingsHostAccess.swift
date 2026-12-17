@@ -272,6 +272,7 @@ extension SettingsController {
             rows.append(tailscaleRow())
         }
         if canReadRelay || canManageRelay { rows += cloudRows(canReadRelay: canReadRelay, canManageRelay: canManageRelay) }
+        if id == environments.primaryId, let row = mcpURLRow(id) { rows.append(row) }
         if let row = previewTunnelRow(id, descriptor: d) { rows.append(row) }
         var machine = ConnectionsPageModel.Machine(label: d?.label ?? environments.label(id) ?? "This machine",
                                                    machine: environments.machine(id) ?? d?.platform?.machine ?? "desktop",
@@ -327,6 +328,18 @@ extension SettingsController {
         return .init(id: "tailscale-https", title: "Tailscale HTTPS",
                      detail: "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
                      control: .toggle(.init(isOn: false, isEnabled: false, tooltip: Self.bridgeTooltip, label: "Enable Tailscale HTTPS")))
+    }
+
+    /// `LocalEnvironmentMcpUrlRow` (6316 ConnectionsSettings.tsx:1455-1457, SavedEnvironmentRows.tsx:546-582): this
+    /// machine's tunnel address, else its own route, with Copy.
+    private func mcpURLRow(_ id: String) -> ConnectionsPageModel.HostRow? {
+        let tunnel = UseInAnotherApp.mcpURL(thisMachine: true, tunnelHostname: linkState?.tunnelHostname, relayProviderKind: nil, relayHttpBaseUrl: nil)
+        let routes = environments.saved.first { $0.environmentId == id }?.routes ?? environments.routeInUse(id).map { [$0] } ?? []
+        guard let url = tunnel ?? UseInAnotherApp.localMcpURL(routes: routes) else { return nil }
+        return .init(id: "mcp-url", title: "MCP URL",
+                     detail: UseInAnotherApp.mcpURLDetail(url, tunnel: tunnel != nil, reachability: tunnel != nil ? linkState?.reachability?.status : nil),
+                     control: .copyCommand(.init(command: url, label: "Copy", toastTitle: "MCP URL copied",
+                                                 toastDescription: "Add it to an agent, e.g. claude mcp add --transport http t3 \(url)")))
     }
 
     /// `Preview tunnel` (5258 ConnectionsSettings.tsx:1414-1431, #39415), only where the server honors

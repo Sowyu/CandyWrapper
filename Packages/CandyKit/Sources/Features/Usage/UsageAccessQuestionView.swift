@@ -39,16 +39,6 @@ public enum UsageAccessPrompts {
             }
         }
     }
-
-    /// The Limits view reads no usage summary, so it asks for the agents whose limits say `needsUsageAccess`.
-    public static func fromLimits(_ envs: [(id: String, label: String, providers: [ServerProvider])]) -> [UsageAccessPrompt] {
-        envs.flatMap { e in
-            e.providers.filter { $0.usageLimits?.needsUsageAccess == true }.map { p in
-                UsageAccessPrompt(environmentId: e.id, environmentLabel: e.label, instanceId: p.instanceId.rawValue, driver: p.driver,
-                                  label: label(instanceId: p.instanceId.rawValue, driver: p.driver, providers: e.providers))
-            }
-        }
-    }
 }
 
 /// `UsageAccessQuestion` (6316 apps/web/src/components/usage/UsageAccessDialog.tsx:213-247, #43948): the Usage page's
@@ -176,7 +166,7 @@ final class UsageAccessAgentRow: DSView, SettingsGroupRow {
         icon = ProviderIcon.make(driver: prompt.driver, displayName: prompt.label, size: 16, color: Themed.color(\.foreground))
         name = UsageStyle.label(prompt.label, 14, .medium)
         super.init(frame: .zero)
-        reads.text = UsageAccess.reads(driver: prompt.driver)
+        reads.text = UsageAccess.readsLabel(driver: prompt.driver)  // UsageAccessDialog.tsx:176
         reads.font = DSFont.ui(12)
         reads.lineHeight = 16
         reads.color = Themed.color(\.mutedForeground)

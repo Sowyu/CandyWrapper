@@ -143,8 +143,8 @@ final class UsageController {
     // MARK: Loading
 
     /// Asks each selected, connected environment that has no fresh answer for the window (60s stale time).
+    /// Limits reads it too: 6316 asks for usage access from the summary on every tab (UsagePage.tsx:228).
     private func load(force: Bool = false) {
-        guard preferences.metric != "limits" else { return }
         let w = window_
         for id in selected where connected(id) {
             var s = statuses[id]?[w] ?? Status()
@@ -366,15 +366,16 @@ final class UsageController {
         // UsagePage.tsx:545-546 (6316, #43948): until every listed agent has an answer, the question is the page.
         if !(all.isEmpty || chosen.isEmpty) {
             let live = chosen.filter(\.connected)
-            let prompts = limits
-                ? UsageAccessPrompts.fromLimits(live.compactMap { e -> (id: String, label: String, providers: [ServerProvider])? in
-                    guard let config = composer?.allConfigs[e.id] else { return nil }
-                    return (e.id, e.label, config.providers)
-                })
-                : UsageAccessPrompts.fromSummaries(live.compactMap { e -> (id: String, label: String, requests: [UsageAccessRequest], providers: [ServerProvider])? in
-                    guard let requests = e.status?.summary?.accessRequests, !requests.isEmpty else { return nil }
-                    return (e.id, e.label, requests, composer?.allConfigs[e.id]?.providers ?? [])
-                })
+            // 6316 asks from the usage summary on every tab, Limits included (UsagePage.tsx:228,242-249; state/usage.ts:90-96).
+            let prompts = UsageAccessPrompts.fromSummaries(live.compactMap { e -> (id: String, label: String, requests: [UsageAccessRequest], providers: [ServerProvider])? in
+                guard let requests = e.status?.summary?.accessRequests, !requests.isEmpty else { return nil }
+                let config = composer?.allConfigs[e.id]
+                let unanswered = UsageAccess.unanswered(
+                    requests, canAnswer: environments.authSession(e.id).map { $0.grants(AuthScopes.providersManage) } ?? true,
+                    providerInstances: config?.settings.raw["providerInstances"],
+                    enabledInstances: config.map { Set($0.providers.filter(\.enabled).map(\.instanceId.rawValue)) })
+                return unanswered.isEmpty ? nil : (e.id, e.label, unanswered, config?.providers ?? [])
+            })
             if !prompts.isEmpty { m.body = .access(prompts) }
         }
         page.model = m

@@ -89,8 +89,9 @@ public final class SettingsPageContext {
     public var closeSettings: (() -> Void)?
     /// Closes Settings and opens the sidebar's add-project flow.
     public var addProject: (() -> Void)?
-    /// Closes Settings and opens the Welcome page's project import for an environment (`/welcome#projects:<id>`).
-    public var openWelcome: ((String) -> Void)?
+    /// Closes Settings and opens the Welcome page (About's row, SettingsPanels.tsx:2651-2666), or its project import for
+    /// an environment (`/welcome#projects:<id>`).
+    public var openWelcome: ((String?) -> Void)?
     /// Copies text and shows a toast with the title.
     public var copy: ((String, String) -> Void)?
     /// `projects.mutate project.update` on every member, stopping at the first failure (`updateAllMembers`).
@@ -341,8 +342,10 @@ final class InlinePickerButton: ControlView {
 
     override var intrinsicContentSize: NSSize {
         if modern {
-            label.font = DSFont.ui(14)
-            return NSSize(width: min(288, 16 + (glyph == nil ? 0 : 20) + ceil(label.textWidth) + 6 + 14), height: 28)
+            label.font = DSFont.ui(14, weight: .medium)
+            // `Button size="sm"`: 9px padding inside the border, svgs with `-mx-0.5`, `gap-1.5`
+            // (SettingsScopeSentence.tsx:259-277, ui/button.tsx:9,38).
+            return NSSize(width: min(288, 36 + (glyph == nil ? 0 : 16) + ceil(label.textWidth)), height: 28)
         }
         let g: CGFloat = glyph == nil ? 0 : 14 + 6
         return NSSize(width: min(288, ceil(g + label.textWidth + 6 + 14)), height: 24)
@@ -353,7 +356,7 @@ final class InlinePickerButton: ControlView {
 
     private func restyle() {
         bordered.isHidden = !modern
-        label.font = modern ? DSFont.ui(14) : DSFont.ui(16, weight: .medium)
+        label.font = DSFont.ui(modern ? 14 : 16, weight: .medium)
         label.lineHeight = modern ? 20 : 24
         chevron.strokeWidth = modern ? 1.75 : nil
         chevron.alphaValue = modern ? 0.7 : 1
@@ -370,11 +373,11 @@ final class InlinePickerButton: ControlView {
         if modern {
             bordered.frame = bounds
             addSubview(bordered, positioned: .below, relativeTo: label)
-            let x: CGFloat = glyph == nil ? 8 : 28
+            let x: CGFloat = glyph == nil ? 10 : 26
             if let glyph { glyph.frame = NSRect(x: 8, y: (bounds.height - 14) / 2, width: 14, height: 14) }
-            let w = max(0, min(ceil(label.textWidth) + 1, bounds.width - x - 28))
+            let w = max(0, min(ceil(label.textWidth) + 1, bounds.width - x - 26))
             label.frame = NSRect(x: x, y: (bounds.height - 20) / 2, width: w, height: 20)
-            chevron.frame = NSRect(x: bounds.width - 20, y: (bounds.height - 14) / 2, width: 14, height: 14)
+            chevron.frame = NSRect(x: bounds.width - 22, y: (bounds.height - 14) / 2, width: 14, height: 14)
             return
         }
         var x: CGFloat = 0

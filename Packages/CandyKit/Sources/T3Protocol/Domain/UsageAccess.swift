@@ -34,6 +34,16 @@ public enum UsageAccess {
         }
     }
 
+    /// `usageAccessReadsLabel` (6316 client-runtime/src/state/usageAccess.ts:74-88): the short note beside the question's switch.
+    public static func readsLabel(driver: String) -> String {
+        switch driver {
+        case "claudeAgent", "grok", "antigravity": "Session history and sign-in"
+        case "opencode": "Usage database and Go key"
+        case "cursor": "Account usage from Cursor"
+        default: "Session history"
+        }
+    }
+
     public static let title = "Show agent usage?"
     public static let intro = "T3 Code reads these from each agent, system-wide. Pick which agents to allow."
     public static let saveFailed = "Could not save usage access"
@@ -52,6 +62,17 @@ public enum UsageAccess {
             "operation": .string("upsert"), "instanceId": .string(instanceId),
             "instance": instance(providerInstances?[instanceId], driver: driver, allowed: allowed),
         ])])
+    }
+
+    /// `unansweredUsageAccessRequests` (6316 packages/client-runtime/src/state/usageAccess.ts:55-71): a summary lists who
+    /// was unanswered when its scan began, so check it against live settings. Nothing is asked without `providers:manage`
+    /// or before settings load, and an agent removed or turned off since the scan is dropped.
+    public static func unanswered(_ requests: [UsageAccessRequest], canAnswer: Bool, providerInstances: JSONValue?,
+                                  enabledInstances: Set<String>?) -> [UsageAccessRequest] {
+        guard canAnswer, let enabledInstances else { return [] }
+        return requests.filter {
+            providerInstances?[$0.instanceId]?["usageAccess"] == nil && enabledInstances.contains($0.instanceId)
+        }
     }
 
     /// The saved answer for one instance: true allowed, false denied, nil unanswered (or a server before 6316).

@@ -217,6 +217,31 @@ public enum UseInAnotherApp {
         return "https://\(host.lowercased())\(port)/mcp"
     }
 
+    /// `localEnvironmentMcpUrl` (client-runtime connection/presentation.ts:155-190): the first route at `/mcp`. Agents
+    /// sign in only over https or loopback, so a plain-http LAN address gives nothing.
+    public static func localMcpURL(routes: [URL]) -> String? {
+        for route in routes {
+            guard var parts = URLComponents(url: route, resolvingAgainstBaseURL: false), let host = parts.host,
+                  parts.scheme == "http" || parts.scheme == "https" else { continue }
+            parts.path = "/mcp"; parts.query = nil; parts.fragment = nil
+            guard let url = parts.string else { continue }
+            return parts.scheme == "https" || PreviewURL.isLoopbackHost(host) ? url : nil
+        }
+        return nil
+    }
+
+    /// The MCP URL row's line (SavedEnvironmentRows.tsx:546-582): the tunnel's address when this machine has one.
+    public static func mcpURLDetail(_ url: String, tunnel: Bool, reachability: String?) -> String {
+        if reachability == "reachable" { return "Tunnel connected. Give this URL to a hosted agent, such as ChatGPT: \(url)" }
+        if reachability == "unreachable" {
+            return "T3 Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: \(url)"
+        }
+        if tunnel { return "Give this URL to a hosted agent, such as ChatGPT: \(url)" }
+        let host = URLComponents(string: url)?.host ?? ""
+        return PreviewURL.isLoopbackHost(host) ? "Give this URL to an agent running on this machine: \(url)"
+            : "Give this URL to an agent that can reach this environment: \(url)"
+    }
+
     /// `afterFailedCheck` (mcpGate.ts:104-128): what a failed check request leaves. A result newer than
     /// `prior` counts; otherwise only a later server check does, and with nothing read at all only a retry.
     public static func afterFailedCheck(prior: CloudLinkState?, latest: CloudLinkState?) -> (result: ConnectReachability?, since: String?) {

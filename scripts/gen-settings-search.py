@@ -136,7 +136,7 @@ CANDY_ITEMS = [
 # Pages CandyWrapper doesn't have yet: the secrets store. Their rows stay out of search.
 UNPORTED_PATHS = {"/settings/secrets"}
 # 4928 rows CandyWrapper doesn't draw yet, so a search never lands on a page without them. Remove an id when its row lands.
-UNPORTED_IDS = {"screen-reader-announcements", "keep-awake-while-agents-work", "ghq-clone-layout", "welcome-page", "text-generators",
+UNPORTED_IDS = {"screen-reader-announcements", "text-generators",
                 "device-sources",
                 # 6316 rows owned by other agents or not drawn yet (docs/research/nightly-diff-6316-settings-panels.md S6).
                 "minimap-system-audio",

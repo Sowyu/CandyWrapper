@@ -29,6 +29,8 @@ public final class BetaSettingsView: SettingsPageBase {
         ExperimentalToggle(id: "thread-tabs", title: "Tabs", detail: "A tab strip at the top of the window for open threads and other pages. ⌘-click a thread to open it in a new tab.", needsRedesign: true, isOn: { ThreadTabsSetting.isOn }, set: { ThreadTabsSetting.set($0) }, observe: { ThreadTabsSetting.observe($0) }),
     ]
     private var unsubscribe: [() -> Void] = []
+    private var sentence: SettingsScopeSentenceView?
+    override var scopeItems: [NSView] { sentence.map { [$0] } ?? [] }
 
     static let deviceReadOnlyReason = "Saved on this device. Select All projects to change it."
     static let guestDetail = "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in Sharing & access. Turning it off stops every guest link."
@@ -118,7 +120,11 @@ public final class BetaSettingsView: SettingsPageBase {
         let feedback = agentFeedbackRow()
         // #33131 removed the Legacy features section: plan mode and the context window indicator.
         // 6316 order (LabsSettingsPanel.tsx:120-134); Linked environments stays after Guest links for 5258 servers.
-        items = [section("beta", "Beta", [folders, multiline, groups, groupTint, popouts, guest, linked, workflows, skippedRuns,
+        // Labs isn't in `SETTINGS_DEVICE_ONLY_PATHS` (SettingsScopeSentence.tsx:64-74), so the scope row leads it.
+        let sentence = SettingsScopeSentenceView(context: context)
+        self.sentence = sentence
+        binder.add { [weak sentence] in sentence?.refresh() }
+        items = [sentence, section("beta", "Beta", [folders, multiline, groups, groupTint, popouts, guest, linked, workflows, skippedRuns,
                                           compaction, gateway, simlock, fastCheckout, feedback]), candySection()]
         warning.goBack.action = { [weak self] in self?.context.openSection?(.general) }
         warning.accept.action = { [weak self] in self?.context.writeClient?(["labsWarningAccepted": .bool(true)]) }
@@ -221,6 +227,7 @@ public final class BetaSettingsView: SettingsPageBase {
         let field = InputView(placeholder: "", text: "", size: .sm)
         field.frame.size = NSSize(width: 96, height: 28)
         field.setAccessibilityLabel("Skipped runs kept")
+        field.centersText = true  // NumberFieldInput's `text-center tabular-nums` (number-field.tsx:86)
         let kept = row("workflow-skipped-runs",
                        detail: "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
                        control: field)
@@ -243,6 +250,7 @@ public final class BetaSettingsView: SettingsPageBase {
             let mixed = self.context.scope.isMixed(["workflowSkippedRunsKept"])
             field.placeholder = mixed ? "Mixed" : ""
             if !field.state.focused { field.text = mixed ? "" : self.server["workflowSkippedRunsKept"].intValue.map(String.init) ?? "500" }
+            field.needsLayout = true
         }
         return (workflows, kept)
     }

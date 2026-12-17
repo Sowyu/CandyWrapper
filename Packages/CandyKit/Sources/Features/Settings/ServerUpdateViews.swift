@@ -42,6 +42,9 @@ public enum ServerUpdateCopy {
         public var label: String
         public var toastTitle: String
         public var toastDescription: String
+        public init(command: String, label: String, toastTitle: String, toastDescription: String) {
+            self.command = command; self.label = label; self.toastTitle = toastTitle; self.toastDescription = toastDescription
+        }
     }
 
     public static func manual(targetVersion: String, installation: JSONValue?, serverLabel: String) -> Manual {

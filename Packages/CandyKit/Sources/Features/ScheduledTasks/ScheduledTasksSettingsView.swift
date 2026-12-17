@@ -254,11 +254,23 @@ final class ScheduledTasksListView: DSView, SettingsGroupRow {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        title.lineHeight = 20
         newTask.iconSize = 12
         addSubview(title)
         addSubview(newTask)
+        restyleTitle()
     }
+
+    /// `SettingsSection`'s heading (settingsLayout.tsx:259, `text-base font-semibold text-foreground`) in the modern
+    /// themes. Redesign and classic keep the 14pt, 70% heading they had.
+    private func restyleTitle() {
+        let modern = !ThemeRuntime.isDither(dark: effectiveAppearance.isDark) && !DesignGeometry.usesClassic(self)
+        title.font = modern ? DSFont.ui(16, weight: .semibold) : DSFont.ui(14)
+        title.lineHeight = modern ? 24 : 20
+        title.color = Themed.color(\.foreground, modern ? 1 : 0.7)
+        needsLayout = true
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyleTitle() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); restyleTitle() }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         28 + 10 + sections.reduce(0) { $0 + $1.height(forWidth: width) } + 32 * CGFloat(max(0, sections.count - 1))
@@ -267,7 +279,8 @@ final class ScheduledTasksListView: DSView, SettingsGroupRow {
     override func layout() {
         super.layout()
         // The section header's `px-3 sm:px-4`.
-        title.frame = NSRect(x: 16, y: 4, width: 200, height: 20)
+        let h = title.lineHeight ?? 20
+        title.frame = NSRect(x: 16, y: (28 - h) / 2, width: 200, height: h)
         let s = newTask.intrinsicContentSize
         newTask.frame = NSRect(x: bounds.width - 16 - s.width, y: (28 - s.height) / 2, width: s.width, height: s.height)
         var y: CGFloat = 38

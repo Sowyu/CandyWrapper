@@ -289,6 +289,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "providerHealthRefreshInterval": SettingSpec(.any, .number(300_000)),
         "newWorktreesStartFromOrigin": SettingSpec(.bool, .bool(true)),
         "addProjectBaseDirectory": SettingSpec(.string(maxLength: 4096), .string("")),
+        // 6316 settings.ts:1684 and 1507.
+        "ghqCloneLayout": SettingSpec(.bool, .bool(false)),
+        "keepAwakeWhileAgentsWork": SettingSpec(.bool, .bool(true)),
         "defaultRuntimeMode": SettingSpec(.literals(["approval-required", "auto-accept-edits", "auto", "full-access"]), .string("full-access")),
         // `OmittedWhenNull`: absent on the wire means null (inherit t3.json, then local).
         "defaultThreadEnvMode": SettingSpec(.any, .null),
