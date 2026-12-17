@@ -10,20 +10,60 @@ public struct ThreadLink: Sendable, Equatable {
     /// `DEFAULT_HOSTED_APP_URL` (4928 packages/shared/src/connectAuth.ts:10) plus `/threads/`.
     public static let hostedPrefix = "https://app.t3.codes/threads/"
 
+    /// `parseThreadLinkHref(href, appOrigins)` (6360 shared/src/threadLinks.ts:218-256, e67464b51d): on an origin
+    /// that serves T3 Code, like the message's own server, `/threads/<env>/<thread>` and `/<env>/<thread>` name
+    /// threads too. Anything with a query or fragment, or under a route the app serves as something else, stays a web link.
+    public init?(href: String, appOrigins: [String]) {
+        let lower = href.prefix(6).lowercased()
+        guard !href.hasPrefix(Self.hostedPrefix), !appOrigins.isEmpty, lower.hasPrefix("http:") || lower.hasPrefix("https:") else {
+            self.init(href: href)
+            return
+        }
+        guard let url = URLComponents(string: href), let origin = Self.origin(url),
+              url.percentEncodedQuery?.isEmpty ?? true, url.percentEncodedFragment?.isEmpty ?? true,
+              appOrigins.contains(where: { URLComponents(string: $0).flatMap(Self.origin) == origin }) else { return nil }
+        var path = Substring(url.percentEncodedPath)
+        if path.hasPrefix("/threads/") {
+            path = path.dropFirst("/threads/".count)
+        } else {
+            path = path.dropFirst()
+            if let slash = path.firstIndex(of: "/"), Self.nonThreadSegments.contains(String(path[..<slash])) { return nil }
+        }
+        self.init(hostedPath: path)
+    }
+
+    /// `NON_THREAD_SEGMENTS` (threadLinks.ts:218-227): first segments the web app or its server serve as something else.
+    static let nonThreadSegments: Set<String> = ["api", "assets", "attachments", "draft", "mcp", "oauth", "projects", "settings"]
+
+    /// `URL.origin` for http(s): scheme, lowercased host and a port only when it isn't the default.
+    private static func origin(_ c: URLComponents) -> String? {
+        guard let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = c.host?.lowercased(), !host.isEmpty else { return nil }
+        let port = c.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : $0 }
+        return "\(scheme)://\(host)" + (port.map { ":\($0)" } ?? "")
+    }
+
+    /// `parseHostedThreadLinkPath` (threadLinks.ts:203-216): `<env>/<thread>`, each escaped by the link itself,
+    /// so these ids are percent-decoded.
+    private init?(hostedPath: Substring) {
+        let segments = hostedPath.split(separator: "/", omittingEmptySubsequences: false)
+        // `HOSTED_SEGMENT` (threadLinks.ts at 6347, #44858): dots may sit inside an id, never at either end.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_%-.")
+        guard segments.count == 2, segments.allSatisfy({ $0.first != "." && $0.last != "." && !$0.isEmpty
+                                                          && $0.unicodeScalars.allSatisfy(allowed.contains) }),
+              let env = segments[0].removingPercentEncoding, let thread = segments[1].removingPercentEncoding,
+              !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !thread.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        environmentId = env
+        threadId = thread
+        hosted = true
+    }
+
     public init?(href: String) {
         if href.hasPrefix(Self.hostedPrefix) {
-            // `parseHostedThreadLink` (4928 shared/src/threadLinks.ts:57-68): `<env>/<thread>`, each escaped
-            // by the link itself, so these ids are percent-decoded.
-            let segments = href.dropFirst(Self.hostedPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
-            // `HOSTED_SEGMENT` (threadLinks.ts at 6347, #44858): dots may sit inside an id, never at either end.
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_%-.")
-            guard segments.count == 2, segments.allSatisfy({ $0.first != "." && $0.last != "." && !$0.isEmpty
-                                                              && $0.unicodeScalars.allSatisfy(allowed.contains) }),
-                  let env = segments[0].removingPercentEncoding, let thread = segments[1].removingPercentEncoding,
-                  !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            environmentId = env
-            threadId = thread
-            hosted = true
+            guard let link = Self(hostedPath: href.dropFirst(Self.hostedPrefix.count)) else { return nil }
+            self = link
+            return
         } else if href.hasPrefix("t3-thread://v1/") {
             environmentId = nil
             threadId = String(href.dropFirst("t3-thread://v1/".count))

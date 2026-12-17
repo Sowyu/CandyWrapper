@@ -51,8 +51,7 @@ public struct ProjectIconSource: Hashable, Sendable {
 ///
 /// Memory: each icon is decoded off the main thread straight to 32px (16pt at 2x, the largest size T3
 /// draws it), so an icon costs 4 KB, and the store keeps only those small bitmaps.
-// ponytail: memory only, no disk cache like T3's localStorage data URLs; icons show once the shell connects.
-// Add a disk cache if cold launches show monograms first for long.
+/// Icons also go to `ProjectIconDisk` as 32 px PNGs, so a cold launch shows them before the shell connects.
 @MainActor
 public final class ProjectIconStore {
     public static let shared = ProjectIconStore()
@@ -96,6 +95,7 @@ public final class ProjectIconStore {
     public func image(for source: ProjectIconSource, grayscale: Bool = false) -> CGImage? {
         guard source.override == nil else { return nil }
         let key = Key(environmentId: source.environmentId, cwd: source.workspaceRoot, path: source.faviconPath)
+        hydrate()
         switch entries[key] {
         case .image(let image, let gray):
             guard grayscale else { return image }
@@ -103,11 +103,17 @@ public final class ProjectIconStore {
             let made = Self.grayscale(image)
             entries[key] = .image(image, gray: made)
             return made
-        case .loading: return nil
-        case .missing(let at) where Date().timeIntervalSince(at) < Self.recheck: return nil
+        case .loading: break
+        case .missing(let at) where Date().timeIntervalSince(at) < Self.recheck: break
         case .missing, nil: load(key)
         }
-        return nil
+        // The saved copy shows until the server answers, and stays when a read fails (`peek`).
+        guard let copy = saved[key] else { return nil }
+        guard grayscale else { return copy.image }
+        if let gray = copy.gray { return gray }
+        let made = Self.grayscale(copy.image)
+        saved[key]?.gray = made
+        return made
     }
 
     private func load(_ key: Key) {
@@ -116,13 +122,58 @@ public final class ProjectIconStore {
         let generation = generation
         Task.detached(priority: .utility) { [weak self] in
             let image: CGImage?
-            do { image = try await loader(key.environmentId, key.cwd, key.path).flatMap(Self.decode) } catch { image = nil }
+            var failed = false
+            do { image = try await loader(key.environmentId, key.cwd, key.path).flatMap(Self.decode) } catch { image = nil; failed = true }
             await MainActor.run {
                 guard let store = self, store.generation == generation else { return }
                 store.entries[key] = image.map { .image($0, gray: nil) } ?? .missing(Date())
+                if let image {
+                    store.saved[key] = (image, nil)
+                    if let disk = store.disk { Task { await disk.put(key, image: image) } }
+                } else if !failed, store.saved.removeValue(forKey: key) != nil {
+                    // The server has no icon here now, so the saved one goes (`isProjectFaviconFallbackUrl`).
+                    if let disk = store.disk { Task { await disk.remove { $0 == key } } }
+                    NotificationCenter.default.post(name: Self.didChange, object: store)
+                }
                 if image != nil { NotificationCenter.default.post(name: Self.didChange, object: store) }
             }
         }
+    }
+
+    // MARK: Saved icons
+
+    /// Where icons are kept across launches; nil keeps them in memory only.
+    public var disk: ProjectIconDisk? {
+        didSet { saved = [:]; hydrated = false; hydration?.cancel(); hydration = nil }
+    }
+    private var saved: [Key: (image: CGImage, gray: CGImage?)] = [:]
+    private var hydrated = false
+    private var hydration: Task<Void, Never>?
+
+    /// `hydrate` (projectFaviconCache.ts at 6360, 557823eb47): reads the saved icons once. A read that fails is
+    /// forgotten, so the next ask tries again, and an icon loaded meanwhile wins over its saved copy.
+    func hydrate() {
+        guard !hydrated, hydration == nil, let disk else { return }
+        hydration = Task { [weak self] in
+            let listed = try? await disk.list()
+            guard let self, self.disk === disk, !Task.isCancelled else { return }
+            self.hydration = nil
+            guard let listed else { return }
+            self.hydrated = true
+            var added = false
+            for (key, image) in listed where self.saved[key] == nil {
+                self.saved[key] = (image, nil)
+                added = true
+            }
+            if added { NotificationCenter.default.post(name: Self.didChange, object: self) }
+        }
+    }
+
+    /// A removed environment's icons go from memory and from disk (`clearEnvironment`).
+    public func remove(environmentId: String) {
+        forget(environmentId: environmentId)
+        saved = saved.filter { $0.key.environmentId != environmentId }
+        if let disk { Task { await disk.remove { $0.environmentId == environmentId } } }
     }
 
     /// Decodes at icon size: ImageIO thumbnails for bitmaps and ICO, AppKit for SVG. `object-contain` in a square.

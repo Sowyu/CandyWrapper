@@ -22,6 +22,10 @@ public final class BrowserMiniPlayerView: DSView {
     }
     public let viewer = ServerBrowserView()
     public var onOpenInPanel: (@MainActor () -> Void)?
+    /// False for a side chat's tab, which the host's panel cannot hold: no "Open in right panel" (ThreadPreviewMiniPlayer.tsx at 6360).
+    public var opensInPanel = true {
+        didSet { if opensInPanel != oldValue { handle.open.isHidden = !opensInPanel; needsLayout = true; handle.needsLayout = true } }
+    }
     public var onClose: (@MainActor () -> Void)?
     /// The user dragged the player; the owner keeps the new origin.
     public var onMove: (@MainActor (CGPoint) -> Void)?
@@ -98,7 +102,7 @@ public final class BrowserMiniPlayerView: DSView {
         deviceContent?.frame = clip.bounds
         // The handle sits `pillInset` (8, or 55% of the radius) from the top-right corner.
         let inset = max(8, (Self.cornerRadius * 0.55).rounded())
-        let w = HandleView.pillWidth
+        let w = HandleView.pillWidth - (opensInPanel ? 0 : 24 + 2)
         handle.frame = NSRect(x: bounds.width - inset - w, y: inset, width: w, height: 32)
     }
 
@@ -164,7 +168,7 @@ public final class BrowserMiniPlayerView: DSView {
             super.layout()
             pill.frame = bounds
             open.frame = NSRect(x: 3, y: 4, width: 24, height: 24)
-            close.frame = NSRect(x: 3 + 24 + 2, y: 4, width: 24, height: 24)
+            close.frame = NSRect(x: open.isHidden ? 3 : 3 + 24 + 2, y: 4, width: 24, height: 24)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             dot.frame = CGRect(x: bounds.width - 8, y: 0, width: 8, height: 8)
             CATransaction.commit()

@@ -799,11 +799,9 @@ public enum WorkLog {
         return displayLabel(entry, workspaceRoot: nil)
     }
 
-    /// `liveWorkEntryLabel` (MessagesTimeline.logic.ts:240-272) for the live activity row.
-    ///
-    /// // ponytail: the verb's object is the first token's basename, not the full
-    /// `commandProgramName` (wrappers, sudo, env, PowerShell; commandLabel.ts:1073-1373).
-    public static func liveLabel(_ entry: WorkLogEntry, workspaceRoot: String?, active: Bool) -> String {
+    /// `liveWorkEntryLabel` (6360 MessagesTimeline.logic.ts:265-310) for the live activity row. `windowsHost` is the
+    /// thread's server running Windows, where a bare `a\b` is a path.
+    public static func liveLabel(_ entry: WorkLogEntry, workspaceRoot: String?, active: Bool, windowsHost: Bool = false) -> String {
         let status = liveActivityToolStatus(entry.toolLifecycleStatus, presentTense: active)
         if entry.itemType == .reasoning {
             return entry.detail?.collapsedWhitespace.nonEmpty ?? (status == .inProgress ? "Thinking" : "Thought")
@@ -813,6 +811,7 @@ public enum WorkLog {
         if let presentation = toolPresentation(withStatus) { return presentation.displayName }
         if let description = commandDescription(entry) { return description }
         if let command = entry.command?.jsTrimmed.nonEmpty {
+            guard let program = commandProgramName(command, windowsHost: windowsHost) else { return genericCommandStatusLabel(status) }
             let verb = switch status {
             case .inProgress: "Running"
             case .failed: "Failed"
@@ -820,10 +819,7 @@ public enum WorkLog {
             case .stopped: "Stopped"
             default: "Ran"
             }
-            let unwrapped = withoutShellWrapper(command)
-            let program = tokenizeShellCommand(unwrapped)?.first
-                .map { $0.split(separator: "/").last.map(String.init) ?? $0 }
-            return "\(verb) \(program ?? "command")"
+            return "\(verb) \(program)"
         }
         return commandlessCommandLabel(entry, status: status) ?? displayLabel(entry, workspaceRoot: workspaceRoot)
     }

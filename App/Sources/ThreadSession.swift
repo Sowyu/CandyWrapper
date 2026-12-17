@@ -1132,6 +1132,11 @@ final class ThreadController {
             card.unreadable = unreadable
             return card
         }
+        ComposerChipLook.mentionSize = { [weak self] env, path in
+            guard let reply = try? await self?.environments.request(env, ComposerMentionMetadata.method, ComposerMentionMetadata.input(path))
+            else { return nil }
+            return ComposerMentionMetadata.sizeSuffix(reply)
+        }
         panel.model.onOpenScheduledTask = { [weak self] taskId in
             guard let self, let env = self.openThreadId?.environmentId else { return }
             self.automations.openSettings?(env, taskId)
@@ -1327,6 +1332,7 @@ final class ThreadController {
             }
         }
         lineage.providers = { [weak composer] env in composer?.providers(env) ?? [] }
+        lineage.environmentLabel = { [weak self] env in self?.environments.label(env) }
         lineage.selectedModel = { [weak composer] in composer?.selectedModel }
         lineage.freshSessionArmed = { [weak composer] in composer?.freshSessionArmed ?? false }
         composer.onModelChange = { [weak self] in self?.lineage.syncFooter() }
@@ -1361,6 +1367,8 @@ final class ThreadController {
         ports = PortForwardController(environments: environments, config: { [weak self] env in self?.composer.config(env) },
                                       toasts: { [weak self] in self?.panel.toasts })
         browser.ports = ports
+        browser.hostedSideChat = { [weak self] in self?.sideChats?.shownThread }
+        sideChats.onShownChange = { [weak self] in self?.browser?.sync() }
         panel.timeline.worktreeSetup.onOpenTerminal = { [weak self] in
             guard let self, let id = self.panel.timeline.worktreeSetup.snapshot?.terminalId else { return }
             self.terminal.openExistingSetupTerminal(id)
@@ -1802,6 +1810,8 @@ final class ThreadController {
             panel.model.windowsDrivePaths = nil
         }
         panel.model.homeDirectory = id.environmentId.flatMap { composer.config($0) }?.homeDirectory
+        panel.model.windowsHost = id.environmentId.flatMap { serverUpdates.descriptor($0)?.platform?.os } == "windows"
+        panel.model.serverOrigin = id.environmentId.flatMap { environments.routeInUse($0) }?.absoluteString
         MarkdownImages.cacheScope = id.environmentId
         sidebar?.state.activeThreadId = id
         defer { onOpenThreadChange?() }

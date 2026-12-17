@@ -4956,7 +4956,7 @@ extension ComposerController {
         let skills = menuProvider?.skills(cwd: menuCwd) ?? []
         let env = targetEnvironmentId ?? ""
         let threads = sidebar?.snapshot?.threads ?? [], projects = sidebar?.snapshot?.projects ?? []
-        return ComposerChipLook.look(for: token, skillLabel: { name in
+        var look = ComposerChipLook.look(for: token, skillLabel: { name in
             skills.first { $0.name == name }.map(ProviderSkills.displayName) ?? ProviderSkills.displayName(name: name, displayName: nil)
         }, record: { id in menuState.records[id] ?? rebuiltThreadRecord(id) }, threadTitle: { record in
             // `ThreadContextChip` prefers the live title.
@@ -4978,6 +4978,11 @@ extension ComposerController {
                   let model = provider.models.first(where: { $0.slug == slug }) else { return nil }
             return (ModelNames.display(model), provider.driver)
         })
+        // fa2a49fe94: the tooltip's size is the exact file the mention names, read from the thread's checkout.
+        if case .mention(let path) = look.kind, !env.isEmpty, let target = ComposerMentionMetadata.target(path: path, cwd: menuCwd) {
+            look.statTarget = (env, target)
+        }
+        return look
     }
 }
 

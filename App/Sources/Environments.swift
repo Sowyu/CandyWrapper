@@ -119,6 +119,10 @@ final class Environments {
             checkRoutes()
         }
         let routes = iconRoutes
+        if ProjectIconStore.shared.disk == nil {
+            ProjectIconStore.shared.disk = ProjectIconDisk(root: URL.cachesDirectory
+                .appending(path: (Bundle.main.bundleIdentifier ?? "CandyWrapper") + "/project-icons"))
+        }
         ProjectIconStore.shared.loader = { env, cwd, path in
             guard let route = routes.get(env) else { throw CancellationError() }
             return try await ShellSession.projectIconLoader(route.supervisor, http: route.http, token: route.token)(env, cwd, path)
@@ -653,7 +657,7 @@ final class Environments {
         for id in removed {
             if entries[id] != nil {
                 drop(id)
-                ProjectIconStore.shared.forget(environmentId: id)
+                ProjectIconStore.shared.remove(environmentId: id)
                 onRemove?(id)
             }
             saved.removeAll { $0.environmentId == id }
@@ -694,7 +698,7 @@ final class Environments {
         defer { removing.remove(environmentId); changed() }
         if entries[environmentId] != nil {
             drop(environmentId)
-            ProjectIconStore.shared.forget(environmentId: environmentId)
+            ProjectIconStore.shared.remove(environmentId: environmentId)
             onRemove?(environmentId)
         }
         await t3Connect?.forget(environmentId: environmentId)

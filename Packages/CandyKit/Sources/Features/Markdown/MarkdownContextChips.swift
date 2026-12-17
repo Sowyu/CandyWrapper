@@ -13,6 +13,8 @@ public struct MarkdownContextChips: Equatable {
     /// The threads the message names that this machine knows (`useThreadShell`), by local id.
     public var threads: [String: LinkedThread]
     public var environmentId: String?
+    /// The message server's origin, whose `/threads/<env>/<thread>` and `/<env>/<thread>` routes are thread links.
+    public var appOrigins: [String] = []
     public struct LinkedEnvironment: Equatable, Sendable {
         public var label: String, machine: String
         public init(label: String, machine: String = "server") { self.label = label; self.machine = machine }
@@ -141,8 +143,14 @@ public struct MarkdownContextChips: Equatable {
     static let threadLinkPrefix = "t3-thread://v1/"
 
     /// `parseThreadLinkHref` (packages/shared/src/threadLinks.ts:14-17): the id as written, not decoded.
-    static func threadLinkId(_ href: String) -> String? {
-        ThreadLink(href: href)?.lookupKey
+    /// `appOrigins` are origins serving T3 Code, like the message's own server (ChatMarkdown.tsx `parseChatThreadLinkHref`, e67464b51d).
+    static func threadLinkId(_ href: String, appOrigins: [String] = []) -> String? {
+        ThreadLink(href: href, appOrigins: appOrigins)?.lookupKey
+    }
+
+    /// An autolink's text is its own URL, which is no label (ChatMarkdown.tsx at 6360).
+    func isThreadLinkLabel(_ label: String) -> Bool {
+        label.isEmpty || label.hasPrefix("t3-thread://") || ThreadLink(href: label, appOrigins: appOrigins) != nil
     }
 
     /// `percentDecodedThreadLinkId` (threadLinks.ts:19-26): nil when decoding changes nothing or fails.
@@ -156,7 +164,8 @@ public struct MarkdownContextChips: Equatable {
     /// The threads a reply's `t3-thread://v1/<id>` links name, written and percent-decoded, or nil when it has
     /// none (`hasThreadLinks`, threadLinks.ts:60-62), so plain replies carry no chips. It reads the parsed links,
     /// as T3 dispatches on the parsed href (ChatMarkdown.tsx:1067), so titled and reference-style links resolve too.
-    public static func links(in document: MarkdownDocument, environmentId: String? = nil, linkedLabel: (String) -> String? = { _ in nil },
+    public static func links(in document: MarkdownDocument, environmentId: String? = nil, appOrigins: [String] = [],
+                             linkedLabel: (String) -> String? = { _ in nil },
                              thread: (String) -> LinkedThread?) -> MarkdownContextChips? {
         var out: MarkdownContextChips?
         // Remember misses too: repeated links to an unavailable or encoded id need one lookup.
@@ -164,8 +173,8 @@ public struct MarkdownContextChips: Equatable {
         var visited = Set<String>()
         func visit(_ runs: [InlineRun]) {
             for run in runs {
-                guard let url = run.link, let written = threadLinkId(url.absoluteString) else { continue }
-                if out == nil { out = MarkdownContextChips() }
+                guard let url = run.link, let written = threadLinkId(url.absoluteString, appOrigins: appOrigins) else { continue }
+                if out == nil { out = MarkdownContextChips(); out?.appOrigins = appOrigins }
                 var known = false
                 for id in [written, percentDecoded(written)].compactMap({ $0 }) where visited.insert(id).inserted {
                     if let live = thread(id) { out?.threads[id] = live; known = true }
@@ -202,10 +211,10 @@ public struct MarkdownContextChips: Equatable {
         let id = decoded ?? written
         let link = ThreadLink(href: written)
         let neutral = link?.environmentId != nil && link?.environmentId != environmentId ? "Thread on another machine" : "Thread no longer available"
-        let title = label.isEmpty || label.hasPrefix("t3-thread://") ? neutral : label
+        let title = isThreadLinkLabel(label) ? neutral : label
         if threads[id] == nil, let link, let env = link.environmentId, env != environmentId, let via = environmentId, let machine = linkedLabels[env] {
             // MarkdownThreadLink.tsx:84-127: the link's text, else "Thread on {label}", read through the link.
-            let known = label.isEmpty || label.hasPrefix("t3-thread://") ? nil : label
+            let known = isThreadLinkLabel(label) ? nil : label
             let shown = known ?? "Thread on \(machine)"
             let target = LinkedThreadSurfaceTarget(viaEnvironmentId: via, environmentId: env,
                                                    threadId: link.threadId, label: machine, title: known)

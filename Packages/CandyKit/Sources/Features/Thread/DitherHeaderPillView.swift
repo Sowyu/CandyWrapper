@@ -21,6 +21,17 @@ public final class DitherHeaderPillView: DSView {
     public let guest = ButtonView(nil, variant: .ghost, size: .xs)
     var guestShare: ThreadGuestShare? { didSet { if (guestShare != nil) != (oldValue != nil) { resized() } } }
     var onStopSharing: (@MainActor () -> Void)?
+    /// The environment a linked agent started the thread from: "From <name>" first in the pill (the default themes' header
+    /// badge, ChatHeader.tsx:438-453 at 6360).
+    var linkOrigin: String? {
+        didSet {
+            guard linkOrigin != oldValue else { return }
+            origin.text = linkOrigin.map { "From \($0)" } ?? ""
+            origin.setTooltip(linkOrigin.map { "Started by an agent on \($0) through a linked environment." })
+            resized()
+        }
+    }
+    let origin = PillOriginLabel()
 
     /// Whether the totals show: a checkout that is a repository.
     public var showsVersionControl = false { didSet { if showsVersionControl != oldValue { resized() } } }
@@ -96,6 +107,7 @@ public final class DitherHeaderPillView: DSView {
         guest.setTooltip("Guest link")
         guest.action = { [weak self] in self?.showGuestMenu() }
         addSubview(guest)
+        addSubview(origin)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Thread controls")
     }
@@ -123,7 +135,7 @@ public final class DitherHeaderPillView: DSView {
 
     /// The views in order, each with its visibility now.
     private var arranged: [(NSView, Bool)] {
-        var views: [(NSView, Bool)] = [(guest, guestShare != nil)]
+        var views: [(NSView, Bool)] = [(origin, linkOrigin != nil), (guest, guestShare != nil)]
         // "$0.00" says nothing, so the cost shows from the first cent.
         if let cost = cost as? ThreadCostPillView { views.append((cost, (cost.breakdown?.usd ?? 0) >= 0.005)) }
         if toggles.count == 3 {
@@ -179,5 +191,32 @@ public final class DitherHeaderPillView: DSView {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsLayout = true
+    }
+}
+
+/// "From <name>" in Redesign's pill: plain words a step under the text color, as tall as the pill's controls, with the
+/// name cut at the end past 160pt so a long machine name leaves the controls their room.
+final class PillOriginLabel: DSView {
+    private let label = LabelView("", font: DSFont.ui(12, weight: .medium))
+    var text: String {
+        get { label.text }
+        set { label.text = newValue; invalidateIntrinsicContentSize() }
+    }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        label.lineHeight = 16
+        label.color = Themed.color(\.foreground, RedesignTokens.Text.quiet)
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: min(160, ceil(label.textWidth)) + 2 * RedesignTokens.Space.s, height: 24)
+    }
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: RedesignTokens.Space.s, y: (bounds.height - 16) / 2, width: bounds.width - 2 * RedesignTokens.Space.s, height: 16)
+        setAccessibilityLabel(label.text)
     }
 }

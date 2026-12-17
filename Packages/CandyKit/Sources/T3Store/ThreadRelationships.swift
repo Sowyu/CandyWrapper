@@ -74,6 +74,8 @@ public struct ProjectedSubagent: Sendable, Equatable {
     /// The model the task ran on: `executedModel`, else `modelSelection.model` (orchestrationV2.ts:944-946). Nil
     /// when the record has neither; `model` is then the one asked for.
     public var ranModel: String? = nil
+    /// The selection the task was started with (`modelSelection`, orchestrationV2.ts): its effort labels the hover card.
+    public var modelSelection: ModelSelection? = nil
     /// Set on a task delegated to a linked environment.
     public var remoteChild: RemoteTaskChild? = nil
     /// The task's own title; nil where `title` fell back to the prompt.
@@ -127,6 +129,7 @@ public struct ProjectedSubagent: Sendable, Equatable {
         ranModel = [json["executedModel"]?.stringValue, json["modelSelection"]?["model"]?.stringValue]
             .compactMap { $0 }.first { !$0.isEmpty }
         remoteChild = RemoteTaskChild(json["remoteChild"])
+        modelSelection = (try? json["modelSelection"]?.decode(as: ModelSelection.self)) ?? nil
         ownTitle = json["title"]?.stringValue
         parked = json["parked"]?.boolValue == true
     }
@@ -144,6 +147,7 @@ public struct ProjectedSubagent: Sendable, Equatable {
         out.nativeStatus = nativeStatus
         out.nativeTaskStrong = nativeTaskStrong
         out.ranModel = ranModel
+        out.modelSelection = modelSelection
         return out
     }
 }
@@ -700,6 +704,36 @@ public enum ThreadRelationships {
             if let label { return label }
         }
         return nil
+    }
+
+    /// `formatSelectedEffort` (6360 RT/threadExecution.ts:398-418, #57556): the explicit effort a selection states, by
+    /// the picker's label when the model's descriptors name it, else as saved.
+    public static func selectedEffort(_ selection: ModelSelection?, descriptors: [ProviderOptionDescriptor] = []) -> String? {
+        guard let selection else { return nil }
+        let stated = ((try? selection.options?.decode(as: [ProviderOptionSelection].self)) ?? nil) ?? []
+        let ids = descriptors.filter { $0.type == .select && $0.role == "reasoning" }.map(\.id) + ModelTraits.reasoningEffortIds
+        for id in ids {
+            guard let value = stated.first(where: { $0.id == id })?.value.string, !value.isEmpty,
+                  value != ModelTraits.defaultVariantChoiceId else { continue }
+            guard let descriptor = descriptors.first(where: { $0.id == id }), descriptor.type == .select else { return value }
+            return descriptor.options.first { $0.id == value }?.label ?? value
+        }
+        return nil
+    }
+
+    /// The effort on a subagent's hover card (6360 SubagentTooltipContent.tsx:56-85): the selection's own effort, only
+    /// when it chose the model and instance the subagent reports. `model` is the executed or requested model.
+    public static func subagentEffort(model: String?, selection: ModelSelection?, providerInstanceId: String,
+                                      providers: [ServerProvider]) -> String? {
+        guard let selection else { return nil }
+        let instance = selection.instanceId.rawValue.isEmpty ? providerInstanceId : selection.instanceId.rawValue
+        let provider = providers.first { $0.instanceId.rawValue == instance }
+        let requested = selection.model.trimmingCharacters(in: .whitespaces)
+        let reported = model?.trimmingCharacters(in: .whitespaces).nonEmpty ?? requested
+        let slug = provider.map { resolveModel($0.models, reported)?.slug } ?? reported
+        let chosen = provider.flatMap { resolveModel($0.models, selection.model)?.slug } ?? requested
+        guard let slug, chosen == slug, selection.instanceId.rawValue == instance else { return nil }
+        return selectedEffort(selection, descriptors: provider?.models.first { $0.slug == slug }?.optionDescriptors ?? [])
     }
 
     /// `deriveReportedModelSelection` (RT/threadExecution.ts:143-152): what the active provider thread reports running.
