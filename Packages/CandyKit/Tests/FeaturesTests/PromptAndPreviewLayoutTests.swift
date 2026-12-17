@@ -69,6 +69,22 @@ struct PromptAndPreviewLayoutTests {
         }
     }
 
+    /// #58212 (TimelineUserMessageRow.logic.ts:14-26 at 6360): a lone image's frame is its own shape, at most 192pt
+    /// tall, never upscaled, at least 24pt wide, and a narrow lane shrinks it by its ratio.
+    @Test func loneImageFrameFollowsTheImage() {
+        let cases: [(natural: CGSize, maxWidth: CGFloat, expected: CGSize)] = [
+            (CGSize(width: 2880, height: 1800), 800, CGSize(width: 308, height: 192)),
+            (CGSize(width: 300, height: 60), 800, CGSize(width: 300, height: 60)),
+            (CGSize(width: 4, height: 400), 800, CGSize(width: 4, height: 192)),
+            (CGSize(width: 40, height: 400), 800, CGSize(width: 24, height: 192)),
+            (CGSize(width: 2000, height: 400), 500, CGSize(width: 500, height: 100)),
+            (CGSize(width: 3000, height: 30), 400, CGSize(width: 400, height: 24)),
+        ]
+        for c in cases {
+            #expect(UserMediaBlockView.loneFrame(natural: c.natural, maxWidth: c.maxWidth) == c.expected, "\(c.natural)")
+        }
+    }
+
     @Test func floatingPreviewAvoidsDetailsAndComposer() {
         let canvas = CGRect(x: 0, y: 52, width: 868, height: 728)
         let details = CGRect(x: 576, y: 64, width: 280, height: 285)

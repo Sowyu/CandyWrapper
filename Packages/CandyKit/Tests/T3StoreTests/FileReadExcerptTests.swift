@@ -50,6 +50,17 @@ import Testing
                      input: ["file_path": Self.path]) == expected)
     }
 
+    /// #58051 (6360 itemDetail.test.ts:234-261): an EOF marker inside the body stays a line; a reminder after the
+    /// footer is the note.
+    @Test func eofMarkerInTheBodyStaysAndAReminderAfterTheFooterIsTheNote() {
+        #expect(read("intro\n\n(End of file - total 50 lines)\n\nmore markdown text after example", toolName: "read", input: ["path": "/repo/docs.md"])
+                == FileReadExcerpt(path: "/repo/docs.md", startLine: nil,
+                                   lines: ["intro", "", "(End of file - total 50 lines)", "", "more markdown text after example"]))
+        let note = "<system-reminder>\nProject instructions\n</system-reminder>"
+        #expect(read("1:   const rows = [\n2:\n3: \t];\n\n(End of file - total 3 lines)\n\n" + note, toolName: "read", input: ["filePath": Self.path])
+                == FileReadExcerpt(path: Self.path, startLine: nil, lines: Self.lines, note: note))
+    }
+
     @Test func wholeTextReadsHaveNoLineNumbers() {
         let whole = FileReadExcerpt(path: Self.path, startLine: nil, lines: Self.lines)
         #expect(read("1:   const rows = [\n2:\n3: \t];", input: ["Path": Self.path, "path": Self.path]) == whole)

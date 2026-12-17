@@ -257,6 +257,25 @@ struct SnoozeTests {
         #expect(presets.map(\.whenLabel) == ["11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM", ""])
     }
 
+    /// #58011 (threadSettled.ts:358-368 at 6360): a wake a week or more out names its date, with the year only
+    /// when it differs.
+    @Test func snoozesAWeekOutNameTheirDate() {
+        let wednesday = Date(timeIntervalSince1970: 1_791_367_200) // 2026-10-07 10:00 UTC
+        let lateDecember = Date(timeIntervalSince1970: 1_798_538_400) // 2026-12-29 10:00 UTC, a Tuesday
+        let monday = wednesday.addingTimeInterval(5 * 86_400)
+        // Labels that name the day ("Next Wednesday") show the time alone, as before.
+        let cases: [(SnoozePresetSetting, Date, String)] = [
+            (.after(minutes: 7 * 1440), wednesday, "Oct 14 10:00 AM"),
+            (.after(minutes: 6 * 1440), wednesday, "Tue 10:00 AM"),
+            (.at(day: "monday", time: "09:00"), monday, "Oct 19 9:00 AM"),
+            (.at(day: "monday", time: "09:00"), wednesday, "Mon 9:00 AM"),
+            (.after(minutes: 7 * 1440), lateDecember, "Jan 5, 2027 10:00 AM"),
+        ]
+        for (setting, now, expected) in cases {
+            #expect(SnoozePresets.resolve(setting, now: now, calendar: calendar, locale: locale)?.whenLabel == expected, "\(setting)")
+        }
+    }
+
     /// An indefinite snooze reads "∞" and sets no wake deadline (6316 threadSettled.ts:216-218, 432).
     @Test func indefiniteSnoozeHasNoWake() {
         let ms = SnoozePresets.indefiniteMs
@@ -409,6 +428,10 @@ struct ThreadActionMenuTests {
         t.status = .interrupted
         #expect(!ThreadActionMenu.canMarkLatestRunUnread(t))
         t.status = .idle
+        // #58216: a scheduled check that said nothing.
+        t.latestRunQuiet = true
+        #expect(!ThreadActionMenu.canMarkLatestRunUnread(t))
+        t.latestRunQuiet = nil
         t.latestRunCompletedAt = .null
         #expect(!ThreadActionMenu.canMarkLatestRunUnread(t))
     }

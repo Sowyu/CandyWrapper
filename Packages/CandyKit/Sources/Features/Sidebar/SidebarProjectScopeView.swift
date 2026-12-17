@@ -86,6 +86,9 @@ final class SidebarProjectScopeView: DSView, PickerPopupBody {
         layer?.addSublayer(underline)
         list.clipsToBounds = true
         addSubview(list)
+        // Screen readers name the popup and its list (SidebarProjectScopeMenu.tsx:288, 345 at 6360, #58108).
+        setAccessibilityElement(true); setAccessibilityRole(.group); setAccessibilityLabel("Projects")
+        list.setAccessibilityElement(true); list.setAccessibilityRole(.list); list.setAccessibilityLabel("Projects")
         search.unstyled = true
         search.paddingOverride = (20, 0)
         search.setAccessibilityLabel("Search projects")

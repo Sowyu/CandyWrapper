@@ -113,6 +113,7 @@ public enum T3McpTools {
         "t3_thread_send_attachments": .init(labels: ("Send", "Sending", "Sent", "attachments"), summaryAction: "attachment-send", icon: "t3-code"),
         "html_preview": .init(labels: ("Preview", "Previewing", "Previewed", "an HTML page"), summaryAction: "html-preview", icon: "t3-code"),
         "html_render": .init(labels: ("Render", "Rendering", "Rendered", "an HTML page"), summaryAction: "html-render", icon: "t3-code"),
+        "send_to_user": .init(labels: ("Send", "Sending", "Sent", "a message"), summaryAction: "send-to-user", icon: "t3-code"),
     ]
 
     static let serverAliases: Set<String> = ["t3-code", "t3_code", "t3code"]

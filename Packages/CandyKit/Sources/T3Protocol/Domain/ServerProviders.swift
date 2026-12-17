@@ -216,6 +216,8 @@ public struct ServerProviderWorkspaceSnapshot: Decodable, Hashable, Sendable {
     /// provider's machine `models`.
     public var models: [ServerProviderModel]?
     public var modelsPending: Bool?
+    /// The directory scanned in place of `cwd` while its folder was missing (server.ts:154-155 at 6360, #58233).
+    public var fallbackCwd: String?
 
     /// `isProviderWorkspaceSnapshotPending` (server.ts:147-152 at 4928): kept, and rescanned before its TTL.
     public var isPending: Bool { slashCommandsPending == true || modelsPending == true }

@@ -22,6 +22,9 @@ public struct ChatMessage: Sendable, Hashable, Identifiable {
     public var idleCompaction: String?
     /// The thread opens with this workflow script, so it shows as the workflow's opening block.
     public var workflowOpening = false
+    /// An agent showed this with `send_to_user` (`sent-message`, 6360): it reads as the agent's words, but it is no
+    /// reply, so the minimap passes over it.
+    public var sentToUser = false
     /// The thread in a linked environment whose agent sent this, with its title then (`OrchestrationV2LinkedSender`,
     /// orchestrationV2.ts at 4928, #34721). `senderThreadId` names only a thread in this environment.
     public var linkedSender: LinkedSender?
@@ -104,6 +107,8 @@ public struct TimelineEntry: Sendable, Hashable, Identifiable {
         case htmlRender(HtmlRenderReference, runId: RunId?)
         /// A completed tool call that carries an MCP App (session-logic.ts:733-749).
         case mcpApp(McpAppEntry, runId: RunId?)
+        /// A completed `send_to_user` call: the agent's own words, mid-turn (6360 session-logic.ts:802-817).
+        case sentMessage(String, runId: RunId?)
     }
 
     public var id: String
@@ -130,10 +135,11 @@ public struct TimelineEntry: Sendable, Hashable, Identifiable {
     public var work: WorkLogEntry? { if case .work(let e) = kind { return e }; return nil }
     public var messageRow: ProjectedTurnItem? { if case .message(_, let row) = kind { return row }; return nil }
     public var eventItem: ProjectedTurnItem? { if case .event(let p) = kind { return p }; return nil }
-    /// A published page or app: it stays visible when its turn or attempt folds.
+    /// A published page or app, or a message sent with `send_to_user`: it stays visible when its turn or attempt folds
+    /// (MessagesTimeline.logic.ts:940-955 at 6360).
     public var isWebContent: Bool {
         switch kind {
-        case .htmlRender, .mcpApp: true
+        case .htmlRender, .mcpApp, .sentMessage: true
         default: false
         }
     }
@@ -394,6 +400,8 @@ public enum TimelineEntries {
             return TimelineEntry(id: item.id.rawValue, createdAt: createdAt, kind: .proposedPlan(proposed), attempt: attempt)
         case .dynamicTool where ThreadWebContent.htmlRender(item) != nil:
             return TimelineEntry(id: item.id.rawValue, createdAt: createdAt, kind: .htmlRender(ThreadWebContent.htmlRender(item)!, runId: item.runId), attempt: attempt)
+        case .dynamicTool where ThreadWebContent.sentMessage(item) != nil:
+            return TimelineEntry(id: item.id.rawValue, createdAt: createdAt, kind: .sentMessage(ThreadWebContent.sentMessage(item)!, runId: item.runId), attempt: attempt)
         case _ where standaloneEventTypes.contains(item.type):
             return TimelineEntry(id: item.id.rawValue, createdAt: createdAt, kind: .event(row), attempt: attempt)
         default:

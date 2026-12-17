@@ -445,7 +445,7 @@ final class ToastCloseOrb: ControlView {
 
 extension NSColor {
     /// `self` at `alpha` composited over `base`, per appearance (for solid glass substitutes).
-    func blended(over base: NSColor, alpha: CGFloat) -> NSColor {
+    public func blended(over base: NSColor, alpha: CGFloat) -> NSColor {
         NSColor(name: nil) { appearance in
             var result = base
             appearance.performAsCurrentDrawingAppearance {

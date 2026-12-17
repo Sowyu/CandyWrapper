@@ -705,8 +705,19 @@ public final class ThreadPanelView: DSView {
         }
         if showsGoal, let view = lazyGoalBanner.loaded { lines.append(("goal", view)) }
         timelineStatusIds = lines.map(\.0)
-        timelineStatus.update(lines)
-        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: CGFloat(lines.count) * 28)
+        // Background work's open details hang under its line (6360 ThreadNow.tsx, #57935).
+        let details = runStopState != .stopping && timelineStatusIds.contains("work") ? backgroundWorkDetails : nil
+        let detailsHeight = details.map { ceil($0.height(forWidth: timeline.laneFrame.width)) } ?? 0
+        timelineStatus.update(lines, details: details, detailsHeight: detailsHeight)
+        timeline.setStatusFooter(lines.isEmpty ? nil : timelineStatus, height: CGFloat(lines.count) * 28 + detailsHeight)
+    }
+    /// The default themes' inline background work details, open under the status line. Nil closes them.
+    public var backgroundWorkDetails: BackgroundWorkDetailsBody? {
+        didSet {
+            guard backgroundWorkDetails !== oldValue else { return }
+            backgroundWorkDetails?.onHeightChange = { [weak self] in self?.needsLayout = true }
+            needsLayout = true
+        }
     }
     public var showsActivity = false { didSet { if showsActivity != oldValue { needsLayout = true } } }
     /// Redesign's placeholder while an opened thread's first messages load: only once the delayed "Loading messages"
@@ -2902,7 +2913,20 @@ private final class ThreadNowFooterView: DSView {
     let sync = ComposerNoticeBannerView()
     private var rows: [String: ComposerNoticeBannerView] = [:]
     private var order: [String] = []
-    func update(_ sources: [(String, ComposerNoticeBannerView)]) {
+    private var details: BackgroundWorkDetailsBody?
+    private var detailsHeight: CGFloat = 0
+    func update(_ sources: [(String, ComposerNoticeBannerView)], details: BackgroundWorkDetailsBody? = nil, detailsHeight: CGFloat = 0) {
+        if details !== self.details {
+            self.details?.removeFromSuperview()
+            self.details = details
+            if let details {
+                addSubview(details)
+                // ponytail: fades in at full height, T3 also grows it (motion `height: auto`); animate the footer height if it reads as a jump.
+                details.alphaValue = 0
+                NSAnimationContext.runAnimationGroup { $0.duration = 0.15; details.animator().alphaValue = 1 }
+            }
+        }
+        self.detailsHeight = details == nil ? 0 : detailsHeight
         let ids = sources.map(\.0)
         for id in order where !ids.contains(id) { rows.removeValue(forKey: id)?.removeFromSuperview() }
         order = ids
@@ -2921,6 +2945,14 @@ private final class ThreadNowFooterView: DSView {
     }
     override func layout() {
         super.layout()
-        for (i, id) in order.enumerated() { rows[id]?.frame = NSRect(x: 0, y: CGFloat(i) * 28, width: bounds.width, height: 28) }
+        var y: CGFloat = 0
+        for id in order {
+            rows[id]?.frame = NSRect(x: 0, y: y, width: bounds.width, height: 28)
+            y += 28
+            if id == "work", let details {
+                details.frame = NSRect(x: 0, y: y, width: bounds.width, height: detailsHeight)
+                y += detailsHeight
+            }
+        }
     }
 }

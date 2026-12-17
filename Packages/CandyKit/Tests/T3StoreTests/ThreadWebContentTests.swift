@@ -267,6 +267,57 @@ import Testing
         #expect(entry?.isWebContent == true)
     }
 
+    /// `send_to_user` (6360 toolOutput.test.ts:32-54, session-logic.test.ts:1267-1288): the message reads through every
+    /// provider's envelope up to 4,000 UTF-16 units, even in 3-byte characters, and only once the call completed.
+    @Test func sentMessagesReadThroughEachEnvelopeAndShowInPlaceThroughTheFold() {
+        let longest = String(repeating: "界", count: 4_000)
+        func result(_ text: String) -> JSONValue { .object(["sentMessage": .string(text), "message": .string("Shown to the user.")]) }
+        func asText(_ value: JSONValue) -> JSONValue {
+            .array([.object(["type": .string("text"), "text": .string(String(data: try! JSONEncoder().encode(value), encoding: .utf8)!)])])
+        }
+        let cases: [(name: String, output: JSONValue, status: String, expected: String?)] = [
+            ("mcp__t3-code__send_to_user", asText(result("Draft:\n\n> Hi Sam,")), "completed", "Draft:\n\n> Hi Sam,"),
+            ("mcp__t3-code__send_to_user", asText(result(longest)), "completed", longest),
+            ("t3-code.send_to_user", .object(["structuredContent": result("Draft"), "content": .array([])]), "completed", "Draft"),
+            ("execute", .string(String(data: try! JSONEncoder().encode(result("Draft")), encoding: .utf8)!), "completed", "Draft"),
+            ("send_to_user", result(longest + "界"), "completed", nil),
+            ("send_to_user", result("  \n"), "completed", nil),
+            ("other.send_to_user", result("Draft"), "completed", nil),
+            ("send_to_user", result("Draft"), "running", nil),
+            ("send_to_user", .object(["sentMessage": .string("Draft"), "isError": .bool(true)]), "completed", nil),
+        ]
+        for c in cases {
+            #expect(ThreadWebContent.sentMessage(tool(c.name, c.output, status: c.status)) == c.expected, "\(c.name) \(c.status)")
+        }
+
+        // The tool row gives way to the agent's words, which stay out of the turn fold and out of the minimap.
+        let sent = "Draft reply:\n\n> Thanks, Thursday works."
+        let call = tool("mcp__t3-code__send_to_user", .object(["structuredContent": .object(["sentMessage": .string(sent)]), "content": .array([])]))
+        let row = ProjectedTurnItem(position: 0, visibility: "local", sourceThreadId: "t", sourceItemId: call.id, item: call)
+        guard case .sentMessage(let text, _)? = TimelineEntries.entry(row, attempt: nil, planById: [:], folded: [:])?.kind else {
+            Issue.record("expected a sent-message entry"); return
+        }
+        #expect(text == sent)
+        func at(_ s: Int) -> T3Timestamp { T3Timestamp(String(format: "2026-01-01T00:00:%02dZ", s)) }
+        let run: RunId = "run-1"
+        var tool = WorkLogEntry(id: "cmd", createdAt: at(2), runId: run, label: "Ran command", tone: .tool)
+        tool.toolLifecycleStatus = .completed
+        let entries: [TimelineEntry] = [
+            .message("prompt", ChatMessage(id: "prompt", role: .user, text: "Go", runId: run, createdAt: at(0))),
+            .work("cmd", tool),
+            TimelineEntry(id: "item-1", createdAt: at(3), kind: .sentMessage(sent, runId: run)),
+            .message("answer", ChatMessage(id: "answer", role: .assistant, text: "Done", runId: run, createdAt: at(4))),
+        ]
+        var input = TimelineRowsInput(entries: entries)
+        input.latestRun = TimelineLatestRun(runId: run, status: .completed, startedAt: at(0), completedAt: at(5))
+        let rows = TimelineRows.derive(input)
+        let shape = rows.map { row -> String in
+            guard case .message(let m, _, let meta, let copy, _) = row.kind else { return "\(row.kind)".components(separatedBy: "(")[0] }
+            return m.sentToUser ? "sent:\(m.text == sent && !meta && !copy)" : "\(m.role.rawValue)"
+        }
+        #expect(shape == ["user", "turnFold", "sent:true", "assistant"])
+    }
+
     /// #33347 (session-logic.ts:735-756, itemDetail.ts at 4928): an app call keeps its tool row, whose output reads the
     /// provider result, and adds the app card as `mcp-app:<id>`.
     @Test func mcpAppCallKeepsItsToolRowBesideTheCard() {

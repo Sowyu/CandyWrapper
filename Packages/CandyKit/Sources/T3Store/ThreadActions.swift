@@ -508,7 +508,10 @@ public enum SnoozePresets {
         time.locale = locale; time.calendar = calendar; time.timeZone = calendar.timeZone
         time.setLocalizedDateFormatFromTemplate("jmm")
         let formatted = time.string(from: wake).replacingOccurrences(of: "\u{202F}", with: " ")
-        time.setLocalizedDateFormatFromTemplate("EEE")
+        // A weekday alone is ambiguous a week or more out, so those name the date (threadSettled.ts:358-368 at 6360).
+        let weekOut = calendar.date(byAdding: .day, value: 7, to: now).map { calendar.startOfDay(for: $0) } ?? now
+        time.setLocalizedDateFormatFromTemplate(wake < weekOut ? "EEE"
+            : calendar.component(.year, from: wake) == calendar.component(.year, from: now) ? "MMMd" : "yMMMd")
         let when = labelNamesDay || calendar.isDate(now, inSameDayAs: wake) ? formatted : "\(time.string(from: wake)) \(formatted)"
         return SnoozePreset(id: setting.id, label: label, whenLabel: when, snoozedUntil: wake)
     }
@@ -740,8 +743,9 @@ public enum ThreadActionMenu {
 
     /// `canMarkLatestRunUnread` (6316 threadActionMenu.logic.ts:186-190, #44026): the server marks unread against the
     /// latest run's completion, and a stopped run never reads as unread, so only a run that finished on its own counts.
+    /// A scheduled check that said nothing never reads as unread either (6360, #58216).
     public static func canMarkLatestRunUnread(_ thread: ThreadShell) -> Bool {
-        guard thread.latestRunCompletedAt.value != nil else { return false }
+        guard thread.latestRunCompletedAt.value != nil, thread.latestRunQuiet != true else { return false }
         let status = SidebarModel.presentLatestRun(thread)?.status
         return status != .interrupted && status != .cancelled
     }

@@ -204,6 +204,18 @@ public enum ThreadWebContent {
         return out.failed ? nil : HtmlRenderReference(out.data?["htmlRender"])
     }
 
+    /// `sentMessageFromToolItem` (6360 toolOutput.ts:290-303, 194-199): the Markdown an agent showed with T3's
+    /// `send_to_user`, not blank and at most 4,000 UTF-16 units (`SEND_TO_USER_MAX_LENGTH`); not failed.
+    public static func sentMessage(_ item: TurnItem) -> String? {
+        let name = item.string("toolName") ?? ""
+        guard item.type == .dynamicTool, item.status == .completed,
+              name == "execute" || T3McpTools.toolName(name) == "send_to_user" else { return nil }
+        let out = compactOutput(item["output"])
+        guard !out.failed, let text = out.data?["sentMessage"]?.stringValue,
+              text.utf16.count <= 4_000, text.contains(where: { !$0.isWhitespace }) else { return nil }
+        return text
+    }
+
     /// `mcpAppFromToolItem` (toolOutput.ts:202-208): the reference counts only when it names the server and tool
     /// the item records.
     public static func mcpApp(_ item: TurnItem) -> McpAppReference? {

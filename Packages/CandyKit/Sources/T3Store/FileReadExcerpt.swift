@@ -124,7 +124,8 @@ public struct FileReadExcerpt: Hashable, Sendable {
     static let pathHeader = regex(#"^<path>([^\r\n]+)</path>\r?\n<content>\r?\n"#)
     static let contentClose = regex(#"(?:\r?\n)?</content>(?:\r?\n)?\z"#)
     static let showingNote = regex(#"(?:^|\r?\n)(\.\.\. \[showing [^\r\n]+\])\r?\n?\z"#)
-    static let endOfFile = regex(#"\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)\z"#)
+    // Only a trailing footer, with at most a system reminder after it: a marker line inside the body stays (#58051).
+    static let endOfFile = regex(#"\r?\n\r?\n\(End of file - total (\d+) lines\)(?:\r?\n\r?\n(<system-reminder>[\s\S]*</system-reminder>))?\r?\n?\z"#)
     static let continuation = regex(#"\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*</system-reminder>)?)\r?\n?\z"#)
 
     /// The first match of a pattern, with its groups as strings and its bounds in UTF-16 offsets.

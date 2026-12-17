@@ -34,6 +34,10 @@ public enum TurnFoldReplies {
         options: .caseInsensitive)
     static let maxHousekeepingTools = 4
     static let minAnswerLength = 180
+    /// A long answer stays visible across one real tool call before the sign-off, like a notes edit (#51708 at 6360).
+    static let maxWorkAfterLongAnswer = 1
+    /// `TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS`: the long-answer bar, which server paging also cuts replies to.
+    static let longAnswerLength = 400
 
     static func matches(_ re: NSRegularExpression, _ text: String) -> Bool {
         re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
@@ -127,17 +131,22 @@ public enum TurnFoldReplies {
         guard let terminalIndex = terminalIndex(entries), case .assistant(_, let terminal, _, _) = entries[terminalIndex] else { return retained }
         let terminalText = terminal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isThinReply(terminalText) else { return retained }
-        var housekeeping = 0
+        var housekeeping = 0, workItems = 0
         let reply = replyBefore(entries, terminalIndex) { skipped in
             if case .assistant(_, let text, _, _) = skipped {
                 return isAsync(skipped) || text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count < minAnswerLength
             }
-            guard toolMatches(skipped, housekeepingTool) else { return false }
-            housekeeping += 1
-            return housekeeping <= maxHousekeepingTools
+            if toolMatches(skipped, housekeepingTool) {
+                housekeeping += 1
+                return housekeeping <= maxHousekeepingTools
+            }
+            guard case .work = skipped else { return false }
+            workItems += 1
+            return workItems <= maxWorkAfterLongAnswer
         }
         guard let reply, reply.phase == nil else { return retained }
         let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if workItems > 0 && text.utf16.count < longAnswerLength { return retained }
         if Double(text.utf16.count) >= Double(terminalText.utf16.count) * 1.5 && !isShortInterimNarration(text) {
             retained.insert(reply.id)
         }

@@ -365,7 +365,7 @@ public enum TimelineRows {
         case .proposedPlan(let p): p.runId
         case .work(let w): w.runId
         case .event: nil
-        case .htmlRender(_, let run), .mcpApp(_, let run): run
+        case .htmlRender(_, let run), .mcpApp(_, let run), .sentMessage(_, let run): run
         }
     }
 
@@ -428,7 +428,7 @@ public enum TimelineRows {
         case .message(let m, _): return m.role == .assistant ? (m.runId ?? runlessKey) : nil
         case .event(let row):
             return entry.isPersistentResourceCard || row.item.type == .subagent ? (row.item.runId ?? runlessKey) : nil
-        case .proposedPlan, .htmlRender, .mcpApp: return nil
+        case .proposedPlan, .htmlRender, .mcpApp, .sentMessage: return nil
         }
     }
 
@@ -747,6 +747,8 @@ public enum TimelineRows {
             /// Each steer after the turn has produced output starts a new segment at this index into `entries`,
             /// so the steer sits between the work it split (a8bb769d65, L:1038-1042).
             var steerSegments: [(startIndex: Int, steer: TimelineEntry)] = []
+            /// Each subagent wake run folded into this turn starts at this index into `entries` (6360, #58145).
+            var wakeSegments: [(startIndex: Int, runId: RunId)] = []
         }
         var order: [RunId] = []
         var groups: [RunId: Group] = [:]
@@ -777,7 +779,8 @@ public enum TimelineRows {
             guard let ownRunId = foldRunId(entry, runlessKey: runlessKey) else { continue }
             // Resuming a subagent moves its item to the resuming run, but the item keeps its place in the turn that
             // started it. It folds with that turn, so the later run's fold still opens under its own prompt.
-            let runId = wakes.target(responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId)
+            let resolvedRunId = responseKey.map { (promptIndexByRunId[ownRunId] ?? -1) > index ? $0 : ownRunId } ?? ownRunId
+            let runId = wakes.target(resolvedRunId)
             if let item = entry.eventItem?.item { wakes.record(item, run: runId) }
             previousKey = runId
             if groups[runId] == nil {
@@ -785,6 +788,9 @@ public enum TimelineRows {
                 // Each prompt starts at most one turn; a second turn after it uses its own first entry.
                 groups[runId] = Group(startBoundary: pendingBoundary?.createdAt, anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id)
                 pendingBoundary = nil
+            }
+            if resolvedRunId != runId, groups[runId]!.wakeSegments.last?.runId != resolvedRunId {
+                groups[runId]!.wakeSegments.append((groups[runId]!.entries.count, resolvedRunId))
             }
             groups[runId]!.entries.append(entry)
             if let message = entry.message {
@@ -858,10 +864,23 @@ public enum TimelineRows {
             let stoppedAt = stoppedAtByRunId[runId]
             let lastWorkEnd = entryEnd(lastTurnEntry)
             let lastEntryEnd = maxTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd
-            let elapsed: Double? = if isLatest, let started = latestRun?.startedAt, let completed = latestRun?.completedAt {
-                elapsedMs(started, completed)
-            } else {
-                elapsedMs(group.startBoundary ?? first.createdAt, maxTimestamp(group.terminal?.message?.updatedAt, lastEntryEnd) ?? lastEntryEnd)
+            let turnEnd = maxTimestamp(group.terminal?.message?.updatedAt, lastEntryEnd) ?? lastEntryEnd
+            // Wake runs folded into this turn count their own time, not the wait before them (L:1537-1564 at 6360).
+            let spans: [(runId: RunId, startIndex: Int, start: T3Timestamp)] = [(runId, 0, group.startBoundary ?? first.createdAt)]
+                + group.wakeSegments.map { ($0.runId, $0.startIndex, group.entries[$0.startIndex].createdAt) }
+            var elapsed: Double? = 0
+            for (index, span) in spans.enumerated() {
+                let spanMs: Double?
+                if latestRun?.runId == span.runId, let started = latestRun?.startedAt, let completed = latestRun?.completedAt {
+                    spanMs = elapsedMs(started, completed)
+                } else if index + 1 < spans.count {
+                    let end = group.entries[span.startIndex..<spans[index + 1].startIndex].filter { !lateSubagentIds.contains($0.id) }
+                        .reduce(nil) { maxTimestamp($0, entryEnd($1)) } ?? span.start
+                    spanMs = elapsedMs(span.start, end)
+                } else {
+                    spanMs = elapsedMs(span.start, turnEnd)
+                }
+                elapsed = elapsed.flatMap { total in spanMs.map { total + $0 } }
             }
             let duration = elapsed.map(formatDuration)
             let isStoppedTurn = interruptedRunIds.contains(runId) || (isLatest && latestRun?.status == .interrupted)
@@ -1392,6 +1411,14 @@ public enum TimelineRows {
 
             case .mcpApp(let app, _):
                 rows.append(TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .mcpApp(app)))
+
+            case .sentMessage(let text, let runId):
+                // `SentMessageTimelineRow` (TimelineAssistantRows.tsx:154-185 at 6360): the answer's Markdown with no
+                // footer or copy button, cited by its item id.
+                var message = ChatMessage(id: MessageId(entry.id), role: .assistant, text: text, runId: runId, createdAt: entry.createdAt)
+                message.sentToUser = true
+                rows.append(TimelineRow(id: entry.id, createdAt: entry.createdAt, kind: .message(
+                    message, projectedItem: nil, showAssistantMeta: false, showAssistantCopyButton: false, assistantCopyStreaming: false)))
 
             case .event(let row):
                 // Adjacent subagent cards from one run and provider turn merge into one row.

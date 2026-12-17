@@ -156,7 +156,14 @@ struct DictationTests {
     @Test func pillShowsLevelThenError() {
         let pill = ComposerDictationPill(frame: .zero)
         pill.content = .level(live: true)
-        #expect(pill.intrinsicContentSize == NSSize(width: 188, height: 32))
+        // 6360 (#58154): `w-48` meter, `mx-0.5`, `px-0.75`.
+        #expect(pill.intrinsicContentSize == NSSize(width: 202, height: 32))
+        pill.frame = NSRect(origin: .zero, size: pill.intrinsicContentSize)
+        for level in [0.2, 0.9, 0.5] { pill.push(level: level) }
+        pill.layoutSubtreeIfNeeded()
+        // An odd count of bars, one per 4pt.
+        let shown = (pill.layer?.sublayers ?? []).flatMap { $0.sublayers ?? [] }.filter { !$0.isHidden && $0.cornerRadius > 0 }
+        #expect(shown.count == 49)
         pill.content = .error(label: "No speech heard", message: "No speech was detected.", action: "Record again")
         #expect(pill.intrinsicContentSize.width > 120)
 

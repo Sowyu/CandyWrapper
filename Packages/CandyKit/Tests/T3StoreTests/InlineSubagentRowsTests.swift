@@ -191,8 +191,21 @@ import Testing
         input.latestRun = TimelineLatestRun(runId: next, status: .completed, startedAt: Self.at(20), completedAt: Self.at(25))
         let rows = TimelineRows.derive(input)
         let folds = rows.compactMap { row -> String? in if case .turnFold(_, let label, _, _) = row.kind { return label }; return nil }
-        #expect(folds == ["Worked for 25s"])
+        // 6360 (#58145): 10s of the launching run and the wake run's 5s, not the 10s wait between them.
+        #expect(folds == ["Worked for 15s"])
         #expect(!rows.contains { $0.id == "interim" })
+        // A wake a day later still counts only the work (MessagesTimeline.logic.test.ts:3013-3085 at 6360).
+        var late = input
+        let dayLater = { (s: Int) in T3Timestamp(String(format: "2026-10-07T10:00:%02dZ", s)) }
+        late.entries[3] = Self.wake("wake", run: next, second: 20, tasks: ["task-1"])
+        late.entries[3].createdAt = dayLater(20)
+        if case .work(var w) = late.entries[3].kind { w.createdAt = dayLater(20); late.entries[3].kind = .work(w) }
+        late.entries[4] = Self.command("later", run: next, second: 22)
+        if case .work(var w) = late.entries[4].kind { w.createdAt = dayLater(22); late.entries[4] = .work("later", w) }
+        late.entries[5] = .message("after", ChatMessage(id: "after", role: .assistant, text: "Done.", runId: next, createdAt: dayLater(25)))
+        late.latestRun = TimelineLatestRun(runId: next, status: .completed, startedAt: dayLater(20), completedAt: dayLater(25))
+        let lateFolds = TimelineRows.derive(late).compactMap { row -> String? in if case .turnFold(_, let label, _, _) = row.kind { return label }; return nil }
+        #expect(lateFolds == ["Worked for 15s"])
         #expect(rows.contains { $0.id == "after" })
         // While the wake's run is live it stays its own turn.
         input.latestRun = TimelineLatestRun(runId: next, status: .running, startedAt: Self.at(20))

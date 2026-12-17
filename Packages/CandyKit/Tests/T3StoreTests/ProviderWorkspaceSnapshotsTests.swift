@@ -63,6 +63,15 @@ struct ProviderWorkspaceSnapshotsTests {
         #expect(merged.providers[0].workspaceSnapshot("/0") == nil)
     }
 
+    /// #58233 (server.ts at 6360): a snapshot scanned in place of a missing worktree names the directory it used.
+    @Test func fallbackSnapshotsNameTheirDirectory() throws {
+        let base: [String: JSONValue] = ["cwd": .string("/wt"), "checkedAt": .string("2026-12-17T10:00:00Z"), "slashCommands": .array([]), "skills": .array([])]
+        var fallback = base
+        fallback["fallbackCwd"] = .string("/project")
+        #expect(try JSONValue.object(fallback).decode(as: ServerProviderWorkspaceSnapshot.self).fallbackCwd == "/project")
+        #expect(try JSONValue.object(base).decode(as: ServerProviderWorkspaceSnapshot.self).fallbackCwd == nil)
+    }
+
     /// #24585 (providerSkills.test.ts at 4928): a cwd with its own models shows them; others keep the machine's.
     @Test func projectModelsReplaceTheMachineCatalogOnlyForTheirCwd() throws {
         var provider = ServerProvider(instanceId: ProviderInstanceId("opencode"), driver: "opencode")

@@ -899,7 +899,7 @@ final class AssistantMessageRowView: TimelineRowView {
         // `MarkdownThreadLink` (ChatMarkdown.tsx:1067-1074): `t3-thread://` links draw as thread chips.
         let model = context.model
         // `renderInsights` (TimelineAssistantRows.tsx:68 at 4928): Claude's `★ Insight` blocks draw as a callout.
-        let document = isEmpty ? MarkdownDocument(blocks: []) : context.document(item.id, MarkdownDocument.rewritingInsights(m.text), lineBreaks: TL.preservesAssistantLineBreaks(m.text), streaming: m.streaming,
+        let document = isEmpty ? MarkdownDocument(blocks: []) : context.document(item.id, m.sentToUser ? m.text : MarkdownDocument.rewritingInsights(m.text), lineBreaks: TL.preservesAssistantLineBreaks(m.text), streaming: m.streaming,
                                                                                                          background: true)
         markdown.contextChips = MarkdownContextChips.links(in: document, environmentId: model?.environmentId,
                                                            linkedLabel: { model?.linkedEnvironmentLabel?($0) }, thread: { model?.linkedThread?(ThreadId($0)) })

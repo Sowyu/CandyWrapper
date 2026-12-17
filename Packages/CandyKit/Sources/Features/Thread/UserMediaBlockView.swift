@@ -23,8 +23,8 @@ final class UserMediaBlockView: DSView {
     /// The lone image's width changed once its pixels arrived.
     var onNaturalWidthChange: (() -> Void)?
 
-    /// Image aspect ratios by attachment id, so a recycled row lays out at the right width before it decodes.
-    @MainActor private static var aspects: [String: CGFloat] = [:]
+    /// Images' natural sizes by attachment id, so a recycled row lays out at the right size before it decodes.
+    @MainActor private static var naturals: [String: CGSize] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -66,9 +66,10 @@ final class UserMediaBlockView: DSView {
             }
             cell.onLoad = { [weak self, weak cell] in
                 guard let self, let image = cell?.image, image.height > 0 else { return }
-                let aspect = CGFloat(image.width) / CGFloat(image.height)
-                guard Self.aspects[id] != aspect else { return }
-                Self.aspects[id] = aspect
+                // The source's own size when the loader recorded it, else the decoded picture's.
+                let natural = MarkdownImages.sizes[id] ?? CGSize(width: image.width, height: image.height)
+                guard Self.naturals[id] != natural else { return }
+                Self.naturals[id] = natural
                 if self.lone { self.onNaturalWidthChange?() }
             }
             cell.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(expand(_:))))
@@ -119,13 +120,27 @@ final class UserMediaBlockView: DSView {
         let count = images.count + videos.count
         guard count > 0 else { return .zero }
         if lone {
+            let natural = images[0]["id"]?.stringValue.flatMap { Self.naturals[$0] }
+            if let natural, images[0]["source"]?["kind"]?.stringValue != "snap-shot" {
+                return Self.loneFrame(natural: natural, maxWidth: maxWidth)
+            }
             // `h-48 w-auto min-w-24 max-w-full`; before the pixels arrive the image is its 96pt minimum, as in T3.
-            let aspect = images[0]["id"]?.stringValue.flatMap { Self.aspects[$0] }
-            let natural = aspect.map { $0 * Self.loneHeight } ?? Self.minWidth
-            return CGSize(width: min(maxWidth, max(Self.minWidth, ceil(natural))), height: Self.loneHeight)
+            let width = natural.map { $0.width / $0.height * Self.loneHeight } ?? Self.minWidth
+            return CGSize(width: min(maxWidth, max(Self.minWidth, ceil(width))), height: Self.loneHeight)
         }
         let width = min(maxWidth, Self.width)
         return CGSize(width: width, height: frames(width: width).map(\.maxY).max() ?? 0)
+    }
+
+    /// `loneImageFrameSize` (TimelineUserMessageRow.logic.ts:14-26 at 6360, #58212): a loaded lone image takes its own
+    /// shape, at most 192pt tall and never upscaled, 24pt wide at least. A narrower lane shrinks it by its ratio, down
+    /// to 24pt tall.
+    static func loneFrame(natural: CGSize, maxWidth: CGFloat) -> CGSize {
+        guard natural.width > 0, natural.height > 0 else { return CGSize(width: min(maxWidth, minWidth), height: loneHeight) }
+        let height = min(natural.height, loneHeight)
+        let width = max(height * natural.width / natural.height, min(24, natural.width))
+        guard width > maxWidth else { return CGSize(width: ceil(width), height: ceil(height)) }
+        return CGSize(width: maxWidth, height: ceil(max(min(24, height), maxWidth * height / width)))
     }
 
     /// Each image's frame, then each video's, in a block `width` wide (all but the lone image).

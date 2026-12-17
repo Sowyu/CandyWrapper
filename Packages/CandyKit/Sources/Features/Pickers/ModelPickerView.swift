@@ -160,6 +160,9 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
         indicator.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
         list.clipsToBounds = true
         addSubview(list)
+        // Screen readers name the popup and its list (ProviderModelPicker.tsx:488, ModelPickerContent.tsx at 6360, #58108).
+        setAccessibilityElement(true); setAccessibilityRole(.group); setAccessibilityLabel("Choose model")
+        list.setAccessibilityElement(true); list.setAccessibilityRole(.list); list.setAccessibilityLabel("Models")
         search.unstyled = true
         search.paddingOverride = (20, 0)
         search.onChange = { [weak self] text in self?.setQuery(text) }
