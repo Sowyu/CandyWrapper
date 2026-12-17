@@ -26,10 +26,13 @@ public struct ThemeRuntimeHalf: Equatable, Sendable {
     public var colors: [ThemeColorRole: String]
     /// A built-in theme id, whose own CSS blocks change a few tokens (the sidebar artwork).
     public var builtInId: String?
+    /// An imported theme's own code colors (`setAppliedThemeSyntax`, 6360 themePalette.ts, #46111).
+    public var syntax: ThemeSyntax?
 
-    public init(colors: [ThemeColorRole: String], builtInId: String? = nil) {
+    public init(colors: [ThemeColorRole: String], builtInId: String? = nil, syntax: ThemeSyntax? = nil) {
         self.colors = colors
         self.builtInId = builtInId
+        self.syntax = syntax
     }
 }
 
@@ -97,6 +100,33 @@ public enum ThemeRuntime {
     /// Posted after `apply` changed something, for views that cache theme-derived values outside drawing.
     public static let didChange = Notification.Name("CandyThemeRuntimeDidChange")
 
+    /// The applied theme's code colors per appearance, by Highlights token type; empty for themes without them.
+    nonisolated(unsafe) private static var syntaxColors: (light: [String: NSColor], dark: [String: NSColor]) = ([:], [:])
+
+    nonisolated static func resolvedSyntax(_ syntax: ThemeSyntax?) -> [String: NSColor] {
+        (syntax ?? [:]).compactMapValues { style in
+            style.color.flatMap { ThemePalette.parse($0) }.map { c in
+                let rgb = ThemePalette.rgb(c.color)
+                return NSColor(srgbRed: rgb.x / 255, green: rgb.y / 255, blue: rgb.z / 255, alpha: c.alpha)
+            }
+        }
+    }
+
+    /// The applied theme's color for a token type such as `keyword.import`, else its parent's (`keyword`), else nil.
+    public nonisolated static func syntaxColor(_ type: String, dark: Bool) -> NSColor? {
+        let colors = dark ? syntaxColors.dark : syntaxColors.light
+        return colors.isEmpty ? nil : syntaxColor(type, in: colors)
+    }
+
+    nonisolated static func syntaxColor(_ type: String, in colors: [String: NSColor]) -> NSColor? {
+        var key = Substring(type)
+        while true {
+            if let c = colors[String(key)] { return c }
+            guard let dot = key.lastIndex(of: ".") else { return nil }
+            key = key[..<dot]
+        }
+    }
+
     public static func apply(_ next: ThemeRuntimeInput) {
         guard next != input else { return }
         let old = input
@@ -120,6 +150,10 @@ public enum ThemeRuntime {
         }
         if next.ditherAccent != old.ditherAccent {
             ditherAccent = DitherAccent.named(next.ditherAccent)
+            changed = true
+        }
+        if next.light?.syntax != old.light?.syntax || next.dark?.syntax != old.dark?.syntax {
+            syntaxColors = (resolvedSyntax(next.light?.syntax), resolvedSyntax(next.dark?.syntax))
             changed = true
         }
         if next.projectSprites != old.projectSprites { spritesOn = next.projectSprites; changed = true }

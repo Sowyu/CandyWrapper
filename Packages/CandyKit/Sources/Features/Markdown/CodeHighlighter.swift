@@ -73,6 +73,29 @@ public enum CodeTokenKind: UInt8, Sendable, CaseIterable {
         }
     }
 
+    /// The Highlights token type an imported theme's `syntax` names this kind by (6360 vscodeThemeImport.ts `SYNTAX_SCOPES`).
+    var syntaxType: String {
+        switch self {
+        case .plain: "foreground"
+        case .comment: "comment"
+        case .string: "string"
+        case .constant: "number"
+        case .keyword: "keyword"
+        case .storage: "keyword.declaration"
+        case .function, .decorator: "function"
+        case .variable: "variable"
+        case .constantName: "constant"
+        case .parameter, .parameterPlain: "variable.parameter"
+        case .operator: "operator"
+        case .punctuation: "punctuation"
+        case .escape: "string.escape"
+        case .regex: "string.regex"
+        case .tag: "tag"
+        case .attribute: "attribute"
+        case .emphasis: "emphasis"
+        }
+    }
+
     /// A color that follows the drawing appearance, so one layout serves both themes.
     public var color: NSColor { Self.colors[Int(rawValue)] }
 
@@ -104,7 +127,10 @@ public enum CodeTokenKind: UInt8, Sendable, CaseIterable {
         }
         let light = c(kind.hex.light), dark = c(kind.hex.dark), redesign = c(kind.redesignLight)
         let readable = markdown ? c(readableLight(kind.hex.light)) : light
+        let type = kind.syntaxType
         return NSColor(name: nil) { appearance in
+            // An imported VS Code theme colors code with its own syntax colors (#46111), everywhere code is colored.
+            if let own = ThemeRuntime.syntaxColor(type, dark: appearance.isDark) { return own }
             if appearance.isDark { return dark }
             if ThemeRuntime.isDither(dark: false) { return redesign }
             return markdown && ThreadDesign.uses3814(dark: false) ? readable : light
