@@ -333,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let capabilityChange = threads.pullRequests.capabilities.onChange
         threads.pullRequests.capabilities.onChange = { [weak commands] in capabilityChange?(); commands?.syncIssuesEntry() }
         _ = environments.observe { [weak commands] in commands?.syncIssuesEntry() }
-        threads.composer.openUsagePage = { [weak commands] in commands?.openUtilityPage(.usage) }
+        threads.composer.openUsagePage = { [weak commands] in commands?.openUsageOnLimits() }
         threads.composer.planNextThread = { [weak commands] id in commands?.planNextThread(id) }
         threads.panel.lazyDetailsCard.configure { [weak composer = threads.composer] _ in
             DispatchQueue.main.async { composer?.refreshDetailsUsage() }

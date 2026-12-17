@@ -93,6 +93,10 @@ final class AddProjectToMachineController {
                 throw AddProjectToMachineDialog.Failure(PaletteAddProjectFlow.message(error))
             }
         }
+        // `useRequest.getState().request === request` (#43412): a clone whose dialog was dismissed before it started
+        // neither opens nor stays silent.
+        @MainActor final class Attempt: Sendable { var dismissed = false }
+        let attempt = Attempt()
         let host = AddProjectToMachineDialog.present(
             in: window, source: source, targets: targets, initialTargetId: targetEnvironmentId,
             defaultDestination: { [weak self] target in
@@ -103,6 +107,10 @@ final class AddProjectToMachineController {
             submit: { [weak self] submission in
                 guard let self else { return }
                 let projectId = try await self.add(project, submission: submission)
+                if attempt.dismissed {
+                    self.clones.releaseToasts(EnvironmentScope.key(submission.target.environmentId, projectId))
+                    return
+                }
                 if let onReady {
                     // `waitUntilReady`: the move needs the clone on disk (addProjectToMachine.ts:140).
                     guard await self.clones.waitForClone(environmentId: submission.target.environmentId, projectId: projectId) != nil else {
@@ -116,7 +124,7 @@ final class AddProjectToMachineController {
                 Task { [weak self] in await self?.openWhenLoaded(id, source: project.id) }
             })
         let previous = host.onDismiss
-        host.onDismiss = { [weak self] in previous?(); self?.modal = nil }
+        host.onDismiss = { [weak self] in attempt.dismissed = true; previous?(); self?.modal = nil }
         modal = host
     }
 

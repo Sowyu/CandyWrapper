@@ -747,6 +747,11 @@ final class ComposerController {
                 let notice = stall.notice(hostLabel: environments.label(environmentId) ?? snapshot.environmentLabel ?? "This environment")
                 toast(.warning, notice.title, notice.description)
             }
+            if environmentId == environments.primaryId {
+                let problem = snapshot.keybindingIssues.first { $0["kind"]?.stringValue?.hasPrefix("keybindings.") == true }
+                    .map { $0["message"]?.stringValue ?? "Invalid keybindings configuration" }
+                if keybindingsNotice.snapshotWarns(problem, snapshot: true), let problem { showKeybindingsWarning(problem, config: snapshot) }
+            }
             // Hub snapshots never ride in a config snapshot; keep the last ones.
             let themes = config.environmentThemes
             let sources = config.usageLimitSources
@@ -773,12 +778,16 @@ final class ComposerController {
         case .settingsUpdated(let settings): config.settings = settings
         case .keybindingsUpdated(let rules):
             config.keybindings = rules
+            if environmentId == environments.primaryId { _ = keybindingsNotice.snapshotWarns(nil, snapshot: false) }
             if environmentId == environments.primaryId, keybindingsNotice.shouldShowSuccess(now: Date.timeIntervalSinceReferenceDate) {
                 toast(.success, "Keybindings updated", "Keybindings configuration reloaded successfully.")
             }
         case .keybindingsInvalid(let rules, let message):
             config.keybindings = rules
-            if environmentId == environments.primaryId { showKeybindingsWarning(message, config: config) }
+            if environmentId == environments.primaryId {
+                _ = keybindingsNotice.snapshotWarns(message, snapshot: false)
+                showKeybindingsWarning(message, config: config)
+            }
         case .other: return
         }
         let merged = workspaceSnapshots[environmentId]?.merging(config) ?? config
