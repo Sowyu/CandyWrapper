@@ -56,6 +56,11 @@ struct ClientActivityTests {
         #expect(first.payload["ttlMs"] == .number(120_000))
         #expect(first.payload["scopes"] == .array([.object(["type": .string("provider-status")])]))
         #expect(await supervisor.activity.renewal != nil)
+        // A covered window stops the renewals even while the app is active; showing it again starts them.
+        await supervisor.activityVisibilityChanged(false)
+        #expect(await supervisor.activity.renewal == nil)
+        await supervisor.activityVisibilityChanged(true)
+        #expect(await supervisor.activity.renewal != nil)
 
         let status = supervisor.subscribe(VcsRPC.subscribeStatus, payload: { VcsRPC.cwd("/repo") }) { _ in }
         #expect(await eventually { reports(box.last).count == 2 })
