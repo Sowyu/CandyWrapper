@@ -48,6 +48,36 @@ struct ThreadServersTests {
     }
 }
 
+/// The cable button of 6316's servers card (ThreadServersPanel.tsx:326-411).
+@MainActor
+struct ThreadServersForwardTests {
+    @Test func aForwardedServerSaysSoAndKeepsItsButton() throws {
+        let view = ThreadServersView(frame: NSRect(x: 0, y: 0, width: 280, height: 80))
+        let server = DiscoveredLocalServer(host: "localhost", port: 3000, url: "http://localhost:3000", pid: 40)
+        func buttons() -> [ButtonView] {
+            func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+            return all(view).compactMap { $0 as? ButtonView }.filter { !$0.isHidden }
+        }
+        func configure(_ forwarding: ThreadServersView.Forwarding) {
+            view.configure(servers: [server], supportsStop: true, canOpen: true, canStop: true, stopping: nil, forwarding: forwarding)
+            view.layoutSubtreeIfNeeded()
+        }
+        configure(.init())
+        #expect(buttons().count == 1)
+        configure(.init(allowed: true))
+        #expect(buttons().count == 2 && buttons()[0].superview?.alphaValue == 0)
+        var toggled = 0
+        view.onToggleForward = { toggled += $0.port }
+        buttons()[0].action?()
+        configure(.init(allowed: true, busyPort: 3000))
+        buttons()[0].action?()
+        #expect(toggled == 3000)
+        configure(.init(allowed: true, localPorts: [3000: 51234]))
+        #expect(buttons()[0].superview?.alphaValue == 1)
+        #expect(ThreadServerPresentation.source(server, forwardedTo: 51234) == "Forwarded to :51234 · Agent")
+    }
+}
+
 /// Long server lists page four at a time and stay out of the card's density fit (4928 ThreadServersPanel.tsx, #28684).
 @MainActor
 struct ThreadServersPagingTests {

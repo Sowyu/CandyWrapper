@@ -22,6 +22,8 @@ final class PortForwardController {
     private(set) var forwards: [PortForward] = []
     /// Called when the forwards or a locality change, for the open palette.
     var onChange: (() -> Void)?
+    /// The same, for the thread's servers card.
+    var onServersChange: (() -> Void)?
 
     private var tunnelStorage: LoopbackTunnel?
     /// A probe's answer for one connection: each new connection probes anew (portForwards.ts:94-97).
@@ -48,7 +50,7 @@ final class PortForwardController {
         tunnel.observe { [weak self] forwards in
             Task { @MainActor in
                 self?.forwards = forwards
-                self?.onChange?()
+                self?.changed()
             }
         }
         tunnelStorage = tunnel
@@ -99,6 +101,13 @@ final class PortForwardController {
         for env in forwardable where locality(env) == .unknown { probe(env) }
     }
 
+    /// One probe per connection, for the servers card; a failed one waits for the next connection, the palette or a link.
+    func probeOnce(_ env: String) {
+        if localities[env]?.generation != environments.connectedGenerations[env] { probe(env) }
+    }
+
+    private func changed() { onChange?(); onServersChange?() }
+
     private func probe(_ env: String, attempt: Int = 0) {
         guard let generation = environments.connectedGenerations[env], probes[env] == nil else { return }
         probes[env] = Task { [weak self] in
@@ -111,11 +120,11 @@ final class PortForwardController {
             guard self.environments.connectedGenerations[env] == generation else { return }
             if let shares {
                 self.localities[env] = (generation, shares ? .local : .remote)
+                self.changed()
             } else {
                 self.localities[env] = (generation, .unknown)
                 if self.retrying { self.localities[env] = nil; self.probe(env, attempt: attempt + 1) }
             }
-            self.onChange?()
         }
     }
 

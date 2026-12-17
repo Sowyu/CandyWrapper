@@ -71,7 +71,10 @@ final class BrowserController {
 
     private var discovery: (environmentId: String, configured: [String], task: Task<Void, Never>)?
     private var discovered: [String: DiscoveredLocalServerList] = [:]
-    weak var ports: PortForwardController?
+    weak var ports: PortForwardController? {
+        didSet { ports?.onServersChange = { [weak self] in self?.renderThreadServers() } }
+    }
+    private var forwardingPort: Int?
     private var history = BrowserHistory()
     private static let historyKey = "browser.history.v1"
     private var favicons: [String: NSImage] = [:]
@@ -98,6 +101,7 @@ final class BrowserController {
         panel.lazyDetailsCard.configure { [weak self] card in
             card.servers.onOpen = { [weak self] server, external in self?.openThreadServer(server, external: external) }
             card.servers.onStop = { [weak self] server in self?.stopThreadServer(server) }
+            card.servers.onToggleForward = { [weak self] server in self?.toggleForward(server) }
         }
         wireChrome()
         wireViewer(view.viewer, mini: false)
@@ -381,7 +385,33 @@ final class BrowserController {
         let auth = environments.authSession(env)
         card.servers.configure(servers: servers, supportsStop: localServerStop[env] == true,
                                canOpen: auth?.grants(AuthScopes.previewOperate) == true,
-                               canStop: auth?.grants(AuthScopes.terminalOperate) == true, stopping: stoppingServer)
+                               canStop: auth?.grants(AuthScopes.terminalOperate) == true, stopping: stoppingServer,
+                               forwarding: forwarding(env, servers: servers))
+    }
+
+    /// A shown server on a machine that may forward asks once per connection whether that machine is this Mac.
+    private func forwarding(_ env: String, servers: [DiscoveredLocalServer]) -> ThreadServersView.Forwarding {
+        guard !servers.isEmpty, let ports, ports.canForward(env) else { return .init() }
+        ports.probeOnce(env)
+        let local = ports.forwards.filter { $0.environmentId == env }.map { ($0.remotePort, $0.localPort) }
+        return .init(allowed: ports.locality(env) == .remote, localPorts: Dictionary(local, uniquingKeysWith: { a, _ in a }), busyPort: forwardingPort)
+    }
+
+    private func toggleForward(_ server: DiscoveredLocalServer) {
+        guard let env = threadId?.environmentId, let ports, forwardingPort == nil else { return }
+        if let forward = ports.find(env, port: server.port) { return ports.stop(forward) }
+        forwardingPort = server.port
+        renderThreadServers()
+        Task { [weak self] in
+            do { _ = try await ports.forward(env, port: server.port) }
+            catch { self?.showForwardFailure(server.port, error) }
+            self?.forwardingPort = nil
+            self?.renderThreadServers()
+        }
+    }
+
+    private func showForwardFailure(_ port: Int, _ error: Error) {
+        panel.toasts.show(ToastView(title: "Could not forward port \(port)", message: PortForwardController.message(error), kind: .error))
     }
 
     /// The open thread's servers as discovery last reported them, for "Forwarded ports". Nothing new is subscribed.
@@ -400,8 +430,10 @@ final class BrowserController {
                 do {
                     let forward = try await ports.forward(env, port: server.port)
                     if let url = forward.url(for: server.url) { NSWorkspace.shared.open(url) }
+                } catch LoopbackTunnelError.sameMachine {
+                    if let url = URL(string: server.url) { NSWorkspace.shared.open(url) }
                 } catch {
-                    self?.panel.toasts.show(ToastView(title: "Could not forward port \(server.port)", message: PortForwardController.message(error), kind: .error))
+                    self?.showForwardFailure(server.port, error)
                 }
             }
             return

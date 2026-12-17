@@ -553,7 +553,10 @@ public enum ConnectionOwner {
 
     /// The client socket's owner from `lsof -nP -iTCP@<client> -F un`.
     public static func isOwn(client: LoopbackTunnel.Endpoint, listener: LoopbackTunnel.Endpoint) async -> Bool {
-        let output = await Task.detached(priority: .userInitiated) { lsof(["-nP", "-iTCP@\(client.address):\(client.port)", "-F", "un"]) }.value
+        // A page opens many connections at once, and waiting for lsof must not hold the cooperative threads.
+        let output = await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: lsof(["-nP", "-iTCP@\(client.address):\(client.port)", "-F", "un"])) }
+        }
         return owner(lsof: output, client: client, listener: listener) == Int(getuid())
     }
 

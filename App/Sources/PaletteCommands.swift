@@ -640,8 +640,6 @@ final class PaletteCommands {
         return PaletteThreadActions.entries(menu.items) { choice in DispatchQueue.main.async { menu.run(choice) } }
     }
 
-    /// "Copy prompt link" and, when the project has a repository, "Copy prompt link with repo and model"
-    /// (CommandPalette.tsx:1708-1757 at 6316): the open thread's or draft's composer prompt as a hosted-app link.
     // MARK: Forwarded ports
 
     /// "Forwarded ports" (CommandPalettePortForwardItems.tsx at 6316): each forward with its actions, then ports to
@@ -728,6 +726,10 @@ final class PaletteCommands {
         return port
     }
 
+    // MARK: Prompt links
+
+    /// "Copy prompt link" and, when the project has a repository, "Copy prompt link with repo and model"
+    /// (CommandPalette.tsx:1708-1757 at 6316): the open thread's or draft's composer prompt as a hosted-app link.
     private func promptLinkEntries() -> [PaletteEntry] {
         guard !settings.isOpen, !commands.isUtilityPageOpen, let composer = threads.composer,
               let plain = composer.promptLink(repository: nil, withContext: false) else { return [] }
