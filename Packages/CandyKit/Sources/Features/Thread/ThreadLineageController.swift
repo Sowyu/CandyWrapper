@@ -333,6 +333,9 @@ public final class ThreadLineageController {
     /// (`resolvePendingHandoff`, ChatView.tsx:7744-7757), the guest's waiting messages (ChatView.tsx:3350-3372 at
     /// 3669), then the snoozed or settled status line.
     public func syncFooter() {
+        // While a switch holds the old thread's rows, the composer already has the new thread's model: comparing the
+        // two drew "Context handoff pending" until the new thread loaded. The held footer stays as it was.
+        guard !panel.switchingThread else { return }
         guard let threadId, let env = threadId.environmentId, let projection else { return }
         let providers = providers?(env) ?? []
         let handoff = projection.visibleTurnItems.isEmpty ? nil : HandoffEndpoints.pending(projection.runs, selection: selectedModel?(), providers: providers,

@@ -252,6 +252,33 @@ struct ThreadTimelineTests {
         #expect(panel.timeline.items.map(\.id) != rowsOfA)
     }
 
+    /// The composer takes the next thread's model while the old rows still show; that is no handoff.
+    @Test func switchingThreadsDrawsNoPendingHandoff() throws {
+        func handoffs(_ view: NSView) -> Int { (view is HandoffDividerView ? 1 : 0) + view.subviews.reduce(0) { $0 + handoffs($1) } }
+        var a = try #require(try ThreadPreview.projections().first { !TimelineRows.derive(TimelineRowsInput(projection: $0)).isEmpty })
+        let run = #"{"id":"r","threadId":"t","ordinal":9999,"providerInstanceId":"claudeAgent","modelSelection":{"instanceId":"claudeAgent","model":"claude-haiku-5-5"},"status":"completed","requestedAt":"2026-10-14T00:00:00.000Z","startedAt":"2026-10-14T00:00:01.000Z"}"#
+        a.runs = [try JSONValue(parsing: Data(run.utf8)).decode(as: Run.self)]
+        let panel = ThreadPanelView(frame: NSRect(x: 0, y: 0, width: 844, height: 780))
+        panel.setProjection(a, projectTitle: "demo-repo", workspaceRoot: nil)
+        panel.layoutSubtreeIfNeeded()
+        let lineage = ThreadLineageController(panel: panel)
+        lineage.providers = { _ in [ServerProvider(instanceId: "claudeAgent", driver: "claudeAgent", models: []), ServerProvider(instanceId: "codex", driver: "codex", models: [])] }
+        var model = ModelSelection(instanceId: "claudeAgent", model: "claude-haiku-5-5")
+        lineage.selectedModel = { model }
+        lineage.update(threadId: a.thread.id.scoped(to: "env"), projection: a)
+        let before = handoffs(panel.timeline)
+        panel.beginThreadSwitch(projectTitle: "demo-repo", threadTitle: "Next", keepRows: true)
+        model = ModelSelection(instanceId: "codex", model: "gpt-6")
+        lineage.syncFooter()
+        lineage.sync()
+        #expect(handoffs(panel.timeline) == before)
+        // The same pick in an open thread is one.
+        panel.setProjection(a, projectTitle: "demo-repo", workspaceRoot: nil)
+        lineage.syncFooter()
+        panel.layoutSubtreeIfNeeded()
+        #expect(handoffs(panel.timeline) == before + 1)
+    }
+
     /// Older pages splice in front (`TimelineChange.head`): the model's rows equal a full pass, the
     /// view holds the same rows, and the row on screen keeps its place.
     @Test func olderPagesSpliceInFrontAndKeepTheRowOnScreen() throws {

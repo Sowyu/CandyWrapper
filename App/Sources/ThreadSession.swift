@@ -1826,6 +1826,7 @@ final class ThreadController {
         if let shell = environments.session(id.environmentId) { session.attach(shell) }
         self.session = session
         session.paintRetained()
+        if keepRows, let shell { limitHeldRows(shell, session: session) }
         // composer.showThread fired onTargetChange before the session was set, so sync now. files.show restored the right
         // panel just as early, and a side chat or subagent tab in it waits for the thread it belongs to.
         automations.sync()
@@ -1841,6 +1842,22 @@ final class ThreadController {
         }
         // The thread left behind may still run: it streams on in the background.
         keepAlive?.update()
+    }
+
+    /// How long a switch may show the old thread's rows. A cached thread paints sooner, in one pass; one that waits
+    /// for the network goes to its loading state, so the click doesn't look ignored.
+    private static let heldRowsLimit: TimeInterval = 0.2
+
+    private func limitHeldRows(_ shell: ThreadShell, session: ThreadSession) {
+        guard panel.switchingThread else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.heldRowsLimit) { [weak self, weak session] in
+            MainActor.assumeIsolated {
+                guard let self, let session, self.session === session, self.panel.switchingThread, !self.panel.isDraft else { return }
+                self.panel.beginThreadSwitch(projectTitle: self.panel.header.projectTitle, threadTitle: shell.title, keepRows: false)
+                self.lineage.update(threadId: session.threadId, projection: nil)
+                self.repositories?.update(threadId: session.threadId, projection: nil)
+            }
+        }
     }
 
     /// `shell.openInEditor` with T3's error toast (ChatMarkdown.tsx:1950-1990, 2038-2075).
