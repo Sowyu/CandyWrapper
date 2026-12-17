@@ -46,12 +46,13 @@ chrome = (f'<div data-preview-panel-mode="inline" style="width:{W}px" class="bg-
 # --- Empty states -------------------------------------------------------------------------------
 E_BASE = "flex min-w-0 flex-1 flex-col items-center justify-center text-balance text-center"
 E_DEFAULT = "gap-6 p-6 md:p-12"
-empty = (f'<div style="width:{W}px;height:360px" class="flex bg-background"><div data-slot="empty" class="{E_BASE} {E_DEFAULT}">'
+# At 6316 the empty state's container doesn't stretch it, so it keeps its own height at the top (PreviewView.tsx:1149).
+empty = (f'<div style="width:{W}px;height:360px" class="bg-background"><div data-slot="empty" class="{E_BASE} {E_DEFAULT}">'
          '<div data-slot="empty-header" class="flex max-w-sm flex-col items-center text-center">'
          f'<div class="relative mb-6" data-slot="empty-media" data-variant="icon"><div aria-hidden="true" class="{tog["left"]}"></div>'
          f'<div aria-hidden="true" class="{tog["right"]}"></div><div class="{tog["media"]}">{lucide("globe", "size-4.5 text-muted-foreground")}</div></div>'
          '<div class="font-semibold text-xl" data-slot="empty-title">No preview yet</div>'
-         '<div class="text-muted-foreground text-sm [[data-slot=empty-title]+&]:mt-1" data-slot="empty-description">Type a URL above, or run a dev script. Browser-ready localhost servers will show up here automatically.</div>'
+         '<div class="text-muted-foreground text-sm [[data-slot=empty-title]+&]:mt-1" data-slot="empty-description">Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.</div>'
          "</div></div></div>")
 
 MOCKUP = ('<div aria-hidden class="relative flex flex-col gap-0.5 overflow-hidden rounded-sm border border-border/60 bg-card p-1 shadow-xs/5 size-7 shrink-0">'
