@@ -378,4 +378,15 @@ struct DelimitedTableCopyTests {
         // A SQLite table has no file text to copy.
         #expect(!DelimitedTableView(rows: [["a"], ["1"]]).acceptsFirstResponder)
     }
+
+    /// `filePreviewKind`'s generic branch at 6360: a binary file of another name has no preview, only where to open it.
+    @Test @MainActor func binaryFilesOfNoTextKindAreUnsupported() {
+        for path in ["a/notes.TXT", "src/main.swift", "Makefile", "go.mod", ".zshrc", "Dockerfile.dev", ".gitignore", "LICENSE-MIT", "x.csv"] {
+            #expect(FilePreviewKind.namesText(path), "\(path)")
+        }
+        for path in ["a.bin", "app.exe", "blob", "data.parquet", "photo.heic.bak"] { #expect(!FilePreviewKind.namesText(path), "\(path)") }
+        #expect(FileNoPreviewView.unsupported("dir/a.bin").detail.stringValue == "Save it to open in an app that supports bin files.")
+        #expect(FileNoPreviewView.unsupported("blob").detail.stringValue == "Save it to open in an app that supports this format.")
+        #expect(FileNoPreviewView.unsupported(".hidden").detail.stringValue == "Save it to open in an app that supports this format.")
+    }
 }

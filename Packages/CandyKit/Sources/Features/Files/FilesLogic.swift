@@ -65,6 +65,26 @@ public enum FilePreviewKind: Equatable, Sendable {
         return .text
     }
 
+    /// Whether a file of no richer kind is text by its name (`filePreviewKind`'s generic branch, packages/shared/src/
+    /// filePreview.ts:109-126 at 6360). A binary file that isn't gets "No preview for this file" (`unsupported`).
+    public static func namesText(_ path: String) -> Bool {
+        let name = path.lowercased()
+        let base = name.split(separator: "/").last.map(String.init) ?? name
+        let ext = base.lastIndex(of: ".").map { String(base[base.index(after: $0)...]) } ?? ""
+        if textExtensions.contains(ext) { return true }
+        let range = NSRange(base.startIndex..., in: base)
+        return textNames.contains { $0.firstMatch(in: base, range: range) != nil }
+    }
+
+    private static let textExtensions: Set<String> = Set(("txt log json jsonc json5 jsonl ndjson yaml yml toml tf tfvars hcl proto thrift capnp fbs avsc pbtxt textproto kdl ron hjson dhall prisma ini conf config cfg env csv tsv xml css scss sass less js jsx mjs cjs ts tsx mts cts py pyi pyw pxd pxi rb rake gemspec podspec ru rbs erb go rs swift kt kts java c h cc cpp hpp cxx hxx hh ipp tpp inl cs php sh bash zsh fish ksh csh tcl awk sed coffee sql graphql gql vue svelte astro r lua ex exs erl hs lhs purs lean agda idr tla clj cljs cljc edn scala sc sbt groovy fs fsi fsx ml mli elm dart nix pl pm zig jl nim cr gleam sol gd gdshader glsl vert frag wgsl hlsl metal csproj fsproj vbproj props targets sln xaml resx vb xcconfig pbxproj entitlements plist storyboard xib m mm lisp scm rkt el vim nu cmake mk mak ninja gn gni gyp gypi bp cue jsonnet libsonnet rego v sv vhd vhdl s asm f90 f f95 f03 f08 for d pas ada adb ads cob cbl cabal hrl hbs handlebars mustache njk liquid pug haml slim twig ejs eex heex leex jinja j2 diff patch srt vtt ass ics vcf tex bib rst adoc org rmd qmd typ cls sty textile pod rdoc lock properties gradle bzl bazel ps1 psm1 psd1 bat cmd rtf").split(separator: " ").map(String.init))
+
+    // Compiled once; the patterns are T3's, matched against the lowercased base name.
+    private static let textNames: [NSRegularExpression] = [
+        #"^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|\.bazelversion|\.php-version|\.swift-version|\.bun-version|\.deno-version|\.clang-format|\.clang-tidy|\.clangd|\.swift-format|\.yamllint|\.flake8|\.htaccess|rust-toolchain|codeowners|notice|authors|contributors|changelog|build|workspace|meson\.build|configure\.ac|snakefile|earthfile|dangerfile|guardfile|capfile|cartfile|berksfile|project\.godot)$"#,
+        #"^\.(?:profile|bash_(?:profile|login|logout|aliases)|zprofile|zshenv|zlog(?:in|out)|log(?:in|out))$"#,
+        #"^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|fastfile|appfile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)"#,
+    ].map { try! NSRegularExpression(pattern: $0) }
+
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
     public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office, .epub].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.

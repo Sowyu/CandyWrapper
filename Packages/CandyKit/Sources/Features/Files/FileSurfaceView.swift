@@ -505,6 +505,9 @@ public final class FileSurfaceView: DSView {
 
     private func assetView(_ url: URL) -> NSView {
         var isTable: Bool { if case .table = kind { true } else { false } }
+        // A binary file of no kind T3 reads as text is `unsupported`: no decoding, just where to open it
+        // (AttachmentFilePreview.tsx:507-528 at 6360).
+        if kind == .text, !FilePreviewKind.namesText(path) { return FileNoPreviewView.unsupported(path) }
         if kind == .markdown || kind == .text || isTable || (kind == .html && !rendered) { return decodedTextView(url) }
         switch kind {
         case .image:
@@ -1070,5 +1073,49 @@ final class FlippedFileView: NSView {
         clip.scroll(to: target)
         scroll.reflectScrolledClipView(clip)
         return target == origin
+    }
+}
+
+/// "No preview for this file" over a muted explanation, centered (`flex-col items-center justify-center gap-1 px-6`, the
+/// detail `max-w-sm text-xs leading-relaxed`): AttachmentFilePreview.tsx's fallback and FontViewer.tsx's error at 6360.
+final class FileNoPreviewView: DSView {
+    let title = LabelView("No preview for this file", font: DSFont.ui(14, weight: .medium))
+    let detail = NSTextField(wrappingLabelWithString: "")
+
+    init(detail text: String) {
+        super.init(frame: .zero)
+        title.alignment = .center
+        detail.stringValue = text
+        detail.font = DSFont.ui(12)
+        detail.alignment = .center
+        detail.isSelectable = false
+        addSubview(title)
+        addSubview(detail)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("No preview for this file. " + text)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// The fallback for a file of no previewable kind: its extension names the app to look for.
+    static func unsupported(_ path: String) -> FileNoPreviewView {
+        let base = (path as NSString).lastPathComponent
+        let dot = base.lastIndex(of: ".")
+        let ext = dot.flatMap { $0 > base.startIndex && base.index(after: $0) < base.endIndex ? String(base[base.index(after: $0)...]) : nil }
+        return FileNoPreviewView(detail: ext.map { "Save it to open in an app that supports \($0) files." }
+            ?? "Save it to open in an app that supports this format.")
+    }
+
+    override func updateLayer() {
+        detail.textColor = NSColor(cgColor: Themed.color(\.mutedForeground).cgColor(in: self))
+    }
+
+    override func layout() {
+        super.layout()
+        let width = min(384, max(0, bounds.width - 48))
+        let dh = ceil(detail.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 16)
+        let top = ((bounds.height - (20 + 4 + dh)) / 2).rounded()
+        let titleY = isFlipped ? top : bounds.height - top - 20
+        title.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: titleY, width: width, height: 20)
+        detail.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: isFlipped ? top + 24 : titleY - 4 - dh, width: width, height: dh)
     }
 }
