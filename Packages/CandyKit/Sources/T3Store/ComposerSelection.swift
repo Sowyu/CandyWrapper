@@ -248,7 +248,7 @@ public final class ComposerSelectionStore {
         var model = slug.flatMap { entry?.model($0) }
         // A session's default marker names its current model, not a missing one (`isRuntimeModelDefaultAlias`, #37528).
         if model == nil, let entry, ModelTraits.isRuntimeDefaultMarker(entry.driver, slug) { model = entry.models.first { $0.isDefault == true } }
-        let descriptors = ModelTraits.descriptors(model, selections: options)
+        let descriptors = ModelTraits.descriptors(model, selections: options, includePlanAgent: false)
         // Drivers that list models at runtime can briefly leave out the chosen one; it keeps its options meanwhile
         // (`keepsUnavailableModelOptions`, providerModels.ts at 4928, #24872 and #37528).
         let keepsOptions = model == nil && entry.map { ModelTraits.keepsUnavailableModelOptions($0.driver, slug) } == true

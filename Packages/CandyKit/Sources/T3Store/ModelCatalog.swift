@@ -427,9 +427,19 @@ public enum ModelTraits {
     }
 
     /// `getProviderOptionDescriptors`: the model's descriptors with `currentValue` set from the selections.
-    public static func descriptors(_ model: ServerProviderModel?, selections: [ProviderOptionSelection]?) -> [ProviderOptionDescriptor] {
+    /// Without `includePlanAgent`, as in the composer, the agent select leaves out the plan agent
+    /// (`withoutPlanAgentOption`, providerModels.ts:103-123 at 6347): a model naming plan as its agent falls back to the
+    /// declared default, never to the first agent left (#51475).
+    public static func descriptors(_ model: ServerProviderModel?, selections: [ProviderOptionSelection]?,
+                                   includePlanAgent: Bool = true) -> [ProviderOptionDescriptor] {
         (model?.optionDescriptors ?? []).compactMap { base in
             var d = base
+            if !includePlanAgent, d.type == .select, d.id == "agent" {
+                d.options.removeAll { $0.id == "plan" }
+                guard !d.options.isEmpty else { return nil }
+                if let stored = d.currentValue?.string, !d.options.contains(where: { $0.id == stored }) { d.currentValue = nil }
+                if d.currentValue == nil { d.currentValue = defaultChoice(d).map { .string($0) } }
+            }
             let raw = selections?.first { $0.id == d.id }?.value ?? d.currentValue
             switch d.type {
             case .boolean:
