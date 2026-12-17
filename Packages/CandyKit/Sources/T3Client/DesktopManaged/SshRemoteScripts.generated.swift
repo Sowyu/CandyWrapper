@@ -297,8 +297,8 @@ server_running() {
 # Only a fresh launch owns this log. A migration can take minutes before HTTP starts.
 server_migrating() {
   server_running "$REMOTE_PID" &&
-    grep -Fq -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} "$LOG_FILE" &&
-    ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
+    grep -Fq -e 'Running database migrations' -e 'Upgrading database' "$LOG_FILE" &&
+    ! grep -Fq 'Migrations ran successfully' "$LOG_FILE"
 }
 wait_for_new_server() {
   wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0

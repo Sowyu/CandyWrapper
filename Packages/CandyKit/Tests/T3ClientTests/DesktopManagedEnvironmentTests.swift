@@ -82,6 +82,8 @@ struct DesktopManagedEnvironmentTests {
         let launch = scripts.launch
         for (name, text) in [("launch", launch), ("pairing", scripts.pairing), ("stop", scripts.stop)] {
             #expect(!text.contains("@@"), "\(name)")
+            // `sh -n` accepts a JavaScript `${call(x)}` left in the text, and the shell then stops on it at run time.
+            #expect(text.firstMatch(of: /\$\{\w+\(/) == nil, "\(name)")
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("cw-ssh-\(UUID().uuidString).sh")
             try text.write(to: file, atomically: true, encoding: .utf8)
             defer { try? FileManager.default.removeItem(at: file) }
