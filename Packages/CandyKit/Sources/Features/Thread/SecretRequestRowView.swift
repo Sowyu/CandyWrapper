@@ -119,8 +119,9 @@ final class SecretRequestRowView: TimelineRowView {
         let delivery = p.item.string("delivery")
         privacy.text = SecretRequests.privacyLabel(delivery: delivery)
         // ponytail: a tooltip stands in for T3's hover popover with the label and note; build the popover if it reads short.
-        privacy.toolTip = "\(label)\n\(SecretRequests.privacyNote(delivery: delivery, multiple: multiple))"
-        shield.toolTip = privacy.toolTip
+        let note = "\(label)\n\(SecretRequests.privacyNote(delivery: delivery, multiple: multiple))"
+        privacy.setTooltip(note)
+        shield.setTooltip(note)
         // The fields clear once the answer is accepted; the card turns into its answered line after.
         if wasSubmitting, !item.ui.secretSubmitting, item.ui.secretError == nil { clearEntries() }
         submitting = item.ui.secretSubmitting

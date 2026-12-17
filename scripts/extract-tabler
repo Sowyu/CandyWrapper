@@ -73,6 +73,7 @@ LUCIDE_TO_TABLER = {
     "hard-drive": "database",
     "image": "photo",
     "info": "info-circle",
+    "key-round": "key",
     "laptop": "device-laptop",
     "layers": "stack-2",
     "lightbulb": "bulb",
