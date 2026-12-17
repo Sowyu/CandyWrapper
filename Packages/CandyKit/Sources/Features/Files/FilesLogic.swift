@@ -34,6 +34,8 @@ public enum FilePreviewKind: Equatable, Sendable {
     case sqlite
     /// Word, Excel, PowerPoint and OpenDocument, drawn by Quick Look (`officePreviewKind` docx to odp).
     case office
+    /// An EPUB reader (`officePreviewKind` "epub").
+    case epub
     case text
 
     /// `WORKSPACE_IMAGE_PREVIEW_EXTENSIONS`.
@@ -58,12 +60,13 @@ public enum FilePreviewKind: Equatable, Sendable {
         if Archive.handles(lower) { return .archive }
         if lower.hasSuffix(".rtf") { return .rtf }
         if SQLitePreview.handles(lower) { return .sqlite }
+        if lower.hasSuffix(".epub") { return .epub }
         if NativeFilePreviewView.isOffice(lower) { return .office }
         return .text
     }
 
     /// Media and PDFs come from a signed asset URL; their text is never read (FilePreviewPanel.tsx:1072-1083).
-    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office].contains(self) }
+    public var isAsset: Bool { [.image, .video, .audio, .pdf, .archive, .sqlite, .office, .epub].contains(self) }
     /// Markdown, tables and HTML toggle between rendered and source.
     public var renderedToggle: (rendered: String, source: String)? {
         switch self {

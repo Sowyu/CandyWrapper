@@ -487,6 +487,8 @@ public final class FileSurfaceView: DSView {
             return ArchiveFileView(url: url, name: path)
         case .sqlite:
             return SQLiteFileView(url: url)
+        case .epub:
+            return EpubFileView(url: url)
         default:
             return NativeFilePreviewView(source: url, name: path)
         }
