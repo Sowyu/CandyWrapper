@@ -110,6 +110,7 @@ final class MarkdownTextBox {
         self.storage = storage
         self.manager = manager
         storage.addTextLayoutManager(manager)
+        manager.delegate = BlinkLineBreaks.textKitDelegate
         // Chromium compares widths in LayoutUnits (1/64 px); the epsilon keeps an exact fit on one line.
         let containerWidth = wraps ? max(1, width) + 1.0 / 64 : 1_000_000
         let container = NSTextContainer(size: CGSize(width: containerWidth, height: 0))
