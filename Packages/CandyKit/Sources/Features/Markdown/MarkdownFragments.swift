@@ -10,7 +10,12 @@ enum MarkdownFragments {
     /// without one skip the heading pass.
     static func mayLinkFragments(_ text: String) -> Bool {
         text.utf8.withContiguousStorageIfAvailable { b in
-            for i in 1..<max(1, b.count) where b[i] == UInt8(ascii: "#") {
+            // `memchr`, since every streamed delta asks this about the whole reply.
+            guard let base = b.baseAddress else { return false }
+            var from = 1
+            while from < b.count, let hit = memchr(base + from, Int32(UInt8(ascii: "#")), b.count - from) {
+                let i = UnsafeRawPointer(hit) - UnsafeRawPointer(base)
+                from = i + 1
                 let c = b[i - 1]
                 if c == UInt8(ascii: "(") || c == UInt8(ascii: "\"") || c == UInt8(ascii: "'") { return true }
                 if c == UInt8(ascii: " "), i >= 2, b[i - 2] == UInt8(ascii: ":") { return true }
