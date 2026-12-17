@@ -12,6 +12,8 @@ public final class KbdView: DSView {
     public var textOverride: NSColor? { didSet { applyColors() } }
     /// `variant="outline"`: a physical key, `border border-b-2 border-foreground/15 px-1.5` with no fill (kbd.tsx at 4928).
     public var outline = false { didSet { outlineLayer.isHidden = !outline; invalidateIntrinsicContentSize(); needsLayout = true; needsDisplay = true } }
+    /// `pointer-events-none` (kbd.tsx:16): a click on the key reaches the field or button it sits on.
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
     private lazy var outlineLayer: CAShapeLayer = {
         let l = CAShapeLayer()
         l.fillRule = .evenOdd

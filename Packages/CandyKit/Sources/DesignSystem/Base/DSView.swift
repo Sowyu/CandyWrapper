@@ -41,6 +41,19 @@ open class DSView: NSView {
         return namedRole != .group || groupIsNamed
     }
 
+    // A press this view doesn't take goes up to its superview, as in a browser. AppKit's own default (measured on macOS
+    // 27.2) hands it to the view drawn behind instead, so a click on the empty part of the thread header opened or
+    // closed the work row scrolled under it.
+    open override func mouseDown(with event: NSEvent) { nextResponder?.mouseDown(with: event) }
+    open override func mouseDragged(with event: NSEvent) { nextResponder?.mouseDragged(with: event) }
+    open override func mouseUp(with event: NSEvent) { nextResponder?.mouseUp(with: event) }
+    open override func rightMouseDown(with event: NSEvent) {
+        if menu(for: event) != nil { super.rightMouseDown(with: event) } else { nextResponder?.rightMouseDown(with: event) }
+    }
+    open override func rightMouseUp(with event: NSEvent) { nextResponder?.rightMouseUp(with: event) }
+    open override func otherMouseDown(with event: NSEvent) { nextResponder?.otherMouseDown(with: event) }
+    open override func otherMouseUp(with event: NSEvent) { nextResponder?.otherMouseUp(with: event) }
+
     /// Frame-based layout: any size change re-runs `layout()`.
     open override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
