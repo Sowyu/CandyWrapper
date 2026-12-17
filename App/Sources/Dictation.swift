@@ -39,8 +39,8 @@ final class DictationSession {
     private(set) var phase: DictationPhase = .idle
     /// The draft the recording belongs to (`ownerKey`).
     private(set) var ownerKey: String?
-    private weak var composer: ComposerView?
-    private var mark: ComposerView.InsertionMark?
+    private weak var composer: (any DictationTarget)?
+    private var mark: AnyObject?
     private var environmentId: String?
     /// A cloud destination: the environment forwards the recording to this provider with its stored key.
     private var cloud: (provider: String, model: String?)?
@@ -72,18 +72,19 @@ final class DictationSession {
 
     private func set(_ next: DictationPhase) {
         phase = next
-        composer?.dictation.phase = next
-        switch next {
-        case .recording: composer?.setDictationPill(.level(live: true))
-        case .transcribing: composer?.setDictationPill(.level(live: false))
-        case .cleaning: composer?.setDictationPill(.cleaning)
+        let pill: ComposerDictationPill.Content? = switch next {
+        case .recording: .level(live: true)
+        case .transcribing: .level(live: false)
+        case .cleaning: .cleaning
         case .error(let code, let message, let settings):
-            composer?.setDictationPill(.error(label: Self.shortLabel(code), message: message,
-                                              action: settings ? "Settings" : code == "transcription-failed" ? "Retry" : "Record again"))
-        case .idle, .starting: composer?.setDictationPill(nil)
+            .error(label: Self.shortLabel(code), message: message,
+                   action: settings ? "Settings" : code == "transcription-failed" ? "Retry" : "Record again")
+        case .idle, .starting: nil
         }
+        composer?.showDictation(next, pill: pill)
         observers.removeAll { $0.owner.object == nil }
         observers.forEach { $0.body() }
+        TextFieldDictation.syncAll()
     }
 
     /// `ERROR_LABELS` (VoiceInputErrorPill.tsx:11-25).
@@ -123,7 +124,7 @@ final class DictationSession {
     /// `attach` is set for Raw audio: the recording becomes a WAV attachment and no environment hears it
     /// (`attachRecording`, useEnvironmentSpeechInput.ts:410-422).
     /// `inline`: the environment runs on this Mac, so a missing model downloads beside the mic instead of in a dialog.
-    func start(owner: String, composer: ComposerView, environmentId: String?, grantFirstUse: Bool, inline: Bool = false,
+    func start(owner: String, composer: any DictationTarget, environmentId: String?, grantFirstUse: Bool, inline: Bool = false,
                cloud: (provider: String, model: String?)? = nil, device: Bool = false, attach: ((URL) -> Void)? = nil) {
         // A failed transcription keeps its audio: the next press sends it again (ComposerSpeechButton.tsx:107-110).
         if case .error(let code, _, _) = phase, code == "transcription-failed", ownerKey == owner, !samples.isEmpty, attach == nil {
@@ -219,8 +220,8 @@ final class DictationSession {
                 return self.set(.error(code: "start-failed", message: "Could not start voice recording.", settings: false))
             }
             guard !Task.isCancelled, self.ownerKey == owner else { source.stop(); return }
-            self.mark = composer.markInsertionPoint()
-            composer.dictationPill.resetLevels()
+            self.mark = composer.markDictationPoint()
+            composer.dictationLevel(nil)
             self.set(.recording)
             // A Hold or Auto press let go while the microphone was opening stops as soon as it records.
             if self.stopWhenRecording { self.stopWhenRecording = false; self.stop() }
@@ -231,7 +232,7 @@ final class DictationSession {
         guard phase == .recording else { return }
         samples += chunk.prefix(Speech.maxRecordingSamples - samples.count)
         stream?.feed(chunk)
-        composer?.dictationPill.push(level: chunk.dictationLevel)
+        composer?.dictationLevel(chunk.dictationLevel)
         if samples.count >= Speech.maxRecordingSamples { stop() }
     }
 
@@ -254,7 +255,7 @@ final class DictationSession {
     private func attachRecording(_ attach: (URL) -> Void) {
         let wav = Speech.wav(samples: samples)
         samples = []
-        if let mark { composer?.dropInsertionMark(mark) }
+        if let mark { composer?.dropDictationMark(mark) }
         mark = nil
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cw-recordings", isDirectory: true)
         do {
@@ -287,7 +288,7 @@ final class DictationSession {
     private var setupRequest = 0
     private var setupHost: ModalHost?
     private weak var setupDialog: VoiceInputSetupDialog?
-    private weak var setupComposer: ComposerView?
+    private weak var setupComposer: (any DictationTarget)?
     private var setupOwner: String?
     /// Polls the catalog once a second while a download runs and someone watches it (useEnvironmentSpeechInput.ts:340-367).
     private var setupPoll: Timer?
@@ -309,7 +310,7 @@ final class DictationSession {
         fresh.canManage = true
         fresh.supported = status.supported
         setup = fresh
-        if inline { set(.starting); composer.setDictationPill(.download(percent: nil)) } else { set(.idle); showSetup(composer: composer) }
+        if inline { set(.starting); composer.showDictation(phase, pill: .download(percent: nil)) } else { set(.idle); showSetup(composer: composer) }
         guard await loadSetupCatalog(status, request: request) else { return }
         if setup.model == nil, setupInline {
             // Without a model to download there is a choice to make, which needs the dialog.
@@ -410,7 +411,7 @@ final class DictationSession {
         Task { [weak self] in _ = await self?.loadSetupCatalog(status, request: request) }
     }
 
-    private func showSetup(composer: ComposerView) {
+    private func showSetup(composer: any DictationTarget) {
         if let setupDialog { setupDialog.state = setup; return }
         guard let window = composer.window else { return }
         let dialog = VoiceInputSetupDialog(state: setup)
@@ -460,7 +461,7 @@ final class DictationSession {
         if setupInline, setup.downloading, let composer = setupComposer, phase == .starting {
             let model = setup.model
             let percent = model.flatMap { $0.downloaded > 0 ? Speech.downloadPercent($0.downloaded, $0.size) : nil }
-            composer.setDictationPill(.download(percent: percent))
+            composer.showDictation(phase, pill: .download(percent: percent))
         }
         syncSetupPoll()
     }
@@ -510,12 +511,12 @@ final class DictationSession {
         source?.stop()
         source = nil
         samples = []
-        if let mark { composer?.dropInsertionMark(mark) }
+        if let mark { composer?.dropDictationMark(mark) }
         mark = nil
         quietClear?.cancel()
         quietClear = nil
         stopWhenRecording = false
-        composer?.setDictationPill(nil)
+        composer?.showDictation(phase, pill: nil)
     }
 
     /// `/ws/voice` for this recording, or nil when the environment can't give a ticket (the upload after Stop does).
@@ -593,7 +594,8 @@ final class DictationSession {
     private func cleanUp(_ transcript: String) async -> String {
         let client = ClientSettingsStore.shared.current
         guard let composer else { return transcript }
-        let context = Speech.cleanupContext(text: composer.text, selection: NSRange(location: composer.expandedCaret, length: 0))
+        let draft = composer.dictationDraft
+        let context = Speech.cleanupContext(text: draft.text, selection: NSRange(location: draft.caret, length: 0))
         let payload: JSONValue = .object([
             "options": .object([
                 "speechCustomWords": client["speechCustomWords"],
@@ -613,7 +615,7 @@ final class DictationSession {
         guard let composer, let mark else { return set(.idle) }
         self.mark = nil
         samples = []
-        if composer.insertTranscript(text, at: mark, locale: locale) {
+        if composer.insertDictationTranscript(text, at: mark, locale: locale) {
             set(.idle)
             return
         }
@@ -759,11 +761,14 @@ extension ComposerController {
         let session = DictationSession.shared
         // `composer.dictation` (shared/keybindings.ts:79): start or finish.
         shortcuts.on("composer.dictation") { [weak self] call in
-            guard let self, self.isComposerActive else { return false }
+            // A text field with dictation takes the shortcut while it holds focus (`useDictationShortcut` `targetRef`).
+            let field = TextFieldDictation.focused(in: NSApp.keyWindow).flatMap { $0.button.isHidden ? nil : $0 }
+            guard let self, field != nil || self.isComposerActive else { return false }
             guard !call.isRepeat else { return true }
-            let wasRecording = session.phase == .recording && session.ownerKey == self.dictationOwnerKey
+            let owner = field?.ownerKey ?? self.dictationOwnerKey
+            let wasRecording = session.phase == .recording && session.ownerKey == owner
             session.hold.cancel()
-            self.toggleDictation()
+            if let field { self.toggleDictation(field) } else { self.toggleDictation() }
             // A press that started a recording remembers its chord, so Hold and Auto can stop on release.
             if !wasRecording, session.phase == .starting || session.phase == .recording,
                let event = NSApp.currentEvent, event.type == .keyDown {
@@ -781,8 +786,10 @@ extension ComposerController {
         }
         // Escape discards a recording, or dismisses its error, before Escape stops a turn.
         shortcuts.onKey { [weak self] event in
-            guard let self, event.type == .keyDown, event.keyCode == 53, self.isComposerActive,
-                  let owner = self.dictationOwnerKey, session.ownerKey == owner, session.phase != .idle else { return false }
+            guard let self, event.type == .keyDown, event.keyCode == 53, session.phase != .idle else { return false }
+            let field = TextFieldDictation.focused(in: event.window)
+            guard field.map({ session.ownerKey == $0.ownerKey })
+                    ?? (self.isComposerActive && self.dictationOwnerKey != nil && session.ownerKey == self.dictationOwnerKey) else { return false }
             session.hold.cancel()
             session.cancel()
             return true
@@ -792,4 +799,34 @@ extension ComposerController {
 
 extension DictationSession {
     func isComposer(_ view: ComposerView) -> Bool { composer === view }
+}
+
+// MARK: Text fields
+
+extension ComposerController {
+    /// Connects every `TextFieldDictation` to the one session (useTextFieldSpeech.tsx at 6360). Text fields dictate to
+    /// the same destination as the composer, never record raw audio, and offer no first-run setup of their own.
+    func wireTextFieldDictation() {
+        let session = DictationSession.shared
+        TextFieldDictation.session = { (session.ownerKey, session.phase) }
+        TextFieldDictation.available = { [weak self] in
+            guard let self else { return false }
+            return self.dictationOnDevice || self.dictationDestination != nil
+        }
+        TextFieldDictation.toggle = { [weak self] field in self?.toggleDictation(field) }
+        TextFieldDictation.cancel = { owner in session.cancel(owner: owner) }
+        TextFieldDictation.skip = { session.skipCleanup() }
+        TextFieldDictation.errorAction = { session.errorAction() }
+        session.observe(owner: self) { TextFieldDictation.syncAll() }
+    }
+
+    func toggleDictation(_ field: TextFieldDictation) {
+        let session = DictationSession.shared
+        if session.ownerKey == field.ownerKey, session.phase == .recording { return session.stop() }
+        if session.ownerKey != field.ownerKey, session.phase != .idle { return }
+        if dictationOnDevice { return session.start(owner: field.ownerKey, composer: field, environmentId: nil, grantFirstUse: false, device: true) }
+        guard let destination = dictationDestination else { return }
+        session.start(owner: field.ownerKey, composer: field, environmentId: destination.environmentId,
+                      grantFirstUse: destination.firstUse, cloud: destination.cloud)
+    }
 }

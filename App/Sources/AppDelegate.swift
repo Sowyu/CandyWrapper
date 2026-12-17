@@ -639,6 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         threads.git.openSourceControlSettings = { [weak settings] in settings?.open(); settings?.show(.sourceControl) }
         let shortcuts = Shortcuts(window: window)
         threads.panel.model.onFrameShortcut = { [weak shortcuts] stroke in shortcuts?.run(stroke) }
+        threads.composer.wireTextFieldDictation()
         // Type and paste to focus. The palette and Settings cover the chat; T3's paste handler skips the palette too.
         if let window = window as? MainWindow {
             let strayAllowed = { [weak settings, weak commands] in settings?.isOpen != true && commands?.isUsagePageOpen != true && shortcuts.paletteOpen() == false }

@@ -259,7 +259,16 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
             return false
         }
         PullRequestCompletion.attach(to: replyBox)
+        card.addSubview(replyDictation.button)
+        replyDictation.onChange = { [weak self] in self?.needsLayout = true }
         rebuild()
+    }
+
+    /// The reply's mic before Cancel (PullRequestReviewAnnotation.tsx:544 at 6360, c85d66e709).
+    private lazy var replyDictation = TextFieldDictation(field: replyBox, ownerKey: "pr-reply:" + draftKey)
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { replyDictation.detach() }
     }
 
     /// The host answered again: keep what this card loaded (`currentPage`), redraw the rest.
@@ -348,6 +357,7 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
         loadMore.isHidden = !expanded || nextCursor == nil
         replyButton.isHidden = !expanded || !canReply || replying
         [replyBox, replyCancel, replySend].forEach { $0.isHidden = !expanded || !canReply || !replying }
+        replyDictation.offered = !replyBox.isHidden
         updateButtons()
         needsLayout = true
         onResize?()
@@ -413,6 +423,8 @@ public final class PullRequestReviewThreadCardView: PullRequestAnnotationCardVie
             let sw = ceil(replySend.intrinsicContentSize.width), cw = ceil(replyCancel.intrinsicContentSize.width)
             replySend.frame = NSRect(x: r.maxX - sw, y: by, width: sw, height: 24)
             replyCancel.frame = NSRect(x: r.maxX - sw - 8 - cw, y: by, width: cw, height: 24)
+            replyDictation.button.frame = NSRect(x: replyCancel.frame.minX - 8 - 24, y: by, width: 24, height: 24)
+            replyDictation.layout(in: card)
         }
     }
 

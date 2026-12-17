@@ -71,6 +71,12 @@ public class FieldView: DSView {
     /// An input method is composing (`isComposing`): Enter belongs to it.
     public var hasMarkedText: Bool { editor.hasMarkedText() }
     /// The caret's UTF-16 offset, nil while a range is selected.
+    public var selectedRange: NSRange { editor.selectedRange() }
+    /// Draws neither text, caret nor placeholder while keeping the field's place and height, for a cover drawn over it
+    /// (`TextFieldDictationCover`: `text-transparent caret-transparent placeholder:text-transparent`).
+    public var hidesContent = false {
+        didSet { editor.alphaValue = hidesContent ? 0 : 1; placeholderLabel.alphaValue = hidesContent ? 0 : 1 }
+    }
     public var caretLocation: Int? {
         let r = editor.selectedRange()
         return r.length == 0 ? r.location : nil

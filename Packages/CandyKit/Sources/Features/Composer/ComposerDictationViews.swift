@@ -48,6 +48,11 @@ public enum DictationIcons {
 /// it records and a spinner while dictation starts or the transcript is on its way. It never moves or grows.
 public final class ComposerDictationButton: DSView {
     public let button = ButtonView(nil, variant: .ghost, size: .iconSm)
+    /// `size="compact"`: the `icon-xs` mic beside a text field's `xs` buttons.
+    public convenience init(compact: Bool) {
+        self.init(frame: .zero)
+        if compact { button.size = .iconXs }
+    }
     private let stop = CAShapeLayer()
     private let spinner = SpinnerView(size: .sm, tone: .current)
     public var onStart: (() -> Void)?
@@ -143,7 +148,7 @@ public final class ComposerDictationPill: DSView {
     public var content: Content? {
         didSet {
             guard content != oldValue else { return }
-            let appears = isLevel && { if case .level? = oldValue { return false }; return true }()
+            let appears = isLevel && !row && { if case .level? = oldValue { return false }; return true }()
             apply()
             if appears { riseIn() }
         }
@@ -153,6 +158,10 @@ public final class ComposerDictationPill: DSView {
     public var onDismiss: (() -> Void)?
     public var onCancelDownload: (() -> Void)?
     public var onSkip: (() -> Void)?
+    /// `ComposerDictationLevel` as a bare row (`h-8 w-full`, `fadeEdges`) over an empty text field
+    /// (`TextFieldDictationCover`, useTextFieldSpeech.tsx at 6360): no capsule, the bars `rowInset` from each side.
+    public var row = false { didSet { needsDisplay = true; needsLayout = true } }
+    public var rowInset: CGFloat = 12 { didSet { needsLayout = true } }
     var redesign = false { didSet { if redesign != oldValue { surface.isHidden = !redesign; needsDisplay = true; needsLayout = true } } }
 
     private let surface = DitherPillSurface()
@@ -204,7 +213,7 @@ public final class ComposerDictationPill: DSView {
     /// Adds a level reading (about ten a second) and redraws the bars; nothing animates between readings.
     public func push(level: Double) {
         levels.append(level)
-        if levels.count > 64 { levels.removeFirst(levels.count - 64) }
+        if levels.count > 256 { levels.removeFirst(levels.count - 256) }
         layoutBars()
     }
     public func resetLevels() { levels = []; layoutBars() }
@@ -261,9 +270,9 @@ public final class ComposerDictationPill: DSView {
         super.updateLayer()
         guard let layer else { return }
         let error = { if case .error? = content { return true }; return false }()
-        tint.isHidden = redesign
+        tint.isHidden = redesign || row
         tint.cornerRadius = bounds.height / 2
-        if redesign {
+        if redesign || row {
             layer.backgroundColor = nil
             layer.borderWidth = 0
             layer.shadowOpacity = 0
@@ -308,7 +317,9 @@ public final class ComposerDictationPill: DSView {
         actionButton.frame = CGRect(x: bounds.width - 4 - aw, y: (h - 24) / 2, width: aw, height: 24)
         let labelX = alertIcon.frame.maxX + 6
         errorLabel.frame = CGRect(x: labelX, y: (h - 20) / 2, width: max(0, (actionButton.isHidden ? bounds.width - 8 : actionButton.frame.minX - 6) - labelX), height: 20)
-        bars.frame = CGRect(x: Self.levelInset, y: (h - Self.meterHeight) / 2, width: max(0, bounds.width - 2 * Self.levelInset), height: Self.meterHeight)
+        bars.frame = row ? CGRect(x: rowInset, y: (h - 32) / 2, width: max(0, bounds.width - 2 * rowInset), height: 32)
+            : CGRect(x: Self.levelInset, y: (h - Self.meterHeight) / 2, width: max(0, bounds.width - 2 * Self.levelInset), height: Self.meterHeight)
+        bars.mask = row ? nil : meterMask
         meterMask.frame = bars.bounds
         let sw = skip.intrinsicContentSize.width
         skip.frame = CGRect(x: bounds.width - 2 - sw, y: (h - 28) / 2, width: sw, height: 28)
@@ -329,10 +340,11 @@ public final class ComposerDictationPill: DSView {
     /// Motion every bar holds 7pt and follows the newest level's opacity.
     private func layoutBars() {
         let width = bars.bounds.width, height = bars.bounds.height
-        let count = 2 * Int(width / (2 * Self.barPitch)) + 1
+        // The row: one 2pt bar per 5pt (`BAR_PITCH`), as many as fit.
+        let count = row ? max(1, Int((width + 3) / 5)) : 2 * Int(width / (2 * Self.barPitch)) + 1
         let scale = window?.backingScaleFactor ?? 2
         // Hairlines on a high density screen read thinner, so the bars widen a touch there.
-        let barWidth: CGFloat = scale < 2 ? 2 : 2.15
+        let barWidth: CGFloat = row || scale < 2 ? 2 : 2.15
         let still = Motion.reduced
         let current = CGFloat(levels.last ?? 0)
         while barLayers.count < count {
@@ -352,6 +364,15 @@ public final class ComposerDictationPill: DSView {
             let index = levels.count - count + i
             let level: CGFloat = still ? 0.4 : levels.indices.contains(index) ? CGFloat(levels[index]) : 0
             let position = count > 1 ? CGFloat(i) / CGFloat(count - 1) : 1
+            if row {
+                // `fadeEdges`: the bars dissolve over the oldest 28% and the newest 6% of the row.
+                let barHeight = max(2, level * height)
+                let edge = min(1, position / 0.28, (1 - position) / 0.06)
+                bar.frame = CGRect(x: CGFloat(i) * 5, y: (height - barHeight) / 2, width: 2, height: barHeight)
+                bar.cornerRadius = 1
+                bar.opacity = Float((still ? 0.3 + current * 0.6 : 0.4 + level * 0.6) * edge)
+                continue
+            }
             // 0 at either end, 1 at the center.
             let center = max(0, 1 - abs(2 * position - 1))
             let barHeight = still ? 7 : 2 + (height - 3) * level * (0.33 + 0.67 * center.squareRoot())

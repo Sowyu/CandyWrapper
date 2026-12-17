@@ -873,6 +873,7 @@ public final class IssueCommentComposerView: DSView {
     public var draftKey: String? {
         didSet {
             guard draftKey != oldValue else { return }
+            dictation.ownerKey = "issue-comment:" + (draftKey ?? "")
             box.text = draftKey.flatMap { Self.drafts[$0] } ?? ""
             submitting = sent != nil && sent?.key == draftKey
             update()
@@ -906,6 +907,8 @@ public final class IssueCommentComposerView: DSView {
         addSubview(box)
         addSubview(send)
         addSubview(audienceButton)
+        addSubview(dictation.button)
+        dictation.onChange = { [weak self] in self?.needsLayout = true }
         update()
     }
 
@@ -967,6 +970,15 @@ public final class IssueCommentComposerView: DSView {
         send.frame = NSRect(x: bounds.width - 11 - 32, y: bounds.height - 11 - 32, width: 32, height: 32)
         let ab = audienceButton.intrinsicContentSize
         audienceButton.frame = NSRect(x: 11, y: send.frame.midY - ab.height / 2, width: ab.width, height: ab.height)
+        dictation.button.frame = NSRect(x: send.frame.minX - 8 - 24, y: send.frame.midY - 12, width: 24, height: 24)
+        dictation.layout(in: self)
+    }
+
+    /// The mic before the send button (IssueCommentComposer.tsx:180 at 6360, c85d66e709), one recording per issue's draft.
+    private lazy var dictation = TextFieldDictation(field: box, ownerKey: "issue-comment:" + (draftKey ?? ""), flush: true)
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { dictation.detach() }
     }
 
     public override func updateLayer() {

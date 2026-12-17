@@ -151,6 +151,15 @@ final class DiffReviewAnnotationView: DSView, DiffAnnotationContent {
         }
         // Completes only inside a pull request's Code tab, where the detail panel gives the scope.
         PullRequestCompletion.attach(to: editor)
+        addSubview(dictation.button)
+        dictation.onChange = { [weak self] in self?.needsLayout = true }
+    }
+
+    /// The mic before Cancel (DiffCommentAnnotation.tsx:181-186 at 6360, c85d66e709).
+    private(set) lazy var dictation = TextFieldDictation(field: editor, ownerKey: "diff-comment-\(ObjectIdentifier(self).hashValue)")
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { dictation.detach() }
     }
 
     /// Escape from the comment's buttons cancels the comment instead of closing the panel around it (#48148).
@@ -166,6 +175,8 @@ final class DiffReviewAnnotationView: DSView, DiffAnnotationContent {
         let submitWidth = submit.intrinsicContentSize.width, cancelWidth = cancel.intrinsicContentSize.width
         submit.frame = NSRect(x: bounds.width - 12 - submitWidth, y: 82, width: submitWidth, height: 24)
         cancel.frame = NSRect(x: submit.frame.minX - 4 - cancelWidth, y: 82, width: cancelWidth, height: 24)
+        dictation.button.frame = NSRect(x: cancel.frame.minX - 4 - 24, y: 82, width: 24, height: 24)
+        dictation.layout(in: self)
     }
 }
 
