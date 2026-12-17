@@ -71,6 +71,9 @@ public final class PullRequestsPageView: DSView {
         public var authors: [PullRequestListLogic.AuthorFacet] = []
         public var labels: [PullRequestListLogic.LabelFacet] = []
         public var nowMs: Int64 = 0
+        /// The header's right panel toggle (6347 PullRequestsPage.tsx:1320-1338): nil hides it while no host lists pull requests.
+        public var panelAvailable: Bool?
+        public var panelOpen = false
         public init() {}
 
         /// `filterCount` (PullRequestListFilters.tsx:425-436).
@@ -104,10 +107,15 @@ public final class PullRequestsPageView: DSView {
     public var onShowChecks: ((PullRequestListEntry, NSView) -> Void)?
     /// A row's `n/m` stack count: open the stack menu over it (the caller reads the stack).
     public var onShowStack: ((PullRequestListEntry, NSView) -> Void)?
+    public var onTogglePanel: (() -> Void)?
 
     public let header = SettingsHeaderView()
     /// Redesign: the title as a pill in the tab band (`DitherBandPage`).
     let bandTitle = DitherThreadTitleView()
+    /// `PanelLayoutControls`' right panel toggle; "Select a pull request first" until one is picked.
+    let panelToggle = ButtonView(nil, icon: .panelRight, variant: .ghost, size: .iconSm)
+    /// Redesign: the toggle as a pill in the tab band.
+    let bandControls = DitherBandControls()
     public let search = InputGroupView(placeholder: "Search pull requests, or label:bug", leading: .icon(.search))
     let sortButton = ButtonView("Sort", icon: .arrowDownUp, variant: .outline).menuTrigger()
     let filtersButton = ButtonView("Filters", icon: .listFilter, variant: .outline).menuTrigger()
@@ -136,6 +144,10 @@ public final class PullRequestsPageView: DSView {
         bandTitle.set(project: "", title: "Pull requests")
         addSubview(scroll)
         addSubview(header)
+        addSubview(panelToggle)
+        panelToggle.iconSize = 16
+        panelToggle.action = { [weak self] in self?.onTogglePanel?() }
+        bandControls.toggle.action = { [weak self] in self?.onTogglePanel?() }
         search.input.setAccessibilityLabel("Search pull requests")
         // Esc clears the query first; only an Esc on an empty field leaves the page (PullRequestListFilters.tsx at 5258, #41931).
         search.input.escapeClears = true
@@ -174,6 +186,14 @@ public final class PullRequestsPageView: DSView {
 
     private func apply(old: Model?) {
         let m = model
+        let tip = m.panelAvailable == true ? (m.panelOpen ? "Close right panel" : "Open right panel") : "Select a pull request first"
+        for toggle in [panelToggle, bandControls.toggle] {
+            toggle.isEnabled = m.panelAvailable == true
+            toggle.setTooltip(tip)
+            toggle.setAccessibilityLabel(tip)
+        }
+        bandControls.isHidden = m.panelAvailable == nil
+        needsLayout = true
         if var old {
             old.speedMode = m.speedMode
             if old == m {
@@ -460,8 +480,10 @@ public final class PullRequestsPageView: DSView {
         // Redesign: the title sits in the tab band above the page as a pill, so the page starts at its top.
         let band = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
         header.isHidden = band
+        panelToggle.isHidden = band || model.panelAvailable == nil
         let top: CGFloat = band ? 0 : 52
         header.frame = NSRect(x: 0, y: 0, width: width, height: 52)
+        panelToggle.frame = NSRect(x: width - 12 - 28, y: 12, width: 28, height: 28)
         scroll.frame = NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
         layoutDocument(width: scroll.bounds.width)
     }

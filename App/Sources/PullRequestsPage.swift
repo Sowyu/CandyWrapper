@@ -135,6 +135,7 @@ final class PullRequestsPageController {
         page.onShowStack = { [weak self] entry, anchor in self?.showStack(entry, from: anchor) }
         page.onAddProject = { [weak self] in self?.onAddProject?() }
         page.onSelect = { [weak self] entry in self?.select(entry) }
+        page.onTogglePanel = { [weak self] in self?.togglePanel() }
         page.onSpeedAction = { [weak self] entry, action in self?.speedAction(entry, action) }
         page.onCopyLink = { [weak self] url in
             NSPasteboard.general.clearContents()
@@ -183,11 +184,16 @@ final class PullRequestsPageController {
             self?.setSpeedMode(m.contains(.shift) && !m.contains(.command) && !m.contains(.control) && !m.contains(.option))
             return event
         }
-        // Mod+F belongs to the page's search (`PullRequestsColumn`).
+        // Mod+F belongs to the page's search (`PullRequestsColumn`); `rightPanel.toggle` toggles the page's
+        // panel, once per press (6347 PullRequestsPage.tsx:1655-1660).
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.visible, self.page.window?.isKeyWindow == true,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f" else { return event }
-            self.page.focusSearch()
+            guard let self, self.visible, self.page.window?.isKeyWindow == true else { return event }
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "f" {
+                self.page.focusSearch()
+                return nil
+            }
+            guard ActiveKeymap.resolve(event, context: KeybindingContext()) == "rightPanel.toggle" else { return event }
+            if !event.isARepeat { self.togglePanel() }
             return nil
         }
         activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -599,7 +605,15 @@ final class PullRequestsPageController {
             m.body = .list
             m.errorBanner = error
         }
+        m.panelAvailable = capableEnvironments.isEmpty ? nil : container.panelState.active?.pullRequest != nil
+        m.panelOpen = container.panelState.isOpen
         page.model = m
+    }
+
+    /// `toggleRightPanel` (6347 PullRequestsPage.tsx:1237-1247): closing keeps the tabs; opening needs a pull request.
+    private func togglePanel() {
+        if container.panelState.isOpen { container.mutate { $0.isOpen = false } }
+        else if container.panelState.active?.pullRequest != nil { container.mutate { $0.isOpen = true } }
     }
 
     // MARK: Paging
