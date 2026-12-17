@@ -527,28 +527,68 @@ final class GitHubAccountsView: DSView, SettingsGroupRow {
     }
 }
 
-/// The GitHub row's details: the token form, then the accounts when `gh` is available (`grid gap-6`).
+/// The GitHub row's details (`grid gap-6`, SourceControlSettings.tsx:510-540 at 6360): the app sign-in and "Or use
+/// your own credentials" when the server offers it, the token form, then the accounts when `gh` is available.
 final class GitHubDetailsView: DSView, SettingsGroupRow {
+    let signIn: SourceControlAppSignInView?
     let token: GitHubTokenView
     let accounts: GitHubAccountsView?
+    private let divider: CredentialsDividerView?
 
-    init(token: GitHubTokenView, accounts: GitHubAccountsView?) {
+    init(signIn: SourceControlAppSignInView? = nil, token: GitHubTokenView, accounts: GitHubAccountsView?) {
+        self.signIn = signIn
         self.token = token
         self.accounts = accounts
+        divider = signIn == nil ? nil : CredentialsDividerView()
         super.init(frame: .zero)
+        signIn.map(addSubview)
+        divider.map(addSubview)
         addSubview(token)
         accounts.map(addSubview)
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        token.height(forWidth: width) + (accounts.map { 24 + $0.height(forWidth: width) } ?? 0)
+        (signIn.map { $0.height(forWidth: width) + 24 + 16 + 24 } ?? 0)
+            + token.height(forWidth: width) + (accounts.map { 24 + $0.height(forWidth: width) } ?? 0)
     }
 
     override func layout() {
         super.layout()
-        let w = bounds.width, th = token.height(forWidth: w)
-        token.frame = NSRect(x: 0, y: 0, width: w, height: th)
-        accounts?.frame = NSRect(x: 0, y: th + 24, width: w, height: accounts!.height(forWidth: w))
+        let w = bounds.width
+        var y: CGFloat = 0
+        if let signIn, let divider {
+            let sh = signIn.height(forWidth: w)
+            signIn.frame = NSRect(x: 0, y: 0, width: w, height: sh)
+            divider.frame = NSRect(x: 0, y: sh + 24, width: w, height: 16)
+            y = sh + 24 + 16 + 24
+        }
+        let th = token.height(forWidth: w)
+        token.frame = NSRect(x: 0, y: y, width: w, height: th)
+        accounts?.frame = NSRect(x: 0, y: y + th + 24, width: w, height: accounts!.height(forWidth: w))
+    }
+}
+
+/// "Or use your own credentials" between two hairlines (`flex items-center gap-3 text-2xs text-muted-foreground`).
+final class CredentialsDividerView: DSView {
+    private let label = LabelView("Or use your own credentials", font: DSFont.ui(11), color: Themed.color(\.mutedForeground))
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        label.lineHeight = 16
+        addSubview(label)
+    }
+    override var wantsUpdateLayer: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        Themed.color(\.border).setFill()
+        let lw = ceil(label.textWidth)
+        let side = max(0, (bounds.width - lw - 24) / 2)
+        NSRect(x: 0, y: 8, width: side, height: 1).fill()
+        NSRect(x: bounds.width - side, y: 8, width: side, height: 1).fill()
+    }
+    override func layout() {
+        super.layout()
+        let lw = ceil(label.textWidth)
+        label.frame = NSRect(x: (bounds.width - lw) / 2, y: 0, width: lw, height: 16)
+        needsDisplay = true
     }
 }
 

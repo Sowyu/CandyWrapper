@@ -25,6 +25,11 @@ public enum ReadAloudSynthesis {
             public var voices: [String] = []
             public var voiceNames: [String: String] = [:]
             public var installed: Bool?
+            /// `install` for a model the environment runs (state, size, downloaded, linkedFrom), as sent.
+            public var install: JSONValue?
+            public var description = ""
+            public var languages: [String] = []
+            public var recommended = false
             public var speedAppliedByProvider: Bool?
         }
         public var defaultModel = ""
@@ -34,6 +39,9 @@ public enum ReadAloudSynthesis {
         public var speedAppliedByProvider = false
         public var error: String?
         public var models: [Model] = []
+        /// `wordTimingModel`: the environment can time estimated words once this downloads (`WORD_TIMING_MODEL_ID`).
+        public var wordTimingModel: JSONValue?
+        public static let wordTimingModelId = "word-timing"
 
         public init() {}
         public init(_ json: JSONValue) {
@@ -43,6 +51,7 @@ public enum ReadAloudSynthesis {
             supportsVoiceSelection = json["supportsVoiceSelection"]?.boolValue ?? false
             speedAppliedByProvider = json["speedAppliedByProvider"]?.boolValue ?? false
             error = json["error"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            wordTimingModel = json["wordTimingModel"]?["state"]?.stringValue == nil ? nil : json["wordTimingModel"]
             models = (json["models"]?.arrayValue ?? []).compactMap { m in
                 guard let id = m["id"]?.stringValue else { return nil }
                 var model = Model()
@@ -50,7 +59,10 @@ public enum ReadAloudSynthesis {
                 model.name = m["name"]?.stringValue ?? id
                 model.voices = (m["voices"]?.arrayValue ?? []).compactMap(\.stringValue)
                 if case .object(let names)? = m["voiceNames"] { model.voiceNames = names.compactMapValues(\.stringValue) }
-                if let install = m["install"]?["state"]?.stringValue { model.installed = install == "installed" }
+                if let install = m["install"]?["state"]?.stringValue { model.installed = install == "installed"; model.install = m["install"] }
+                model.description = m["description"]?.stringValue ?? ""
+                model.languages = (m["languages"]?.arrayValue ?? []).prefix(200).compactMap(\.stringValue)
+                model.recommended = m["recommended"]?.boolValue ?? false
                 model.speedAppliedByProvider = m["speedAppliedByProvider"]?.boolValue
                 return model
             }
@@ -87,6 +99,47 @@ public enum ReadAloudSynthesis {
     /// `SpeechSynthesisTimings`: words after the ones asked past, whether more come, and the audio's length once known.
     public static func timings(_ json: JSONValue?) -> (words: [Word], done: Bool, duration: Double?) {
         ((json?["words"]?.arrayValue ?? []).compactMap(Word.init), json?["done"]?.boolValue ?? true, json?["durationSeconds"]?.doubleValue)
+    }
+
+    /// `SpeechSynthesisLevel` (6360 contracts readAloud.ts:100-104): how loud the audio is around `seconds`, 0 to 1.
+    public struct Level: Equatable, Sendable {
+        public var seconds: Double
+        public var level: Double
+        public init(seconds: Double, level: Double) { self.seconds = seconds; self.level = level }
+    }
+
+    /// The `levels` a timings reply carries when asked with `levelsAfter`. Untrusted: finite values only, clamped.
+    public static func levels(_ json: JSONValue?) -> [Level] {
+        (json?["levels"]?.arrayValue ?? []).prefix(100_000).compactMap { l in
+            guard let s = l["seconds"]?.doubleValue, let v = l["level"]?.doubleValue, s.isFinite, v.isFinite else { return nil }
+            return Level(seconds: s, level: min(1, max(0, v)))
+        }
+    }
+
+    /// `READ_ALOUD_LEVEL_INTERVAL_MS` (shared readAloud.ts:808): the meter samples every 50 ms.
+    public static let levelInterval = 0.05
+
+    /// `smoothReadAloudLevel`: quick to rise (75 ms), slower to fall (200 ms).
+    public static func smoothLevel(_ previous: Double, _ target: Double) -> Double {
+        let k = target > previous ? exp(-levelInterval / 0.075) : exp(-levelInterval / 0.2)
+        return target + (previous - target) * k
+    }
+
+    /// `levelAt` (client-runtime readAloud.ts:124-140): the nearest level, or 0 past the ones that have arrived.
+    public static func level(_ levels: [Level], at seconds: Double) -> Double {
+        var low = 0, high = levels.count - 1
+        while low <= high {
+            let mid = (low + high) >> 1
+            if levels[mid].seconds <= seconds { low = mid + 1 } else { high = mid - 1 }
+        }
+        let before = high >= 0 ? levels[high] : nil
+        guard low < levels.count else {
+            let spacing = high >= 1 ? levels[high].seconds - levels[high - 1].seconds : 0
+            return before.map { seconds - $0.seconds <= spacing ? $0.level : 0 } ?? 0
+        }
+        let after = levels[low]
+        guard let before else { return after.level }
+        return after.seconds - seconds < seconds - before.seconds ? after.level : before.level
     }
 
     /// `estimateWordTimings`: spreads the words over the audio by length, with longer pauses after punctuation.

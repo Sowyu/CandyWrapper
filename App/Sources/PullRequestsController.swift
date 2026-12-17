@@ -186,6 +186,9 @@ final class PullRequestDetailBinding {
 
     private var shell: ShellSession? { environments.session(environmentId) }
 
+    /// A tab restored at launch shows before its environment has a session; the next `sync` reads it.
+    private var missedConnection = false
+
     var reference: PullRequestRef? {
         target.map { PullRequestRef(projectId: $0.projectId, host: capabilities.has(environmentId, "threadPullRequests") ? $0.host : nil,
                                     repository: $0.repository, number: $0.number) }
@@ -199,6 +202,7 @@ final class PullRequestDetailBinding {
                 self.target = target
                 if detail != nil { follow(url) } else { pendingReveal = url }
             }
+            if missedConnection, shell != nil { reload(invalidate: false) }
             return
         }
         pendingReveal = target.url.flatMap { PullRequestAnchor.parse($0) == nil ? nil : $0 }
@@ -295,6 +299,7 @@ final class PullRequestDetailBinding {
     /// `refreshDetail`, or the header's Refresh (`refreshFromHost`, which invalidates the server's
     /// cache first with `pullRequests.invalidate`).
     func reload(invalidate: Bool) {
+        missedConnection = shell == nil
         guard let shell, let ref = reference, let target else { return }
         generation += 1
         let gen = generation
@@ -1024,6 +1029,10 @@ final class ThreadPullRequestsController {
     // ponytail: preview details are cached for the session with no eviction; bound it if long sessions grow
     fileprivate var previewCache: [String: PullRequestDetail] = [:]
     fileprivate var issuePreviewCache: [String: IssueDetail] = [:]
+    /// Each environment's `issueTrackers.list`, read the first time a Linear link shows up there.
+    // ponytail: kept for the session; read it again when someone connects Linear and a link still won't open
+    fileprivate var issueTrackerLists: [String: IssueTrackerConnectionList] = [:]
+    fileprivate var trackerListLoads: Set<String> = []
     /// The comment or commit a link names, when it names one (nil inside: the activity doesn't hold it).
     fileprivate var previewSubjectCache: [String: PullRequestLinkSubject?] = [:]
     fileprivate weak var previewAnchor: NSView?
@@ -1731,6 +1740,11 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
             }
             return
         }
+        // A Linear link waits for the environment's tracker bindings once, then opens as below.
+        if let env, needsTrackerList(url, env: env) {
+            loadTrackerList(env) { [weak self] in self?.openChatLink(url, modified: false) }
+            return
+        }
         // `useOpenIssueLink` (lib/openIssueLink.ts:21-91 at 5258, #41945): an issue a project here reads opens beside the
         // thread, from the chat and from an HTML render alike.
         if let target = issuePreviewTarget(url) {
@@ -1818,13 +1832,35 @@ extension ThreadPullRequestsController: MarkdownLinkHandler {
         }
     }
 
-    func previewsLink(_ url: URL, from markdown: MarkdownView) -> Bool { previewTarget(url) != nil || issuePreviewTarget(url) != nil }
+    func previewsLink(_ url: URL, from markdown: MarkdownView) -> Bool {
+        // A hover over a Linear link reads the bindings, so the next hover can show the issue.
+        if let env = thread?.id.environmentId, needsTrackerList(url, env: env) { loadTrackerList(env) {} }
+        return previewTarget(url) != nil || issuePreviewTarget(url) != nil
+    }
 
     /// An issue link a project here reads (ChatMarkdown.tsx, `resolveIssueLinkTarget`, #38294), on servers with issues.
     private func issuePreviewTarget(_ url: URL) -> (env: String, ref: IssueRef)? {
         guard let thread, let env = thread.id.environmentId, capabilities.has(env, "issues") else { return nil }
         let projects = (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == env }.map { (id: $0.id.localId.rawValue, identity: $0.repositoryIdentity) }
-        return IssueLinkLogic.target(url: url.absoluteString, projects: projects).map { (env, $0) }
+        return IssueLinkLogic.target(url: url.absoluteString, projects: projects, trackers: issueTrackerLists[env],
+                                     preferred: thread.projectId.localId.rawValue).map { (env, $0) }
+    }
+
+    /// `mayContainStandaloneIssueLink` before any read: only a Linear link on a server with issues asks for the list.
+    private func needsTrackerList(_ url: URL, env: String) -> Bool {
+        issueTrackerLists[env] == nil && capabilities.has(env, "issues") && IssueLinkLogic.mayContainStandaloneIssueLink(url.absoluteString)
+    }
+
+    /// Reads `issueTrackers.list` (issue.ts at 6360). A failed read counts as no trackers, so the link opens as a link.
+    private func loadTrackerList(_ env: String, then: @escaping @MainActor () -> Void) {
+        guard trackerListLoads.insert(env).inserted else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let list = try? await self.environments.request(env, "issueTrackers.list", .object([:])).decode(as: IssueTrackerConnectionList.self)
+            self.trackerListLoads.remove(env)
+            self.issueTrackerLists[env] = list ?? IssueTrackerConnectionList(trackers: [], bindings: [:])
+            then()
+        }
     }
 
     /// `IssueLinkPreview`: reads `issues.detail` once the card opens; a failed read shows nothing.

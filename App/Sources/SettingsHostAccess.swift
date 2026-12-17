@@ -443,18 +443,24 @@ extension SettingsController {
         let format = ClientSettingsStore.shared.current.string("timestampFormat")
         let absolute = { (d: Date) in AccessTime.absolute(d, format: format) }
         let route = environments.routeInUse(id)
+        // #41655: on this machine's loopback route, the server's LAN, Tailscale and VPN addresses are offered too.
+        let onLoopback = route.map { EnvironmentRoute.kind($0) == .loopback } ?? false
+        let config = composer?.config(id)
+        let addresses = onLoopback ? PairingEndpoints.addresses(direct: config?.directEndpoints ?? [], tailnet: config?.tailnetEndpoints ?? []) : []
         let links = access.sortedLinks.compactMap { l -> ConnectionsPageModel.Access.PairingLink? in
             guard let expires = l.expiresAt.date, expires > now else { return nil }
             let credential = credentials[l.id]
             // `resolveDesktopPairingUrl` on the route in use: `<origin>/pair#token=<credential>`.
-            let share = credential.flatMap { c in route.map { EnvironmentRoute.origin($0) + "/pair#" + Self.formEncode("token", c) } }
+            let pair = { (origin: String) in credential.map { origin + "/pair#" + Self.formEncode("token", $0) } ?? "" }
+            let share = credential.flatMap { _ in route.map { pair(EnvironmentRoute.origin($0)) } }
+            let endpoints = share.map { PairingEndpoints.options(currentURL: $0, addresses: addresses, pairURL: pair) } ?? []
             return .init(id: l.id, label: l.label ?? "Pairing link",
                          createdTooltip: "Link created at \(l.createdAt.date.map(absolute) ?? l.createdAt.raw)",
                          expires: AccessTime.expiresIn(expires, now: now), expiresAbsolute: absolute(expires),
                          scopes: l.granted, credential: credential, shareURL: share,
                          // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device (6360, #58194).
                          qrShareable: route.map { EnvironmentRoute.kind($0) != .loopback && !Self.isDotLocalhost($0.host) } ?? false,
-                         revoking: revokingLink == l.id)
+                         revoking: revokingLink == l.id, endpoints: endpoints)
         }
         let clients = access.sortedSessions.map { c -> ConnectionsPageModel.Access.Client in
             let live = c.current || c.connected

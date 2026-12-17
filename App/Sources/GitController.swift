@@ -479,11 +479,11 @@ final class GitController {
         panel.contextStrip.setLinks(pullRequest: SidebarPullRequestBadge(thread), issues: SidebarIssueBadge(issues, state: state))
     }
 
-    private func openRepositoriesMenu() {
+    private func openRepositoriesMenu(from row: ControlView? = nil) {
         guard let target, offersRepositoryChoice(target) else { return }
         reloadFolders()
-        let anchor = panel.contextStrip.repositories
-        let placement = PopupPlacement(side: .top, align: .start, sideOffset: 4, fallbackAxisSide: .none)
+        let anchor = row ?? panel.contextStrip.repositories
+        let placement = PopupPlacement(side: row != nil && panel.deviceRow.opensDown ? .bottom : .top, align: .start, sideOffset: 4, fallbackAxisSide: .none)
         guard let menu = MenuPopupView.show(repositoryItems(filter: ""), from: anchor, placement: placement) else { return }
         if (repositoryChoices?.count ?? 0) > WorktreeRepositories.filterAboveChoices {
             menu.search = MenuSearch(placeholder: "Filter repositories") { [weak self] text in self?.repositoryItems(filter: text) ?? [] }
@@ -633,7 +633,7 @@ final class GitController {
         guard let target else { panel.showsDeviceRow = false; return }
         let runOn = panel.contextStrip.runOn, env = environmentOption
         let picked = target.isDraft ? runOn.selected : nil
-        let workspace = !isRepo ? nil : target.envMode == .worktree || target.worktreePath != nil ? "Worktree" : "Local"
+        let workspace = !offersModes ? nil : target.envMode == .worktree || target.worktreePath != nil ? "Worktree" : "Local"
         // Composer context (T3's "Keep composer context visible in active threads") keeps the branch in a thread's row
         // too, as T3's kept strip shows its branch control (round-1 review X6, 2026-11-26).
         let branch = !target.isDraft && ClientSettingsStore.shared.current.bool("persistComposerContextStrip") ? resolvedBranch : nil
@@ -868,7 +868,7 @@ final class GitController {
             item.isDisabled = true
             items = [.label("Run on"), item]
         }
-        if isRepo {
+        if offersModes {
             items.append(.separator)
             if draft {
                 items += workspaceItems(target)
@@ -878,6 +878,15 @@ final class GitController {
                 item.isDisabled = true
                 items += [.label("Workspace"), item]
             }
+        }
+        if draft, offersRepositoryChoice(target) {
+            let selection = WorktreeRepositories.selection(choices: repositoryChoices, chosen: chosenRepositories(target))
+            var item = MenuItem(selection.label)
+            item.glyph = IconName.folderGit.definition
+            item.action = { [weak self] in DispatchQueue.main.async { self?.openRepositoriesMenu(from: anchor) } }
+            items += [.separator, .label("Repositories"), item]
+        }
+        if isRepo {
             var ref = MenuItem(branchLabel, disabled: !refsLoaded || branchActionPending)
             ref.glyph = IconName.gitBranch.definition
             // The picker opens once the menu has closed, from the row.
@@ -885,7 +894,8 @@ final class GitController {
             items += [.separator, .label("Branch"), ref]
             // The details card's branch row copied the name on a right click; Redesign has no card.
             if let name = resolvedBranch, !name.isEmpty {
-                var copy = MenuItem("Copy branch name", icon: .copy)
+                var copy = MenuItem("Copy branch name")
+                copy.glyph = IconName.copy.definition
                 copy.action = { [weak anchor] in
                     NSPasteboard.general.clearContents()
                     let copied = NSPasteboard.general.setString(name, forType: .string)

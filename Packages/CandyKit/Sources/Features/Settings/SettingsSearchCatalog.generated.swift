@@ -188,6 +188,8 @@ extension SettingsSearch {
         .item(SettingsSearchItem(id: "remote-environments", title: "Environments", to: .connections, searchTerms: ["add pair backend host code ssh config agent tunnel saved t3 connect"])),
         .item(SettingsSearchItem(id: "load-balancing", title: "Load balancing", to: .connections, searchTerms: ["automatic machine environment resources cpu memory capacity preference weight shared projects"])),
         .item(SettingsSearchItem(id: "pull-request-routing", title: "Pull request sharing", to: .connections, searchTerms: ["pull request routing trusted environments shared credentials permissions read actions source control GitHub Cursor Origin GitLab GitCafe TanStack Source Forgejo Bitbucket Azure DevOps"])),
+        .item(SettingsSearchItem(id: "secret-providers", title: "Secret providers", to: .secrets, searchTerms: ["1password vault credentials api key"], flags: [.secretProvidersOnly])),
+        .item(SettingsSearchItem(id: "secret-providers-add", title: "Add secret provider", to: .secrets, targetId: "secret-providers", searchTerms: ["new 1password vault op cli account"], flags: [.secretProvidersOnly])),
         .item(SettingsSearchItem(id: "archive", title: "Archived threads", to: .archive, searchTerms: ["restore reopen deleted history projects"])),
         .item(SettingsSearchItem(id: "redesign", title: "Redesign", to: .redesign, searchTerms: ["theme look dither candywrapper own experimental"])),
         .item(SettingsSearchItem(id: "accent-color", title: "Accent color", to: .redesign, searchTerms: ["redesign accent colour tint highlight switches send focus selection"])),

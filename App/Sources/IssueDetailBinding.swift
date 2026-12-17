@@ -87,7 +87,10 @@ final class IssueDetailBinding {
     }
 
     func show(environmentId: String, target: IssueSurfaceTarget, seed: IssueListEntry? = nil) {
-        if self.environmentId == environmentId, self.target?.surfaceId == target.surfaceId { render(); return }
+        if self.environmentId == environmentId, self.target?.surfaceId == target.surfaceId {
+            if missedConnection, environments.session(environmentId) != nil { reload() } else { render() }
+            return
+        }
         self.environmentId = environmentId
         self.target = target
         self.seed = seed
@@ -102,9 +105,14 @@ final class IssueDetailBinding {
         reload()
     }
 
+    /// A tab restored at launch shows before its environment has a session; the next `sync` reads it.
+    private var missedConnection = false
+
     /// `issues.detail`; a failed refresh keeps the issue and says why (#38537, #39000).
     func reload(manual: Bool = false) {
         guard let env = environmentId, let target else { return }
+        missedConnection = environments.session(env) == nil
+        if missedConnection, !manual { return }
         generation += 1
         let gen = generation
         refreshing = true

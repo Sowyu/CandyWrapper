@@ -66,6 +66,11 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
     /// The read-aloud catalog for `provider:environmentId`, and whether that environment holds the provider's key.
     var readAloudCatalog: (key: String, catalog: ReadAloudSynthesis.Catalog?, failed: Bool, hasKey: Bool?)?
+    /// Reloads the read-aloud catalog a second after a local model or word-timing download moved, while it runs.
+    var readAloudPoll: DispatchWorkItem?
+    /// A read-aloud model request in flight, and the message of the last one that failed.
+    var readAloudModelBusy = false
+    var readAloudWordTimingError: String?
 
     /// `CloudVoiceConfiguration` for `provider` through `environment`, or with `readAloud` the `ReadAloudKeyDialog`.
     func openCloud(_ provider: String, environmentId: String, readAloud: Bool = false) {
@@ -156,7 +161,7 @@ public final class VoiceSettingsView: ScopedSettingsPage {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { downloadPoll?.invalidate(); downloadPoll = nil }
+        if window == nil { downloadPoll?.invalidate(); downloadPoll = nil; readAloudPoll?.cancel(); readAloudPoll = nil }
         syncMemoryPoll()
     }
 
@@ -277,8 +282,12 @@ public final class VoiceSettingsView: ScopedSettingsPage {
         var values: [Speech.AudioChoice] = []
 
         // OpenRouter has no default model, so the grant names one (VoiceSettingsPanel.tsx:1730-1744).
-        let openRouterSelect = settingsSelect([], width: 256, hideIndicator: false)
-        openRouterSelect.setAccessibilityLabel("OpenRouter model")
+        // `CatalogCombobox` (6360 CloudVoiceConfiguration.tsx:83-125): OpenRouter lists hundreds, so it searches by name or id.
+        let openRouterSelect = ComboboxView(options: [], placeholder: "Search transcription models")
+        openRouterSelect.input.size = .sm
+        openRouterSelect.frame.size = NSSize(width: 256, height: 28)
+        openRouterSelect.emptyText = "No transcription model matches."
+        openRouterSelect.input.setAccessibilityLabel("OpenRouter model")
         let openRouterRetry = ButtonView("Retry loading models", variant: .outline, size: .sm)
         var openRouterIds: [String] = []
         let openRouterModel = row(nil, title: "Model", detail: "The OpenRouter model that transcribes your dictation.", control: openRouterSelect)
@@ -391,8 +400,12 @@ public final class VoiceSettingsView: ScopedSettingsPage {
                         openRouterIds = models.map(\.id)
                         openRouterModel.control = openRouterSelect
                         openRouterSelect.options = models.map(\.name)
-                        openRouterSelect.selectedIndex = openRouterIds.firstIndex(of: current)
-                        openRouterSelect.placeholder = current
+                        openRouterSelect.optionKeys = openRouterIds
+                        openRouterSelect.optionDetails = models.map { $0.id == $0.name ? nil : $0.id }
+                        // The typed query stays while the list reloads; an untouched field shows the chosen model.
+                        if !openRouterSelect.input.state.focused {
+                            openRouterSelect.setValue(models.first { $0.id == current }?.name ?? "")
+                        }
                         // A grant whose model OpenRouter no longer lists keeps dictation off until another is chosen.
                         openRouterModel.detail = openRouterIds.contains(current) ? "The OpenRouter model that transcribes your dictation."
                             : "OpenRouter no longer lists \(current). Dictation stays off until you choose another model."

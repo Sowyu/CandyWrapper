@@ -20,6 +20,8 @@ public struct SettingsSearchItem: Sendable, Equatable {
         case agentFeedbackOnly
         /// 6316 `mcpGatewayOnly` (settingsSearch.ts:1302-1312): Tools has something to show (`McpServerList.showsTools`).
         case mcpGatewayOnly
+        /// 6360 `secretProvidersOnly` (settingsSearch.ts:66, :1897): an environment enables secret providers.
+        case secretProvidersOnly
     }
 
     public let id: String
@@ -57,6 +59,7 @@ public struct SettingsSearchAvailability: Sendable, Equatable {
     /// A connected environment has `agentFeedback` (useAvailableSettingsSearchItems.ts:48-53 at 5258).
     public var hasAgentFeedbackEnvironment = false
     public var hasMcpGatewayEnvironment = false
+    public var hasSecretProvidersEnvironment = false
     /// An environment without a provider allow-list, which hides text generators.
     public var hasTextGeneratorsEnvironment = false
     /// Redesign is on in the window's appearance: its hidden rows leave the results (`SettingsSearch.hiddenUnderRedesign`).
@@ -124,6 +127,7 @@ public enum SettingsSearch {
                 && (!f.contains(.textGeneratorsOnly) || a.hasTextGeneratorsEnvironment)
                 && (!f.contains(.agentFeedbackOnly) || a.hasAgentFeedbackEnvironment)
                 && (!f.contains(.mcpGatewayOnly) || a.hasMcpGatewayEnvironment)
+                && (!f.contains(.secretProvidersOnly) || a.hasSecretProvidersEnvironment)
                 && !f.contains(.secretsFeatureOnly)
         }
     }

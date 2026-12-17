@@ -78,6 +78,8 @@ final class MarkdownTextBox {
     var unselectable = false
     /// Inside a list item: a copy joins it to the box before with one line break, not a blank line.
     var copyListItem = false
+    /// A rendered table's cell: a selection across cells copies as a table of them.
+    var copyCell: MarkdownSelectionCopy.Cell?
 
     /// The selection as Markdown (`serializeNode`, markdown-clipboard.ts:526-640): styled runs keep their markers,
     /// links their destinations and footnote calls their labels, and prose escapes what would read as Markdown.

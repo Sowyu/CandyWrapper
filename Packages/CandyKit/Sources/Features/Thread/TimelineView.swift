@@ -303,6 +303,7 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        ReadAloudController.shared.addRevealer(self)
         minimap.threadTitle = { [weak self] key in self?.context.model?.linkedThread?(ThreadId(key))?.title }
         context.onMarkdownHeightChange = { [weak self] id in
             self?.remeasure { $0.id == id }
@@ -609,6 +610,26 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
         NSAccessibility.post(element: row, notification: .layoutChanged, userInfo: [.uiElements: [row]])
     }
 
+    /// Tints the quote in the cited reply's text and brings its first line into view (AssistantCitationSource.tsx at
+    /// 6360). False when the reply no longer holds the quote.
+    public func highlightCitation(_ quote: ThreadAssistantCitation, in entryId: String, findBarOpen: @escaping () -> Bool) -> Bool {
+        guard let row = visible[entryId] else { return false }
+        func markdown(_ view: NSView, depth: Int) -> MarkdownView? {
+            if let md = view as? MarkdownView { return md }
+            guard depth < 12 else { return nil }
+            for sub in view.subviews { if let found = markdown(sub, depth: depth + 1) { return found } }
+            return nil
+        }
+        guard let md = markdown(row, depth: 0) else { return false }
+        md.citationFindBarOpen = findBarOpen
+        guard md.highlightCitation(quote) else { return false }
+        if let rect = md.citationRect {
+            // Like T3, the quote lands up to 120 points below the top of the list.
+            md.scrollToVisible(rect.insetBy(dx: 0, dy: -min(120, visibleRect.height / 3)))
+        }
+        return true
+    }
+
     /// Scrolls to the row showing a work entry or message, as the image gallery's "Open in thread" does.
     @discardableResult
     public func revealEntry(containing entryId: String) -> Bool {
@@ -618,6 +639,12 @@ public final class TimelineView: DSView, @preconcurrency NSAccessibilityCustomRo
             return false
         }
         return item.map { revealFindEntry($0.id) } ?? false
+    }
+
+    /// `setReadAloudRevealer`: a reply whose row left the timeline scrolls back in, here only if it is this thread's.
+    public func revealReadAloud(_ id: String) -> Bool {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, indexById[id] != nil else { return false }
+        return revealEntry(containing: id)
     }
 
     // T3 3814 MessagesTimeline.tsx:794-802 keeps endpoint headings mounted. A native rotor
@@ -1463,3 +1490,5 @@ final class TimelineScrollView: NSScrollView {
         super.scrollWheel(with: event)
     }
 }
+
+extension TimelineView: ReadAloudRevealer {}

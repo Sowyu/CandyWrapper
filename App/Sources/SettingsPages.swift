@@ -305,6 +305,7 @@ extension SettingsController {
         case .voice: VoiceSettingsView(context: c)
         case .scheduledTasks: ScheduledTasksSettingsView(context: c)
         case .tools: ToolsSettingsView(context: c)
+        case .secrets: SecretsSettingsView(context: c)
         case .redesign: RedesignSettingsView(context: c)
         case .beta: BetaSettingsView(context: c)
         default: SnapShotSettingsView(context: c)
@@ -344,6 +345,7 @@ extension SettingsController {
         let issues = mcpIssues()
         nav.mcpIssues = issues
         nav.showsTools = !issues.isEmpty || pageContext.scope.connected.contains { McpServerList.showsTools($0.settings?.raw ?? [:]) }
+        nav.showsSecrets = hasSecretProvidersEnvironment()
         updateScheduledTaskWatch()
         pageContext.didChange()
         page.header.restore.isEnabled = !changedSettingLabels().isEmpty
@@ -460,6 +462,7 @@ extension SettingsController {
             guard environments.state(id)?.status == .connected, let config = composer?.config(id), let raw = config.settings.raw.objectValue else { return false }
             return McpServerList.showsTools(raw) || McpStartupFailure.attentionCount(McpStartupFailure.entries(providers: config.providers, settings: raw)) > 0
         }
+        a.hasSecretProvidersEnvironment = hasSecretProvidersEnvironment()
         // 6316 useAvailableSettingsSearchItems.ts:60-65: a connected environment honors Fast worktree checkout.
         a.hasFastWorktreeCheckoutEnvironment = environments.environmentIds.contains {
             environments.state($0)?.status == .connected && scopeCapabilities($0).contains("fastWorktreeCheckout")
@@ -469,6 +472,14 @@ extension SettingsController {
 
     /// The capabilities Settings acts on. Servers CandyWrapper starts lose `agentFeedback`: their reports would go out
     /// through T3's analytics, which CandyWrapper keeps off there (docs/decisions.md, 2026-11-25).
+    /// `useHasSecretProvidersEnvironment` (6360 useAvailableSettingsSearchItems.ts:24-29): a connected server with the
+    /// `secretProviders` feature flag.
+    private func hasSecretProvidersEnvironment() -> Bool {
+        environments.environmentIds.contains {
+            environments.state($0)?.status == .connected && scopeCapabilities($0).contains("featureFlags.secretProviders")
+        }
+    }
+
     private func scopeCapabilities(_ id: String) -> Set<String> {
         var caps = composer?.config(id)?.capabilities ?? []
         if serverUpdates?.isOwnServer(id) == true { caps.remove("agentFeedback") }

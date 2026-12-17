@@ -1531,25 +1531,58 @@ public final class MarkdownView: DSView {
     /// The selection as ⌘C copies it, as Markdown (`chatMarkdownClipboardPayload`): inside one box its inline Markdown,
     /// or a code block's text as written; across boxes each block with its marker, a blank line between blocks and one
     /// line break between list items. A heading stays one line and a quote marks every line.
-    func copiedMarkdown(_ range: NSRange) -> String {
-        var pieces: [(text: String, box: MarkdownTextBox)] = []
+    /// The selection as copied: Markdown, and HTML when it lies in one table's cells.
+    func copiedPayload(_ range: NSRange) -> (markdown: String, html: String?) {
+        let markdown = copiedMarkdown(range)
+        var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
         for (box, _, offset) in selectionBoxes {
-            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: (box.text as NSString).length))
+            let length = (box.text as NSString).length
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: length))
             guard overlap.length > 0 else { continue }
-            pieces.append((box.copyMarkdown(NSRange(location: overlap.location - offset, length: overlap.length)), box))
+            guard let cell = box.copyCell, cell.source === (cells.first?.cell.source ?? cell.source) else { return (markdown, nil) }
+            cells.append((cell, (box.text as NSString).substring(with: NSRange(location: overlap.location - offset, length: overlap.length)), overlap.length == length))
         }
+        return (markdown, MarkdownSelectionCopy.table(cells).map(MarkdownLayout.tableHTML))
+    }
+
+    func copiedMarkdown(_ range: NSRange) -> String {
+        // A nil box is a table cut from the selected cells, copied as it is.
+        var pieces: [(text: String, box: MarkdownTextBox?)] = []
+        var cells: [(cell: MarkdownSelectionCopy.Cell, text: String, whole: Bool)] = []
+        // Cells selected in one table, two or more, copy as a table of those cells.
+        func flushCells() {
+            if let table = MarkdownSelectionCopy.table(cells) {
+                pieces.removeLast(cells.count)
+                pieces.append((MarkdownLayout.tableMarkdown(table), nil))
+            }
+            cells = []
+        }
+        for (box, _, offset) in selectionBoxes {
+            let length = (box.text as NSString).length
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: length))
+            guard overlap.length > 0 else { continue }
+            let local = NSRange(location: overlap.location - offset, length: overlap.length)
+            if let cell = box.copyCell {
+                if let previous = cells.first?.cell.source, previous !== cell.source { flushCells() }
+                cells.append((cell, (box.text as NSString).substring(with: local), overlap.length == length))
+            } else {
+                flushCells()
+            }
+            pieces.append((box.copyMarkdown(local), box))
+        }
+        flushCells()
         guard pieces.count > 1 else {
             guard let only = pieces.first else { return "" }
-            return only.box.copyFence == nil ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+            return only.box.map { $0.copyFence == nil } ?? false ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
         }
         var out = ""
         var previousQuote: String?
         var previousList = false
         for (index, (text, box)) in pieces.enumerated() {
-            let marker = box.copyMarker ?? ""
+            let marker = box?.copyMarker ?? ""
             let quote = String(marker.prefix { $0 == ">" || $0 == " " })
             let block: String
-            if box.copyFence != nil {
+            if box == nil || box?.copyFence != nil {
                 // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
                 block = text
             } else if marker.hasPrefix("#") {
@@ -1561,14 +1594,14 @@ public final class MarkdownView: DSView {
                 block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
             }
             if index > 0 {
-                if previousList, box.copyListItem { out += "\n" }
+                if previousList, box?.copyListItem == true { out += "\n" }
                 else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
                     out += "\n" + String(quote.reversed().drop { $0 == " " }.reversed()) + "\n"
                 } else { out += "\n\n" }
             }
             out += block
             previousQuote = quote
-            previousList = box.copyListItem
+            previousList = box?.copyListItem ?? false
         }
         return out
     }
@@ -1602,6 +1635,80 @@ public final class MarkdownView: DSView {
         return last
     }
 
+    // MARK: Citation highlight (AssistantCitationSource.tsx:12-18,282-317 at 6360)
+
+    /// The cited quote, as offsets into `selectionText`, and its tint's opacity now.
+    private(set) var citationTint: (range: NSRange, opacity: CGFloat)?
+    private var citationTimer: Timer?
+    private var citationKeys: Any?
+    private var citationStart = Date.distantPast
+    /// `CITATION_PULSE_DURATION_MS`, `_HOLD_MS`, `_FADE_MS` and `_PEAK`.
+    static let citationPulse = 0.65, citationHold = 1.575, citationFade = 0.45, citationPeak: CGFloat = 0.45
+    static var citationTotal: Double { 1.5 * citationPulse + citationHold + citationFade }
+    /// Whether Escape belongs to an open Find in Thread first; that Escape closes the bar and keeps the highlight (#46522).
+    public var citationFindBarOpen: (() -> Bool)?
+
+    /// The tint's opacity `t` seconds in: two pulses, a hold, then a fade; with reduced motion only the hold and fade.
+    static func citationOpacity(at t: Double, reducedMotion: Bool) -> CGFloat {
+        let total = citationTotal, holdEnd = total - citationFade
+        guard t >= 0, t < total else { return 0 }
+        if t >= holdEnd { return citationPeak * CGFloat(1 - (t - holdEnd) / citationFade) }
+        if reducedMotion { return citationPeak }
+        let p = citationPulse
+        switch t {
+        case ..<(p * 0.5): return citationPeak * CGFloat(t / (p * 0.5))
+        case ..<p: return citationPeak * CGFloat(1 - (t - p * 0.5) / (p * 0.5))
+        case ..<(p * 1.5): return citationPeak * CGFloat((t - p) / (p * 0.5))
+        default: return citationPeak
+        }
+    }
+
+    /// Tints the cited quote, as T3 paints `::highlight(t3-assistant-citation)`. False when the quote is gone.
+    @discardableResult
+    public func highlightCitation(_ citation: ThreadAssistantCitation) -> Bool {
+        dismissCitationHighlight()
+        guard let range = AssistantSelectionText.locate(citation, in: selectionText) else { return false }
+        citationTint = (range, 0)
+        citationStart = Date()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Runs only for the three seconds the pulse lasts.
+        citationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let tint = self.citationTint else { return }
+                let t = Date().timeIntervalSince(self.citationStart)
+                guard t < Self.citationTotal else { self.dismissCitationHighlight(); return }
+                self.citationTint = (tint.range, Self.citationOpacity(at: t, reducedMotion: reduced))
+                for rect in self.selectedLineRects(tint.range) { self.setNeedsDisplay(rect) }
+            }
+        }
+        citationKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            let window = event.window, bare = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            nonisolated(unsafe) let unsafeWindow = window
+            let dismissed = MainActor.assumeIsolated { () -> Bool in
+                guard let self, unsafeWindow === self.window, self.citationFindBarOpen?() != true else { return false }
+                self.dismissCitationHighlight()
+                return true
+            }
+            // A bare Escape ends here; one with modifiers still reaches the app.
+            return dismissed && bare ? nil : event
+        }
+        return true
+    }
+
+    /// The first line of the cited quote, for scrolling it into view.
+    public var citationRect: NSRect? { citationTint.flatMap { selectedLineRects($0.range).first } }
+
+    public func dismissCitationHighlight() {
+        citationTimer?.invalidate()
+        citationTimer = nil
+        if let keys = citationKeys { NSEvent.removeMonitor(keys) }
+        citationKeys = nil
+        guard let tint = citationTint else { return }
+        citationTint = nil
+        for rect in selectedLineRects(tint.range) { setNeedsDisplay(rect) }
+    }
+
     // MARK: Read-aloud highlight (readAloudHighlight.ts at 6347)
 
     /// The reply this view shows, for the read-aloud highlight; nil while it streams.
@@ -1615,6 +1722,35 @@ public final class MarkdownView: DSView {
     }
     /// The block and the word being read, as offsets into `selectionText`.
     private var readAloudTint: (block: NSRange, word: NSRange?)?
+    /// Watches the timeline scroll while this view shows the word being read, for `Jump to current`.
+    private var readAloudScrollObserver: NSObjectProtocol?
+
+    /// Starts or stops watching the scroll; only the view showing the word being read watches.
+    private func followReadAloud(_ on: Bool) {
+        let clip = enclosingScrollView?.contentView
+        if on, readAloudScrollObserver == nil, let clip {
+            ReadAloudController.shared.following = self
+            readAloudScrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.measureReadAloudAway() }
+            }
+        } else if !on, let o = readAloudScrollObserver {
+            NotificationCenter.default.removeObserver(o)
+            readAloudScrollObserver = nil
+        }
+    }
+
+    /// `measureAway`: which way the word being read sits outside the timeline's visible part.
+    private func measureReadAloudAway() {
+        let c = ReadAloudController.shared
+        guard let id = readAloudId, c.readingId == id, let clip = enclosingScrollView?.contentView,
+              let range = readAloudTint?.word ?? readAloudTint?.block, let rect = selectedLineRects(range).first else { return }
+        let r = clip.convert(rect, from: self)
+        let view = clip.bounds
+        let (top, bottom) = clip.isFlipped ? (r.minY, r.maxY) : (-r.maxY, -r.minY)
+        let (viewTop, viewBottom) = clip.isFlipped ? (view.minY, view.maxY) : (-view.maxY, -view.minY)
+        c.reportAway(bottom < viewTop ? .above : top > viewBottom ? .below : nil)
+    }
     /// Each spoken word's place in `selectionText`, found once per reading; nil for words the reply doesn't show.
     private var spokenMap: (spoken: String, layoutWidth: CGFloat, starts: [Int], ranges: [NSRange?])?
 
@@ -1664,8 +1800,10 @@ public final class MarkdownView: DSView {
             }
         }
         let old = readAloudTint
+        followReadAloud(next != nil)
         if old?.block == next?.block, old?.word == next?.word { return }
         readAloudTint = next
+        measureReadAloudAway()
         if old?.block != next?.block { repaint(old); repaint(next) } else {
             for r in [old?.word, next?.word].compactMap({ $0 }) { for rect in selectedLineRects(r) { setNeedsDisplay(rect) } }
         }
@@ -1676,14 +1814,25 @@ public final class MarkdownView: DSView {
         if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c", let range = assistantRange {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(copiedMarkdown(range), forType: .string)
+            let payload = copiedPayload(range)
+            NSPasteboard.general.setString(payload.markdown, forType: .string)
+            if let html = payload.html { NSPasteboard.general.setString(html, forType: .html) }
             return
         }
         super.keyDown(with: event)
     }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { clearAssistantSelection() }
+        if window == nil {
+            clearAssistantSelection()
+            dismissCitationHighlight()
+            // Recycled out of the timeline: the word went the way it was last seen going.
+            if readAloudScrollObserver != nil {
+                followReadAloud(false)
+                let c = ReadAloudController.shared
+                c.reportAway(c.away ?? .below)
+            }
+        }
         updateMediaPriority()
         if readAloudId != nil, ReadAloudController.shared.readingId == readAloudId {
             ReadAloudController.shared.visibilityChanged()
@@ -1795,6 +1944,16 @@ public final class MarkdownView: DSView {
                                         width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
                     }
                 } }
+                if let cited = citationTint, cited.opacity > 0 {
+                    let overlap = NSIntersectionRange(cited.range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
+                    if overlap.length > 0 {
+                        ctx.setFillColor(Themed.color(\.primary, cited.opacity).cgColor(in: self))
+                        for span in box.spans(NSRange(location: overlap.location - selectionOffset, length: overlap.length), clip: boxClip) {
+                            ctx.fill(CGRect(x: origin.x + span.x0, y: origin.y + box.lineTop(baseline: span.baseline),
+                                            width: max(1, span.x1 - span.x0), height: box.lineHeight(baseline: span.baseline)))
+                        }
+                    }
+                }
                 if let range = assistantRange {
                     let overlap = NSIntersectionRange(range, NSRange(location: selectionOffset, length: (box.text as NSString).length))
                     if overlap.length > 0 {
@@ -2343,3 +2502,13 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
 }
 
 extension MarkdownView: ReadAloudListener {}
+
+extension MarkdownView: ReadAloudFollowing {
+    /// `follow(readingRange, true)`: the word scrolled to 40% of the timeline's height.
+    public func revealReadAloudWord() -> Bool {
+        guard window != nil, let clip = enclosingScrollView?.contentView,
+              let range = readAloudTint?.word ?? readAloudTint?.block, let rect = selectedLineRects(range).first else { return false }
+        let pad = clip.bounds.height * 0.4
+        return scrollToVisible(rect.insetBy(dx: 0, dy: -pad))
+    }
+}

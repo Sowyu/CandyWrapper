@@ -278,6 +278,8 @@ public struct UsageLimitsModel {
     public var pools: [UsageLimitPool] = []
     public var notices: [String] = []
     public var externalLinks: [(label: String, url: String, message: String?)] = []
+    /// `http` hubs' quota accounts, each hub once (`collectHttpQuotaSources`).
+    public var quotaSources: [UsageLimitsLogic.QuotaSource] = []
     /// Environments to offer Cursor's Keychain access on (id, label).
     public var cursorPrompt: [(id: String, label: String)] = []
     public var nowMs: Int64 = 0
@@ -302,7 +304,7 @@ public final class UsageLimitsView: DSView, SettingsGroupRow {
         items = []
         let m = model
         let cursorAt = max(m.pools.firstIndex { $0.driver == "codex" } ?? -1, m.pools.firstIndex { $0.driver == "claudeAgent" } ?? -1) + 1
-        if m.pools.isEmpty && m.notices.isEmpty && m.cursorPrompt.isEmpty && m.externalLinks.isEmpty {
+        if m.pools.isEmpty && m.notices.isEmpty && m.cursorPrompt.isEmpty && m.externalLinks.isEmpty && m.quotaSources.isEmpty {
             items.append(UsageParagraphRow("No provider on the selected environments reports subscription limits."))
         }
         for (i, pool) in m.pools.enumerated() {
@@ -310,6 +312,7 @@ public final class UsageLimitsView: DSView, SettingsGroupRow {
             items.append(UsagePoolSectionView(pool: pool, nowMs: m.nowMs, owner: self))
         }
         if cursorAt == m.pools.count, !m.cursorPrompt.isEmpty { items.append(cursorSection()) }
+        for source in m.quotaSources { items.append(UsageQuotaSourceView(source, nowMs: m.nowMs)) }
         for link in m.externalLinks { items.append(UsageExternalLinkRow(link, onOpen: { [weak self] in self?.onOpenURL?(link.url) })) }
         if !m.notices.isEmpty {
             let alert = AlertView(m.notices.joined(separator: "\n"), icon: .triangleAlert, variant: .warning)

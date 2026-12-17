@@ -69,7 +69,9 @@ extension WebFrameSuites {
             let frame = F(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
             frame.activate(.init(src: src, title: "page.html", dark: false, kind: .workspaceFile))
             let web = try #require(frame.webView)
-            #expect(web.configuration.userContentController.userScripts.isEmpty)
+            // Only the scroll reports cross (#56230): no message bridge.
+            let scripts = web.configuration.userContentController.userScripts.map(\.source)
+            #expect(scripts.count == 1 && scripts[0].contains(F.filePreviewScrollMethod) && !scripts[0].contains("__t3post"))
             #expect(!web.configuration.websiteDataStore.isPersistent)
             #expect(!web.forwardsScroll)
             #expect(ThreadWebFrameBudget.count == before)
