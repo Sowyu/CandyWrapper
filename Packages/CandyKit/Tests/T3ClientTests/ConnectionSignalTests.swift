@@ -159,6 +159,39 @@ struct ConnectionSignalTests {
         #expect(await RouteCheck.check([lan]) { _ in false } == RouteCheck.Outcome(first: nil, silent: [lan]))
     }
 
+    /// Routes of one kind race, so a home LAN address that answers doesn't wait on a silent work one ahead of it, and
+    /// a remembered route keeps a head start of its own (driver.ts `connectOverRoutes` at 6347, #57086).
+    @Test func routesOfOneKindRaceAndTheRememberedOneLeads() async {
+        let work = URL(string: "http://10.0.0.4:3773")!, home = URL(string: "http://192.168.1.4:3773")!
+        let relay = URL(string: "https://tunnel.example.com")!
+        let kind: (URL) -> Int = { $0 == relay ? -1 : EnvironmentRoute.kind($0).rawValue }
+        let started = ContinuousClock.now
+        let raced = await RouteCheck.check([work, home, relay], kind: kind) { route in
+            if route == work { try? await Task.sleep(for: .milliseconds(2_500)); return false }
+            if route == home { try? await Task.sleep(for: .milliseconds(50)) }
+            return true
+        }
+        #expect(raced.first == home)
+        #expect(ContinuousClock.now - started < .milliseconds(400))
+        let led = await RouteCheck.check([home, work], kind: kind, prioritized: home) { route in
+            if route == home { try? await Task.sleep(for: .milliseconds(200)) }
+            return true
+        }
+        #expect(led.first == home)
+    }
+
+    @Test func theLastRouteIsForgottenWhenTheRoutesChange() throws {
+        let defaults = try #require(UserDefaults(suiteName: "LastConnectedRouteTests"))
+        defer { defaults.removePersistentDomain(forName: "LastConnectedRouteTests") }
+        let lan = URL(string: "http://192.168.1.4:3773")!, tailnet = URL(string: "http://100.64.0.2:3773")!
+        var registration = EnvironmentRegistration(environmentId: "env", label: "Desk", httpBaseURL: lan, alternateRoutes: [tailnet])
+        #expect(LastConnectedRoute.recall(registration, defaults: defaults) == nil)
+        LastConnectedRoute.remember(tailnet, registration, defaults: defaults)
+        #expect(LastConnectedRoute.recall(registration, defaults: defaults) == tailnet)
+        registration.alternateRoutes = []
+        #expect(LastConnectedRoute.recall(registration, defaults: defaults) == nil)
+    }
+
     /// A route that hasn't answered within T3's 500 ms head start is passed over (driver.ts:65, 95-133): a LAN address
     /// on another network never answers, and the tunnel behind it shouldn't wait out its 2.5 s check.
     @Test func aSilentRouteIsPassedOverAfterTheHeadStart() async {
