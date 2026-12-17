@@ -43,8 +43,8 @@ public struct EnvironmentsMapDetailsActions {
     public var forget: (String, String) -> Void = { _, _ in }
     /// "Reconnect" (`environmentCatalog.retryNow`).
     public var reconnect: (String) -> Void = { _ in }
-    /// "Add environment" with the address the link knows, if any.
-    public var addEnvironment: (String?) -> Void = { _ in }
+    /// "Add environment" with the address the link knows, if any, pairing as the machine the map shows (#46604).
+    public var addEnvironment: (_ host: String?, _ environmentId: String) -> Void = { _, _ in }
     /// The T3 Connect problem's "Try again".
     public var retryConnect: () -> Void = {}
     public init() {}
@@ -225,8 +225,8 @@ public final class EnvironmentsMapDetailsView: DSView, SettingsGroupRow {
             let section = FleetSectionView()
             let add = ButtonView("Add environment", icon: .plus, variant: .outline, size: .xs)
             add.iconSize = 12
-            let address = node.address
-            add.action = { [weak self] in self?.actions.addEnvironment(address) }
+            let address = node.address, id = node.environmentId
+            add.action = { [weak self] in self?.actions.addEnvironment(address, id) }
             section.add(FleetHeadingView(node.label, detail: "Known only through a link", buttons: [add]), gap: 0)
             // A machine known only through its links is its links, so each one is shown in full.
             for (i, edge) in incoming.enumerated() { section.add(linkDetails(edge), gap: i == 0 ? 0 : 16) }

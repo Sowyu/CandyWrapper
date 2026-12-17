@@ -147,7 +147,7 @@ final class SettingsController {
         actions.mapLink = { [weak self] source, target, ticked in self?.mapLink(source, target, ticked: ticked) }
         actions.linkSeveral = { [weak self] source, ids in self?.presentLinkSeveral(source, ids) }
         actions.mapLinkOne = { [weak self] source, target in self?.mapLinkOne(source, target) }
-        actions.addEnvironmentAt = { [weak self] host in self?.presentAdd(routeTarget: nil, initialHost: host) }
+        actions.addEnvironmentAt = { [weak self] host, id in self?.presentAdd(routeTarget: nil, initialHost: host, expected: id) }
         actions.addRoute = { [weak self] id in self?.presentAdd(routeTarget: id) }
         actions.retryNow = { [weak self] id in self?.environments.reconnect(id) }
         actions.setEnabled = { [weak self] id, on in self?.setEnabled(id, on) }
@@ -489,7 +489,8 @@ final class SettingsController {
         toasts?.show(ToastView(title: title, message: message, kind: kind))
     }
 
-    func presentAdd(routeTarget: String?, initialHost: String? = nil) {
+    /// `expected` is the machine a link-only map node shows: pairing with another server there fails (#46604).
+    func presentAdd(routeTarget: String?, initialHost: String? = nil, expected: String? = nil) {
         guard let window, modal == nil else { return }
         let targetLabel = routeTarget.flatMap { environments.label($0) }
         let (dialog, form) = AddEnvironmentDialog.make(routeTarget: targetLabel)
@@ -497,7 +498,7 @@ final class SettingsController {
         form.splitPairingURL = { Pairing.splitPairingURL($0) }
         form.onSubmit = { [weak self, weak form] host, code in
             guard let self, let form else { return }
-            self.add(host: host, code: code, routeTarget: routeTarget, targetLabel: targetLabel, form: form)
+            self.add(host: host, code: code, routeTarget: routeTarget, expected: expected, targetLabel: targetLabel, form: form)
         }
         // `useDesktopSshHosts`: discovery reads ~/.ssh/config (and its includes) and known_hosts, and connects
         // nowhere. `--ssh-home <dir>` points it at fixture files for on-screen checks.
@@ -573,13 +574,13 @@ final class SettingsController {
     }
 
     /// `handleAddSavedBackend` for Remote link.
-    private func add(host: String, code: String, routeTarget: String?, targetLabel: String?, form: AddEnvironmentFormView) {
+    private func add(host: String, code: String, routeTarget: String?, expected: String? = nil, targetLabel: String?, form: AddEnvironmentFormView) {
         form.isAdding = true
         form.error = nil
         Task {
             // A dialog closed or opened again since keeps no answer from this add (6347 AddEnvironmentDialog.tsx, #47274).
             do {
-                _ = try await environments.pair(host: host, code: code, routeTarget: routeTarget)
+                _ = try await environments.pair(host: host, code: code, routeTarget: routeTarget, expected: expected)
                 form.isAdding = false
                 guard form.window != nil else { return }
                 modal?.close()
