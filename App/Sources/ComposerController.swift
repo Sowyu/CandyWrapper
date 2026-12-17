@@ -1033,6 +1033,33 @@ final class ComposerController {
         configChanged(.keybindingsUpdated(rules), environmentId: environmentId)
     }
 
+    /// The checkout of the same project group that stays when `removed` go, for `moveDrafts(from:to:)`. Ask before the
+    /// delete: afterwards the shell no longer has the removed checkouts.
+    func remainingCheckout(after removed: Set<ProjectId>) -> ProjectShell? {
+        guard let first = removed.first, let group = group(of: first) else { return nil }
+        return group.members.first { !removed.contains($0.id) && $0.archivedAt == nil } ?? group.members.first { !removed.contains($0.id) }
+    }
+
+    /// Removing a checkout moves its ordinary draft and every thread-group draft to the checkout that stays, with
+    /// their text, dropping the old machine's branch and worktree (ProjectSettingsPanel.tsx at 6347, #51481). A draft
+    /// whose launch is in flight is out of `sessions` and stays with its launch. With no checkout left nothing moves.
+    func moveDrafts(from removed: Set<ProjectId>, to remaining: ProjectShell) {
+        flushPrompt()
+        var moved = false
+        for (key, var session) in sessions where removed.contains(ProjectId(session.projectId)) {
+            session.environmentSelection = "manual"; session.loadBalancedEnvironmentId = nil
+            session.branch = nil; session.worktreePath = nil
+            Self.retarget(&session, to: remaining)
+            sessions[key] = session
+            if case .draft(let open) = target, open.draftId == session.draftId { target = .draft(session) }
+            moved = true
+        }
+        guard moved else { return }
+        scheduleSave()
+        refresh()
+        syncSidebarDrafts()
+    }
+
     /// A removed environment: its drafts, prompts, picks, question files, config and capabilities go
     /// (T3's `clearComposerDraftsEnvironment`, composerDraftStore.ts:4419-4450, plus the rest).
     func environmentRemoved(_ environmentId: String) {
@@ -1346,6 +1373,7 @@ final class ComposerController {
                                    projectId: project.id.rawValue, createdAt: Date(), envMode: workspace?.envMode,
                                    branch: workspace?.branch, worktreePath: workspace?.worktreePath, startFromOrigin: workspace?.startFromOrigin)
             session.group = threadGroup
+            session.workspaceExplicit = DraftSession.explicit(workspace)
             sessions[key] = session
             pickers.store.seedNewDraft(session.draftId, carry: carry, carriedFromSameDraft: false,
                                        projectDefault: visibleProjectDefault(project), alreadyOpen: false)
@@ -1717,12 +1745,16 @@ final class ComposerController {
         // Another project drops the old machine's branch and worktree; only a new worktree's base goes along (#52182).
         let moved = project.id.rawValue != session.projectId
         let base = moved ? Self.worktreeBase(session) : nil
+        // A workspace the user didn't pick takes the destination's default (useDraftEnvironmentRouting.ts at 6347, #43394).
+        let takesDefault = moved && session.workspaceExplicit != true && session.worktreePath == nil
         if moved { session.branch = base; session.worktreePath = nil }
+        if takesDefault { session.envMode = nil; session.startFromOrigin = nil }
         Self.retarget(&session, to: project)
         sessions[key] = session
         // The machine the draft is already on keeps its model (useDraftEnvironmentRouting.ts at 6347, #44945).
         if moved { pickers.store.seedNewDraft(session.draftId, carry: (nil, nil), carriedFromSameDraft: true, projectDefault: nil, alreadyOpen: true) }
         target = .draft(session)
+        if takesDefault { loadSettingsWorkspaceDefault(project, session: session) }
         if let base { confirmWorktreeBase(base, draftId: session.draftId, project: project) }
         scheduleSave()
         refresh()

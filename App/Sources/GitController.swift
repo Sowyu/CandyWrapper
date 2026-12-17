@@ -721,6 +721,7 @@ final class GitController {
         composer.updateDraft { d in
             d.envMode = mode
             d.startFromOrigin = fromOrigin
+            d.workspaceExplicit = true
             if mode == .worktree, d.worktreePath != nil { d.worktreePath = nil }
         }
         refresh()
@@ -753,7 +754,7 @@ final class GitController {
         view.onQuery = { [weak self] q in self?.pickerQuery(q) }
         view.onLoadMore = { [weak self] in self?.pickerLoadMore() }
         view.onStartFromOrigin = { [weak self] on in
-            self?.composer.updateDraft { $0.startFromOrigin = on }
+            self?.composer.updateDraft { $0.startFromOrigin = on; $0.workspaceExplicit = true }
             self?.refresh()
         }
         view.onPick = { [weak self] value in self?.pick(value) }

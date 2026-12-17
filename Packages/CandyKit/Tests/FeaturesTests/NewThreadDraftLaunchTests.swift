@@ -34,6 +34,32 @@ struct NewThreadDraftLaunchTests {
         #expect(k.sessions["draft:draft-3"] == kept && k.sessions["group-2"]?.draftId == "draft-1")
     }
 
+    /// `retargetDraftWorkspace` (6347 #43396): a moved draft takes the destination's default unless the user picked the
+    /// workspace or a worktree. (explicit, worktree, envMode after the move)
+    @Test(arguments: [(nil, nil, nil), (true, nil, EnvMode.worktree), (nil, "/w", .worktree), (true, "/w", .worktree)] as [(Bool?, String?, EnvMode?)])
+    func aMovedDraftTakesTheDestinationDefaultUnlessPicked(_ explicit: Bool?, _ worktree: String?, _ mode: EnvMode?) {
+        var open = DraftSession(draftId: "draft-1", threadId: "env1:t1", projectId: "env1:project-1", createdAt: Date(),
+                                envMode: .worktree, worktreePath: worktree, startFromOrigin: true)
+        open.workspaceExplicit = explicit
+        let moved = DraftProjectMove.move(open, to: ProjectId("env2:project-2"), key: "group-2", in: [:], keep: { _ in false }).moved
+        #expect(moved.envMode == mode)
+        #expect(moved.startFromOrigin == (mode == nil ? nil : true))
+        #expect(moved.workspaceExplicit == explicit)
+        // The same project keeps everything.
+        #expect(DraftProjectMove.move(open, to: ProjectId("env1:project-1"), key: "group-1", in: [:], keep: { _ in false }).moved.envMode == .worktree)
+    }
+
+    /// Drafts saved before `workspaceExplicit` still load, and the flag round-trips.
+    @Test func oldSavedDraftsStillLoad() throws {
+        let old = #"{"draftId":"d","threadId":"env:t","projectId":"env:p","createdAt":0,"envMode":"worktree"}"#
+        let draft = try JSONDecoder().decode(DraftSession.self, from: Data(old.utf8))
+        #expect(draft.workspaceExplicit == nil && draft.envMode == .worktree)
+        var picked = draft
+        picked.workspaceExplicit = true
+        #expect(try JSONDecoder().decode(DraftSession.self, from: JSONEncoder().encode(picked)).workspaceExplicit == true)
+        #expect(DraftSession.explicit(nil) == nil && DraftSession.explicit(draft) == true)
+    }
+
     /// Two apps on one defaults domain: app B still holds the draft app A already launched as `existing`.
     /// B's send, or New thread while A's launch is in flight, starts from that stored session.
     @Test func launchNeverReusesTheStoredThreadId() {

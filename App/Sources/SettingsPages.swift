@@ -540,6 +540,8 @@ extension SettingsController {
     /// `removeMembers` after the confirm: `project.delete {force: true}` per member; the whole project goes back
     /// to the thread view.
     private func deleteProjects(_ members: [SettingsScopeProject.Member], leave: Bool, done: (@MainActor (Bool) -> Void)? = nil) {
+        let removed = Set(members.map { ProjectId($0.projectId).scoped(to: $0.environmentId) })
+        let remaining = composer?.remainingCheckout(after: removed)
         Task {
             for m in members {
                 do {
@@ -554,6 +556,7 @@ extension SettingsController {
                     return
                 }
             }
+            if let remaining { composer?.moveDrafts(from: removed, to: remaining) }
             done?(true)
             if leave {
                 // `waitForProjectRemoval` (state/entities.ts, T3 3105 11fd54fcb): the delete returns before the shell
