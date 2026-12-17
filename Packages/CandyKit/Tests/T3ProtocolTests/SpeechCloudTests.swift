@@ -37,6 +37,9 @@ struct SpeechCloudTests {
         #expect(Speech.cloudTranscribePath("openai", model: nil) == "api/voice/cloud/openai/transcribe")
         #expect(Speech.cloudTranscribePath("openrouter", model: "openai/whisper-large-v3-turbo")
             == "api/voice/cloud/openrouter/transcribe?model=openai%2Fwhisper-large-v3-turbo")
+        // Only OpenRouter has a catalog to warm (environment.test.ts requireCloudSpeechKey at 6360).
+        #expect(Speech.cloudKeysPath(warm: "openai") == "api/voice/cloud/keys")
+        #expect(Speech.cloudKeysPath(warm: "openrouter") == "api/voice/cloud/keys?warm=openrouter")
         #expect(Speech.openRouterCallback(base: URL(string: "http://192.168.1.2:3773/")!) == nil)
         #expect(Speech.openRouterCallback(base: URL(string: "http://localhost:3773/")!) == "http://localhost:3773/api/voice/cloud/openrouter/callback")
         #expect(Speech.openRouterCallback(base: URL(string: "https://t3.example.com/")!) == "https://t3.example.com/api/voice/cloud/openrouter/callback")

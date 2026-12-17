@@ -40,8 +40,27 @@ public final class ProviderAcpSessionsView: DSView, SettingsGroupRow {
             self?.busy = false; self?.rebuild()
         }
     }
+    /// A session whose thread exists but whose history copy failed still takes Import, as a retry (AcpSessionManagementSection.tsx:46).
+    static func needsImport(_ session: JSONValue) -> Bool {
+        session["importedThreadId"]?.stringValue == nil || session["nativeHistoryPending"]?.boolValue == true
+    }
+    /// Marks `sessionId` as owned by `threadId`. An import that fails after it made the thread carries the thread id in its
+    /// `AcpRegistryOperationError`, and that session stays undeletable (#48407).
+    static func recordOwnership(_ sessions: [JSONValue], sessionId: JSONValue?, threadId: JSONValue?, pending: Bool) -> [JSONValue] {
+        sessions.map { candidate in
+            guard candidate["sessionId"] == sessionId, var value = candidate.objectValue else { return candidate }
+            value["importedThreadId"] = threadId ?? .null; value["nativeHistoryPending"] = .bool(pending)
+            return .object(value)
+        }
+    }
+    static func ownerThread(of error: Error) -> JSONValue? {
+        let typed = error as? RPCTypedError ?? (error as? TypedErrorCarrying)?.typedError
+        guard typed?.tag == "AcpRegistryOperationError", let id = typed?.fields["threadId"], id.stringValue != nil else { return nil }
+        return id
+    }
     private func act(_ session: JSONValue, delete: Bool) {
-        guard !busy, !readOnly, let request = context.request, session["importedThreadId"]?.stringValue == nil else { return }
+        guard !busy, !readOnly, let request = context.request,
+              delete ? session["importedThreadId"]?.stringValue == nil : Self.needsImport(session) else { return }
         var payload = input(session: session)
         if !delete { payload["title"] = session["title"] ?? .null; payload["updatedAt"] = session["updatedAt"] ?? .null }
         busy = true; error = nil; rebuild(); let env = environment
@@ -50,11 +69,15 @@ public final class ProviderAcpSessionsView: DSView, SettingsGroupRow {
                 let result = try await request(env, delete ? "server.deleteAcpRegistrySession" : "server.importAcpRegistrySession", .object(payload))
                 guard let self else { return }
                 if delete { self.sessions.removeAll { $0["sessionId"] == session["sessionId"] } }
-                else if let i = self.sessions.firstIndex(where: { $0["sessionId"] == session["sessionId"] }) {
-                    var value = self.sessions[i].objectValue ?? [:]; value["importedThreadId"] = result["threadId"]; self.sessions[i] = .object(value)
-                }
+                else { self.sessions = Self.recordOwnership(self.sessions, sessionId: session["sessionId"], threadId: result["threadId"], pending: false) }
                 self.context.toast?(delete ? "ACP session deleted" : result["imported"]?.boolValue == true ? "ACP session imported" : "ACP session already imported", nil, .success)
-            } catch { self?.error = String(describing: error) }
+            } catch {
+                guard let self else { return }
+                if !delete, let thread = Self.ownerThread(of: error) {
+                    self.sessions = Self.recordOwnership(self.sessions, sessionId: session["sessionId"], threadId: thread, pending: true)
+                }
+                self.error = String(describing: error)
+            }
             self?.busy = false; self?.rebuild()
         }
     }
@@ -69,8 +92,9 @@ public final class ProviderAcpSessionsView: DSView, SettingsGroupRow {
         top.status = error ?? (projects.isEmpty ? "Add a project before importing sessions." : nil); rows.append(top)
         for session in sessions {
             let imported = session["importedThreadId"]?.stringValue != nil
-            let add = ButtonView(imported ? "Imported" : "Import", variant: .ghostMuted, size: .xs)
-            add.isEnabled = !readOnly && !busy && !imported && canImport
+            let needsImport = Self.needsImport(session)
+            let add = ButtonView(needsImport ? "Import" : "Imported", variant: .ghostMuted, size: .xs)
+            add.isEnabled = !readOnly && !busy && needsImport && canImport
             add.action = { [weak self] in self?.act(session, delete: false) }
             var actions: [NSView] = [add]
             if canDelete {

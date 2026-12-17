@@ -489,9 +489,23 @@ final class RetentionControl: DSView {
         field.setAccessibilityLabel("\(label) in days")
         toggle.setAccessibilityLabel(label)
         off.lineHeight = 16
-        // ponytail: the days field commits on every step and edit; T3 commits on blur. Debounce if the server churns
+        // Typed ages save on Return or when focus leaves the row; steps save at once (StorageSettings.tsx:118-300 at 6360).
         field.onChange = { [weak self] v in self?.onChange?(Int(min(3650, max(minimum, v.rounded())))) }
-        toggle.onChange = { [weak self] on in self?.onChange?(on ? 8 : nil) }
+        field.shouldCommit = { [weak self] onBlur in
+            // A click on the switch keeps a typed age unsaved, so switching off never saves it first (#49010).
+            guard let self, onBlur, let e = NSApp.currentEvent, e.type == .leftMouseDown, e.window === self.window else { return true }
+            return !self.toggle.bounds.contains(self.toggle.convert(e.locationInWindow, from: nil))
+        }
+        field.takesEscape = { [weak self] in
+            // Escape puts back the saved age instead of closing Settings (#49164).
+            guard let self, self.field.hasDraft else { return false }
+            self.field.discardDraft()
+            return true
+        }
+        toggle.onChange = { [weak self] on in
+            if !on { self?.field.discardDraft() }
+            self?.onChange?(on ? 8 : nil)
+        }
         for v in [field, off, toggle] as [NSView] { addSubview(v) }
         value = nil
     }

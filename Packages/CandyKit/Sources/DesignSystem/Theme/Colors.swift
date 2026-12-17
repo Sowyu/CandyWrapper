@@ -36,6 +36,14 @@ public enum Themed {
         let s = ThemedColorCache(light: stock, lightAlpha: 1, dark: stock, darkAlpha: 1, sidebar: false)
         return NSColor(name: nil) { ThemeRuntime.isDither(dark: $0.isDark) ? r.color(dark: $0.isDark) : s.color(dark: $0.isDark) }
     }
+    /// `var(--app-theme-<role>, <fallback>)`: the active theme's own color for the role, else the CSS color `fallback`.
+    public static func role(_ role: ThemeColorRole, fallback: String) -> NSColor {
+        let base = ThemeCSSColor.parse(fallback)?.token.nsColor ?? .labelColor
+        return NSColor(name: nil) { appearance in
+            let half = appearance.isDark ? ThemeRuntime.input.dark : ThemeRuntime.input.light
+            return half?.colors[role].flatMap(ThemeCSSColor.parse)?.token.nsColor ?? base
+        }
+    }
     nonisolated(unsafe) private static var instances: [ThemedColorKey: NSColor] = [:]
     private static let instancesLock = NSLock()
 

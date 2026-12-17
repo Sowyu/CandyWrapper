@@ -48,6 +48,50 @@ struct ReadAloudTests {
         #expect(ReadAloudText.speech("![pic](a.png)\n<br>\n---", skipCodeBlocks: true) == "")
     }
 
+    /// readAloud.test.ts "picks speech up from the start of a word's sentence" at 6360 (#57367).
+    @Test func sentenceStartSnapsBackPastQuotedEnds() {
+        func start(_ text: String, _ word: String) -> String.Index {
+            ReadAloudText.sentenceStart(text, at: text.range(of: word)!.lowerBound)
+        }
+        let text = "Done.\nReads the manifest first. Streams a terminal result."
+        #expect(start(text, "terminal") == text.range(of: "Streams")!.lowerBound)
+        #expect(start(text, "manifest") == text.range(of: "Reads")!.lowerBound)
+        #expect(ReadAloudText.sentenceStart(text, at: text.index(text.startIndex, offsetBy: 2)) == text.startIndex)
+        for (spoken, word, sentence) in [
+            ("It says \"Done.\" Restart the server.", "server", "Restart"),
+            ("It asks (“Ready?”) \"Run the tests.\"", "tests", "\"Run"),
+            ("测试通过了。现在可以合并。", "合并", "现在"),
+            ("「成功！」次に進みます。", "進み", "次に"),
+            ("هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"),
+            ("ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"),
+            ("টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"),
+            ("श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"),
+        ] {
+            #expect(start(spoken, word) == spoken.range(of: sentence)!.lowerBound, "\(spoken)")
+        }
+        let long = String(repeating: "word ", count: 100) + "end"
+        #expect(start(long, "end") == long.range(of: "end")!.lowerBound)
+    }
+
+    /// readAloud.test.ts "reads bare web addresses" at 6360, with the IPv6 and empty-port cases from #50158.
+    @Test func bareWebAddressesAreSpokenAsPlaces() {
+        let md = [
+            "https://github.com/pingdotgg/t3code/pull/35910",
+            "https://github.com/pingdotgg/t3code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
+            "https://github.com/pingdotgg/t3code/blob/main/apps/web/src/index.css#L4",
+            "https://gitlab.com/group/sub/proj/-/merge_requests/7",
+            "<https://t3.codes/docs>",
+            "https://example.com/api/v2/users?filter=active",
+            "[labeled](https://example.com/a/b/c)",
+            "<http://[::1]:5173/settings>",
+            "<https://example.com:/api/v2?token=secret>",
+        ].joined(separator: ", ")
+        #expect(ReadAloudText.speech(md, skipCodeBlocks: true)
+            == "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.")
+        #expect(ReadAloudText.speech("See [https://x.dev](https://x.dev) and `https://a.b/c/d?e`.", skipCodeBlocks: true)
+            == "See x.dev and https://a.b/c/d?e.")
+    }
+
     @Test func settingsDecodeLikeT3() {
         #expect(ReadAloudSettings(decoding: nil) == ReadAloudSettings())
         let old = ReadAloudSettings(decoding: .object(["provider": .string("openai"), "speed": .number(3), "voice": .string("v")]))

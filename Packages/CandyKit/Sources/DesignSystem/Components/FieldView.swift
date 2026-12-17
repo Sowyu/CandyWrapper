@@ -100,8 +100,10 @@ public class FieldView: DSView {
     private var trackingArea: NSTrackingArea?
 
     /// Font, CSS line-height and text color the editor uses.
-    var font: NSFont = DSFont.ui(14) { didSet { applyTypingStyle() } }
-    var lineHeight: CGFloat = 20 { didSet { applyTypingStyle() } }
+    public internal(set) var font: NSFont = DSFont.ui(14) { didSet { applyTypingStyle() } }
+    public internal(set) var lineHeight: CGFloat = 20 { didSet { applyTypingStyle() } }
+    /// Colors for parts of the text, such as JSON tokens, laid over the text color after each edit. Ranges are UTF-16.
+    public var colorRuns: ((String) -> [(range: NSRange, color: NSColor)])? { didSet { applyColorRuns() } }
     /// False is CSS `font-variant-ligatures: none`: a ligature font draws `--` and `...` as typed.
     public var ligatures = true { didSet { applyTypingStyle() } }
 
@@ -159,6 +161,7 @@ public class FieldView: DSView {
         if let storage = editor.textStorage, storage.length > 0 {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         }
+        applyColorRuns()
         // `caret-color: var(--contrast-foreground)`; selection keeps Chromium's default, the system highlight.
         editor.insertionPointColor = Themed.color(\.contrastForeground)
         placeholderLabel.font = font
@@ -166,7 +169,25 @@ public class FieldView: DSView {
         needsLayout = true
     }
 
+    /// Sets the font on a multi-line field, such as a monospaced code editor.
+    public func setFont(_ font: NSFont, lineHeight: CGFloat) {
+        self.font = font
+        self.lineHeight = lineHeight
+    }
+
+    private func applyColorRuns() {
+        guard let colorRuns, let storage = editor.textStorage, !editor.hasMarkedText() else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: Themed.color(\.contrastForeground), range: all)
+        for run in colorRuns(editor.string) where NSMaxRange(run.range) <= all.length {
+            storage.addAttribute(.foregroundColor, value: run.color, range: run.range)
+        }
+        storage.endEditing()
+    }
+
     func textChanged() {
+        applyColorRuns()
         placeholderLabel.isHidden = !editor.string.isEmpty
         onChange?(editor.string)
         invalidateIntrinsicContentSize()

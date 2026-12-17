@@ -165,8 +165,9 @@ public struct ConnectionsActions {
     public var linkSeveral: (_ sourceEnvironmentId: String?, _ environmentIds: [String]) -> Void = { _, _ in }
     /// `requestOneLink`: one link from a node to a node, whatever is ticked (the details' "Link back…").
     public var mapLinkOne: (_ sourceId: String, _ targetId: String) -> Void = { _, _ in }
-    /// "Add environment" from a machine known only through a link, its address filled in (`initialHost`).
-    public var addEnvironmentAt: (String?) -> Void = { _ in }
+    /// "Add environment" from a machine known only through a link, its address filled in, paired only if the server
+    /// is that machine (ConnectionsSettings.tsx `openAddEnvironment`, #46604).
+    public var addEnvironmentAt: (_ host: String?, _ environmentId: String) -> Void = { _, _ in }
     public var addRoute: (String) -> Void = { _ in }
     /// The diagnosis's "Retry now" (`environmentCatalog.retryNow`).
     public var retryNow: (String) -> Void = { _ in }
@@ -314,7 +315,7 @@ public final class ConnectionsSettingsView: DSView, SettingsGroupRow {
         details.linkBack = { [weak self] source, target in self?.actions.mapLinkOne(source, target) }
         details.forget = { [weak self] host, peer in self?.actions.forgetLink(host, peer) }
         details.reconnect = { [weak self] id in self?.actions.retryNow(id) }
-        details.addEnvironment = { [weak self] host in self?.actions.addEnvironmentAt(host) }
+        details.addEnvironment = { [weak self] host, id in self?.actions.addEnvironmentAt(host, id) }
         details.retryConnect = { [weak self] in self?.actions.retryCloud() }
         map.details.actions = details
         return map

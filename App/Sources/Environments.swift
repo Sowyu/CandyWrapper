@@ -459,8 +459,8 @@ final class Environments {
     /// Add Environment: pairs over host and code, saves the route and its token, and connects
     /// (onboarding.ts `registerPairingConnection`). Pairing the local environment saves nothing, as
     /// T3's registry ignores platform environments. Returns the environment's label.
-    func pair(host: String, code: String, routeTarget: String?) async throws -> String {
-        let result = try await Pairing.pair(host: host, code: code, expectedEnvironmentId: routeTarget, identity: identity, knownEnvironments: saved)
+    func pair(host: String, code: String, routeTarget: String?, expected: String? = nil) async throws -> String {
+        let result = try await Pairing.pair(host: host, code: code, expectedEnvironmentId: routeTarget ?? expected, identity: identity, knownEnvironments: saved)
         let d = result.descriptor
         guard d.environmentId != primaryId else { return d.label }
         let registration = EnvironmentRegistration(environmentId: d.environmentId, label: d.label, httpBaseURL: result.baseURL,

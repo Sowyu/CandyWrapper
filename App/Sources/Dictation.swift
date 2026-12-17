@@ -163,9 +163,24 @@ final class DictationSession {
                     let failure = error as? AppleSpeech.Failure ?? .unavailable
                     return self.set(.error(code: "unavailable", message: failure.message, settings: true))
                 }
-            } else if attach == nil, cloud != nil {
-                // Cloud recordings skip the model check and the stream: the key is checked when the upload lands
-                // (useEnvironmentSpeechInput.ts:629-632 at 6347).
+            } else if attach == nil, let cloud {
+                // Cloud recordings skip the model check and the stream, but the key must be set. Asking for OpenRouter's
+                // key also warms its model catalog on the server while this records (browserVoiceInput.ts:98-112,
+                // client-runtime voice-input/environment.ts:90-124 at 6360).
+                if cloud.provider == "openrouter", (cloud.model ?? "").isEmpty {
+                    return self.set(.error(code: "unavailable", message: "Choose an OpenRouter model in Settings → Voice.", settings: true))
+                }
+                let keys: JSONValue?
+                do {
+                    keys = try await self.request("GET", Speech.cloudKeysPath(warm: cloud.provider))
+                } catch {
+                    guard !Task.isCancelled, self.ownerKey == owner else { return }
+                    return self.set(.error(code: "unavailable", message: "Voice transcription failed. Check the destination in Settings → Voice.", settings: true))
+                }
+                guard !Task.isCancelled, self.ownerKey == owner else { return }
+                guard keys?[cloud.provider]?.boolValue == true else {
+                    return self.set(.error(code: "unavailable", message: Speech.cloudFailureMessage(provider: cloud.provider, reason: "missing-key"), settings: true))
+                }
                 let intent = ClientSettingsStore.shared.current["speechLanguage"].stringValue ?? "auto"
                 self.locale = Speech.effectiveLanguage(languages: Speech.cloudLanguages, detects: true, intent: intent)
             } else if attach == nil {

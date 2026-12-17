@@ -335,7 +335,10 @@ public final class ReadAloudController {
         let speech = ReadAloudText.speech(markdown, skipCodeBlocks: settings.skipCodeBlocks)
         let start = ReadAloudText.inline(selection).split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
         if !start.isEmpty, let range = speech.range(of: start) {
-            read(id: id, text: String(speech[range.lowerBound...]))
+            // Environments start at the sentence that holds the word, for context; system voices start at the word
+            // (client-runtime readAloud.ts:505-510 at 6360).
+            let from = settings.provider == "system" ? range.lowerBound : ReadAloudText.sentenceStart(speech, at: range.lowerBound)
+            read(id: id, text: String(speech[from...]))
         } else {
             read(id: id, text: ReadAloudText.speech(tail, skipCodeBlocks: false))
         }
