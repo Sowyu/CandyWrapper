@@ -150,6 +150,8 @@ final class TerminalController {
         panelHost.detachAll()
         threadId = id
         refresh()
+        // The thread's listing becomes the baseline once its panel state is in place.
+        DispatchQueue.main.async { [weak self] in self?.reconcilePanelTerminals() }
     }
 
     /// An environment's session started, was replaced or ended.
@@ -375,6 +377,7 @@ final class TerminalController {
             case .new: addTerminalSurface()
             case .close:
                 if let id = panel.panelState.active?.terminal?.activeTerminalId { confirmClose([id]) { [weak self] in self?.closePanelTerminal(id) } }
+            case .hide: break
             }
             return
         }
@@ -383,6 +386,14 @@ final class TerminalController {
         case .splitVertical: newTerminal(split: .vertical)
         case .new: newTerminal()
         case .close: if let id = state.resolvedActiveId { confirmClose([id]) { [weak self] in self?.close(id) } }
+        case .hide:
+            // `onTerminalOpenChange(false)`: the drawer hides and its terminals keep running.
+            guard state.open else { return }
+            var state = state
+            state.open = false
+            self.state = state
+            refresh()
+            focusComposer()
         }
     }
 
@@ -769,8 +780,9 @@ final class TerminalController {
             guard let view else { continue }
             let split = limit ? "Split Terminal Horizontally (max \(max) per group)" : label("Split Terminal Horizontally", "terminal.split")
             let vertical = limit ? "Split Terminal Vertically (max \(max) per group)" : label("Split Terminal Vertically", "terminal.splitVertical")
-            view.actions.setLabels(split: split, splitVertical: vertical, new: new, close: close)
-            view.list.setLabels(split: split, splitVertical: vertical, new: new, close: close)
+            let hide = label("Hide Terminal", "terminal.toggle")
+            view.actions.setLabels(split: split, splitVertical: vertical, new: new, close: close, hide: hide)
+            view.list.setLabels(split: split, splitVertical: vertical, new: new, close: close, hide: hide)
             view.emptyButton.title = new
         }
     }
@@ -785,10 +797,30 @@ final class TerminalController {
                 let before = self.metadata[environmentId]?.activity
                 if self.metadata[environmentId]?.activity.apply(item) == true { self.publishActivity() }
                 // A label change (the running command) renames list rows and tab titles.
-                if self.threadId?.environmentId == environmentId, self.metadata[environmentId]?.activity != before { self.relabel() }
+                if self.threadId?.environmentId == environmentId, self.metadata[environmentId]?.activity != before {
+                    self.relabel()
+                    self.reconcilePanelTerminals()
+                }
             }
         })
         metadata[environmentId] = (session, task, TerminalActivity())
+    }
+
+    /// What `reconcilePanelTerminals` last saw per thread: the session whose metadata listed them, and the panel
+    /// terminals it listed (`terminalObservationsByThreadKey`).
+    private var panelTerminalObservations: [ThreadId: (session: ObjectIdentifier, ids: [String])] = [:]
+
+    /// Panel terminals the server stopped listing leave the panel, even behind another tab
+    /// (`RightPanelTerminalReconciler`, PersistentThreadTerminals.tsx at 6347, #48802).
+    private func reconcilePanelTerminals() {
+        guard let threadId, let environmentId = threadId.environmentId, let entry = metadata[environmentId] else { return }
+        let listed = Set(entry.activity.terminalIds(threadId: threadId.localId.rawValue))
+        let session = ObjectIdentifier(entry.session)
+        // Another session's manager can start empty before old sessions reattach, so its listing is only a baseline.
+        let previous = panelTerminalObservations[threadId].flatMap { $0.session == session ? $0.ids : nil } ?? []
+        var observed: [String] = []
+        panel.mutatePanel { observed = $0.reconcileTerminals(listed: listed, previous: previous); return [] }
+        panelTerminalObservations[threadId] = observed.isEmpty ? nil : (session, observed)
     }
 
     /// Only the labels changed: the list and tab titles, no attach work.

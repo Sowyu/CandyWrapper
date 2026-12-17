@@ -1674,7 +1674,9 @@ final class ThreadController {
         // `diff.toggle` (`toggle(ref, "diff")`) and `rightPanel.toggle` (`toggleRightPanel`).
         shortcuts.on(["diff.toggle", "rightPanel.toggle"]) { [weak self] call in
             guard let self, self.panel.window != nil else { return false }
-            if call.command == "diff.toggle" { self.panel.toggleDiff() } else { self.panel.toggleRightPanel() }
+            // Without a diff to show, the key is left to the next handler.
+            if call.command == "diff.toggle" { return self.panel.toggleDiff() }
+            self.panel.toggleRightPanel()
             return true
         }
         // `rightPanel.toggleMaximized` (ChatView.tsx:8079-8084): no default key, ignored on repeat.

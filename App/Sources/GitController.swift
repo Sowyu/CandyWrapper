@@ -388,6 +388,7 @@ final class GitController {
         syncBranchMismatch()
         syncDefaultBranchDialog()
         panel.proactiveRepositoryIsGit = status?.isRepo
+        panel.projectTracksFolders = projectTracksFolders
         defer { onRender?() }
         composer.draftIsGitRepo = target?.isDraft == true && BranchToolbarLogic.offersWorkspaceModes(isScratchProject: isScratchTarget, isGitRepo: isRepo)
         guard let target else { renderCard(); renderDeviceRow(); return }

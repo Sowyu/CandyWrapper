@@ -18,10 +18,15 @@ struct ThreadNowTests {
         panel.showsEnvironmentBanner = true
         panel.serverUpdateNotice = .init(status: .available(serverVersion: "old", clientVersion: "new"))
         panel.layoutSubtreeIfNeeded()
-        #expect(panel.timelineStatusIds == ["attention", "work", "sync", "goal"])
+        // The sync line sits last, in the end padding, and the timeline keeps its height (6347, #47022, #48344).
+        #expect(panel.timelineStatusIds == ["attention", "work", "goal", "sync"])
         let banners = panel.bannerStackItems(docked: true, composerVisible: true).map(\.id)
         #expect(banners == ["environment-unavailable"])
         #expect(panel.timeline.layoutProblems().isEmpty)
+        let height = panel.timeline.documentHeight
+        panel.showsActivity = false
+        panel.layoutSubtreeIfNeeded()
+        #expect(panel.timeline.documentHeight == height)
         panel.showsGoal = false
         panel.showsActivity = false
         panel.showsBackgroundWork = false

@@ -515,6 +515,19 @@ public struct RightPanelState: Codable, Sendable, Equatable {
         surfaces[index] = .terminal(t)
     }
 
+    /// `reconcileTerminalSurfaces` (rightPanelStore.ts:1620-1660 at 6347, #48802): a terminal the server listed last
+    /// time (`previous`, from the same terminal manager) and no longer lists closed elsewhere, so its tab goes even
+    /// behind another tab, which has no viewport to see the session end. Returns what to remember for next time: the
+    /// panel's terminals the server lists, sorted.
+    public mutating func reconcileTerminals(listed: Set<String>, previous: [String]) -> [String] {
+        for id in previous where !listed.contains(id) {
+            for surface in surfaces where surface.terminal?.terminalIds.contains(id) == true {
+                closeTerminal(surface.id, terminalId: id)
+            }
+        }
+        return surfaces.flatMap { $0.terminal?.terminalIds ?? [] }.filter(listed.contains).sorted()
+    }
+
     /// Every terminal id the panel's tabs show (the drawer leaves them out, ChatView.tsx:1013-1022).
     public var panelTerminalIds: Set<String> { Set(surfaces.flatMap { $0.terminal?.terminalIds ?? [] }) }
 

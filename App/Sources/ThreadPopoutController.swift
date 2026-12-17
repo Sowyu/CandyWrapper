@@ -125,7 +125,8 @@ final class ThreadPopoutController: NSObject, NSWindowDelegate {
             // The main window's `diff.toggle`, `rightPanel.toggle` and `rightPanel.toggleMaximized` (ThreadController).
             shortcuts.on(["diff.toggle", "rightPanel.toggle"]) { [weak panel] call in
                 guard let panel, panel.window != nil else { return false }
-                if call.command == "diff.toggle" { panel.toggleDiff() } else { panel.toggleRightPanel() }
+                if call.command == "diff.toggle" { return panel.toggleDiff() }
+                panel.toggleRightPanel()
                 return true
             }
             shortcuts.on("rightPanel.toggleMaximized") { [weak panel] call in
