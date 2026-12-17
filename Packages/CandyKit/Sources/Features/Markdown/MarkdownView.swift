@@ -73,11 +73,31 @@ public final class MarkdownView: DSView {
 
     /// A link that stays in the message: a `details` summary (`candy-details:`) toggles its block. True when handled.
     func followInternalLink(_ url: URL) -> Bool {
+        if url.scheme == nil, url.absoluteString.hasPrefix("#") {
+            // T3 never follows the fragment itself; it scrolls the target to the top (`handleMarkdownFragmentClick`,
+            // markdownFragments.ts:55-72), and a link to nothing does nothing.
+            if let y = fragmentTop(url.absoluteString), let clip = enclosingScrollView?.contentView {
+                scrollToVisible(NSRect(x: 0, y: y, width: 1, height: clip.bounds.height))
+            }
+            return true
+        }
         guard url.scheme == "candy-details", let key = Int(url.absoluteString.dropFirst("candy-details:".count)) else { return false }
         if toggledDetails.contains(key) { toggledDetails.remove(key) } else { toggledDetails.insert(key) }
         invalidate()
         onLayoutChoicesChange?(layoutChoices)
+        onHeightChange?()
         return true
+    }
+    /// The y of the element `href` (`#…`) names in this message, in drawing order (`MarkdownFragments.target`).
+    func fragmentTop(_ href: String) -> CGFloat? {
+        guard bounds.width > 0 else { return nil }
+        var anchors: [(id: String, y: CGFloat)] = []
+        for item in layout(forWidth: bounds.width).items {
+            guard case .text(let box, let origin) = item else { continue }
+            anchors += box.anchors().map { ($0.id, origin.y + $0.y) }
+        }
+        guard let id = MarkdownFragments.target(href, in: anchors.map(\.id)) else { return nil }
+        return anchors.first { $0.id == id }?.y
     }
     /// A toggle changed `layoutChoices`.
     public var onLayoutChoicesChange: ((LayoutChoices) -> Void)?

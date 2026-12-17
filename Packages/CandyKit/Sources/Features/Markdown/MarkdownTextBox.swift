@@ -76,6 +76,17 @@ final class MarkdownTextBox {
     /// `range` of the text as copying puts it on the pasteboard: a formula's placeholder becomes its TeX.
     func copyText(_ range: NSRange) -> String { copyPieces(range).map(\.text).joined() }
 
+    /// The element ids in the text (`.markdownAnchor`), each with the top of the line it starts on, relative to the box.
+    func anchors() -> [(id: String, y: CGFloat)] {
+        guard let storage = storage.textStorage else { return [] }
+        var out: [(id: String, y: CGFloat)] = []
+        storage.enumerateAttribute(.markdownAnchor, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let id = value as? String else { return }
+            out.append((id, spans(range).first.map { lineTop(baseline: $0.baseline) } ?? 0))
+        }
+        return out
+    }
+
     /// `copyText` in pieces, each flagged when it is a quote card's copy.
     func copyPieces(_ range: NSRange) -> [(text: String, card: Bool)] {
         guard let storage = storage.textStorage, range.upperBound <= storage.length else { return [((text as NSString).substring(with: range), false)] }

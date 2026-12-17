@@ -14,6 +14,7 @@ public struct MarkdownDocument: Sendable, Equatable {
     /// `math`: read TeX formulas as T3 does with "Render math" on (`remark-math`, ChatMarkdown.tsx); off, they stay text.
     public init(parsing markdown: String, preservesLineBreaks: Bool = false, math: Bool = false) {
         blocks = Self.parseBlocks(Substring(markdown), preservesLineBreaks: preservesLineBreaks, math: math)
+        if MarkdownFragments.mayLinkFragments(markdown) { blocks = MarkdownFragments.applyHeadingIDs(blocks) }
     }
 
     private static func parseBlocks(_ source: Substring, preservesLineBreaks: Bool, math: Bool) -> [MarkdownBlock] {
@@ -929,7 +930,10 @@ public struct MarkdownDocument: Sendable, Equatable {
             start = cut
         }
         let tail = parseBlocks(markdown[start...], preservesLineBreaks: preservesLineBreaks, math: math)
-        return Incremental(text: markdown, document: MarkdownDocument(blocks: stableBlocks + tail), preservesLineBreaks: preservesLineBreaks, math: math,
+        // Heading ids count the headings before them, so they go on the whole reply, not the cached stable blocks.
+        var blocks = stableBlocks + tail
+        if MarkdownFragments.mayLinkFragments(markdown) { blocks = MarkdownFragments.applyHeadingIDs(blocks) }
+        return Incremental(text: markdown, document: MarkdownDocument(blocks: blocks), preservesLineBreaks: preservesLineBreaks, math: math,
                            stable: markdown[..<start], stableBlocks: stableBlocks)
     }
 
