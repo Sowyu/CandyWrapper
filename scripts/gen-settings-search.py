@@ -94,7 +94,7 @@ STRING = r'"(?:[^"\\]|\\.)*"'
 FLAGS = ["desktopOnly", "macOnly", "windowsOnly", "cloudOnly", "environmentOnly", "providerSettingsOnly",
          "macProviderSettingsOnly", "localBackendManagementOnly", "localEnvironmentOnly", "wslAvailableOnly",
          "managedTunnelOnly", "secondary", "requiresThreadAutoSettlement", "peerLinksOnly", "primaryEnvironmentOnly",
-         "fastWorktreeCheckoutOnly", "textGeneratorsOnly", "releaseChannelOnly", "secretsFeatureOnly", "agentFeedbackOnly", "mcpGatewayOnly"]
+         "fastWorktreeCheckoutOnly", "textGeneratorsOnly", "releaseChannelOnly", "secretsFeatureOnly", "agentFeedbackOnly", "mcpGatewayOnly", "secretProvidersOnly"]
 PATHS = {"/settings/chat": "chat", "/settings/diffs": "diffs", "/settings/threads": "threads",
          "/settings/browser": "browser", "/settings/devices": "devices", "/settings/worktrees": "worktrees",
          "/settings/access": "access", "/settings/maintenance": "maintenance", "/settings/labs": "beta", "/settings/about": "about",
@@ -103,7 +103,7 @@ PATHS = {"/settings/chat": "chat", "/settings/diffs": "diffs", "/settings/thread
          "/settings/keybindings": "keybindings", "/settings/snap-shot": "snapShots", "/settings/providers": "providers",
          "/settings/integrations": "integrations", "/settings/scheduled-tasks": "scheduledTasks",
          "/settings/source-control": "sourceControl", "/settings/storage": "storage", "/settings/connections": "connections", "/settings/beta": "beta",
-         "/settings/archived": "archive", "/settings/tools": "tools", "/settings/voice": "voice"}
+         "/settings/archived": "archive", "/settings/tools": "tools", "/settings/voice": "voice", "/settings/secrets": "secrets"}
 
 # CandyWrapper's own rows that 4928's catalog no longer lists, each placed after the T3 item it followed: the Cursor
 # Keychain switch shown to servers that still send the setting.
@@ -133,8 +133,8 @@ CANDY_ITEMS = [
     '        .item(SettingsSearchItem(id: "thread-tabs", title: "Tabs", to: .beta, searchTerms: ["experimental tab strip open threads pages cmd click new tab redesign"])),',
 ]
 
-# Pages CandyWrapper doesn't have yet: the secrets store. Their rows stay out of search.
-UNPORTED_PATHS = {"/settings/secrets"}
+# Pages CandyWrapper does not have yet. Their rows stay out of search.
+UNPORTED_PATHS: set[str] = set()
 # 4928 rows CandyWrapper doesn't draw yet, so a search never lands on a page without them. Remove an id when its row lands.
 UNPORTED_IDS = {"screen-reader-announcements", "text-generators",
                 "device-sources",

@@ -519,7 +519,7 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         case providers, settings, keybindings, environment, keybindingsConfigPath, availableEditors, remoteOpenTargets, shellRevealInFileManager,
              shellRevealInFileManagerKind,
              scratchWorkspaceRoot, newProjectsRoot, lastEventLoopStall, threadFind, threadFindProgressive, threadLinkMetadata, observability, issues,
-             directEndpoints, serverTime, cwd, managedPolicy
+             directEndpoints, serverTime, cwd, managedPolicy, featureFlags, secretProviderSettings, secretReferences
     }
 
     public init(from decoder: Decoder) throws {
@@ -542,6 +542,12 @@ public struct ServerProviderConfig: Decodable, Hashable, Sendable {
         if try c.decodeIfPresent(Bool.self, forKey: .threadFindProgressive) == true { capabilities.insert("threadFindProgressive") }
         // `threadLinkMetadata` (4928 server.ts:725): `orchestration.getThreadLinkMetadata` answers unloaded thread chips.
         if (try? c.decodeIfPresent(Bool.self, forKey: .threadLinkMetadata)) == true { capabilities.insert(ThreadLinkMetadata.configFlag) }
+        // 6360 server.ts:1155-1160: `featureFlags` (`hasFeatureFlag`) as `featureFlags.<name>`, and the secret settings flags.
+        for (flag, on) in (try? c.decodeIfPresent(JSONValue.self, forKey: .featureFlags))?.objectValue ?? [:] where on.boolValue == true {
+            capabilities.insert("featureFlags.\(flag)")
+        }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretProviderSettings)) == true { capabilities.insert("secretProviderSettings") }
+        if (try? c.decodeIfPresent(Bool.self, forKey: .secretReferences)) == true { capabilities.insert("secretReferences") }
         keybindingsConfigPath = try? c.decodeIfPresent(String.self, forKey: .keybindingsConfigPath)
         keybindingIssues = (try? c.decodeIfPresent([JSONValue].self, forKey: .issues)) ?? []
         observability = try? c.decodeIfPresent(JSONValue.self, forKey: .observability)
