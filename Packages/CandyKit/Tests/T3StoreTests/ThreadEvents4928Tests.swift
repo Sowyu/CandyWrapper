@@ -53,6 +53,8 @@ struct ThreadEvents4928Tests {
             #"{"host":"GitHub.com","repository":"A/B","number":2,"url":"u2-new","source":"agent","linkedAt":"2026-02-01T00:00:00.000Z","snapshot":null,"stack":null}"#))
         let next = try #require(ThreadReduction.apply(p, update))
         #expect(next.thread.raw["pullRequests"]?.arrayValue?.map { $0["url"]?.stringValue } == ["u1", "u2-new"])
+        // A link refresh is not activity (6347, #44789).
+        #expect(next.updatedAt == p.updatedAt)
     }
 
     @Test func tagsAndIssueEventsCarryTheWholeThread() throws {
@@ -71,7 +73,10 @@ struct ThreadEvents4928Tests {
             """#))
         let issued = try #require(ThreadReduction.apply(next, synced))
         #expect(issued.thread.issues.map(\.displayKey) == ["#12"])
-        #expect(issued.updatedAt == synced.occurredAt)
+        // A sync keeps the server's activity time, not the event's (6347, #44819).
+        #expect(issued.updatedAt == p.updatedAt)
+        let reordered = try Self.event(Self.item("thread.active-reordered", #"{"id":"thread-1","title":"T","updatedAt":"2026-01-15T00:00:00.000Z"}"#))
+        #expect(try #require(ThreadReduction.apply(p, reordered)).updatedAt.raw == "2026-01-15T00:00:00.000Z")
     }
 
     @Test func shellDecodesTagsIssuesAndTitleOutcomeLeniently() throws {

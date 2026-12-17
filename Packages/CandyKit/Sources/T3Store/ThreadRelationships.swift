@@ -92,12 +92,27 @@ public struct ProjectedSubagent: Sendable, Equatable {
         self.nativeStatus = status
     }
 
+    /// `promptTitle` (6347 subagentRuntime.ts:239-248, #57932): past 80 UTF-16 units, the whole characters that fit in
+    /// 77 and "...". Only the prefix it needs is read.
+    static func promptTitle(_ prompt: String) -> String {
+        guard prompt.utf16.count > 80 else { return prompt }
+        var units = 0
+        var out = ""
+        for ch in prompt {
+            let w = ch.utf16.count
+            if units + w > 77 { break }
+            units += w
+            out.append(ch)
+        }
+        return out + "..."
+    }
+
     /// `projectedSubagentsToRuntime` (RT/subagentRuntime.ts:107-156): the title falls back to the prompt,
-    /// 77 characters and "..." past 80.
+    /// cut by `promptTitle`.
     public init?(_ json: JSONValue) {
         guard let id = json["id"]?.stringValue, let status = json["status"]?.stringValue else { return nil }
         let prompt = json["prompt"]?.stringValue ?? ""
-        let fallbackTitle: String = prompt.count > 80 ? String(prompt.prefix(77)) + "..." : prompt
+        let fallbackTitle = Self.promptTitle(prompt)
         let child: ThreadId? = json["childThreadId"]?.stringValue.map { ThreadId($0) }
         let started: T3Timestamp? = json["startedAt"]?.stringValue.map { T3Timestamp($0) }
         let completed: T3Timestamp? = json["completedAt"]?.stringValue.map { T3Timestamp($0) }
@@ -227,8 +242,12 @@ public enum ThreadRelationships {
             for transfer in projection.contextTransfers {
                 guard let source = transfer["sourceThreadId"]?.stringValue, let target = transfer["targetThreadId"]?.stringValue,
                       source != target else { continue }
+                // A fork's transfer stays pending until the fork's first turn starts, so the fork is idle, not queued
+                // (6347 threadRelationships.ts:157-159, #55796).
+                let status = transfer["status"]?.stringValue
+                let fork = transfer["type"]?.stringValue == "fork" && status == "pending"
                 add(ThreadRelationshipEdge(sourceThreadId: ThreadId(source), targetThreadId: ThreadId(target), kind: .transfer,
-                                           status: transfer["status"]?.stringValue))
+                                           status: fork ? "idle" : status))
             }
         }
         return ThreadRelationshipGraph(nodes: nodes, edges: edges)
@@ -501,8 +520,17 @@ public enum ThreadRelationships {
         let g = graph(threads: threads, projection: projection)
         let mergeTarget = mergeBackTarget(projection)
         let agents = (projection?.subagents ?? []).compactMap(ProjectedSubagent.init)
+        // `selectLatestSubagentsByChildThread` (6347 threadRelationships.ts:51-80, #47015): a running record beats a
+        // settled one, else the later start wins. A queued follow-up is stamped started while still pending.
+        // ponytail: a record without startedAt counts as the latest, where T3 falls back to updatedAt.
         var byChild: [ThreadId: ProjectedSubagent] = [:]
-        for a in agents { if let c = a.childThreadId { byChild[c] = a } }
+        func running(_ a: ProjectedSubagent) -> Bool { a.status != "pending" && isWorkActive(a.status) }
+        for a in agents {
+            guard let c = a.childThreadId else { continue }
+            guard let previous = byChild[c] else { byChild[c] = a; continue }
+            let later = (a.startedAt?.epochMs ?? .max) >= (previous.startedAt?.epochMs ?? .max)
+            if (!running(previous) && running(a)) || later { byChild[c] = a }
+        }
         let workflows = Dictionary((projection?.subagents ?? []).compactMap(SubagentWorkflowGroup.init(coordinator:)).map { ($0.coordinatorId, $0) },
                                    uniquingKeysWith: { a, _ in a })
         var out = Lineage()

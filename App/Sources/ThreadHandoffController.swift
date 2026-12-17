@@ -37,6 +37,7 @@ final class ThreadHandoffController {
         guard host == nil, let env = threadId.environmentId else { return }
         let dialog = ThreadHandoffDialog()
         let host = ModalHost.present(dialog, in: window)
+        host.thread = threadId
         self.host = host
         host.onDismiss = { [weak self, weak host] in if self?.host === host { self?.host = nil } }
         dialog.onClose = { [weak host] in host?.close() }

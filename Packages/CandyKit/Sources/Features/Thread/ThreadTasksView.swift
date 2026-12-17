@@ -15,9 +15,14 @@ public struct ThreadTaskStep: Equatable, Sendable {
         guard let projection else { return [] }
         let plans = projection.plans.filter { $0.kind == "todo_list" }
         let plan = plans.last { $0.runId == projection.runs.last?.id } ?? plans.last
+        // The server never closes a list when its run ends, so an ended run's running step reads as not started. Lists
+        // from older servers name no reporter and count as live while any run is (`findLatestTaskList` at 6347, #55005).
+        let live: (Run) -> Bool = { ["preparing", "queued", "starting", "running", "waiting"].contains($0.status.rawValue) }
+        let reporter = (plan?.reportedByRunId ?? plan?.runId).flatMap { id in projection.runs.first { $0.id == id } }
+        let ended = reporter.map { !live($0) && !(plan?.reportedByRunId == nil && projection.runs.contains(where: live)) } ?? false
         return plan?.steps?.arrayValue?.compactMap { value in
             guard let text = value["text"]?.stringValue, let status = value["status"]?.stringValue else { return nil }
-            return Self(text: text, status: status, durationMs: value["durationMs"]?.intValue)
+            return Self(text: text, status: ended && status == "running" ? "pending" : status, durationMs: value["durationMs"]?.intValue)
         } ?? []
     }
     public static func summary(_ steps: [Self]) -> String {

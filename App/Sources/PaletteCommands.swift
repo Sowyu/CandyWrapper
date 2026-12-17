@@ -1007,7 +1007,7 @@ final class PaletteCommands {
             entry.noteAfterTitle = true
             entry.note = [entry.threadSearch?.projectTitle, entry.threadSearch?.environmentLabel].compactMap { $0 }.joined(separator: " \u{00B7} ")
             // Opens the thread with find on the word at the matched message, so it is in view.
-            let id = m.threadId, find = PaletteScoring.findQuery(snippet: m.snippet, query: trimmed), start = m.messageId
+            let id = m.threadId, find = PaletteScoring.findQuery(snippet: m.snippet, query: trimmed, quality: m.quality), start = m.messageId
             entry.action = .run({ [weak self] in
                 self?.pickThread(id, query: query)
                 self?.threads.composer.openThreadFind(id, query: find, startEntryId: start)

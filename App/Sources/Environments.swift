@@ -904,15 +904,28 @@ final class Environments {
     private func drainTriage(_ env: String, _ snapshot: ShellSnapshot) {
         guard !drainingTriage.contains(env), !triage.pending(environmentId: env).isEmpty,
               entries[env]?.state?.phase == .connected else { return }
-        let plan = triage.replay(snapshot, environmentId: env)
-        for entry in plan.drop { triage.forget(commandId: entry.commandId) }
-        if !plan.drop.isEmpty { triageChanged(env) }
-        guard !plan.send.isEmpty else { return }
         drainingTriage.insert(env)
         Task { [weak self] in
+            guard let self else { return }
+            // A shell that trims older settled threads may have left the row out; the host may still have it
+            // (threadTriageOutbox.ts at 6347, #45594). A failed read keeps the change for the next sync.
+            // ponytail: no re-read when the shell moves past the family's sequence; add it if a stale replay shows up
+            var snapshot = snapshot, unread: Set<String> = []
+            if snapshot.olderSettled != nil, let session = self.session(env) {
+                for entry in self.triage.pending(environmentId: env) where !snapshot.threads.contains(where: { $0.id.rawValue == entry.threadId }) {
+                    let json = try? await session.supervisor.request("orchestration.getThreadFamily",
+                                                                     payload: .object(ShellWireFlags.payload.merging(["threadId": .string(entry.threadId)]) { $1 }))
+                    if let threads = (try? json?.decode(as: ShellThreadRead.self))?.threads { snapshot.threads += threads }
+                    else { unread.insert(entry.commandId) }
+                }
+            }
+            let plan = self.triage.replay(snapshot, environmentId: env)
+            let drop = plan.drop.filter { !unread.contains($0.commandId) }
+            for entry in drop { self.triage.forget(commandId: entry.commandId) }
+            if !drop.isEmpty { self.triageChanged(env) }
             for entry in plan.send {
                 // Undone on this device while an earlier change went out.
-                guard let self, self.triage.entries.contains(where: { $0.commandId == entry.commandId }) else { continue }
+                guard self.triage.entries.contains(where: { $0.commandId == entry.commandId }) else { continue }
                 let local = ThreadId(entry.threadId)
                 do {
                     _ = try await self.dispatch(local.scoped(to: env), Self.triageCommand(local, entry.action, commandId: entry.commandId),
@@ -923,7 +936,7 @@ final class Environments {
                 self.triage.forget(commandId: entry.commandId)
                 self.triageChanged(env)
             }
-            self?.drainingTriage.remove(env)
+            self.drainingTriage.remove(env)
         }
     }
 

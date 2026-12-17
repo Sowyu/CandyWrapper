@@ -14,6 +14,16 @@ public final class ModalHost: DSView {
     public let panel: DialogView
     /// Called once the exit transition has finished and the host is gone.
     public var onDismiss: (@MainActor () -> Void)?
+    /// The thread a dialog was opened for. It closes when its window shows another thread
+    /// (`registerThreadOverlay`, threadOverlayRetention.ts at 6347).
+    public var thread: AnyHashable?
+
+    /// `retainThreadOverlaysForThread`: closes the dialogs in `window` opened for a thread other than `shown`.
+    public static func retainThreadDialogs(in window: NSWindow?, shown: AnyHashable?) {
+        for case let host as ModalHost in window?.contentView?.subviews ?? [] where host.thread != nil && host.thread != shown {
+            host.close()
+        }
+    }
 
     private let tint = CALayer()
     private let blurred = CALayer()

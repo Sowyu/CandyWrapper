@@ -112,6 +112,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case image
     case inbox
     case info
+    case keyRound
     case keyboard
     case laptop
     case layers
@@ -385,6 +386,7 @@ extension IconName {
         case .image: return "image"
         case .inbox: return "inbox"
         case .info: return "info"
+        case .keyRound: return "key-round"
         case .keyboard: return "keyboard"
         case .laptop: return "laptop"
         case .layers: return "layers"
@@ -1255,6 +1257,11 @@ extension IconName {
                 IconElement(.circle(cx: 12, cy: 12, r: 10)),
                 IconElement(.path(d: "M12 16v-4")),
                 IconElement(.path(d: "M12 8h.01")),
+            ])
+        case .keyRound:
+            return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
+                IconElement(.path(d: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z")),
+                IconElement(.circle(cx: 16.5, cy: 7.5, r: 0.5), IconPaint(fill: .current, stroke: .current, strokeWidth: 2, lineCap: .round, lineJoin: .round)),
             ])
         case .keyboard:
             return IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [

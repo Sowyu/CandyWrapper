@@ -61,11 +61,4 @@ public enum WorkflowsPageLogic {
         let lead = who.map { "\($0) said \(choice)" } ?? "You said \(choice)"
         return reason.map { "\(lead): \($0)" } ?? "\(lead)."
     }
-
-    /// The first line of an agent's reply, as plain words (a simple `workflowOneLine`, :951-970).
-    // ponytail: strips leading markdown marks only; port workflowOneLine's inline-markup rules when replies read wrong.
-    public static func oneLine(_ text: String) -> String {
-        let first = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        return first.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>*- ")).replacingOccurrences(of: "`", with: "")
-    }
 }

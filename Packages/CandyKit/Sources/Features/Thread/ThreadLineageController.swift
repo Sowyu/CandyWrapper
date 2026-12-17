@@ -594,9 +594,11 @@ public final class ThreadLineageController {
                 self?.toast("Failed to fork this response.", error)
                 return
             }
-            // `waitForThreadShell`: the fork opens when its shell reaches this client.
+            // `waitForThreadShell`: the fork opens when its shell reaches this client, unless the user left the source
+            // chat meanwhile (6347 useTimelineRewind.ts, #46932).
             let scoped = target.scoped(to: env)
             for _ in 0..<50 {
+                guard self?.threadId == threadId else { return }
                 if self?.shells?().contains(where: { $0.id == scoped }) == true { self?.openThread?(scoped); return }
                 try? await Task.sleep(for: .milliseconds(100))
             }

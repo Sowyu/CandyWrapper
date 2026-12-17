@@ -265,6 +265,24 @@ public final class MarkdownView: DSView {
     /// open thread, the browser panel and the pull request reads). Without one a click opens the
     /// system browser and the menu offers that and Copy Link.
     public static var onOpenCitation: ((ThreadAssistantCitation) -> Void)?
+    /// Opens a workflow run in the app for a `/workflows?env=…&run=…` link (ChatMarkdown.tsx at 6347, #54101). Set by the app.
+    public static var onOpenWorkflowRun: ((_ environmentId: String, _ runId: String) -> Void)?
+    /// `parseWorkflowRunHref` (shared/workflowRunLinks.ts at 6347).
+    static func workflowRun(_ href: String) -> (environmentId: String, runId: String)? {
+        guard href.hasPrefix("/workflows?") else { return nil }
+        let query = href.dropFirst("/workflows?".count).split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let items = URLComponents(string: "?" + query)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard let env = value("env"), !env.trimmingCharacters(in: .whitespaces).isEmpty,
+              let run = value("run"), !run.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return (env, run)
+    }
+    /// A workflow run link opens in the app; false for any other link.
+    static func openWorkflowRun(_ url: URL) -> Bool {
+        guard let run = workflowRun(url.absoluteString), let open = onOpenWorkflowRun else { return false }
+        open(run.environmentId, run.runId)
+        return true
+    }
     /// The file chip menu's shell items for the open thread (ChatMarkdown.tsx:2335-2397): the preferred editor's
     /// "Open in ..." and the reveal label, each nil when the environment cannot run it. Set by the app.
     public static var fileChipShell: (() -> (openLabel: String?, revealLabel: String?))?
@@ -2060,6 +2078,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)
+        } else if MarkdownView.openWorkflowRun(url) {
         } else if !SafeExternalURL.isSafe(url) {
             // T3 opens only http and https from a message (`parseSafeExternalUrl`); a `file:` or app link does nothing.
         } else if let handler { handler.openLink(url, from: owner) } else { NSWorkspace.shared.open(url) }
@@ -2095,6 +2114,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)
+        } else if MarkdownView.openWorkflowRun(url) {
         } else if !SafeExternalURL.isSafe(url) {
             // T3 opens only http and https from a message (`parseSafeExternalUrl`); a `file:` or app link does nothing.
         } else if let handler { handler.openLink(url, from: owner) } else { NSWorkspace.shared.open(url) }

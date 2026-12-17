@@ -78,4 +78,69 @@ import T3Protocol
                                               said: "Reproduced on main.")
         #expect(s.said == "Reproduced on main." && s.facts.map { "\($0.label)=\($0.value)" } == ["kind=bug", "reproduced=yes", "surfaces=web, desktop"])
     }
+
+    /// T3 6347 workflows.test.ts `workflowOneLine` and `workflowSaidStart` cases.
+    @Test func oneLineAndSaidStartFollowT3() {
+        let cases: [(String, String)] = [
+            ("See [the issue](https://example.com/file(test)). Fixed.", "See the issue."),
+            (#"Check [docs](<https://example.com/a(b)>) and [fn](https://example.com/foo(bar(1)) "title"). Next."#, "Check docs and fn."),
+            ("_italic_ __bold__ *italic* **bold** (_nested_) **yes**_now_.", "italic bold italic bold (nested) yesnow."),
+            ("Fixed **`foo_bar`** and _see `x`_ now.", "Fixed foo_bar and see x now."),
+            ("#4512 is merged.\nTests pass.", "#4512 is merged."),
+            ("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.", "Ran vp test run a.ts b.ts and echo hi! done once."),
+            ("> ## Summary\n\nAll good.", "All good."),
+            ("####### Seven hashes.\nok.", "####### Seven hashes."),
+            ("我修复了这个错误。测试全部通过。", "我修复了这个错误。"),
+            ("「修正しました。」テストも通ります。", "「修正しました。」"),
+            (#"I set the flag to "on." Tests pass."#, #"I set the flag to "on.""#),
+            ("He asked “Why?” She smiled.", "He asked “Why?”"),
+            ("Renamed it to ‘draft.’ Tests pass.", "Renamed it to ‘draft.’"),
+            (#"Split on "." and "?" only. Tests pass."#, #"Split on "." and "?" only."#),
+            ("Updated src/**/*.ts and src/*/test/*.ts files.", "Updated src/**/*.ts and src/*/test/*.ts files."),
+            ("Lint **/*.ts and **/*.tsx now.", "Lint **/*.ts and **/*.tsx now."),
+            ("Match *.ts,*.tsx and *this*.", "Match *.ts,*.tsx and this."),
+            ("Updated *.ts and *important* files.", "Updated *.ts and important files."),
+            (#"Renamed a*.ts and src\*.{ts,tsx} here."#, #"Renamed a*.ts and src\*.{ts,tsx} here."#),
+            ("*Moved src/*.ts files* today.", "Moved src/*.ts files today."),
+            ("The build is un*break*able and foo*bar* too.", "The build is unbreakable and foobar too."),
+            ("Passed **12**/12 tests in **README**.md.", "Passed 12/12 tests in README.md."),
+            ("***important*** and **.env** changed.", "important and .env changed."),
+            ("已修复**登录问题**。", "已修复登录问题。"),
+            ("Passed **3** of **4** and *a* *b* here.", "Passed 3 of 4 and a b here."),
+            ("## Report\r\n\r\nDeployment succeeded.", "Deployment succeeded."),
+            ("```ts\rcode\r```\rBuild passed.", "Build passed."),
+            ("See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."),
+            ("See [A [`x]`]](one).", "See A [x]]."),
+            (#"See [Review \[draft\] \\ notes](one)."#, #"See Review [draft] \ notes."#),
+            ("See [Review ![draft](draft.png) notes](one).", "See Review draft notes."),
+            (#"See [Review \![draft]](one)."#, "See Review ![draft]."),
+            ("See ![Review [draft](one)](badge).", "See Review draft."),
+            ("See [before ![foo [bar](one)](badge) after](outer).", "See [before foo bar after](outer)."),
+            ("> ```sh\n> printf sample\n> ```\n\nBuild passed.", "Build passed."),
+            ("> > ~~~sh\n> > > ~~~\n> > printf sample\n> > ~~~\n\nBuild passed.", "Build passed."),
+            ("> ```sh\n> printf sample\n\nBuild passed.", "Build passed."),
+            ("> ```sh\n> printf sample\n> ```\n>\n>     code\n> Build passed.", "Build passed."),
+            ("> ```sh\n> printf sample\n> ```\n>Build passed.", "Build passed."),
+            ("> #123 is fixed.\nTests pass.", "#123 is fixed."),
+            ("> |x| is the absolute value of x.\nFallback.", "|x| is the absolute value of x."),
+            ("## Report\n\n    ```\n\nDeployment succeeded.", "Deployment succeeded."),
+            ("````\ncode\n    ````\nmore\n````\nDeployment succeeded.", "Deployment succeeded."),
+            ("   ```ts\r\ncode\r\n   ``` \t\r\n   Deployment succeeded.", "Deployment succeeded."),
+            ("## Summary\n\n    - Nested bullet item.", "Nested bullet item."),
+            ("```json\n{\"ok\": true}\n```\nAll good. Next.", "All good."),
+            ("~~~\nconst x = 1;\n~~~\nDone.", "Done."),
+            ("````md\n```ts\nconst x = 1;\n```\n````\nDone.", "Done."),
+            ("```ts\nconst a = 1;\nStill inside an unclosed fence.", ""),
+            ("```foo``` is an inline code span. Next.", "foo is an inline code span."),
+            ("Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c.", "Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c."),
+            ("Run `__init__`, ``*glob*`` and `[api](url)` now.", "Run __init__, *glob* and [api](url) now."),
+        ]
+        for (text, line) in cases { #expect(WorkflowTimeline.oneLine(text) == line, "\(text)") }
+        let first = "Reproduced on main.", rest = "The fix normalizes line endings before it splits the reply."
+        for gap in ["\n\n", "\r\n\r\n", "\r\r"] { #expect(WorkflowTimeline.saidStart(first + gap + rest, limit: 30) == first) }
+        #expect(WorkflowTimeline.saidStart(String(repeating: "字", count: 8) + "👍🏽" + String(repeating: "字", count: 40), limit: 10)
+                == String(repeating: "字", count: 8) + "…")
+        // A blank line inside fenced code does not end the paragraph.
+        #expect(WorkflowTimeline.saidStart("```\na\n\nb\n```\n\n" + String(repeating: "x", count: 40), limit: 20) == "```\na\n\nb\n```")
+    }
 }

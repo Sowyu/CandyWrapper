@@ -292,7 +292,9 @@ final class UserMessageRowView: TimelineRowView {
             // Automation: the task's title, else the prompt's first line. Agent: the first non-blank line, context links as their labels.
             let summary = automation
                 ? item.ui.foldTitle ?? Self.firstLine(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                : Self.foldSummary(ComposerInlineTokens.contextLabels(text))
+                // File links read as their file names (TimelineUserMessageRow.tsx at 6347, #45981).
+                : ComposerInlineTokens.fileLinksToPlainText(Self.foldSummary(ComposerInlineTokens.contextLabels(text)))
+                    .trimmingCharacters(in: .whitespaces)
             foldHeader.configure(automation: automation, label: label, summary: summary, expanded: item.ui.messageExpanded)
             openLink.configure(automation: automation)
         }

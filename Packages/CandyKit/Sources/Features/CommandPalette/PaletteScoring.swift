@@ -509,31 +509,96 @@ public enum PaletteScoring {
     /// in a message, a line break and its indentation. The server's index reads only hits that close.
     static let exactPhraseGap = 16
 
-    /// `wordsTogether`: an exact pattern leaves word boundaries to `findExactPhrase`.
+    /// JavaScript's `[^\S\n]`: whitespace on one line.
+    static let jsLineSpace = jsSpace.replacing("\\n", with: "")
+    /// `WITHIN_PARAGRAPH_GAP` and `NO_BLANK_LINE` (paletteSearch.ts at 6347, #52366): find in thread searches each
+    /// paragraph apart, so a phrase never spans a blank line.
+    static let withinParagraphGap = "(?=\(jsSpace))\(jsLineSpace)*(?:\\n\(jsLineSpace)*)?"
+    static let noBlankLine = "(?!\(jsLineSpace)*\\n\(jsLineSpace)*\\n)"
+
+    /// `wordsTogether`: an exact pattern leaves word boundaries to `findPhrase`.
     static func wordsTogether(_ words: [String], exact: Bool) -> NSRegularExpression? {
-        guard words.count > 1 else { return nil }
+        guard words.count > 1, !words.contains(where: \.isEmpty) else { return nil }
         let escaped = words.map { NSRegularExpression.escapedPattern(for: $0) }
-        if exact { return try? NSRegularExpression(pattern: escaped.joined(separator: "\(jsSpace){1,\(exactPhraseGap)}"), options: [.caseInsensitive]) }
-        let body = escaped.joined(separator: "\(jsSpace)+")
+        if exact {
+            return try? NSRegularExpression(pattern: escaped.joined(separator: "\(noBlankLine)\(jsSpace){1,\(exactPhraseGap)}"), options: [.caseInsensitive])
+        }
+        let body = escaped.joined(separator: withinParagraphGap)
         return try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\(body)(?![\\p{L}\\p{N}])", options: [.caseInsensitive])
     }
 
-    /// `messagePhrase`: the query's words side by side as whole words, whatever whitespace is between them and
-    /// ignoring case; nil for a single word. An exact query allows `exactPhraseGap` of whitespace between two
-    /// words, and its pattern also matches inside longer words.
-    public static func messagePhrase(_ query: String) -> NSRegularExpression? {
+    /// `messagePhraseFinder` (paletteSearch.ts at 6347): finds the query's words side by side as whole words in a
+    /// text, ignoring case and accents, given the text, it lowercased in place, and it folded in place; nil for a
+    /// single word. An exact query allows `exactPhraseGap` of whitespace between two words.
+    static func messagePhraseFinder(_ query: String) -> (Units, Units, () -> Units) -> SearchRange? {
         let tokens = messageSearchTokens(query)
-        return wordsTogether(tokens.words, exact: tokens.exact)
+        let phrase = wordsTogether(tokens.words, exact: tokens.exact)
+        // Accents typed or left out still read as written together: "cafe open" in "Café open".
+        let foldedPhrase = wordsTogether(tokens.words.map { string(foldInPlace($0)).unicodeScalars.filter { !isMark($0) }.map(String.init).joined() },
+                                         exact: tokens.exact)
+        let queryNonAscii = hasNonASCII(query)
+        // Apostrophes are straight in the query, and straightening keeps offsets.
+        let straight = { (u: Units) in replacing(curlyApostrophes, in: string(u), with: "'") }
+        return { text, plain, folded in
+            if let phrase, let found = findPhrase(text, straight(plain), phrase) { return found }
+            guard let foldedPhrase, queryNonAscii || text.contains(where: { $0 >= 0x80 }) else { return nil }
+            return findPhrase(text, straight(folded()), foldedPhrase)
+        }
     }
 
-    /// `findExactPhrase` (paletteSearch.ts:641-657 at 5258): where an exact phrase sits in `text` at or after
-    /// `from` as whole words, by the rule single words follow. `searched` is `text` folded in place.
-    static func findExactPhrase(_ text: Units, _ searched: String, _ pattern: NSRegularExpression, from: Int = 0) -> SearchRange? {
+    /// `findMessagePhrase`: where the query's words are written together in `text`, as message search reads them.
+    public static func findMessagePhrase(_ text: String, query: String) -> SearchRange? {
+        let source = Units(text.utf16), lower = text.lowercased()
+        // "İ" lowercases to two units, which would shift every offset after it.
+        let plain = lower.utf16.count == source.count ? Units(lower.utf16) : foldInPlace(text)
+        return messagePhraseFinder(query)(source, plain) { foldInPlace(text) }
+    }
+
+    static let fenceLine = try! NSRegularExpression(pattern: "^ {0,3}(`{3,}|~{3,})")
+    static let headingLine = try! NSRegularExpression(pattern: "^ {0,3}#{1,6}(?:\(jsSpace)|$)")
+
+    /// `headingLineEnds` (paletteSearch.ts at 6347, #52366): where the Markdown headings outside fenced code
+    /// end. A heading renders as its own block, so a phrase cannot run from it into the next line.
+    static func headingLineEnds(_ text: Units) -> Set<Int> {
+        var ends = Set<Int>()
+        // The open fence's marker, empty outside fenced code.
+        var fence: Units = []
+        var start = 0
+        for line in text.split(separator: 0x0A, omittingEmptySubsequences: false) {
+            let s = string(line), range = NSRange(location: 0, length: line.count)
+            let opener = fenceLine.firstMatch(in: s, range: range).map { Units((s as NSString).substring(with: $0.range(at: 1)).utf16) }
+            if !fence.isEmpty {
+                if let opener, opener[0] == fence[0], opener.count >= fence.count { fence = [] }
+            } else if let opener {
+                fence = opener
+            } else if headingLine.firstMatch(in: s, range: range) != nil {
+                ends.insert(start + line.count)
+            }
+            start += line.count + 1
+        }
+        return ends
+    }
+
+    /// `findPhrase` (paletteSearch.ts at 6347): where a phrase sits in `text` at or after `from` as whole words,
+    /// by the rule single words follow, and not across the end of a heading. `searched` is `text` folded in place.
+    static func findPhrase(_ text: Units, _ searched: String, _ pattern: NSRegularExpression, from: Int = 0) -> SearchRange? {
         let length = (searched as NSString).length
         var at = from
+        var headingEnds: Set<Int>?
+        func crossesHeading(_ start: Int, _ end: Int) -> Bool {
+            var i = start
+            while i < end {
+                if text[i] == 0x0A {
+                    if headingEnds == nil { headingEnds = headingLineEnds(text) }
+                    if headingEnds!.contains(i) { return true }
+                }
+                i += 1
+            }
+            return false
+        }
         while at <= length, let match = pattern.firstMatch(in: searched, range: NSRange(location: at, length: length - at)) {
             let start = match.range.location, end = NSMaxRange(match.range)
-            if startsWordAt(text, start) && endsWordAt(text, end) { return SearchRange(start: start, end: end) }
+            if startsWordAt(text, start) && endsWordAt(text, end) && !crossesHeading(start, end) { return SearchRange(start: start, end: end) }
             // A whole character on: from an emoji's second half the pattern finds this match again.
             at = start + (start < text.count && UTF16.isLeadSurrogate(text[start]) ? 2 : 1)
         }
@@ -621,11 +686,7 @@ public enum PaletteScoring {
              // Too short to search, so it only narrows.
              grades: split.long.contains(token))
         }
-        let phrase = messagePhrase(query)
-        // Accents typed or left out still read as written together: "cafe open" in "Café open".
-        let foldedPhrase = wordsTogether(split.words.map { string(foldInPlace($0)).unicodeScalars.filter { !isMark($0) }.map(String.init).joined() },
-                                         exact: split.exact)
-        let queryNonAscii = hasNonASCII(query)
+        let phrase = messagePhraseFinder(query)
         return { text in
             let source = Units(text.utf16)
             let lower = text.lowercased()
@@ -646,18 +707,12 @@ public enum PaletteScoring {
                 if t.grades { quality = min(quality, found.quality) }
                 positions.append(found.at)
             }
-            // Written together as typed: the snippet starts there. Straightening apostrophes keeps offsets.
-            let straight = { (u: Units) in replacing(curlyApostrophes, in: string(u), with: "'") }
-            let phraseAt = { (pattern: NSRegularExpression?, searched: String) -> Int? in
-                guard let pattern else { return nil }
-                return split.exact ? findExactPhrase(source, searched, pattern)?.start : firstMatch(pattern, searched)
-            }
-            var together = phraseAt(phrase, straight(plain))
-            if together == nil, queryNonAscii || hasNonASCII(text) {
+            // Written together as typed: the snippet starts there.
+            let together = phrase(source, plain) {
                 if folded == nil { folded = foldInPlace(text) }
-                together = phraseAt(foldedPhrase, straight(folded!))
+                return folded!
             }
-            if let together { return MessageMatch(quality: quality + messagePhraseBonus, offset: together) }
+            if let together { return MessageMatch(quality: quality + messagePhraseBonus, offset: together.start) }
             // An exact query matches only written together; a single word must be whole (paletteSearch.ts:780).
             if split.exact && (split.words.count > 1 || quality < 1) { return nil }
             // Else the shortest stretch that holds every word.
@@ -696,10 +751,10 @@ public enum PaletteScoring {
         if split.exact, let phrase = wordsTogether(split.words.map { string(foldInPlace($0)) }, exact: true) {
             let source = Units(text.utf16), searched = string(foldInPlace(text))
             var ranges: [SearchRange] = []
-            var found = findExactPhrase(source, searched, phrase)
+            var found = findPhrase(source, searched, phrase)
             while let range = found {
                 ranges.append(range)
-                found = findExactPhrase(source, searched, phrase, from: range.end)
+                found = findPhrase(source, searched, phrase, from: range.end)
             }
             return ranges
         }
@@ -737,16 +792,16 @@ public enum PaletteScoring {
     /// whole word first ("Café", not "Cafe" in "Cafeteria").
     /// At 6347 (threadFindStore.ts:244-283): the longest word the snippet shows (#53011), and among its hits a whole
     /// word, then a word start, then any (#52263, #51611).
-    // ponytail: no `quality` gate for phrases across paragraphs (#52366) or `near` context; add them with the field
-    public static func findQuery(snippet: String, query: String) -> String {
+    /// The snippet collapses paragraph breaks, which find does not search across, so the words count as written
+    /// together only when the server's `quality` says so (#52366).
+    // ponytail: no `near` context; add it with the field
+    public static func findQuery(snippet: String, query: String, quality: Double? = nil) -> String {
         let ns = snippet as NSString
         func text(_ r: SearchRange) -> String { ns.substring(with: NSRange(location: r.start, length: r.end - r.start)) }
         // An exact query finds its words as the snippet writes them together (threadFindStore.ts:192-195 at 5258).
         if isExactQuery(query), let range = findSearchTokenRanges(snippet, query: query).first { return text(range) }
-        let straight = replacing(curlyApostrophes, in: snippet, with: "'")
-        if let phrase = messagePhrase(query),
-           let together = phrase.firstMatch(in: straight, range: NSRange(location: 0, length: (straight as NSString).length)) {
-            return ns.substring(with: together.range)
+        if quality.map({ $0 >= 1 + messagePhraseBonus }) ?? true, let together = findMessagePhrase(snippet, query: query) {
+            return text(together)
         }
         let long = messageSearchTokens(query).long.enumerated()
             .sorted { $0.element.utf16.count != $1.element.utf16.count ? $0.element.utf16.count > $1.element.utf16.count : $0.offset < $1.offset }

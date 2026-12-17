@@ -243,7 +243,13 @@ final class ThreadLineageRowView: ControlView {
             let t = TooltipController.attach(to: self, text: row.agent == nil ? hint : "")
             if let agent = row.agent {
                 let title = row.title
-                t.content = { SubagentCardHoverView(SubagentCardPresentation(agent: agent, title: title)) }
+                // An app-owned child's own selection is current after a switch (6347, #45314, #45386).
+                let selection = agent.origin == "app_owned" ? row.child?.modelSelection : nil
+                t.content = {
+                    var card = SubagentCardPresentation(agent: agent, title: title)
+                    if let selection { card.model = selection.model }
+                    return SubagentCardHoverView(card)
+                }
             }
             t.placement = PopupPlacement(side: .left, align: .center, sideOffset: 4)
             t.delay = 0.2
@@ -487,8 +493,13 @@ public final class ThreadLineageSectionView: DSView {
             self.list = rowList
             shownLists.insert(group)
             for r in list.prefix(count) {
-                let p = r.agent.flatMap { provider?($0.providerInstanceId) } ?? r.child.flatMap { provider?($0.providerInstanceId.rawValue) }
-                let driver = r.agent?.driver.isEmpty == false ? r.agent?.driver : p?.driver
+                // An app-owned child that switched providers shows its current one (6347 ThreadRelationshipsControl.tsx,
+                // #47015, #45314).
+                let childSelection = r.agent?.origin == "app_owned" ? r.child?.modelSelection : nil
+                let instance = childSelection?.instanceId.rawValue ?? r.agent.flatMap { $0.providerInstanceId.isEmpty ? nil : $0.providerInstanceId }
+                    ?? r.child?.providerInstanceId.rawValue
+                let p = instance.flatMap { provider?($0) }
+                let driver = p?.driver ?? (r.agent?.driver.isEmpty == false ? r.agent?.driver : nil)
                 let stopping: Bool = if case .stop = busy { true } else { false }
                 let open = workflowsOpen.contains(r.threadId)
                 // ThreadRelationshipsControl.tsx:491-495 in 2994: a running Claude workflow the provider owns.

@@ -321,13 +321,14 @@ final class WorkLineView: DSView {
             iconView.isHidden = showsDotGrid || providerIcon != nil
         }
         switch style {
+        // The text takes the readable foreground shade, the icon keeps the status color (TimelineWorkEntryRow.tsx:525-532 at 6347, #34660).
         case .destructive:
             iconView.strokeColor = TL.c(\.destructive)
-            label.base.color = TL.c(\.destructive)
+            label.base.color = TL.c(\.destructiveForeground)
             label.font = TL.font(14, .medium)
         case .warning:
             iconView.strokeColor = TL.c(\.warning)
-            label.base.color = TL.c(\.warning)
+            label.base.color = TL.c(\.warningForeground)
             label.font = TL.font(14, .medium)
         case .tool, .plain:
             iconView.strokeColor = failed ? TL.c(\.toolErrorIcon, 0.4) : WorkIcons.muted

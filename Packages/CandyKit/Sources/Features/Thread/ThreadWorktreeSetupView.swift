@@ -36,8 +36,52 @@ public struct ThreadWorktreeSetupSnapshot: Decodable, Equatable, Sendable {
     public var error: String?
     public struct Script: Decodable, Equatable, Sendable { public var name: String; public var command: String; public var terminalId: String }
     public var setupScript: Script?
+    /// Orders snapshots only within one attempt; sequences restart across attempts (6347 contracts, #47816).
+    public var attemptId: String?
     public var terminalId: String? { setupScript?.terminalId }
     public var agentStarted: Bool { stages.contains { $0.id == "agent" && $0.status == "done" } }
+
+    /// A snapshot the card keeps after the server drops it, until settled activity reaches the projection
+    /// (`HeldWorktreeSetup`, 6347 client-runtime worktreeSetup.ts:58-84).
+    public struct Held: Equatable, Sendable {
+        public var snapshot: ThreadWorktreeSetupSnapshot
+        public var released: Bool
+    }
+
+    /// `holdWorktreeSetupSnapshot`: a nil `latest` is the server saying there is no setup. A held running one is
+    /// then stale (#47540); a finished one stays, released. A newer attempt always wins (#47816).
+    public static func hold(_ held: Held?, _ latest: ThreadWorktreeSetupSnapshot?) -> Held? {
+        guard let latest else {
+            guard let held, held.snapshot.phase != "running" else { return nil }
+            return Held(snapshot: held.snapshot, released: true)
+        }
+        if let held, !held.released, held.snapshot == latest
+            || (held.snapshot.threadId == latest.threadId && held.snapshot.attemptId == latest.attemptId && held.snapshot.sequence > latest.sequence) {
+            return held
+        }
+        return Held(snapshot: latest, released: false)
+    }
+
+    /// `resolveVisibleWorktreeSetup` (worktreeSetup.ts:6-33) without a recorded snapshot: a running setup always
+    /// shows; a finished one hides once a follow-up was sent after it settled, and a clean one hides once a run started.
+    /// `runs` gives each run's status, start, user message and request time; `messages` the user messages sent.
+    public static func visible(_ snapshot: ThreadWorktreeSetupSnapshot?, runs: [(status: String, started: Bool, userMessageId: String?, requestedAtMs: Int64?)],
+                               messages: [(id: String, createdAtMs: Int64?)]) -> ThreadWorktreeSetupSnapshot? {
+        guard let snapshot else { return nil }
+        if snapshot.phase == "running" { return snapshot }
+        var sentAt: [String: Int64] = [:]
+        for m in messages { sentAt[m.id] = m.createdAtMs ?? 0 }
+        // Queued follow-ups live in the queue, not the transcript.
+        for r in runs where r.status == "queued" {
+            if let id = r.userMessageId, sentAt[id] == nil { sentAt[id] = r.requestedAtMs ?? 0 }
+        }
+        if sentAt.count > 1, let latest = sentAt.values.max() {
+            guard let ended = snapshot.endedAt.flatMap(T3Timestamp.parseEpochMs), ended > latest else { return nil }
+        }
+        if snapshot.phase != "done" { return snapshot }
+        if !runs.contains(where: \.started) { return snapshot }
+        return snapshot.stages.contains { $0.status == "failed" } ? snapshot : nil
+    }
 }
 
 // ponytail: setup timing updates on server events, add visible-only elapsed ticks with draft bootstrap controls.

@@ -25,6 +25,13 @@ public enum ThreadGoalPresentation {
         return parts.joined(separator: " · ")
     }
     public static func canResume(_ goal: ProviderGoal) -> Bool { goal.status != .active && goal.status != .complete }
+
+    /// `providerGoalControls` (threadExecution.ts at 6347, #48744): the server rejects every Antigravity goal control
+    /// and Claude's resume. Resume would stop unrelated work, so it waits for the thread to go idle.
+    public static func controls(_ goal: ProviderGoal, driver: String?, busy: Bool) -> (canClear: Bool, canResume: Bool) {
+        let canClear = driver != "antigravity"
+        return (canClear, canClear && driver != "claudeAgent" && !busy && canResume(goal))
+    }
 }
 
 /// UsageLimitRecoveryBanner.tsx:21-79. The server preserves options omitted from this update.

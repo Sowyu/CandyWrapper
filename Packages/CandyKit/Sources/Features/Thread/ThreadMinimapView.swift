@@ -47,7 +47,18 @@ public struct ThreadMinimapItem: Equatable, Sendable {
         }
         // A prompt's citations and context links read as their text before parsing, which would turn a citation
         // into "Assistant quote" (`markdownMinimapPreview`, timelineMinimapItems.ts:101-125 at 4928, #38250).
-        let prompt = plain(ComposerInlineTokens.citationsToPlainText(ComposerInlineTokens.contextLabels(userText)))
+        // Their text is literal, so Markdown sees each as one private-use character (`userMessagePreview` at 6347, #52498).
+        var hidden: [Character: String] = [:]
+        var code: UInt32 = 0xE000
+        func hide(_ literal: String) -> String {
+            while userText.unicodeScalars.contains(where: { $0.value == code }) { code += 1 }
+            let mark = Character(Unicode.Scalar(code)!)
+            code += 1
+            hidden[mark] = literal.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return String(mark)
+        }
+        let marked = plain(ComposerInlineTokens.citationsToPlainText(ComposerInlineTokens.contextLabels(userText, literal: hide), literal: hide))
+        let prompt = hidden.isEmpty ? marked : String(marked.flatMap { hidden[$0] ?? String($0) })
         return (compact(prompt), compact(assistantText.map { plain($0) }))
     }
 
@@ -106,7 +117,11 @@ public final class ThreadMinimapView: DSView, HoverSyncPointerClient {
     private func snapAlpha() { alphaValue = persistentGutter || hovered != nil ? 1 : 0 }
     /// Where turn `i`'s strip sits. T3 centres each strip on `top: i / (n - 1)` of the rail (`-translate-y-1/2`); the
     /// strip stays inside the bounds here, so its centre is 1pt in from each end.
-    private func tickY(_ i: Int) -> CGFloat { CGFloat(i) / CGFloat(max(1, items.count - 1)) * max(0, bounds.height - 2) }
+    /// In a long thread that is the strip turn `i` shares with its neighbours.
+    private func tickY(_ i: Int) -> CGFloat {
+        let marks = Self.markCount(items.count, railHeight: bounds.height)
+        return CGFloat(Self.markIndex(i, items.count, marks)) / CGFloat(max(1, marks - 1)) * max(0, bounds.height - 2)
+    }
     /// Each arrow fades in under its own pointer, not the strip's (`hover:opacity-100` on the arrow, :303-307).
     private var hoveredArrow: ButtonView? { didSet { if hoveredArrow !== oldValue { updateNavigation() } } }
     /// `size="icon-micro" variant="ghost-muted"` with a `size-4 text-foreground/90` chevron (TimelineMinimap.tsx:296-308 at 4928).
@@ -293,16 +308,22 @@ public final class ThreadMinimapView: DSView, HoverSyncPointerClient {
         let redesign = ThemeRuntime.isDither(dark: dark)
         let near = Themed.color(\.mutedForeground, redesign ? 1 : 0.6).cgColor
         let base = Themed.color(\.mutedForeground, redesign ? RedesignTokens.Rail.rest(dark: dark) : 0.25).cgColor
-        for i in items.indices {
-            let distance = hovered.map { abs(i - $0) }
+        // A rail too short for every turn groups neighbours onto one strip, in view when any of them is; the pointer
+        // and keyboard still pick single turns (TimelineMinimap.tsx at 6347, #44000).
+        let marks = Self.markCount(items.count, railHeight: bounds.height)
+        let hoveredMark = hovered.map { Self.markIndex($0, items.count, marks) }
+        var markInView = [Bool](repeating: false, count: marks)
+        for i in inView where items.indices.contains(i) { markInView[Self.markIndex(i, items.count, marks)] = true }
+        for m in 0..<marks {
+            let distance = hoveredMark.map { abs(m - $0) }
             let width = Self.stripWidth(distance: distance, redesign: redesign)
-            let rect = CGRect(x: 0, y: tickY(i), width: width, height: 2)
+            let rect = CGRect(x: 0, y: CGFloat(m) / CGFloat(max(1, marks - 1)) * max(0, bounds.height - 2), width: width, height: 2)
             guard rect.intersects(dirtyRect) else { continue }
             let path = CGPath(roundedRect: rect, cornerWidth: 1, cornerHeight: 1, transform: nil)
             ctx.setFillColor(distance == 0 ? near : base)
             ctx.addPath(path)
             ctx.fillPath()
-            if inView.contains(i) {
+            if markInView[m] {
                 ctx.setFillColor(current)
                 ctx.addPath(path)
                 ctx.fillPath()
@@ -317,6 +338,18 @@ extension ThreadMinimapView {
     static func stripWidth(distance: Int?, redesign: Bool) -> CGFloat {
         let steps: [CGFloat] = redesign ? [24, 20, 16, 12] : [24, 16, 10, 8]
         return steps[min(3, distance ?? 3)]
+    }
+
+    /// `resolveTimelineMinimapMarkCount` (MessagesTimeline.logic.ts at 6347): the strips that fit the rail. Strips are
+    /// 2pt tall, so centres 4pt apart or closer would merge into one bar.
+    static func markCount(_ itemCount: Int, railHeight: CGFloat) -> Int {
+        guard railHeight > 0 else { return itemCount }
+        return min(itemCount, max(2, Int((railHeight / 5).rounded(.down)) + 1))
+    }
+
+    /// `resolveTimelineMinimapMarkIndex`: the strip nearest the item's own place on the rail.
+    static func markIndex(_ itemIndex: Int, _ itemCount: Int, _ markCount: Int) -> Int {
+        markCount >= itemCount ? itemIndex : Int((Double(itemIndex) / Double(itemCount - 1) * Double(markCount - 1)).rounded())
     }
 }
 

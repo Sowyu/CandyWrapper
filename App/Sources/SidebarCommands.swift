@@ -711,7 +711,14 @@ final class SidebarCommands {
                 guard let self else { return }
                 let title = "Failed to undo settle"
                 // A settle still waiting to sync is undone on this device alone, pin and snooze included.
-                if self.environments.cancelWaitingTriage(id, type: "settle") { return }
+                if self.environments.cancelWaitingTriage(id, type: "settle") {
+                    // The cancelled settle replaced a snooze queued on this device, so that one is queued again
+                    // (`restoresAfterDeviceCancel`, threadUndo.ts at 6347, #44035).
+                    if let snoozedUntil, self.shell(id)?.snoozedUntil != snoozedUntil {
+                        _ = await self.attempt(title, { try await self.environments.dispatchTriage(id, .snooze(until: snoozedUntil.raw)) })
+                    }
+                    return
+                }
                 guard await self.attempt(title, { try await self.environments.dispatch(id, ThreadCommands.unsettle(id.localId), optimistic: .unsettle) }) else { return }
                 // Settling clears the manual Active position too, pinned or not. The server rejects an Active
                 // reorder while pinned, so it goes before the pin (threadUndo.ts at 6347, #50606).
@@ -1363,6 +1370,7 @@ final class SidebarCommands {
         let dialog = ThreadWorkspaceDialog(mode: mode, thread: thread, projects: projects,
                                            scratchRoot: threads.composer.config(env)?.scratchWorkspaceRoot, preselected: preselected)
         let host = ModalHost.present(dialog, in: window)
+        host.thread = thread.id
         workspaceHost = host
         host.onDismiss = { [weak self, weak host] in if self?.workspaceHost === host { self?.workspaceHost = nil } }
         dialog.onCancel = { [weak host] in host?.close() }
