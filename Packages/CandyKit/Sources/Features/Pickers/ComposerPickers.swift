@@ -180,6 +180,8 @@ public final class ComposerPickers {
                               model: true, badge: ProviderBadge.make(e, in: context.catalog, size: .small, overhang: 2, ring: Themed.color(\.contrastInput)))
         }
         modelButton.icon = glyph
+        // The tab sits beside the logo and pushes the label over (061c2f5bc0, ProviderModelPicker.tsx `h-4`).
+        modelButton.iconTrailingRoom = ProviderIcon.trailingRoom(glyph)
         modelButton.setTooltip(spoken ? nil : current.triggerLabel, shortcut: "⇧⌘M")
         traitsButton.icon = IconView(name: spoken ? .gauge : .brain, size: 16)
         traitsButton.title = label

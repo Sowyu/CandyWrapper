@@ -195,9 +195,8 @@ final class ModelPickerView: DSView, PickerPopupBody, HoverSyncPointerClient {
         if railButtons.map(\.entryId) != visible.map(\.id) {
             railButtons.forEach { $0.removeFromSuperview() }
             railButtons = visible.map { e in
-                // ModelPickerSidebar.tsx:161, 196-216: `size-6` box, `h-3` badge only with an accent.
-                let badge = ProviderBadge.make(e, in: catalog, size: ProviderBadge.accent(e) != nil ? .small : .regular,
-                                               overhang: 2, ring: Themed.color(\.muted, 0.3))
+                // ModelPickerSidebar.tsx at 6360: a `size-6` box with the default size's tab on its corner (#35777).
+                let badge = ProviderBadge.make(e, in: catalog, size: .regular, overhang: 2, ring: Themed.color(\.muted, 0.3), placement: .overlap)
                 let b = RailButtonView(kind: .instance(e), badge: ComposerDesign.uses3814(dark: effectiveAppearance.isDark) ? nil : badge)
                 b.onPress = { [weak self] in self?.selectRail(.instance(e.id)) }
                 addSubview(b)
@@ -1222,7 +1221,7 @@ final class ModelRowView: DSView {
         var x: CGFloat = 8
         if let providerIcon {
             providerIcon.frame = NSRect(x: x, y: (modern ? 27.25 : 24.5) + (16.5 - 12) / 2, width: 12, height: 12)
-            x += 12 + 6
+            x += 12 + ProviderIcon.trailingRoom(providerIcon) + 6
         }
         secondary.frame = NSRect(x: x, y: modern ? 27.25 : 24.5, width: max(0, bounds.width - x - 8 - trailing), height: 16.5)
         // `icon-xs` star button with `-mr-1`; the legacy chevron sits at the end of the content box.
@@ -1268,7 +1267,8 @@ final class ModelRowView: DSView {
         var x: CGFloat = 8
         if let providerIcon {
             providerIcon.frame = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-            x += 16 + 8
+            // An inline account tab takes its own room beside the logo (061c2f5bc0, ModelListRow.tsx `h-4`).
+            x += 16 + ProviderIcon.trailingRoom(providerIcon) + 8
         }
         let checkW: CGFloat = check == nil ? 0 : 8 + 14
         let fixed = checkW + Self.newBadgeWidth(newBadge, name: name.textWidth, room: right - x - checkW)
@@ -1316,7 +1316,7 @@ final class ModelRowView: DSView {
         var x: CGFloat = 8
         if let providerIcon {
             providerIcon.frame = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-            x += 16 + 10
+            x += 16 + ProviderIcon.trailingRoom(providerIcon) + 10
         }
         let badgeW = Self.newBadgeWidth(newBadge, name: name.textWidth, room: right - x)
         let nameW = max(0, min(ceil(name.textWidth), right - x - badgeW))
@@ -1359,7 +1359,7 @@ final class ModelRowView: DSView {
         var x: CGFloat = 8
         if let providerIcon {
             providerIcon.frame = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-            x += 16 + 10
+            x += 16 + ProviderIcon.trailingRoom(providerIcon) + 10
         }
         let checkW: CGFloat = check == nil ? 0 : 8 + 14
         let fixed = checkW + Self.newBadgeWidth(newBadge, name: name.textWidth, room: right - x - checkW)

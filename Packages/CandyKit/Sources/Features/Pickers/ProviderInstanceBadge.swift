@@ -3,29 +3,62 @@ import DesignSystem
 import T3Protocol
 import T3Store
 
-/// `ProviderInstanceIcon`'s account badge (chat/ProviderInstanceIcon.tsx:126-141): a round chip at the
-/// icon's bottom right with the instance's initials, filled with its accent color (white text) or
-/// `card` (`muted-foreground` text), a 1px ring in the surface color behind it and `shadow-sm`.
+/// `ProviderInstanceIcon`'s account tab (chat/ProviderInstanceIcon.tsx:135-178 at 6360, #35777, #57299): a rounded
+/// tab with the instance's initials in bold, filled with its accent color or a 10% (24% dark) foreground mix, and a
+/// 1.5pt ring in the surface color. A compact logo sets the tab beside it; a regular one sets it on its corner.
 public struct ProviderBadge: Equatable {
     enum Size: Equatable {
-        /// `h-3 min-w-3 px-0.5 text-5xs`.
+        /// `size="compact"`: a 14-16pt logo.
         case small
-        /// The default `h-3.5 min-w-3.5 px-0.5 text-4xs`.
+        /// The default size, a 20pt logo or larger.
         case regular
         /// `h-2 min-w-2 px-0` with `badgeContent="none"`: the accent dot.
         case dot
-        var height: CGFloat { switch self { case .small: 12; case .regular: 14; case .dot: 8 } }
-        var fontSize: CGFloat { self == .small ? 7 : 8 }
+        /// `providerInstanceTabMetrics` (providerInstanceDisplay.ts:144-160 at 6360).
+        var height: CGFloat { switch self { case .small: 12; case .regular: 13; case .dot: 8 } }
+        var fontSize: CGFloat { self == .regular ? 10 : 9 }
+        var padding: CGFloat { self == .small ? 2.5 : 3 }
     }
+
+    /// `badgePlacement`.
+    enum Placement: Equatable {
+        /// On the logo's corner, inside its slot: `right: -2, bottom: -4`.
+        case overlap
+        /// Beside the logo, taking its own room: `margin-left: -4, margin-bottom: -3`, so `trailingRoom` after it.
+        case inline
+        /// Hung outside a round avatar slot at a fixed 22pt width.
+        case corner
+    }
+
+    static let tabOverlap: CGFloat = 4, tabDrop: CGFloat = 3, tabRing: CGFloat = 1.5, cornerWidth: CGFloat = 22, radius: CGFloat = 4
 
     var initials: String
     /// `#rrggbb` (`normalizeProviderAccentColor`), else nil.
     var accent: String?
     var size: Size
-    /// How far the badge's right and bottom edges sit outside the glyph's box.
+    /// How far the accent dot's right and bottom edges sit outside the glyph's box.
     var overhang: CGFloat
     /// `indicatorBackground`, the ring's color.
     var ring: NSColor
+    /// Compact logos default to `inline` (ProviderInstanceIcon.tsx:138).
+    var placement: Placement
+
+    init(initials: String, accent: String?, size: Size, overhang: CGFloat, ring: NSColor, placement: Placement? = nil) {
+        self.initials = initials; self.accent = accent; self.size = size; self.overhang = overhang; self.ring = ring
+        self.placement = placement ?? (size == .regular ? .overlap : .inline)
+    }
+
+    /// `providerAccentForegroundColor` (providerInstanceDisplay.ts:128-138): black or white, whichever contrasts more.
+    static func accentForeground(_ hex: String) -> NSColor {
+        let bytes = Array(hex.utf8.dropFirst())
+        guard bytes.count == 6 else { return .white }
+        func channel(_ i: Int) -> Double {
+            let v = Double(Int(String(decoding: bytes[i..<i + 2], as: UTF8.self), radix: 16) ?? 0) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+        return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? .black : .white
+    }
 
     /// `shouldShowInstanceBadge` (client-runtime providerInstanceDisplay.ts:79-104): an accent color, or
     /// another instance of the same driver in the catalog.
@@ -80,9 +113,11 @@ public struct ProviderBadge: Equatable {
 
     /// The badge for `entry` when it shows one. `small` follows the call site's `h-3` class; some
     /// sites apply it only with an accent (ModelPickerSidebar.tsx:215).
-    static func make(_ entry: ProviderInstanceEntry, in catalog: ProviderCatalog, size: Size, overhang: CGFloat, ring: NSColor) -> ProviderBadge? {
+    static func make(_ entry: ProviderInstanceEntry, in catalog: ProviderCatalog, size: Size, overhang: CGFloat, ring: NSColor,
+                     placement: Placement? = nil) -> ProviderBadge? {
         guard shows(entry, in: catalog) else { return nil }
-        return ProviderBadge(initials: initials(entry, in: catalog.entries), accent: accent(entry), size: size, overhang: overhang, ring: ring)
+        return ProviderBadge(initials: initials(entry, in: catalog.entries), accent: accent(entry), size: size, overhang: overhang, ring: ring,
+                             placement: placement)
     }
 }
 
@@ -175,57 +210,116 @@ final class ProviderBadgedIconView: NSView {
         set { badgeView.badge.ring = newValue }
     }
 
+    /// The width an inline tab adds after the glyph's box; the row moves what follows by this much.
+    var trailingRoom: CGFloat {
+        guard badgeView.badge.size != .dot, badgeView.badge.placement == .inline else { return 0 }
+        return max(0, badgeView.tabWidth - ProviderBadge.tabOverlap)
+    }
+
     override func layout() {
         super.layout()
         glyph.frame = bounds
         let s = badgeView.intrinsicContentSize
-        let o = badgeView.badge.overhang
-        badgeView.frame = NSRect(x: bounds.maxX + o - s.width, y: bounds.maxY + o - s.height, width: s.width, height: s.height)
+        let badge = badgeView.badge
+        guard badge.size != .dot else {
+            let o = badge.overhang
+            badgeView.frame = NSRect(x: bounds.maxX + o - s.width, y: bounds.maxY + o - s.height, width: s.width, height: s.height)
+            return
+        }
+        // The view's frame includes the ring on every side.
+        let r = ProviderBadge.tabRing, w = badgeView.tabWidth, h = badge.size.height
+        let tab: NSRect = switch badge.placement {
+        case .overlap: NSRect(x: bounds.maxX + 2 - w, y: bounds.maxY + 4 - h, width: w, height: h)
+        case .inline, .corner: NSRect(x: bounds.maxX - ProviderBadge.tabOverlap, y: bounds.maxY + ProviderBadge.tabDrop - h, width: w, height: h)
+        }
+        badgeView.frame = tab.insetBy(dx: -r, dy: -r)
     }
 }
 
+extension ProviderIcon {
+    /// Room an inline account tab takes after a provider icon from `make`, 0 for anything else.
+    static func trailingRoom(_ icon: NSView?) -> CGFloat { (icon as? ProviderBadgedIconView)?.trailingRoom ?? 0 }
+}
+
 final class ProviderBadgeView: DSView {
-    var badge: ProviderBadge { didSet { if badge != oldValue { label.text = text; invalidateIntrinsicContentSize(); needsDisplay = true; superview?.needsLayout = true } } }
+    var badge: ProviderBadge { didSet { if badge != oldValue { syncLabel(); invalidateIntrinsicContentSize(); needsDisplay = true; superview?.needsLayout = true } } }
     private let label = LabelView()
+    private let fill = CALayer()
     private var text: String { badge.size == .dot ? "" : badge.initials }
 
     init(_ badge: ProviderBadge) {
         self.badge = badge
         super.init(frame: .zero)
         layer?.masksToBounds = false
-        label.font = DSFont.ui(badge.size.fontSize, weight: .semibold)
-        label.lineHeight = badge.size.fontSize
+        layer?.addSublayer(fill)
         label.alignment = .center
         label.truncates = false
-        label.text = text
         addSubview(label)
+        syncLabel()
+    }
+
+    private func syncLabel() {
+        // `font-bold leading-none tracking-wide` (0.025em).
+        label.font = DSFont.ui(badge.size.fontSize, weight: badge.size == .dot ? .semibold : .bold)
+        label.lineHeight = badge.size.fontSize
+        label.tracking = badge.size == .dot ? 0 : badge.size.fontSize * 0.025
+        label.text = text
+    }
+
+    /// The tab without its ring: the initials and their padding, or the fixed corner width.
+    var tabWidth: CGFloat {
+        if badge.placement == .corner { return ProviderBadge.cornerWidth }
+        return ((label.textWidth + 2 * badge.size.padding) * 2).rounded(.up) / 2
     }
 
     override var intrinsicContentSize: NSSize {
         let h = badge.size.height
         guard badge.size != .dot else { return NSSize(width: h, height: h) }
-        // `min-w-*` with `px-0.5` and the 1px border on each side.
-        return NSSize(width: max(h, ((label.textWidth + 4 + 2) * 2).rounded(.up) / 2), height: h)
+        let r = ProviderBadge.tabRing
+        return NSSize(width: tabWidth + 2 * r, height: h + 2 * r)
     }
 
     override func layout() {
         super.layout()
+        let dot = badge.size == .dot
+        let r = dot ? 0 : ProviderBadge.tabRing
+        let inner = bounds.insetBy(dx: r, dy: r)
         let lh = badge.size.fontSize
-        label.frame = NSRect(x: 0, y: (bounds.height - lh) / 2, width: bounds.width, height: lh)
-        layer?.cornerRadius = bounds.height / 2
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil)
+        label.frame = NSRect(x: inner.minX, y: inner.minY + ((inner.height - lh) / 2).rounded(), width: inner.width, height: lh)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        fill.frame = inner
+        fill.cornerRadius = dot ? inner.height / 2 : ProviderBadge.radius
+        CATransaction.commit()
+        layer?.cornerRadius = dot ? bounds.height / 2 : ProviderBadge.radius + r
+        layer?.shadowPath = dot ? CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil) : nil
     }
 
     override func updateLayer() {
-        let fill = badge.accent.flatMap(PullRequestStyle.hex)
-        layer?.backgroundColor = (fill ?? Themed.color(\.card)).cgColor(in: self)
-        layer?.borderWidth = 1
-        layer?.borderColor = badge.ring.cgColor(in: self)
-        // `shadow-sm`: 0 1px 3px rgb(0 0 0 / 0.1), one layer shadow with a fixed path.
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.1
-        layer?.shadowRadius = 1.5
-        layer?.shadowOffset = CGSize(width: 0, height: 1)
-        label.color = fill != nil ? .white : Themed.color(\.mutedForeground)
+        let accent = badge.accent.flatMap(PullRequestStyle.hex)
+        if badge.size == .dot {
+            // The accent dot keeps `rounded-full border shadow-sm` on `card`.
+            fill.backgroundColor = (accent ?? Themed.color(\.card)).cgColor(in: self)
+            layer?.backgroundColor = nil
+            layer?.borderWidth = 1
+            layer?.borderColor = badge.ring.cgColor(in: self)
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.1
+            layer?.shadowRadius = 1.5
+            layer?.shadowOffset = CGSize(width: 0, height: 1)
+            return
+        }
+        // `box-shadow: 0 0 0 1.5px <ring>` is the outer layer; the fill sits inside it.
+        layer?.borderWidth = 0
+        layer?.shadowOpacity = 0
+        layer?.backgroundColor = badge.ring.cgColor(in: self)
+        // `color-mix(in srgb, var(--foreground) 10% | 24%, var(--background))`.
+        var neutral = Themed.color(\.muted)
+        let dark = effectiveAppearance.isDark
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let fg = Themed.color(\.foreground).usingColorSpace(.sRGB), bg = Themed.color(\.background).usingColorSpace(.sRGB)
+            if let fg, let bg, let mixed = bg.blended(withFraction: dark ? 0.24 : 0.1, of: fg) { neutral = mixed }
+        }
+        fill.backgroundColor = (accent ?? neutral).cgColor(in: self)
+        label.color = badge.accent.map { ProviderBadge.accentForeground($0) } ?? Themed.color(\.foreground)
     }
 }
