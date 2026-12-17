@@ -98,50 +98,6 @@ enum MarkdownFootnotes {
         }
     }
 
-    /// The footnote labels `markdown` defines, first spelling of each (`markdownFootnoteLabels`, 6360
-    /// wordsHast.ts:1792): each candidate is cited in its own paragraph ahead of the text, and kept when that links.
-    static func labels(_ markdown: String) -> [String] {
-        guard markdown.contains("[^") else { return [] }
-        var seen = Set<String>(), labels: [String] = []
-        let ns = markdown as NSString
-        for m in labelCandidate.matches(in: markdown, range: NSRange(location: 0, length: ns.length)) {
-            let label = ns.substring(with: m.range(at: 1))
-            if seen.insert(label.lowercased()).inserted { labels.append(label) }
-        }
-        guard !labels.isEmpty else { return [] }
-        let probe = labels.map { "[^\($0)]" }.joined(separator: "\n\n") + "\n\n"
-        let body = markdown.hasPrefix("\u{FEFF}") ? String(markdown.dropFirst()) : markdown
-        let paragraphs = MarkdownDocument(parsing: probe + body, headingIDs: false).blocks.compactMap { block -> [InlineRun]? in
-            if case .paragraph(let runs) = block { return runs }
-            return nil
-        }.prefix(labels.count)
-        return labels.enumerated().filter { i, _ in
-            i < paragraphs.count && paragraphs[paragraphs.startIndex + i].contains { $0.extras?.sup == true && $0.extras?.footnote == true }
-        }.map(\.element)
-    }
-    private static let labelCandidate = try! NSRegularExpression(pattern: #"\[\^((?:[^\s\\\[\]]|\\.)+)\]:"#)
-
-    /// The labels `markdown` cites among `labels`, in order and once per call (`markdownFootnoteCitations`,
-    /// 6360 wordsHast.ts:1815): each label gets a stub definition ahead of the text, and the parse says which calls link.
-    static func citations(_ markdown: String, labels: [String]) -> [String] {
-        guard !labels.isEmpty, markdown.contains("[^") else { return [] }
-        let stubs = labels.enumerated().map { "[^\($0.element)]: \($0.offset)" }.joined(separator: "\n")
-        var byID: [String: String] = [:]
-        for label in labels where byID["#user-content-fn-\(id(label))"] == nil { byID["#user-content-fn-\(id(label))"] = label }
-        var out: [String] = []
-        for block in MarkdownDocument(parsing: "\(stubs)\n\n<!-- -->\n\n\(markdown)", headingIDs: false).blocks {
-            // Calls inside the notes themselves are not the text's.
-            if case .container(let c) = block, c.kind == .footnotes { continue }
-            _ = mapRuns(block) { runs in
-                for run in runs where run.extras?.sup == true && run.extras?.footnote == true {
-                    if let href = run.link?.absoluteString, let label = byID[href] { out.append(label) }
-                }
-                return runs
-            }
-        }
-        return out
-    }
-
     /// A paragraph of footnote calls and spaces only.
     private static func isSeed(_ runs: [InlineRun]) -> Bool {
         var hasCall = false

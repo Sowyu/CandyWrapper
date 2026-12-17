@@ -3,9 +3,9 @@ import Foundation
 /// A pull request body split around the media it embeds (`splitPullRequestBody`, 6360
 /// client-runtime pullRequestMarkdown.ts:398-622): prose runs stay Markdown, and a line that is only a link to a
 /// video, an image or a host upload, or a `<video>` tag, becomes its own attachment. A `<table>` of only rows and
-/// cells with media in a cell stays one table, each cell split on its own (`mediaTableAt`, #25988).
-/// ponytail: no CommonMark flow parse for list-nested fences or code spans opened on an earlier line; such bodies
-/// keep those lines as prose. Port `markdownFlowLineLookup` if media inside a code span gets lifted.
+/// cells with media in a cell stays one table, each cell split on its own (`mediaTableAt`, #25988). Where a line
+/// scan cannot tell a fence nested in a list or a code span opened on an earlier line, `markdownFlowLineLookup` asks
+/// the CommonMark block scan.
 public enum PullRequestBodySegments {
     public enum Media: String, Sendable { case video, image, unknown }
 
@@ -49,7 +49,10 @@ public enum PullRequestBodySegments {
     private static let htmlAmpersand = re(#"&(?:amp|AMP|#0*38|#[xX]0*26);"#)
     /// `[label](url)` filling the line, with no character references in the destination.
     private static let markdownLink = re(#"^\[((?:[^\[\]\\]|\\.)*)\]\(<?(https?://[^\s)<>]+)>?\)$"#)
-    private static let definition = re(#"^ {0,3}\[[^\]]+\]:[ \t]*\S.*$"#, .anchorsMatchLines)
+    private static let indentedFenceClose = re(#"^[ \t]{4,}(?:`{3,}|~{3,})[ \t]*\r?$"#)
+    private static let tagWithBacktick = re(#"<[A-Za-z/!?][^<>`]*`[^<>]*>"#)
+    /// `CODE_SPAN_MAX_LINES`: how far a code span is followed back and ahead of a media line.
+    static let codeSpanMaxLines = 16
     private static let tableStart = re(#"^\s*<table\b"#, .caseInsensitive)
     private static let tableEnd = re(#"</table>\s*$"#, .caseInsensitive)
     private static let tableOpen = re(#"<table\b"#, .caseInsensitive)
@@ -145,6 +148,12 @@ public enum PullRequestBodySegments {
         }
         let lines = body.replacingOccurrences(of: "\r\n", with: "\u{1}").replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\u{1}", with: "\r\n").components(separatedBy: "\n")
+        // The CommonMark flow of the body, parsed once on first need and only where a line scan cannot tell.
+        var lookup: ((Int) -> MarkdownChunks.FlowLineKind?)?
+        func flow(_ line: Int) -> MarkdownChunks.FlowLineKind? {
+            if lookup == nil { lookup = MarkdownChunks.flowLineLookup(body) }
+            return lookup!(line)
+        }
         var index = 0
         while index < lines.count {
             defer { index += 1 }
@@ -154,26 +163,40 @@ public enum PullRequestBodySegments {
             if let f = openFence, f.itemIndent > 0, !line.trimmingCharacters(in: .whitespaces).isEmpty, indentColumns(line) < f.itemIndent {
                 openFence = nil
             }
+            // In a list item a closer may sit four or more columns in; only the parse can tell.
+            if let f = openFence, !f.flushLeft, test(indentedFenceClose, line), flow(index + 1) == .codeEnd { openFence = nil }
             // Marker positions and lengths are UTF-16 offsets from the match, as T3's `indexOf` and `length` are, so a
             // combining mark after the backticks can never put them out of step with the line.
             let fm = match(fence, line)
             let markerRange = fm?.range(at: 1)
             let markerChar = markerRange.map { (line as NSString).character(at: $0.location) }
             let info = fm.flatMap { group($0, 2, line) } ?? ""
+            let bare = index == 0 && line.hasPrefix("\u{FEFF}") ? String(line.dropFirst()) : line
+            if openFence == nil, let markerRange {
+                // Only a list starting at 1 interrupts a paragraph (#45776), indented code is no fence, and a nested
+                // opener the parse ends on its own line holds nothing after it.
+                let ordered = match(listItem, line).flatMap { group($0, 1, line) }
+                let canBeProse = ordered != nil && ordered != "1"
+                let canBeIndentedCode = test(indentedCode, bare)
+                if canBeProse || canBeIndentedCode || markerRange.location != 0 {
+                    let kind = flow(index + 1)
+                    if canBeProse && (kind == .paragraph || kind == .inlineCode) || canBeIndentedCode && kind == .indentedCode || kind == .codeEnd {
+                        markdown.append(line)
+                        continue
+                    }
+                }
+            }
             // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text.
-            // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` right under prose is text too (#45776).
-            let number = match(listItem, line).flatMap { group($0, 1, line) }.flatMap { Int($0) }
-            let previous = index > 0 ? lines[index - 1] : ""
-            let underProse = !previous.trimmingCharacters(in: .whitespaces).isEmpty && !test(listItem, previous) && !test(fence, previous)
-            let isText = openFence == nil && (markerChar == Self.backtick && info.contains("`") || (number ?? 1) != 1 && underProse)
+            let isText = openFence == nil && markerChar == Self.backtick && info.contains("`")
             if let markerRange, let markerChar, !isText {
                 if let f = openFence {
+                    // An indented line the parse marks as inner code is content, like a tab-indented ``` under a fence.
                     let closes = markerChar == f.char && markerRange.length >= f.length
                         && info.trimmingCharacters(in: .whitespaces).isEmpty && !test(listItem, line)
-                        && !(test(indentedCode, line) && f.flushLeft)
+                        && !(test(indentedCode, line) && (f.flushLeft || flow(index + 1) == .indentedCode))
                         && !(f.itemIndent > 0 && indentColumns(line) > f.itemIndent + 3)
                     if closes { openFence = nil }
-                } else if !test(indentedCode, line) {
+                } else {
                     openFence = Fence(char: markerChar, length: markerRange.length, flushLeft: markerRange.location == 0,
                                       itemIndent: test(listItem, line) ? markerRange.location : 0)
                 }
@@ -182,7 +205,6 @@ public enum PullRequestBodySegments {
             }
             if openFence != nil || test(indentedCode, line) { markdown.append(line); continue }
             if test(commentStart, line) { openComment = !line.contains("-->"); markdown.append(line); continue }
-            let bare = index == 0 && line.hasPrefix("\u{FEFF}") ? String(line.dropFirst()) : line
             if test(preStart, bare) { openPre = !test(preEnd, line); markdown.append(line); continue }
             if !inCell, index > tableScannedThrough, test(tableStart, line) {
                 let table = mediaTable(lines, at: index, attachments: &attachments)
@@ -195,11 +217,19 @@ public enum PullRequestBodySegments {
                 }
             }
             guard attachments < maxAttachments else { markdown.append(line); continue }
-            if let a = attachment(line) {
+            let lifted = attachment(line)
+            let isVideoTag = test(videoStart, line)
+            // Media inside a code span opened on an earlier line is part of the example. Past its budget the parse
+            // says nothing and the line lifts as before.
+            if lifted != nil || isVideoTag, mayStartInCodeSpan(lines, index - markdown.count, index), flow(index + 1) == .inlineCode {
+                markdown.append(line)
+                continue
+            }
+            if let a = lifted {
                 flush(); segments.append(a); attachments += 1
                 continue
             }
-            guard test(videoStart, line) else { markdown.append(line); continue }
+            guard isVideoTag else { markdown.append(line); continue }
             let last = min(index + videoTagMaxLines, lines.count) - 1
             var cursor = index
             while cursor < last, !test(videoClose, lines[cursor]) { cursor += 1 }
@@ -212,6 +242,56 @@ public enum PullRequestBodySegments {
         }
         flush()
         return segments
+    }
+
+    /// `mayStartInCodeSpan`: whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after
+    /// that line starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs them, so a
+    /// paragraph whose code spans all closed costs no parse. Each side looks at most `codeSpanMaxLines` lines.
+    private static func mayStartInCodeSpan(_ lines: [String], _ first: Int, _ index: Int) -> Bool {
+        func isBlank(_ s: String) -> Bool { s.unicodeScalars.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" } }
+        var start = index
+        let earliest = max(first, index - codeSpanMaxLines)
+        while start > earliest, !isBlank(lines[start - 1]) { start -= 1 }
+        let before = lines[start..<index].joined(separator: "\n")
+        guard before.contains("`") else { return false }
+        // Raw HTML, autolinks and link destinations or titles consume their backticks, which the pairing cannot see.
+        if test(tagWithBacktick, before) { return true }
+        let tick = UInt16(UInt8(ascii: "`"))
+        let b = Array(before.utf16)
+        let destination = MarkdownChunks.LinkDestinationScanner(b[...])
+        for i in b.indices.dropLast() where b[i] == UInt16(UInt8(ascii: "]")) && b[i + 1] == UInt16(UInt8(ascii: "(")) {
+            if let link = destination.scan(i + 1), b[(i + 1)..<min(link.end, b.count)].contains(tick) { return true }
+        }
+        var end = index + 1
+        let latest = min(lines.count, end + codeSpanMaxLines)
+        while end < latest, !isBlank(lines[end]) { end += 1 }
+        let text = Array((before + "\n" + lines[index..<end].joined(separator: "\n")).utf16)
+        var runs: [(start: Int, end: Int)] = []
+        var at = 0
+        while at < text.count {
+            guard text[at] == tick else { at += 1; continue }
+            var runEnd = at + 1
+            while runEnd < text.count, text[runEnd] == tick { runEnd += 1 }
+            runs.append((at, runEnd))
+            at = runEnd
+        }
+        // The run closing each: the next of its length, or one shorter when a backslash escapes its first backtick.
+        var closers = [Int?](repeating: nil, count: runs.count)
+        var nearest: [Int: Int] = [:]
+        for run in runs.indices.reversed() {
+            let (s, e) = runs[run]
+            var slashes = 0
+            while s - 1 - slashes >= 0, text[s - 1 - slashes] == UInt16(UInt8(ascii: "\\")) { slashes += 1 }
+            closers[run] = nearest[e - s - slashes % 2]
+            nearest[e - s] = run
+        }
+        var run = 0
+        while run < runs.count, runs[run].start < b.count {
+            guard let closer = closers[run] else { run += 1; continue }
+            if runs[closer].start > b.count { return true }
+            run = closer + 1
+        }
+        return false
     }
 
     /// `mediaTableAt`: the table opening at `start`, through its matching close. `end` is the last line looked at even
@@ -287,9 +367,11 @@ public enum PullRequestBodySegments {
     private static func withDefinitions(_ segments: [Segment], body: String) -> [Segment] {
         let whole = segments.count == 1 && { if case .markdown = segments[0] { true } else { false } }()
         guard !whole, !segments.isEmpty, body.contains("]:") else { return segments }
-        let defs = definition.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { group($0, 0, body) }
+        // The first definition of each label on one line, out of any quote or list it sits in, a label wrapped across
+        // quoted lines included (`markdownReferenceDefinitions`, 63c11eaa96), as the file chunker shares them.
+        let defs = MarkdownChunks.split(body, targetChars: body.utf16.count + 1).definitions
         guard !defs.isEmpty else { return segments }
-        let leading = defs.joined(separator: "\n") + "\n\n"
+        let leading = defs + "\n\n"
         // Tables hold cells of plain segments only, so both walks below go one level deep.
         func users(_ s: [Segment]) -> Int {
             s.reduce(0) { n, s in
