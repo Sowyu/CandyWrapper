@@ -118,9 +118,18 @@ public struct MenuItem {
 public struct MenuSearch {
     public var placeholder: String
     public var filter: @MainActor (String) -> [MenuItem]
-    public init(placeholder: String, filter: @escaping @MainActor (String) -> [MenuItem]) {
-        self.placeholder = placeholder; self.filter = filter
+    /// Runs `filter` again for the current query, for rows that arrive later, like a host's answer.
+    public var reload: MenuSearchReload?
+    public init(placeholder: String, reload: MenuSearchReload? = nil, filter: @escaping @MainActor (String) -> [MenuItem]) {
+        self.placeholder = placeholder; self.reload = reload; self.filter = filter
     }
+}
+
+/// The open menu a `MenuSearch` filters; `run()` does nothing once that menu closes.
+@MainActor public final class MenuSearchReload {
+    weak var popup: MenuPopupView?
+    public init() {}
+    public func run() { popup?.reloadSearch() }
 }
 
 public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSyncPointerClient {
@@ -227,8 +236,17 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
         clip.addSubview(input)
         clip.addSubview(searchIcon)
         searchInput = input
+        search.reload?.popup = self
         styleSearch()
         setItems(search.filter(""))
+    }
+
+    func reloadSearch() {
+        guard let search, let searchInput else { return }
+        let text = searchInput.text
+        setItems(search.filter(text))
+        highlightedIndex = autoHighlight && !text.isEmpty ? selectable.first : nil
+        hostPopup.map { ($0.container.superview as? PopupHost)?.reposition($0) }
     }
 
     public override func viewDidMoveToWindow() {

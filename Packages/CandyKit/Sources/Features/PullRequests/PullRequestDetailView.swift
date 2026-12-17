@@ -165,7 +165,9 @@ public final class PullRequestDetailView: DSView {
     let more = ButtonView(nil, icon: .ellipsis, variant: .ghostMuted, size: .iconXs).menuTrigger()
     private let titleLabel = LabelView("", font: DSFont.ui(16, weight: .semibold))
     private let authorAvatar = PullRequestAvatarView()
+    /// `PullRequestActorLabel` in an `InlineButton` linking the author's profile where the host has one (6360).
     private let authorLogin = LabelView("", font: DSFont.ui(12, weight: .medium))
+    private lazy var authorLink = LabelLinkTarget(authorLogin)
     private let dot = LabelView("·", font: DSFont.ui(12))
     private let updated = LabelView("", font: DSFont.ui(12))
     private let checkoutCommand = LinkLabel()
@@ -294,6 +296,12 @@ public final class PullRequestDetailView: DSView {
     private let condensedAvatar = PullRequestAvatarView()
     private let condensedTime = LabelView("", font: DSFont.ui(12))
     private let condensedBase = LabelView("", font: DSFont.mono(10))
+    /// The base branch's out-of-date warning in each header (6360 PullRequestBaseBranch.tsx, `size-3.5`, `size-3` condensed).
+    private let baseWarning = IconView(name: .triangleAlert, size: 14)
+    private let condensedBaseWarning = IconView(name: .triangleAlert, size: 12)
+    private let baseFreshness = PullRequestBaseFreshnessTrigger()
+    private let condensedBaseFreshness = PullRequestBaseFreshnessTrigger()
+    private var baseBehind: Bool { !baseWarning.isHidden }
     private let condensedArrow = IconView(name: .arrowLeft, size: 12)
     private let condensedHead = LabelView("", font: DSFont.mono(10))
     private let condensedFilesIcon = IconView(name: .fileDiff, size: 12)
@@ -306,6 +314,7 @@ public final class PullRequestDetailView: DSView {
         [repo, numberLink, numberIcon, checkout, more, titleLabel, authorAvatar, authorLogin, dot, updated, checkoutCommand, base, arrow, head,
          filesIcon, files, diffStat, tabs, checksIcon, checksLabel, timelineMeta, orderButton].forEach(headerBox.addSubview)
         for l in [authorLogin, dot, updated, files, checksLabel] { l.lineHeight = 16 }
+        headerBox.addSubview(authorLink)
         timelineMeta.lineHeight = 16
         base.lineHeight = 16; head.lineHeight = 16
         base.truncation = .middle; head.truncation = .middle
@@ -372,6 +381,10 @@ public final class PullRequestDetailView: DSView {
         headerBox.addSubview(threadsButton)
         for v in [condensedNumber, condensedTitle, condensedAvatar, condensedTime, condensedBase, condensedArrow, condensedHead, condensedFiles, condensedFilesIcon, condensedStat] as [NSView] {
             headerBox.addSubview(v)
+        }
+        for v in [baseWarning, condensedBaseWarning, baseFreshness, condensedBaseFreshness] as [NSView] { v.isHidden = true; headerBox.addSubview(v) }
+        for t in [baseFreshness, condensedBaseFreshness] {
+            t.onUpdate = { [weak self] method in self?.onAction?("update-branch", method) }
         }
         condensedNumber.font = DSFont.ui(12, weight: .medium)
         condensedNumber.onClick = { [weak self] in if let d = self?.detail { self?.onOpenURL?(d.url) } }
@@ -499,6 +512,11 @@ public final class PullRequestDetailView: DSView {
         guide.diffLoading = loading || moreLoading
     }
 
+    /// Both sides of a file at the Code tab's scope, for expanding context (`createPullRequestDiffFileContentsLoader`).
+    /// Set again for each pull request and commit, which forgets what was read.
+    public var loadDiffFileContents: DiffListView.FileContentsLoader? { get { code.loadFileContents } set { code.loadFileContents = newValue } }
+    /// An info toast from the Code tab, like a drag that ends off the diff (PullRequestReviewAnnotation.tsx:104).
+    public var onToast: ((String) -> Void)? { get { code.onToast } set { code.onToast = newValue } }
     /// The Code tab wants the next slice.
     public var onLoadMoreDiff: (() -> Void)? { get { code.onLoadMore } set { code.onLoadMore = newValue } }
     /// "Load diff" on a withheld file (#37007).
@@ -575,12 +593,29 @@ public final class PullRequestDetailView: DSView {
             titleLabel.tooltipWhenTruncated()
             authorAvatar.actor = d.author
             authorLogin.text = d.author?.login ?? "ghost"
+            // Only a host with profile pages links the author, and "Open links in" decides where (#43015).
+            let profile = PullRequestDetailLogic.authorProfileURL(d.author, provider: d.provider, repositoryURL: d.url)
+            authorLink.onClick = profile.map { url in { [weak self] in self?.onOpenURL?(url) } }
+            authorLink.setAccessibilityLabel(profile == nil ? nil : "Open \(d.author?.login ?? "ghost")'s profile")
             updated.text = "updated " + TimestampFormat.formatRelativeTimeLabel(d.updatedAt, nowMs: nowMs)
             let command = PullRequestDetailLogic.checkoutCommand(provider: d.provider, number: d.number)
             checkoutCommand.text = command ?? ""
             checkoutCommand.isHidden = command == nil
             checkoutCommand.setTooltip("Copy checkout command")
             base.text = d.baseBranch
+            let freshness = PullRequestDetailLogic.baseFreshness(d)
+            for t in [baseFreshness, condensedBaseFreshness] {
+                t.baseBranch = d.baseBranch
+                t.behindBy = freshness?.behindBy
+                t.methods = freshness?.methods ?? []
+                t.pending = actionPending
+                t.refreshAccessibility()
+                if freshness == nil { t.close() }
+            }
+            for v in [baseWarning, baseFreshness] as [NSView] { v.isHidden = freshness == nil }
+            condensedBaseWarning.isHidden = freshness == nil || !condensed
+            condensedBaseFreshness.isHidden = condensedBaseWarning.isHidden
+            restyleBase()
             head.text = d.headBranch
             files.text = "\(d.changedFiles.formatted()) \(d.changedFiles == 1 ? "file" : "files")"
             diffStat.additions = d.additions
@@ -1383,9 +1418,17 @@ public final class PullRequestDetailView: DSView {
         let condensedRow: [NSView] = [condensedAvatar, condensedTime, condensedBase, condensedArrow, condensedHead, condensedFilesIcon,
                                       condensedFiles, condensedStat]
         for v in condensedRow { v.isHidden = !condensed }
+        condensedBaseWarning.isHidden = !condensed || !baseBehind
+        condensedBaseFreshness.isHidden = condensedBaseWarning.isHidden
+        // Scrolling swaps the headers; the one leaving closes its popover (#48815).
+        baseFreshness.headerHidden = condensed
+        condensedBaseFreshness.headerHidden = !condensed
         var y: CGFloat = 28 + 4
         if condensed {
             for v in fold { v.frame = .zero }
+            baseWarning.frame = .zero
+            baseFreshness.frame = .zero
+            authorLink.frame = .zero
             layoutCondensedRow(y: 28 + 4, width: w)
             y = 28 + Self.condensedRowHeight
         } else {
@@ -1405,6 +1448,7 @@ public final class PullRequestDetailView: DSView {
             var x: CGFloat = 16 + 16 + 6
             let lw = ceil(authorLogin.textWidth) + 1
             authorLogin.frame = NSRect(x: x, y: y + 2, width: lw, height: 16); x += lw + 6
+            authorLink.frame = authorLogin.frame
             dot.frame = NSRect(x: x, y: y + 2, width: ceil(dot.textWidth) + 1, height: 16); x += ceil(dot.textWidth) + 6
             let uw = ceil(updated.textWidth) + 1
             updated.frame = NSRect(x: x, y: y + 2, width: uw, height: 16); x += uw + 8
@@ -1424,8 +1468,13 @@ public final class PullRequestDetailView: DSView {
             filesIcon.frame = NSRect(x: fr - fw - 6 - 14, y: y + 3, width: 14, height: 14)
             fr -= filesBlock + 8
             let branchesWidth = max(0, fr - 16)
-            let baseWidth = min(ceil(base.textWidth) + 1, branchesWidth * 0.4)
-            base.frame = NSRect(x: 16, y: y + 2, width: baseWidth, height: 16)
+            // The warning's trigger is `max-w-[40%]` with the triangle inside it, `gap-1`.
+            let warnWidth: CGFloat = baseBehind ? 4 + 14 : 0
+            let textWidth = max(0, min(ceil(base.textWidth) + 1, branchesWidth * 0.4 - warnWidth))
+            base.frame = NSRect(x: 16, y: y + 2, width: textWidth, height: 16)
+            baseWarning.frame = NSRect(x: 16 + textWidth + 4, y: y + 3, width: 14, height: 14)
+            let baseWidth = textWidth + warnWidth
+            baseFreshness.frame = NSRect(x: 16, y: y, width: baseWidth, height: 20)
             arrow.frame = NSRect(x: 16 + baseWidth + 6, y: y + 3, width: 14, height: 14)
             let hx = arrow.frame.maxX + 6 + 4 // `PullRequestCopyableCode` is `px-1`
             head.frame = NSRect(x: hx, y: y + 2, width: min(ceil(head.textWidth) + 1, max(0, 16 + branchesWidth - hx)), height: 16)
@@ -1464,6 +1513,15 @@ public final class PullRequestDetailView: DSView {
 
     /// The condensed row (`px-4 pb-2 pt-1 text-xs`): avatar and time, a rule, `base ← head` in
     /// `font-mono text-2xs`, then the files and counts in `text-2xs`.
+    /// A base the branch has fallen behind takes `text-warning-foreground`, as its trigger does.
+    private func restyleBase() {
+        let warn = Themed.color(\.warningForeground)
+        base.color = baseBehind ? warn : Themed.color(\.mutedForeground, 0.7)
+        condensedBase.color = baseBehind ? warn : Themed.color(\.mutedForeground, 0.65)
+        baseWarning.strokeColor = warn
+        condensedBaseWarning.strokeColor = warn
+    }
+
     private func layoutCondensedRow(y: CGFloat, width w: CGFloat) {
         condensedAvatar.frame = NSRect(x: 16, y: y, width: 16, height: 16)
         let tw = ceil(condensedTime.textWidth) + 1
@@ -1477,8 +1535,12 @@ public final class PullRequestDetailView: DSView {
         r -= fw + 4 + 12 + 8
         var x = condensedTime.frame.maxX + 8 + 1 + 8
         let room = max(0, r - x)
-        let bw = min(ceil(condensedBase.textWidth) + 1, room * 0.4)
-        condensedBase.frame = NSRect(x: x, y: y + 1, width: bw, height: 14); x += bw + 6
+        let warnWidth: CGFloat = baseBehind ? 4 + 12 : 0
+        let bw = max(0, min(ceil(condensedBase.textWidth) + 1, room * 0.4 - warnWidth))
+        condensedBase.frame = NSRect(x: x, y: y + 1, width: bw, height: 14)
+        condensedBaseWarning.frame = NSRect(x: x + bw + 4, y: y + 2, width: 12, height: 12)
+        condensedBaseFreshness.frame = NSRect(x: x, y: y, width: bw + warnWidth, height: 16)
+        x += bw + warnWidth + 6
         condensedArrow.frame = NSRect(x: x, y: y + 2, width: 12, height: 12); x += 12 + 6
         condensedHead.frame = NSRect(x: x, y: y + 1, width: max(0, min(ceil(condensedHead.textWidth) + 1, r - x)), height: 14)
         condensedRule.frame = CGRect(x: condensedTime.frame.maxX + 8, y: y + 2, width: 1, height: 12)
@@ -1492,13 +1554,13 @@ public final class PullRequestDetailView: DSView {
         dot.color = Themed.color(\.mutedForeground, 0.5)
         for l in [updated, files, checksLabel, timelineMeta] { l.color = Themed.color(\.mutedForeground) }
         checkoutCommand.color = Themed.color(\.mutedForeground)
-        base.color = Themed.color(\.mutedForeground, 0.7)
         head.color = Themed.color(\.mutedForeground, 0.7)
+        restyleBase()
         arrow.strokeColor = Themed.color(\.mutedForeground, 0.42)
         filesIcon.strokeColor = Themed.color(\.mutedForeground)
         condensedTitle.color = Themed.color(\.foreground)
         condensedTime.color = Themed.color(\.mutedForeground)
-        for l in [condensedBase, condensedHead] { l.color = Themed.color(\.mutedForeground, 0.65) }
+        condensedHead.color = Themed.color(\.mutedForeground, 0.65)
         condensedArrow.strokeColor = Themed.color(\.mutedForeground, 0.6)
         condensedFiles.color = Themed.color(\.mutedForeground)
         condensedFilesIcon.strokeColor = Themed.color(\.mutedForeground)
@@ -1515,6 +1577,31 @@ public final class PullRequestDetailView: DSView {
     }
 
     final class HeaderBox: DSView {}
+}
+
+/// A pointer target laid over a label to make it a link (`InlineButton`'s `hover:underline`): the label keeps
+/// drawing itself, so a label with no link renders exactly as before. Hidden while there is no link.
+final class LabelLinkTarget: NSView {
+    weak var label: LabelView?
+    var onClick: (() -> Void)? {
+        didSet { isHidden = onClick == nil; if onClick == nil { label?.isUnderlined = false }; window?.invalidateCursorRects(for: self) }
+    }
+
+    init(_ label: LabelView) {
+        self.label = label
+        super.init(frame: .zero)
+        isHidden = true
+        setAccessibilityRole(.button)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseEntered(with event: NSEvent) { label?.isUnderlined = true }
+    override func mouseExited(with event: NSEvent) { label?.isUnderlined = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() } }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return onClick != nil }
 }
 
 /// A text button that underlines on hover (`underline-offset-2 hover:underline`), with an optional

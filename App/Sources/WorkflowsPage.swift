@@ -531,10 +531,27 @@ final class WorkflowsPageController {
                 guard !Task.isCancelled, let self, self.page.shownRunId == runId else { return }
                 self.page.detail = detail
                 self.page.detailError = nil
+                self.readUnlistedParent(of: detail.run, env: env)
             } catch {
                 guard !Task.isCancelled, let self, self.page.shownRunId == runId else { return }
                 self.page.detailError = Self.message(error)
             }
+        }
+    }
+
+    /// "Part of" for a run whose parent the listing no longer holds: that run is read on its own
+    /// (6360 WorkflowRunFeed.tsx `parentDetail`, #49903). Nothing shows while it loads or if it fails.
+    private func readUnlistedParent(of run: WorkflowRun, env: String) {
+        guard let parentId = run.parentRunId, store.snapshot?.runs.contains(where: { $0.runId == parentId }) != true else {
+            page.unlistedParent = nil
+            return
+        }
+        guard page.unlistedParent?.runId != parentId, let supervisor = environments.session(env)?.supervisor else { return }
+        Task { [weak self] in
+            guard let json = try? await supervisor.request(WorkflowsRPC.get, payload: WorkflowsRPC.runInput(parentId)),
+                  let parent = try? JSONDecoder().decode(WorkflowRunDetail.self, from: JSONEncoder().encode(json)),
+                  let self, self.page.shownRunId == run.runId else { return }
+            self.page.unlistedParent = parent.run
         }
     }
 

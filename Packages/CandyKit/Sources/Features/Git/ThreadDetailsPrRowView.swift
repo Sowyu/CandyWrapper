@@ -17,6 +17,26 @@ public final class DetailsMetaControl: ControlView {
     public var text = "" { didSet { label.text = text; invalidateIntrinsicContentSize(); needsLayout = true } }
     /// The `icon` part: a 24pt square around the icon (the watch eye).
     public var isIconPart = false { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
+    /// The `checks` part (ThreadDetailsControl.tsx at 6360, #53571): `h-5 ps-2 font-normal`, the label
+    /// truncating in the width it gets.
+    public var isChecksPart = false {
+        didSet { label.font = TL.tabular(12, isChecksPart ? .regular : .medium); invalidateIntrinsicContentSize(); needsLayout = true }
+    }
+    /// `PullRequestCheckStatusIcon status="pending"`: a spinner in this color in place of the icon.
+    public var spinnerColor: NSColor? {
+        didSet {
+            spinner?.removeFromSuperview(); spinner = nil
+            if let spinnerColor {
+                let s = SpinnerView(size: .sm)
+                s.color = spinnerColor
+                addSubview(s)
+                spinner = s
+            }
+            iconView?.isHidden = spinner != nil
+            needsLayout = true
+        }
+    }
+    private var spinner: SpinnerView?
     private let label = LabelView("", font: TL.tabular(12, .medium))
     private var iconView: IconView?
     private var hoverIconView: IconView?
@@ -57,7 +77,8 @@ public final class DetailsMetaControl: ControlView {
 
     public override var intrinsicContentSize: NSSize {
         if isIconPart { return NSSize(width: 24, height: 24) }
-        var w: CGFloat = 6 + (text.isEmpty ? 0 : ceil(label.textWidth)) + 6
+        var w: CGFloat = (isChecksPart ? 8 : 6) + (text.isEmpty ? 0 : ceil(label.textWidth)) + 6
+        if isChecksPart { return NSSize(width: w + 14 + (text.isEmpty ? 0 : 4), height: 20) }
         if icon != nil { w += 14 + (text.isEmpty ? 0 : 4) }
         if suffix != nil { w += 4 + 12 }
         return NSSize(width: w, height: ThreadDesign.uses3814(dark: effectiveAppearance.isDark) && tone != .muted ? 20 : 24)
@@ -72,13 +93,15 @@ public final class DetailsMetaControl: ControlView {
             hoverIconView?.frame = r
             return
         }
-        var x: CGFloat = 6
-        if let iconView {
-            iconView.frame = NSRect(x: x, y: (bounds.height - 14) / 2, width: 14, height: 14)
-            hoverIconView?.frame = iconView.frame
+        var x: CGFloat = isChecksPart ? 8 : 6
+        if iconView != nil || spinner != nil {
+            let r = NSRect(x: x, y: (bounds.height - 14) / 2, width: 14, height: 14)
+            iconView?.frame = r
+            hoverIconView?.frame = r
+            spinner?.frame = r
             x += 14 + 4
         }
-        let w = ceil(label.textWidth)
+        let w = isChecksPart ? max(0, min(ceil(label.textWidth), bounds.width - 6 - x)) : ceil(label.textWidth)
         label.frame = NSRect(x: x, y: (bounds.height - 16) / 2, width: w, height: 16)
         x += w + 4
         suffixView?.frame = NSRect(x: x, y: (bounds.height - 12) / 2, width: 12, height: 12)
@@ -100,7 +123,7 @@ public final class DetailsMetaControl: ControlView {
         iconView?.strokeColor = iconColor ?? color
         hoverIconView?.strokeColor = iconColor ?? color
         suffixView?.strokeColor = color
-        iconView?.isHidden = hoverIcon != nil && hovered
+        iconView?.isHidden = spinner != nil || (hoverIcon != nil && hovered)
         hoverIconView?.isHidden = !hovered
         var box = BoxStyle()
         box.radius = 6
@@ -117,9 +140,9 @@ public final class DetailsMetaControl: ControlView {
 /// first row and a second line carries the number, the checks, the watch eye and one action, aligned
 /// with the title text (`-mt-1 h-6 ps-9 pe-1 gap-0.5`); `pb-2` keeps stacked pull requests apart.
 public final class ThreadDetailsPrRowView: DSView {
-    public static var height: CGFloat { ThreadDesign.uses3814 ? 32 + 20 + 6 : 32 - 4 + 24 + 8 }
+    public static var height: CGFloat { 32 - 4 + 24 + 8 }
     public func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        ThreadDesign.uses3814(dark: effectiveAppearance.isDark) ? open.preferredHeight(forWidth: width) + 20 + 6 : Self.height
+        ThreadDesign.uses3814(dark: effectiveAppearance.isDark) ? modernLayout(width).height : Self.height
     }
     public let open = DetailsRowControl(kind: .row)
     private let number = LabelView("", font: TL.tabular(12))
@@ -129,7 +152,8 @@ public final class ThreadDetailsPrRowView: DSView {
 
     public init() {
         super.init(frame: .zero)
-        open.wrapsText = true
+        open.wrapsText = !ThreadDesign.uses3814
+        checks.isChecksPart = ThreadDesign.uses3814
         number.lineHeight = 16
         watch.isIconPart = true
         watch.icon = IconName.eye.definition
@@ -141,12 +165,61 @@ public final class ThreadDetailsPrRowView: DSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// The second line's `#n`.
-    public var numberText = "" { didSet { number.text = numberText; needsLayout = true } }
+    /// `#n`: before the title in the 6360 heading, on the second line in Redesign.
+    public var numberText = "" { didSet { number.text = numberText; applyTitle() } }
+    public var title = "" { didSet { applyTitle() } }
+
+    private func applyTitle() {
+        let modern = ThreadDesign.uses3814(dark: effectiveAppearance.isDark)
+        open.wrapsText = !modern
+        checks.isChecksPart = modern
+        open.text = modern ? "\(numberText) \(title)" : title
+        needsLayout = true
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTitle()
+    }
+
+    /// The 6360 row (ThreadDetailsPrRow.tsx:589-620, #53571): `flex min-h-9 flex-wrap items-center justify-end
+    /// gap-x-2 pe-1`. A `grow basis-36` column holds the 20pt heading and the 20pt checks summary at `ms-7`
+    /// (the heading `min-h-8` alone); the watch eye and the action follow it, or wrap under it right-aligned.
+    private struct Modern { var column: CGFloat; var columnY: CGFloat; var controlsY: CGFloat; var lineHeight: CGFloat; var height: CGFloat }
+    private func modernLayout(_ width: CGFloat) -> Modern {
+        let controls = [watch, action].filter { !$0.isHidden }
+        let controlsWidth = controls.map(\.intrinsicContentSize.width).reduce(0, +) + CGFloat(max(0, controls.count - 1)) * 8
+        let controlsHeight = controls.map(\.intrinsicContentSize.height).max() ?? 0
+        let columnHeight: CGFloat = checks.isHidden ? 32 : 40
+        let room = width - 4
+        let wraps = !controls.isEmpty && 144 + 8 + controlsWidth > room
+        if wraps {
+            let height = max(36, columnHeight + controlsHeight)
+            return Modern(column: room, columnY: 0, controlsY: columnHeight, lineHeight: controlsHeight, height: height)
+        }
+        let height = max(36, columnHeight, controlsHeight)
+        let column = controls.isEmpty ? room : room - 8 - controlsWidth
+        return Modern(column: column, columnY: (height - columnHeight) / 2, controlsY: 0, lineHeight: height, height: height)
+    }
 
     public override func layout() {
         super.layout()
         let modern = ThreadDesign.uses3814(dark: effectiveAppearance.isDark)
+        number.isHidden = modern
+        if modern {
+            let m = modernLayout(bounds.width)
+            open.frame = NSRect(x: 0, y: m.columnY, width: m.column, height: checks.isHidden ? 32 : 20)
+            // A flex column stretches the button, so its hover fill spans the column.
+            checks.frame = NSRect(x: 28, y: m.columnY + 20, width: max(0, m.column - 28), height: 20)
+            var x = bounds.width - 4
+            for control in [action, watch] where !control.isHidden {
+                let size = control.intrinsicContentSize
+                x -= size.width
+                control.frame = NSRect(x: x, y: m.controlsY + (m.lineHeight - size.height) / 2, width: size.width, height: size.height)
+                x -= 8
+            }
+            return
+        }
         let titleHeight = open.preferredHeight(forWidth: bounds.width)
         open.frame = NSRect(x: 0, y: 0, width: bounds.width, height: titleHeight)
         let y: CGFloat = modern ? titleHeight : 32 - 4

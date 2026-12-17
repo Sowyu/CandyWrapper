@@ -33,6 +33,8 @@ public final class WorkflowsPageView: DSView, DitherBandPage {
     /// The detail run's steps (`workflows.get`), nil while they load.
     public var detail: WorkflowRunDetail? { didSet { inbox.detail = detail } }
     public var detailError: String? { didSet { inbox.detailError = detailError } }
+    /// The shown run's parent when the listing lacks it, as an older parent drops out (6360 WorkflowRunFeed.tsx, #49903).
+    public var unlistedParent: WorkflowRun? { didSet { inbox.unlistedParent = unlistedParent } }
     /// Answer, resume and cancel need `orchestration:operate` (clientRpcPermissions.ts:90-92).
     public var canOperate = true { didSet { inbox.canAnswer = canOperate } }
     /// This client's auth session on the run's server, so its own answers read "You" (`isOwnWorkflowAnswer`).

@@ -175,6 +175,19 @@ struct PullRequestWireTests {
         #expect(ThreadPullRequests.Sort.allCases.map(\.label) == ["Merge readiness", "Blocked on me", "Recently updated", "Number"])
     }
 
+    /// `openFirstPullRequestListLines` (6360 threadPullRequests.ts:161-169): a chain with any open or unsynced layer
+    /// goes before finished ones, whatever its activity, and moves whole.
+    @Test func openStacksListFirst() {
+        let merged = Self.link(9, state: .merged, head: "z", updatedAt: "2026-10-05T00:00:00Z")
+        let base = Self.link(1, state: .merged, head: "a"), tip = Self.link(2, head: "b", base: "a")
+        let unsynced = Self.link(6, state: nil, head: "u"), closed = Self.link(7, state: .closed, head: "c", updatedAt: "2026-10-04T00:00:00Z")
+        let lines = ThreadPullRequests.openFirstLines([merged, closed, base, tip, unsynced])
+        #expect(Set(lines.prefix(3).map(\.link.number)) == [1, 2, 6])
+        #expect(lines.map(\.link.number).firstIndex(of: 1)! + 1 == lines.map(\.link.number).firstIndex(of: 2)!)
+        #expect(Set(lines.suffix(2).map(\.link.number)) == [9, 7])
+        #expect(lines.count == ThreadPullRequests.lines([merged, closed, base, tip, unsynced]).count)
+    }
+
     @Test func threadLinkViews() {
         // Chained by base and head: 1 <- 2 <- 3 is one stack, 9 stands alone.
         let one = Self.link(1, head: "a"), two = Self.link(2, head: "b", base: "a"), three = Self.link(3, head: "c", base: "b")

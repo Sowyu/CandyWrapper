@@ -121,6 +121,7 @@ final class PullRequestDetailBinding {
             }
             view.onRefresh = { [weak self] in self?.reload(invalidate: true) }
             view.onOpenWorkflowRun = { env, runId in WorkflowRunsAboutReader.open(env, runId) }
+            view.onToast = { [weak self] text in self?.toast(text, nil, .info) }
             view.onLoadNewCommits = { [weak self] sha in self?.loadNewCommits(sha) }
             view.onOpenURL = { [weak self] url in if let u = SafeExternalURL.parse(url) { self?.openURL(u) } }
             view.onCopy = { [weak self] text, label in
@@ -444,6 +445,19 @@ final class PullRequestDetailBinding {
         omittedStats = [:]; withheldReadable = false; withheldLoaded = [:]; withheldStatus = [:]
         showWithheld()
         view.setDiff(patches: [], loading: true, error: nil, commit: commit)
+        if let supervisor = shell?.supervisor {
+            let scope = commit
+            view.loadDiffFileContents = { file in
+                do {
+                    return try await supervisor.request(PullRequestPayloads.diffFileContentsMethod,
+                        payload: PullRequestPayloads.diffFileContents(ref, commit: scope, changeType: file.change.rawValue,
+                                                                      oldPath: file.oldPath ?? file.path, newPath: file.path))
+                        .decode(as: ReviewDiffFileContents.self)
+                } catch let error as RPCClientError {
+                    throw ThreadSession.DiffLoadError(error)
+                }
+            }
+        }
         fetchSlice(cursor: nil, key: key)
         loadViewed()
     }
@@ -595,8 +609,10 @@ final class PullRequestDetailBinding {
             do {
                 // 4928 asks for the host's summary and shows it without a re-read (client-runtime
                 // state/pullRequests.ts:1134-1137, 895-931, #25761). A 3824 server answers nothing.
-                let reply = try await shell.supervisor.request("pullRequests.runAction", payload: PullRequestPayloads.action(ref, action: action, mergeMethod: mergeMethod,
-                                                                                                                 expectedHeadSha: pin, replyWithSummary: true))
+                // "update-branch" carries the base freshness popover's method (6360 PullRequestDetailPanel.tsx:2012).
+                let updating = action == "update-branch"
+                let reply = try await shell.supervisor.request("pullRequests.runAction", payload: PullRequestPayloads.action(ref, action: action,
+                    mergeMethod: updating ? nil : mergeMethod, updateMethod: updating ? mergeMethod : nil, expectedHeadSha: pin, replyWithSummary: true))
                 guard let self else { return }
                 self.runningActions[key] = nil
                 // 2994 shows the new state in the panel and toasts only a revert, which opens another
@@ -1287,7 +1303,7 @@ final class ThreadPullRequestsController {
         let tone = PullRequestStateTone(state: d.state, isDraft: d.isDraft)
         r.open.icons = [PullRequestStyle.icon(tone).definition]
         r.open.iconColor = PullRequestStyle.color(tone)
-        r.open.text = d.title
+        r.title = d.title
         r.open.setAccessibilityLabel(link.url)
         r.open.action = open
         r.numberText = "#\(link.number)"
@@ -1296,7 +1312,15 @@ final class ThreadPullRequestsController {
             let (icon, color) = PullRequestStyle.checksState(rollup)
             r.checks.icon = icon.definition
             r.checks.iconColor = color
-            r.checks.text = PullRequestDetailLogic.checksCountLabel(d.checks)
+            // The `summary` variant at 6360 (PullRequestChecksPopover.tsx, #53571): the summary, and a spinner while
+            // checks run with none awaiting action. Redesign keeps the count.
+            if r.checks.isChecksPart {
+                r.checks.text = PullRequestDetailLogic.summarizeChecks(d.checks)
+                let spins = rollup == "pending" && !d.checks.contains { $0.status == "action-required" }
+                r.checks.spinnerColor = spins ? PullRequestStyle.checkStatus("pending").color : nil
+            } else {
+                r.checks.text = PullRequestDetailLogic.checksCountLabel(d.checks)
+            }
             r.checks.setAccessibilityLabel("Open checks: \(PullRequestDetailLogic.summarizeChecks(d.checks))")
             r.checks.action = { [weak r] in
                 guard let anchor = r?.checks else { return }
@@ -1929,7 +1953,6 @@ private final class FirstValue: @unchecked Sendable {
 /// it lands (useReviewGuideWriter.ts and PullRequestGuideRunCoordinator.tsx at 6360).
 @MainActor
 final class PullRequestGuideLoader {
-    private let pollInterval: Duration = .seconds(5)
     private var reading = false
     private var poll: Task<Void, Never>?
     private var key = ""
@@ -2006,13 +2029,26 @@ final class PullRequestGuideLoader {
                               toast: @escaping (String, String?, ToastQueue.Kind) -> Void) {
         guard poll == nil else { return }
         poll = Task { [weak self, weak view] in
+            var failures = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: self?.pollInterval ?? .seconds(5))
+                try? await Task.sleep(for: Self.pollDelay(afterFailures: failures))
                 guard let self, let view, !Task.isCancelled else { return }
                 if !view.starting, view.result?.running == false, view.readError == nil { self.poll = nil; return }
+                // Only the Guide tab on screen reads again; showing it reads at once and polls anew (loadGuide).
+                guard view.active, view.window != nil else { self.poll = nil; return }
+                failures = view.readError == nil ? 0 : failures + 1
+                // Reads that keep failing stop after a few backed-off tries; the error stays shown until the tab reads again.
+                if failures > Self.pollFailureLimit { self.poll = nil; return }
                 if !self.reading { self.read(view, shell: shell, ref: ref, toast: toast) }
             }
         }
+    }
+
+    static let pollFailureLimit = 4
+
+    /// 5 s while reads succeed, doubling with each failed read up to a minute.
+    nonisolated static func pollDelay(afterFailures failures: Int) -> Duration {
+        .seconds(min(60, 5 << min(failures, 4)))
     }
 
     /// A run this client started ends: a toast when the user isn't looking at the guide.

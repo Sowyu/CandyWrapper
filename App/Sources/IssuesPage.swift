@@ -63,6 +63,8 @@ final class IssuesPageController {
     private var visible = false
     private var candidates: (labels: [IssueCandidates.Label], people: [PullRequestActor], loading: Bool, failed: Bool, truncated: Bool) = ([], [], false, false, false)
     private var candidatesKey: String?
+    /// The scopes whose tracker searches people past the listed ones (`assigneeSearch`, #50581).
+    private var assigneeSearchScopes: [(String, IssueScopeRef)] = []
 
     static let prefsKey = "t3.issues.preferences"
 
@@ -122,6 +124,7 @@ final class IssuesPageController {
         page.onLabels = { [weak self] v in self?.labels = v; self?.changed() }
         page.onAssignee = { [weak self] v in self?.assignee = v; self?.changed() }
         page.onFiltersOpen = { [weak self] in self?.readCandidates() }
+        page.assigneeSearch = { [weak self] query in try await self?.searchAssignees(query) ?? [] }
         page.onRefresh = { [weak self] in self?.reload(keepRows: true, refresh: true) }
         page.onRetry = { [weak self] in self?.reload(keepRows: true) }
         page.onUpdateServer = { [weak self] in
@@ -389,9 +392,11 @@ final class IssuesPageController {
         guard key != candidatesKey else { return }
         candidatesKey = key
         candidates = ([], [], !scopes.isEmpty, false, false)
+        assigneeSearchScopes = []
         render()
         Task { [weak self] in
             var labels: [IssueCandidates.Label] = [], people: [PullRequestActor] = [], failed = false, truncated = false
+            var searchable: [(String, IssueScopeRef)] = []
             for (env, scope) in scopes {
                 guard let self else { return }
                 do {
@@ -399,12 +404,27 @@ final class IssuesPageController {
                     labels += c.labels.filter { l in !labels.contains { $0.name == l.name } }
                     people += c.assignees.map(\.actor).filter { a in !people.contains { $0.login == a.login } }
                     truncated = truncated || c.truncated
+                    if c.assigneeSearch == true { searchable.append((env, scope)) }
                 } catch { failed = true }
             }
+            if self?.candidatesKey == key { self?.assigneeSearchScopes = searchable }
             self?.candidates = (labels, people, false, failed && labels.isEmpty && people.isEmpty, truncated)
             self?.render()
             // A menu already open keeps its rows; the next open shows these.
         }
+    }
+
+    /// The Assignee search past the listed people (6360 IssueListFilterPickers.tsx, #50581): `issues.candidates`
+    /// with the query on each scope that offers it. Empty when none does.
+    private func searchAssignees(_ query: String) async throws -> [PullRequestActor] {
+        var people: [PullRequestActor] = []
+        for (env, scope) in assigneeSearchScopes {
+            guard case .object(var input) = scope.json else { continue }
+            input["query"] = .string(query)
+            let c = try await environments.request(env, "issues.candidates", .object(input)).decode(as: IssueCandidates.self)
+            people += c.assignees.map(\.actor).filter { a in !people.contains { $0.login == a.login } }
+        }
+        return people
     }
 
     /// `issueFilterScopes` (issueList.ts:182-230) from what the answers name.

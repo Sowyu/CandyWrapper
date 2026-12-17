@@ -34,6 +34,8 @@ final class PullRequestsPageController {
     private var involvement: String
     private var host: String?
     private var projectKey: String?
+    /// The Server filter: one environment, its projects all read (6360 PullRequestsPage.tsx:1536).
+    private var server: String?
     private var menuFilters = PullRequestListFilters()
     private var pageSize = PullRequestListLogic.pageSize
     /// Where each environment's listing carries on (`nextCursors` per environment) and the ones
@@ -129,7 +131,9 @@ final class PullRequestsPageController {
         page.onInvolvement = { [weak self] v in self?.involvement = v; self?.savePrefs(); self?.reload() }
         page.onHost = { [weak self] v in self?.host = v; self?.reload() }
         page.onProject = { [weak self] v in self?.projectKey = v; self?.reload() }
+        page.onServer = { [weak self] v in self?.server = v; self?.projectKey = nil; self?.reload() }
         page.onFilters = { [weak self] f in self?.changeFilters(f) }
+        page.filterOptionSearch = { [weak self] kind, query in try await self?.filterOptions(kind, query) ?? PullRequestFilterOptions() }
         page.onRefresh = { [weak self] in self?.refreshFromHost() }
         page.onRetry = { [weak self] in self?.retry() }
         page.onLoadMore = { [weak self] in self?.loadMore() }
@@ -273,9 +277,12 @@ final class PullRequestsPageController {
         }
     }
 
-    private func scopedProject() -> (env: String, projectId: String)? {
-        guard let key = projectKey, let env = EnvironmentScope.environmentId(of: key) else { return nil }
-        return (env, EnvironmentScope.localId(of: key))
+    /// The list's scope: the chosen project and its environment, else the Server filter's environment
+    /// while it still lists pull requests.
+    private func scopedProject() -> (env: String, projectId: String?)? {
+        if let key = projectKey, let env = EnvironmentScope.environmentId(of: key) { return (env, EnvironmentScope.localId(of: key)) }
+        guard let server, capableEnvironments.contains(server) else { return nil }
+        return (server, nil)
     }
 
     // MARK: Loading
@@ -360,6 +367,23 @@ final class PullRequestsPageController {
         let scoped = scopedProject()
         return [state, involvement, host ?? "", "\(pageSize)", sentQuery, scoped?.env ?? "", scoped?.projectId ?? "",
                 "\(menuFilters)"].joined(separator: "\u{1}")
+    }
+
+    /// `useHostedFilterOptions` (6360 PullRequestListFilters.tsx:302): the Author and Labels searches ask every
+    /// environment the list reads, scoped like it, and fail when one fails.
+    func filterOptions(_ kind: String, _ query: String) async throws -> PullRequestFilterOptions {
+        let scoped = scopedProject()
+        var input: [String: JSONValue] = ["kind": .string(kind)]
+        if let p = scoped?.projectId { input["projectId"] = .string(p) }
+        if let host { input["host"] = .string(host) }
+        if !query.isEmpty { input["query"] = .string(query) }
+        var merged = PullRequestFilterOptions()
+        for env in capableEnvironments where scoped == nil || scoped?.env == env {
+            let r = try await environments.request(env, "pullRequests.filterOptions", .object(input)).decode(as: PullRequestFilterOptions.self)
+            merged.labels += r.labels
+            merged.authors += r.authors
+        }
+        return merged
     }
 
     func reload(keepRows: Bool = false, periodic: Bool = false, only: Set<String>? = nil) {
@@ -514,6 +538,9 @@ final class PullRequestsPageController {
         m.sort = sort; m.state = state; m.involvement = involvement; m.host = host
         m.menuFilters = PullRequestListLogic.shownMenuFilters(query: query, menu: menuFilters)
         m.projectKey = projectKey
+        m.server = scopedProject()?.env
+        m.serverOptions = [PullRequestsPageView.HostOption(value: "", label: "All servers", kind: nil)]
+            + capableEnvironments.map { PullRequestsPageView.HostOption(value: $0, label: environments.label($0) ?? $0, kind: environments.machine($0)) }
         m.searchText = PullRequestListLogic.parseQuery(query).text
         m.refreshing = refreshing || loading
         m.searchBusy = !query.trimmingCharacters(in: .whitespaces).isEmpty && (query.trimmingCharacters(in: .whitespacesAndNewlines) != sentQuery || loading)
