@@ -43,13 +43,15 @@ public struct Epub: Sendable {
     public let rtl: Bool
     private let archive: Archive
     private let titles: [Int: String]
+    /// Chapter by path: spine item paths, then the files they render.
+    private let index: [String: Int]
 
     static let xhtmlTypes: Set<String> = ["application/xhtml+xml", "text/html", "application/xml", "text/xml"]
     static let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml", "image/avif"]
 
-    public static func open(_ data: Data) throws(Failure) -> Epub {
+    public static func open(_ data: Data, allowLarge: Bool = false) throws(Failure) -> Epub {
         let archive: Archive
-        do throws(Archive.Failure) { archive = try Archive.open(data, name: "book.epub") } catch { throw .archive(error) }
+        do throws(Archive.Failure) { archive = try Archive.open(data, name: "book.epub", allowLarge: allowLarge) } catch { throw .archive(error) }
         let paths = Set(archive.entries.map(\.path))
         if paths.contains("META-INF/license.lcpl") { throw .drm }
         func xml(_ path: String) -> XMLElement? {
@@ -75,18 +77,23 @@ public struct Epub: Sendable {
             // A spine item the reader can't show names a fallback in the manifest.
             while let current = id, !seen.contains(current), let item = manifest[current] {
                 seen.insert(current)
-                let mime = (item.attr("media-type") ?? "").lowercased()
+                let mime = Self.normalizedMime(item.attr("media-type"))
                 if let path = Self.resolve(base: rootfile, href: item.attr("href") ?? "").path, paths.contains(path),
                    xhtmlTypes.contains(mime) || imageTypes.contains(mime) { return (path, mime) }
                 id = item.attr("fallback")
             }
             return nil
         }
+        var spinePaths: [String?] = []
         let chapters = refs.compactMap { ref -> Chapter? in
-            source(ref.attr("idref")).map { Chapter(path: $0.path, mime: $0.mime, linear: ref.attr("linear") != "no") }
+            guard let found = source(ref.attr("idref")) else { return nil }
+            spinePaths.append(ref.attr("idref").flatMap { manifest[$0] }.flatMap { Self.resolve(base: rootfile, href: $0.attr("href") ?? "").path })
+            return Chapter(path: found.path, mime: found.mime, linear: ref.attr("linear") != "no")
         }
         guard !chapters.isEmpty else { throw .noChapters }
+        // A link to a spine item reaches the chapter its fallback renders (#48740): spine paths first, then sources.
         var index: [String: Int] = [:]
+        for (i, path) in spinePaths.enumerated() { if let path, index[path] == nil { index[path] = i } }
         for (i, chapter) in chapters.enumerated() where index[chapter.path] == nil { index[chapter.path] = i }
 
         var contents: [Entry] = []
@@ -103,7 +110,9 @@ public struct Epub: Sendable {
         if let nav, let path = Self.resolve(base: rootfile, href: nav.attr("href") ?? "").path, let root = xml(path),
            let toc = root.descendants("nav").first(where: { ($0.attr("epub:type") ?? $0.attr("type") ?? "").split(separator: " ").contains("toc") }) {
             for link in toc.descendants("a") {
-                add(base: path, href: link.attr("href"), title: link.attr("aria-label") ?? link.stringValue ?? link.attr("title"))
+                let title = (link.attr("aria-label").flatMap(Self.shortTitle) ?? Self.shortTitle(Self.labelText(link)))
+                    ?? link.attr("title").flatMap(Self.shortTitle)
+                add(base: path, href: link.attr("href"), title: title)
             }
         }
         if contents.isEmpty, let ncx, let path = Self.resolve(base: rootfile, href: ncx.attr("href") ?? "").path, let root = xml(path) {
@@ -115,16 +124,84 @@ public struct Epub: Sendable {
         }
         let first = chapters.firstIndex(where: \.linear) ?? 0
         return Epub(chapters: chapters, contents: contents, first: first, rtl: spine?.attr("page-progression-direction") == "rtl",
-                    archive: archive, titles: titles)
+                    archive: archive, titles: titles, index: index)
+    }
+
+    /// `normalizeImageMime`: media types compare case-insensitively, and `image/jpg` is JPEG (#52589, #57351).
+    static func normalizedMime(_ mime: String?) -> String {
+        let lower = (mime ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        return lower == "image/jpg" ? "image/jpeg" : lower
+    }
+
+    /// What the page shows of a contents label or heading (`navLabelText`, 6360 epubPreview.ts:280-292): a line break
+    /// is a space, an `epub:switch` its MathML or SVG case or else its default, ruby keeps its reading in brackets, an
+    /// image its alt text or title, and what the page never shows (scripts, styles, MathML annotations, SVG metadata
+    /// and descriptions) is left out (#57102, #57016, #53077, #53035, #52963, #52749, #52720, #52660).
+    static func labelText(_ node: XMLNode) -> String {
+        guard let element = node as? XMLElement else { return node.kind == .text ? node.stringValue ?? "" : "" }
+        let name = element.name ?? "", local = element.localName ?? name
+        if name == "br" { return " " }
+        if name == "epub:switch" { return switchBranch(element)?.children?.map(labelText).joined() ?? "" }
+        if name == "ruby" { return rubyText(element) }
+        if ["head", "script", "style", "iframe", "embed", "foreignObject", "annotation", "annotation-xml", "template", "noscript",
+            "metadata", "desc"].contains(local) { return "" }
+        if name == "img" {
+            let alt = element.attr("alt") ?? ""
+            return alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? element.attr("title") ?? "" : alt
+        }
+        return element.children?.map(labelText).joined() ?? ""
+    }
+
+    /// `switchBranch`: the first `epub:case` for MathML or SVG with no required modules, else `epub:default`.
+    static func switchBranch(_ element: XMLElement) -> XMLElement? {
+        let children = element.children?.compactMap { $0 as? XMLElement } ?? []
+        return children.first { child in
+            guard child.name == "epub:case", (child.attr("required-modules") ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+            let required = (child.attr("required-namespace") ?? "").trimmingCharacters(in: .whitespaces)
+            return required == "http://www.w3.org/1998/Math/MathML" || required == "http://www.w3.org/2000/svg"
+        } ?? children.first { $0.name == "epub:default" }
+    }
+
+    /// `rubyText` (documentPreviewXml.ts:169-185): a reading goes in brackets unless the book gives `rp` brackets.
+    static func rubyText(_ ruby: XMLElement) -> String {
+        let children = ruby.children ?? []
+        let parts = children.filter { !($0.kind == .text && ($0.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        return children.map { child in
+            let value = labelText(child)
+            let name = (child as? XMLElement)?.name
+            let rtc = name == "rtc"
+            guard name == "rt" || rtc, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return value }
+            if rtc, (child.children ?? []).contains(where: { ($0 as? XMLElement)?.name == "rp" }) { return value }
+            let at = parts.firstIndex { $0 === child } ?? 0
+            let before = at > 0 && (parts[at - 1] as? XMLElement)?.name == "rp"
+            let after = at + 1 < parts.count && (parts[at + 1] as? XMLElement)?.name == "rp"
+            return (rtc ? before && after : before || after) ? value : "(\(value))"
+        }.joined()
+    }
+
+    /// A chapter's own title, for one the contents leave unnamed: its head's `title`, else its first `h1`
+    /// (EpubViewer.tsx `chapterLabel`, #43747). Read from the chapter's file, at most 8 MB.
+    public func pageTitle(_ index: Int) -> String? {
+        guard chapters.indices.contains(index), case let chapter = chapters[index], Self.xhtmlTypes.contains(chapter.mime),
+              let bytes = try? archive.entry(chapter.path), bytes.count <= 8 * 1024 * 1024,
+              let root = (try? XMLDocument(data: bytes, options: [.nodeLoadExternalEntitiesNever]))?.rootElement() else { return nil }
+        let head = root.descendants("head").first
+        let candidates = (head?.descendants("title") ?? []) + (root.descendants("body").first ?? root).descendants("h1")
+        return candidates.lazy.compactMap { Self.shortTitle(Self.labelText($0)) }.first
     }
 
     /// The chapter's title from the table of contents, else `Chapter N`.
     public func title(_ index: Int) -> String { titles[index] ?? "Chapter \(index + 1)" }
 
     /// The table of contents plus every chapter it leaves out, in reading order (EpubViewer.tsx `options`).
-    public var options: [Entry] {
+    public var options: [Entry] { options(page: nil) }
+
+    /// `page` is the open chapter's own title, which names it when the contents don't.
+    public func options(page: (index: Int, title: String)?) -> [Entry] {
         let named = Set(contents.map(\.location.index))
-        let rest = chapters.indices.filter { !named.contains($0) }.map { Entry(location: Location(index: $0), title: title($0)) }
+        let rest = chapters.indices.filter { !named.contains($0) }.map { i in
+            Entry(location: Location(index: i), title: titles[i] ?? (page?.index == i ? page?.title : nil) ?? title(i))
+        }
         return (contents + rest).enumerated().sorted { a, b in
             a.element.location.index != b.element.location.index ? a.element.location.index < b.element.location.index : a.offset < b.offset
         }.map(\.element)
@@ -138,9 +215,7 @@ public struct Epub: Sendable {
 
     /// Where a link in `base` goes: a chapter and an anchor, or nil when it leaves the reading order.
     public func location(base: String, href: String) -> Location? {
-        var index: [String: Int] = [:]
-        for (i, chapter) in chapters.enumerated() where index[chapter.path] == nil { index[chapter.path] = i }
-        return Self.location(base: base, href: href, chapters: index)
+        Self.location(base: base, href: href, chapters: index)
     }
 
     static func location(base: String, href: String, chapters: [String: Int]) -> Location? {
@@ -172,10 +247,17 @@ public struct Epub: Sendable {
         return (Archive.safePath(stack.joined(separator: "/")), anchor)
     }
 
-    /// One line of at most 300 characters, or nil when blank.
+    /// `shortTitle` (6360 epubPreview.ts:260-268): one line of at most 120 UTF-16 units, cut between whole characters so
+    /// a flag or joined emoji is never halved (#52949), or nil when blank.
     static func shortTitle(_ text: String) -> String? {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return line.isEmpty ? nil : String(line.prefix(300))
+        var out = "", units = 0
+        for character in line {
+            units += character.utf16.count
+            if units > 120 { break }
+            out.append(character)
+        }
+        return out.isEmpty ? nil : out
     }
 
     /// The Content-Type a book's file is served with, from its extension.

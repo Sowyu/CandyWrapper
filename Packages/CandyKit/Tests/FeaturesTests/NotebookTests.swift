@@ -41,11 +41,11 @@ struct NotebookTests {
         #expect(notebook.cells.map(\.kind) == [.markdown, .code])
         #expect(notebook.cells[0].source == "# Results" && notebook.cells[0].outputs.isEmpty)
         #expect(notebook.cells[1].source == "print(42)")
-        // T3 shows `<b>Results</b>` in a frame here; this viewer shows the output's text/plain.
-        let texts: [Notebook.Output] = ["array fallback", "string fallback", "space fallback", "42\n",
+        var texts: [Notebook.Output] = ["array fallback", "string fallback", "space fallback", "42\n",
                                         "100%|##########|\ndone\nX  ready\n", "Results", "| a |\n|---|", "plain wins",
                                         "**ready**", "ANSI fallback", "Status: Done\n", "Diagnostic", "Keep this",
                                         "Saved result", "Next", "Finished", "Streamed", "Eight-bit", "Kept\u{7}Done"].map { .text($0) }
+        texts[5] = .html("<b>Results</b>")
         #expect(notebook.cells[1].outputs == texts)
     }
 
@@ -118,6 +118,51 @@ struct NotebookTests {
         #expect(NotebookCellView.fileName(.code, "F#") == "cell.fs")
         #expect(NotebookCellView.fileName(.raw, "python") == "cell.txt")
         #expect(FilePreviewKind.of("a/b.ipynb") == .notebook)
+    }
+
+    /// AttachmentFilePreview.browser.test.tsx at 6360 "bounds image pixels" (#44260, #52599): an HTML output shows in
+    /// its frame only when each data URL image, wrapped, entity-encoded, unquoted or labelled image/jpg, fits.
+    @Test func htmlOutputsNeedImagesThatFit() throws {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let wrapped = png.enumerated().map { $0.offset > 0 && $0.offset % 20 == 0 ? "\n\($0.element)" : String($0.element) }.joined()
+        // A GIF whose header says 60,000 by 60,000 pixels.
+        let huge = Data([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x60, 0xEA, 0x60, 0xEA, 0, 0, 0, 0x2C, 0, 0, 0, 0, 0x60, 0xEA, 0x60, 0xEA, 0,
+                         0x02, 0x02, 0x4C, 0x01, 0x00, 0x3B]).base64EncodedString()
+        let fits = [
+            "<table><tr><td>caption</td></tr></table><img src=\"data:image/png;base64,\(png)\">",
+            "<img src=\"data:image/png;base64,\(wrapped)\n\">",
+            "<img src=\"&#100ata:image/png;base64,\(png)\">",
+            "<img src=data:image/jpg;base64,\(png) width=300>",
+            "<ol reversed><li>b</li><li>a</li></ol>",
+        ]
+        for html in fits { #expect(Notebook.htmlImagesFit(html), "\(html)") }
+        for html in ["<img src=\"data:image/gif;base64,\(huge)\">", "<p>data:image/gif;base64,\(huge) chart</p>",
+                     "<img src=\"&#100ata:image/gif;base64,\(huge)\">"] {
+            #expect(!Notebook.htmlImagesFit(html), "\(html)")
+        }
+        let json = try JSONSerialization.data(withJSONObject: ["nbformat": 4, "cells": [["cell_type": "code", "source": "", "outputs": [
+            ["output_type": "display_data", "data": ["text/html": fits[0], "text/plain": "fallback"]],
+            ["output_type": "display_data", "data": ["text/html": "<img src=\"data:image/gif;base64,\(huge)\">", "text/plain": "too big"]],
+        ]]]])
+        #expect(try Notebook.open(json).cells[0].outputs == [.html(fits[0]), .text("too big")])
+    }
+
+    /// `sanitizeDocumentHtml` at 6360 (AttachmentFilePreview.browser.test.tsx, #44260, #50437, #52599).
+    @Test func documentHTMLKeepsOnlyTheAllowList() {
+        let wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n"
+        let source = "<script>alert(1)</script><style>@import \"https://example.com/style.css\";</style><iframe src=\"https://example.com\"></iframe>"
+            + "<img src=\"https://example.com/tracker.png\" onerror=\"alert(1)\"><img src=\"data:image/svg+xml;base64,PHN2Zz4=\n\">"
+            + "<img src=\"data:image/png;base64,iVBORw0KGgo\u{A0}=\"><img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"\(wrapped)\">"
+            + "<table><tr><td>Research</td></tr></table><a href=\"https://example.com\">Results</a>"
+        #expect(DocumentHTML.sanitize(source) == "<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:image/png;base64,iVBORw0K\nGgo=\">"
+                + "<table><tr><td>Research</td></tr></table>Results")
+        #expect(DocumentHTML.sanitize("<OL Reversed start=3 type=a class=x><li value='2' style='color:red'>a</LI></ol><ul type=a>")
+                == "<ol reversed=\"\" start=\"3\" type=\"a\"><li value=\"2\">a</li></ol><ul>")
+        #expect(DocumentHTML.sanitize("<!-- <img src=x> -->a<b onclick=x>b</b> 1 < 2<svg><text>gone</text></svg>")
+                == "a<b>b</b> 1 &lt; 2")
+        #expect(DocumentHTML.sanitize("<img src=\"data:image/jpg;base64,AAAA\">") == "<img src=\"data:image/jpg;base64,AAAA\">")
+        let page = DocumentHTML.page("<p>x</p>", colors: ["#000", "#fff", "#111", "#222"], dark: true, output: true)
+        #expect(page.contains("default-src 'none'; img-src data:") && page.contains("<body><p>x</p></body>"))
     }
 
     /// Cell Markdown keeps link text and image alt text but no link, image or inline code (wordsHast.ts makeInert).

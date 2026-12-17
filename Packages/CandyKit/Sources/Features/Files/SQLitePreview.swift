@@ -33,8 +33,8 @@ public final class SQLitePreview: @unchecked Sendable {
         return [".sqlite", ".sqlite3", ".db"].contains { lower.hasSuffix($0) }
     }
 
-    public init(_ data: Data) throws(Failure) {
-        guard data.count <= Self.maxBytes else { throw .tooLarge }
+    public init(_ data: Data, allowLarge: Bool = false) throws(Failure) {
+        guard allowLarge || data.count <= Self.maxBytes else { throw .tooLarge }
         guard !data.isEmpty else { throw .parse }
         var handle: OpaquePointer?
         guard sqlite3_open_v2(":memory:", &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_MEMORY, nil) == SQLITE_OK, let db = handle else {

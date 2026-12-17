@@ -9,6 +9,8 @@ public struct Notebook: Equatable, Sendable {
         case text(String)
         /// PNG, JPEG, GIF or WebP bytes whose header said they fit.
         case image(Data)
+        /// A `text/html` output whose data URL images fit; it shows sanitized in a frame (`DocumentPages` output).
+        case html(String)
     }
     public struct Cell: Equatable, Sendable {
         public var kind: CellKind
@@ -35,8 +37,9 @@ public struct Notebook: Equatable, Sendable {
     /// `officePreviewMaxBytes("ipynb")` (officePreviewProtocol.ts:8).
     public static let maxBytes = 8 * 1024 * 1024
 
-    public static func open(_ data: Data) throws(Failure) -> Notebook {
-        guard data.count <= maxBytes else { throw .tooLarge }
+    /// `allowLarge` is Load anyway: the 8 MB file limit goes, the per-cell and per-output limits stay.
+    public static func open(_ data: Data, allowLarge: Bool = false) throws(Failure) -> Notebook {
+        guard allowLarge || data.count <= maxBytes else { throw .tooLarge }
         guard String(data: data, encoding: .utf8) != nil,
               let root = try? JSONSerialization.jsonObject(with: data) else { throw .parse }
         let notebook = record(root)
@@ -105,14 +108,12 @@ public struct Notebook: Equatable, Sendable {
             let base64 = try text(value, limit: 4 * 1024 * 1024).filter { !$0.isWhitespace }
             if let bytes = Data(base64Encoded: base64), imageFits(bytes) { return .image(bytes) }
         }
+        let html = try text(data["text/html"])
+        if !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, htmlImagesFit(html) { return .html(html) }
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         let plain = plainText(try text(data["text/plain"]))
         let plainIsBlank = plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let type = output["output_type"] as? String
-        // ponytail: T3 draws text/html outputs in a sandboxed frame; this shows their text/plain, or the HTML's text
-        // with tags removed. Draw HTML tables natively if notebooks with DataFrames need them.
-        let html = try text(data["text/html"])
-        if !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, plainIsBlank { return .text(htmlText(html)) }
         if !plainIsBlank, present(output["text"]) == nil, type != "stream" { return .text(plain) }
         let raw = try text(present(output["text"]) ?? (plainIsBlank ? nil : present(data["text/plain"])) ?? present(data["text/markdown"])
             ?? tracebackLines(output["traceback"]))
@@ -167,7 +168,6 @@ public struct Notebook: Equatable, Sendable {
     private static let osc = try! NSRegularExpression(pattern: #"(?:\x{1B}\]|\x{9D})[^\x{07}\x{1B}\x{9C}\x{9D}]*(?:\x{07}|\x{1B}\\|\x{9C})"#)
     // PLAIN_TEXT_ESCAPES (packages/shared/src/terminalOutput.ts:1300).
     private static let escapes = try! NSRegularExpression(pattern: #"\x{1B}(?:\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])"#)
-    private static let tags = try! NSRegularExpression(pattern: #"<(?:script|style)\b[\s\S]*?</(?:script|style)\s*>|<[^<>]*>"#, options: .caseInsensitive)
 
     /// `notebookPlainText`: OSC sequences, colors and cursor controls removed.
     static func plainText(_ text: String) -> String {
@@ -370,15 +370,56 @@ public struct Notebook: Equatable, Sendable {
         }
     }
 
-    /// An HTML output's text: tags, scripts and styles removed, common entities decoded.
-    static func htmlText(_ html: String) -> String {
-        var text = html.replacingOccurrences(of: #"<br\s*/?>|</(?:p|div|tr|li|h\d)>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: #"</t[dh]>"#, with: "\t", options: [.regularExpression, .caseInsensitive])
-        text = tags.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&")] {
-            text = text.replacingOccurrences(of: entity, with: char)
+    // MARK: HTML outputs
+
+    private static let dataImages = try! NSRegularExpression(pattern:
+        #"(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image/(?:png|jpe?g|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image/(?:png|jpe?g|gif|webp);base64,([a-z\d+/]*={0,2})"#,
+        options: .caseInsensitive)
+    private static let entity = try! NSRegularExpression(pattern: #"&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?"#, options: .caseInsensitive)
+
+    /// `htmlImagesFit` (6360 extendedDocumentPreview.ts:50-57): every data URL image, entities decoded, has a size
+    /// header that fits, so the sanitized frame never decodes a huge image.
+    static func htmlImagesFit(_ html: String) -> Bool {
+        let decoded = decodeEntities(html)
+        let ns = decoded as NSString
+        for match in dataImages.matches(in: decoded, range: NSRange(location: 0, length: ns.length)) {
+            let wrapped = match.range(at: 2), bare = match.range(at: 3)
+            let base64 = wrapped.location != NSNotFound
+                ? ns.substring(with: wrapped).filter { !" \t\n\r\u{0C}".contains($0) } : ns.substring(with: bare)
+            if !base64ImageFits(base64) { return false }
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return true
+    }
+
+    /// `base64ImageFits`: canonical base64, optionally unpadded, whose image header fits.
+    static func base64ImageFits(_ base64: String) -> Bool {
+        guard base64.range(of: #"^[A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil, base64.count % 4 != 1,
+              !base64.hasSuffix("=") || base64.count % 4 == 0 else { return false }
+        let padded = base64 + String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        return Data(base64Encoded: padded).map(imageFits) ?? false
+    }
+
+    /// `decodeHTMLAttribute` for what can hide a data URL: numeric references and the common named ones.
+    // ponytail: named references outside this table stay as written; add them if a notebook hides an image behind one
+    static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "colon": ":", "sol": "/", "comma": ",",
+                     "semi": ";", "equals": "=", "plus": "+", "tab": "\t", "newline": "\n", "nbsp": "\u{A0}"]
+        let ns = text as NSString
+        var out = "", last = 0
+        for match in entity.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let name = ns.substring(with: match.range(at: 1))
+            var value: String?
+            if name.hasPrefix("#") {
+                let hex = name.dropFirst().first.map { $0 == "x" || $0 == "X" } ?? false
+                let digits = name.dropFirst(hex ? 2 : 1).prefix(8)
+                if let code = UInt32(digits, radix: hex ? 16 : 10), let scalar = Unicode.Scalar(code) { value = String(Character(scalar)) }
+            } else { value = named[name.lowercased()] }
+            out += value ?? ns.substring(with: match.range)
+            last = match.range.location + match.range.length
+        }
+        return out + ns.substring(from: last)
     }
 }
 

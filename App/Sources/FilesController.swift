@@ -790,10 +790,12 @@ final class FilesController {
     /// The paged plain viewer for a file past the 1 MB read that the full preview cannot hold (5258
     /// LargeFilePreview.tsx:38-41): Markdown and source past 64 MB, or past `RENDERED_MAX_LINES`. The file downloads
     /// to a temporary file the viewer owns. Tables keep the 1 MB preview until CW has T3's virtual table.
-    private func showLargeText(_ shell: ShellSession, ws: Workspace, path: String, key k: FileKey, bytes: Int) async {
+    /// `allowLarge` is Load anyway past 256 MB (6360 LargeTextViewer.tsx, #49470).
+    private func showLargeText(_ shell: ShellSession, ws: Workspace, path: String, key k: FileKey, bytes: Int, allowLarge: Bool = false) async {
         if case .table = FilePreviewKind.of(path) { return }
         var file: URL?
-        if bytes <= LargeTextIndex.maxBytes {
+        if bytes <= (allowLarge ? LargeTextIndex.loadAnywayBytes : LargeTextIndex.maxBytes) {
+            // ponytail: the too-large message stays up while Load anyway downloads; show the spinner if that feels stuck
             file = await Self.download(shell, threadId: ws.threadId, path: FileLinks.isAbsolutePath(path) ? path : ws.cwd + "/" + path)
             guard file != nil else { return }
         }
@@ -801,7 +803,9 @@ final class FilesController {
             if let file { try? FileManager.default.removeItem(at: file) }
             return
         }
-        panel.fileSurface.showLargeText(file: file, sizeBytes: bytes)
+        panel.fileSurface.showLargeText(file: file, sizeBytes: bytes, allowLarge: allowLarge) { [weak self] in
+            Task { await self?.showLargeText(shell, ws: ws, path: path, key: k, bytes: bytes, allowLarge: true) }
+        }
     }
 
     /// The whole file into a temporary file, never into memory.

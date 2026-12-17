@@ -280,7 +280,7 @@ public final class FileSurfaceView: DSView {
 
     /// A file past 64 MB, downloaded to `file` (nil past 256 MB): the paged plain viewer replaces the 1 MB preview
     /// (5258 LargeFilePreview.tsx:38-41). Ignored once the surface shows something else.
-    public func showLargeText(file: URL?, sizeBytes: Int) {
+    public func showLargeText(file: URL?, sizeBytes: Int, allowLarge: Bool = false, onLoadAnyway: (@MainActor () -> Void)? = nil) {
         guard case .text(let preview, true, sizeBytes, _) = content, attachment == nil else {
             if let file { try? FileManager.default.removeItem(at: file) }
             return
@@ -290,7 +290,7 @@ public final class FileSurfaceView: DSView {
         code = nil
         notice.isHidden = true
         pendingScroll = nil
-        let view = LargeTextFileView(file: file, sizeBytes: sizeBytes, preview: preview)
+        let view = LargeTextFileView(file: file, sizeBytes: sizeBytes, preview: preview, allowLarge: allowLarge, onLoadAnyway: onLoadAnyway)
         if let key = bodyKey, case .origin(let origin)? = PreviewPositions.get("large", key) { view.restoreOrigin = origin }
         addSubview(view)
         body = view
@@ -366,6 +366,22 @@ public final class FileSurfaceView: DSView {
 
     // MARK: Bodies
 
+    /// The path Load anyway lifted the size limit for (6360 OfficeViewer `allowLargeFile`, #49470).
+    private var loadAnywayPath: String?
+    private var allowsLarge: Bool { loadAnywayPath == path }
+
+    /// "This file is too large to preview." with the size, and Load anyway once the whole file is here.
+    // ponytail: a notebook or RTF past the 64 MB full-text read never arrives whole, so it gets no Load anyway
+    private func tooLarge(_ bytes: Int, offerLoad: Bool) -> FileFailureView {
+        let path = path
+        return FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil,
+                               loadAnyway: offerLoad ? (bytes, { [weak self] in
+                                   guard let self, self.path == path else { return }
+                                   self.loadAnywayPath = path
+                                   self.rebuildBody()
+                               }) : nil)
+    }
+
     private func rebuildBody() {
         loadTask?.cancel()
         savePosition()
@@ -404,14 +420,14 @@ public final class FileSurfaceView: DSView {
             if kind == .notebook {
                 // T3 reads a notebook whole, up to 8 MB (officePreviewProtocol.ts:8 at 6347); a truncated read
                 // waits for the full text the controller fetches next.
-                view = bytes > Notebook.maxBytes
-                    ? FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil)
+                view = bytes > Notebook.maxBytes && !allowsLarge
+                    ? tooLarge(bytes, offerLoad: !truncated)
                     : truncated ? Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
-                    : NotebookFileView(text: text, sizeBytes: bytes)
-            } else if kind == .rtf, !truncated || bytes > RTFFileView.maxBytes {
-                view = bytes > RTFFileView.maxBytes
-                    ? FileFailureView(message: Notebook.Failure.tooLarge.message, attemptedPath: nil, cwd: nil)
-                    : RTFFileView(source: text)
+                    : NotebookFileView(text: text, sizeBytes: bytes, allowLarge: allowsLarge)
+            } else if kind == .rtf, !truncated || (bytes > RTFFileView.maxBytes && !allowsLarge) {
+                view = bytes > RTFFileView.maxBytes && !allowsLarge
+                    ? tooLarge(bytes, offerLoad: !truncated)
+                    : RTFFileView(source: text, allowLarge: allowsLarge)
             } else if kind == .rtf {
                 view = Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20))
             } else if kind == .markdown, rendered {
@@ -828,7 +844,12 @@ final class FileFailureView: DSView {
     private let lines: [LabelView]
     /// Redesign's state view in place of the red line and the path lines.
     let state = EmptyView(title: "", size: .default)
-    init(message: String, attemptedPath: String?, cwd: String?) {
+    /// `FileSurfaceFailure`'s Load anyway (6360 fileSurfaceChrome.tsx:171-202, #49470): the file's size under the
+    /// message, then the button.
+    private var sizeLine: LabelView?
+    private(set) var loadAnywayButton: ButtonView?
+
+    init(message: String, attemptedPath: String?, cwd: String?, loadAnyway: (sizeBytes: Int?, action: @MainActor () -> Void)? = nil) {
         var lines = [LabelView(message, font: DSFont.ui(12), color: Themed.color(\.destructive))]
         if let attemptedPath { lines.append(LabelView("Attempted path " + attemptedPath, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))) }
         if let cwd { lines.append(LabelView("Workspace folder: \(cwd). Check the link's path or locate the file in Files.", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))) }
@@ -836,7 +857,24 @@ final class FileFailureView: DSView {
         super.init(frame: .zero)
         for l in lines { l.alignment = .center; l.lineHeight = 19.5; addSubview(l) }
         setAccessibilityRole(.staticText)
-        state.redesign = Self.copy(message: message, attemptedPath: attemptedPath, cwd: cwd)
+        var copy = Self.copy(message: message, attemptedPath: attemptedPath, cwd: cwd)
+        if let loadAnyway {
+            let size = loadAnyway.sizeBytes.flatMap { $0 > 0 ? ComposerFileRow.formatSize($0) : nil }
+            if let size {
+                let line = LabelView(size, font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+                line.alignment = .center
+                line.lineHeight = 19.5
+                addSubview(line)
+                sizeLine = line
+                copy.detail = [copy.detail, size].compactMap { $0 }.joined(separator: " ")
+            }
+            let button = ButtonView("Load anyway", variant: .outline, size: .xs)
+            button.action = loadAnyway.action
+            addSubview(button)
+            loadAnywayButton = button
+            state.action = StateAction("Load anyway", handler: loadAnyway.action)
+        }
+        state.redesign = copy
         addSubview(state)
         sync()
     }
@@ -851,7 +889,8 @@ final class FileFailureView: DSView {
 
     private func sync() {
         let redesign = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
-        lines.forEach { $0.isHidden = redesign }
+        (lines + [sizeLine].compactMap { $0 }).forEach { $0.isHidden = redesign }
+        loadAnywayButton?.isHidden = redesign
         state.isHidden = !redesign
     }
 
@@ -860,12 +899,18 @@ final class FileFailureView: DSView {
     @MainActor required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
+        // `space-y-1` between the message and the size, `gap-3` above the button.
+        let button = loadAnywayButton?.intrinsicContentSize ?? .zero
         let total = CGFloat(lines.count) * 19.5 + CGFloat(max(0, lines.count - 1)) * 12
+            + (sizeLine == nil ? 0 : 4 + 19.5) + (loadAnywayButton == nil ? 0 : 12 + button.height)
         var y = (bounds.height - total) / 2
         for l in lines {
             l.frame = NSRect(x: 24, y: y, width: max(0, bounds.width - 48), height: 19.5)
             y += 19.5 + 12
         }
+        y -= 12
+        if let sizeLine { sizeLine.frame = NSRect(x: 24, y: y + 4, width: max(0, bounds.width - 48), height: 19.5); y += 4 + 19.5 }
+        loadAnywayButton?.frame = NSRect(x: ((bounds.width - button.width) / 2).rounded(), y: y + 12, width: button.width, height: button.height)
         state.frame = bounds
     }
 }

@@ -101,6 +101,42 @@ struct EpubTests {
         #expect(String(decoding: EpubSchemeHandler.prepare(styled, dark: true), as: UTF8.self).contains("color-scheme:light"))
         #expect(EpubSchemeHandler.policy.hasPrefix("default-src 'none'") && !EpubSchemeHandler.policy.contains("script-src"))
         let rules = try #require(JSONSerialization.jsonObject(with: Data(EpubFileView.ruleSource.utf8)) as? [[String: Any]])
-        #expect(rules.count == 2)
+        // Data URLs stay in the page, so images, fonts and media given as data URLs load as T3's blob URLs do (#52962).
+        #expect(rules.count == 3 && EpubSchemeHandler.policy.contains("media-src cw-epub: data:"))
+    }
+
+    /// One book for each kind of contents label T3's `navLabelText` and `shortTitle` decide at 6360 (#57102, #57016,
+    /// #53077, #53035, #52963, #52749, #52720, #52660, #52949, #48897, #48681), a spine item reached through its
+    /// fallback (#48740), image/jpg in the manifest (#52589) and a chapter named by its own heading (#43747).
+    @Test func contentsTitlesFollowT3() throws {
+        let labels = [
+            #"Line<br/>break"#,
+            #"<svg:svg><svg:title>Drawn</svg:title><svg:desc>no</svg:desc><svg:metadata>no</svg:metadata><svg:style>no</svg:style><svg:script>no</svg:script></svg:svg> title"#,
+            #"<m:math><m:semantics><m:mi>x</m:mi><m:annotation encoding="TeX">x</m:annotation></m:semantics></m:math> squared"#,
+            #"<ruby>漢<rt>kan</rt>字<rp>(</rp><rt>ji</rt><rp>)</rp></ruby>"#,
+            #"<ruby>東<rtc>tō</rtc></ruby>"#,
+            #"<epub:switch><epub:case required-namespace="http://www.w3.org/1998/Math/MathML">case</epub:case><epub:default>default</epub:default></epub:switch>"#,
+            #"<img src="x.png" alt="Pictured"/>"#,
+            String(repeating: "a", count: 116) + "🇯🇵🇯🇵",
+        ]
+        let links = labels.enumerated().map { #"<li><a href="text/c\#($0.offset).xhtml">\#($0.element)</a></li>"# }.joined()
+            + #"<li><a href="text/x.xhtml" aria-label="Named">ignored</a></li><li><a href="text/gone.html">Through fallback</a></li>"#
+        let nav = #"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xmlns:svg="http://www.w3.org/2000/svg" xmlns:m="http://www.w3.org/1998/Math/MathML"><body><nav epub:type="toc"><ol>\#(links)</ol></nav></body></html>"#
+        let ids = labels.indices.map { "c\($0)" } + ["x", "gone", "plain", "pic"]
+        let items = labels.indices.map { #"<item id="c\#($0)" href="text/c\#($0).xhtml" media-type="application/xhtml+xml"/>"# }.joined()
+            + #"<item id="x" href="text/x.xhtml" media-type="Application/XHTML+XML"/><item id="gone" href="text/gone.html" media-type="text/plain" fallback="plain"/>"#
+            + #"<item id="plain" href="text/plain.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="pic.jpg" media-type="image/jpg"/>"#
+        let opf = #"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\#(items)</manifest><spine>\#(ids.map { #"<itemref idref="\#($0)"/>"# }.joined())</spine></package>"#
+        let page = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title> </title></head><body><h1>Own <br/>heading</h1></body></html>"#
+        let files = [("mimetype", "application/epub+zip"), container, ("OPS/book.opf", opf), ("OPS/nav.xhtml", nav), ("OPS/pic.jpg", "jpg")]
+            + ids.dropLast().map { ("OPS/text/\($0 == "gone" ? "gone.html" : $0 + ".xhtml")", page) }
+        let book = try Epub.open(zip(files))
+        #expect(book.contents.map(\.title) == ["Line break", "Drawn title", "x squared", "漢(kan)字(ji)", "東(tō)", "case", "Pictured",
+                                               String(repeating: "a", count: 116) + "🇯🇵", "Named", "Through fallback"])
+        #expect(book.chapters.last?.mime == "image/jpeg")
+        #expect(book.location(base: "OPS/nav.xhtml", href: "text/gone.html")?.index == labels.count + 1)
+        let unnamed = labels.count + 2
+        #expect(book.pageTitle(unnamed) == "Own heading")
+        #expect(book.options(page: (unnamed, "Own heading"))[unnamed].title == "Own heading")
     }
 }

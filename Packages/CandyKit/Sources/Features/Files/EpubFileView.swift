@@ -41,7 +41,7 @@ final class EpubFileView: DSView, WKNavigationDelegate {
         }
         picker.setAccessibilityLabel("Chapter")
         picker.onChange = { [weak self] index in
-            guard let self, let option = self.book?.options[safe: index] else { return }
+            guard let self, let option = self.options[safe: index] else { return }
             self.go(option.location)
         }
         previous.action = { [weak self] in if let self, let to = self.book?.previous(self.location.index) { self.go(.init(index: to)) } }
@@ -53,16 +53,27 @@ final class EpubFileView: DSView, WKNavigationDelegate {
         [picker, status, zoomLabel].forEach(addSubview)
         for line in lines { line.actions = ["frame": NSNull(), "hidden": NSNull()]; layer?.addSublayer(line) }
         setChrome(hidden: true)
+        load(url, allowLarge: false)
+    }
+
+    private func load(_ url: URL, allowLarge: Bool) {
         show(Centered(SpinnerView(size: .lg, tone: .muted), size: NSSize(width: 20, height: 20)))
+        task?.cancel()
         task = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(Epub, Int), Epub.Failure> in
-                guard let data = await ArchiveFileView.download(url, limit: Archive.maxBytes) else { return .failure(.tooLarge) }
-                do throws(Epub.Failure) { return .success((try Epub.open(data), data.count)) } catch { return .failure(error) }
+            enum Outcome { case opened(Epub, Int), fetch(ArchiveFileView.FetchFailure), book(Epub.Failure) }
+            let result = await Task.detached(priority: .userInitiated) { () -> Outcome in
+                switch await ArchiveFileView.fetch(url, limit: allowLarge ? Int.max : Archive.maxBytes) {
+                case .failure(let failure): return .fetch(failure)
+                case .success(let data):
+                    do throws(Epub.Failure) { return .opened(try Epub.open(data, allowLarge: allowLarge), data.count) } catch { return .book(error) }
+                }
             }.value
             guard !Task.isCancelled, let self else { return }
             switch result {
-            case .success(let (book, size)): self.opened(book, size: size)
-            case .failure(let failure): self.show(Self.failure(failure.message))
+            case .opened(let book, let size): self.opened(book, size: size)
+            case .fetch(let failure):
+                self.show(ArchiveFileView.fetchFailure(failure, tooLarge: Epub.Failure.tooLarge.message) { [weak self] in self?.load(url, allowLarge: true) })
+            case .book(let failure): self.show(Self.failure(failure.message))
             }
         }
     }
@@ -78,7 +89,7 @@ final class EpubFileView: DSView, WKNavigationDelegate {
         self.book = book
         self.size = size
         location = Epub.Location(index: book.first)
-        picker.options = book.options.map(\.title)
+        picker.options = options.map(\.title)
         setChrome(hidden: false)
         show(nil)
         sync()
@@ -100,6 +111,24 @@ final class EpubFileView: DSView, WKNavigationDelegate {
         needsLayout = true
     }
 
+    /// The open chapter's own title, which names it in the picker when the contents don't (#43747).
+    private var page: (index: Int, title: String)?
+    private var pageTitleTask: Task<Void, Never>?
+    private var options: [Epub.Entry] { book?.options(page: page) ?? [] }
+
+    private func loadPageTitle() {
+        guard let book, page?.index != location.index, !book.contents.contains(where: { $0.location.index == location.index }) else { return }
+        let index = location.index
+        pageTitleTask?.cancel()
+        pageTitleTask = Task { [weak self] in
+            let title = await Task.detached(priority: .utility) { book.pageTitle(index) }.value
+            guard !Task.isCancelled, let self, let title, self.location.index == index else { return }
+            self.page = (index, title)
+            self.picker.options = self.options.map(\.title)
+            self.refreshChrome()
+        }
+    }
+
     /// Opens a chapter, or an anchor in it.
     func go(_ target: Epub.Location) {
         guard let book, book.chapters.indices.contains(target.index) else { return }
@@ -116,7 +145,8 @@ final class EpubFileView: DSView, WKNavigationDelegate {
 
     private func refreshChrome() {
         guard let book else { return }
-        let options = book.options
+        loadPageTitle()
+        let options = options
         let exact = options.firstIndex { $0.location == location }
         picker.selectedIndex = exact ?? options.firstIndex { $0.location.index == location.index }
         let ltr = !book.rtl
@@ -252,7 +282,7 @@ final class EpubFileView: DSView, WKNavigationDelegate {
     /// Blocks every load but the book's own scheme. Compiled once per run.
     @MainActor private static var compiled: WKContentRuleList?
     @MainActor private static var waiting: [(WKContentRuleList?) -> Void]?
-    nonisolated static let ruleSource = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^cw-epub:"},"action":{"type":"ignore-previous-rules"}}]"#
+    nonisolated static let ruleSource = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^cw-epub:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
 
     static func rules(_ done: @escaping @MainActor (WKContentRuleList?) -> Void) {
         if let compiled { done(compiled); return }
@@ -274,7 +304,7 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
     let book: Epub
     var dark = false
     /// T3's chapter policy (epubSource.ts at 6347), with the book's own scheme in place of blob URLs.
-    nonisolated static let policy = "default-src 'none'; img-src cw-epub: data:; font-src cw-epub: data:; media-src cw-epub:; style-src cw-epub: 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    nonisolated static let policy = "default-src 'none'; img-src cw-epub: data:; font-src cw-epub: data:; media-src cw-epub: data:; style-src cw-epub: 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
     init(book: Epub) { self.book = book }
 
