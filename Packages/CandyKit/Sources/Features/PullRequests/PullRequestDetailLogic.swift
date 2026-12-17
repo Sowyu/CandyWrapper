@@ -444,10 +444,18 @@ public enum PullRequestDetailLogic {
         s = protect(s, #"(?m)(?:^(?:    |\t)[^\n]*\n?)+"#, 0)
         s = protectInline(s, #"(`+)(.+?)\1"#, 2)
         s = protectInline(s, #":[A-Za-z][\w-]*(?:\[[^\]\n]*\])?(?:\{[^}\n]*\})?"#, 0)
+        // Footnote calls and the notes are not the comment's prose (#52438).
+        let defined = Set(s.matches(of: #/(?m)^[ \t]{0,3}\[\^([^\]\s]+)\]:/#).map { String($0.1).lowercased() })
+        if !defined.isEmpty {
+            s = s.replacing(#/(?m)^[ \t]{0,3}\[\^[^\]\s]+\]:[^\n]*(?:\n[ \t]+[^\n]*)*/#, with: "")
+            s = s.replacing(#/\[\^([^\]\s]+)\]/#) { defined.contains(String($0.1).lowercased()) ? "" : String($0.0) }
+        }
         let steps: [(String, String)] = [
             (#"<!--[\s\S]*?(?:-->|$)"#, ""),
             (#"(?m)^[ \t]*>?[ \t]*\[![A-Za-z]+\][ \t]*$"#, ""),
-            (#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\balt\s*=\s*(?:"([^"]*)"|'([^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>"#, "$1$2"),
+            // An inline image separates the words around it (6360 `commentPreviewText`, #53926).
+            (#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\balt\s*=\s*(?:"([^"]*)"|'([^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>"#, " $1$2 "),
+            (#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#, " "),
             (#"</?(?:blockquote|br|dd|details|div|dl|dt|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)\b(?:[^>"']|"[^"]*"|'[^']*')*/?>"#, " "),
             (#"</?[A-Za-z][\w-]*(?:[^>"']|"[^"]*"|'[^']*')*/?>"#, ""),
             (#"!?\[([^\]]*)\]\([^)]*\)"#, "$1"),

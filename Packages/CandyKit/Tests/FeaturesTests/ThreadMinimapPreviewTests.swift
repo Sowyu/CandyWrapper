@@ -10,6 +10,10 @@ struct ThreadMinimapPreviewTests {
         // #43681
         ("Done:\n\n- **Cache**: warm on start.\n- Run `vp test`, then [ship](https://example.com/ship).", "Done: Cache: warm on start. Run vp test, then ship."),
         ("- **One**\n  - two\n\n  three\n- ```\n  four\n  ```", "One two three four"),
+        // f2a85d09d2 (#44457), 52c69fa110 (#53314), 107a69e1c2 (#53641) at 6360.
+        ("Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.", "Checked the cache first and it was stale."),
+        ("Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>", "Press Ctrl+C, then vp test."),
+        ("<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>", "Note: run vp test. See docs."),
     ])
     func reply(_ markdown: String, _ expected: String) {
         let item = ThreadMinimapItem(id: "turn-1", rowIndex: 0, userText: "", assistantText: markdown)
