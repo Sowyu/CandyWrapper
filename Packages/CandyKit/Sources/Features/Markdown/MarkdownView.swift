@@ -31,7 +31,7 @@ public final class MarkdownView: DSView {
     public var messageID: String? {
         didSet {
             guard messageID != oldValue else { return }
-            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
+            unwrappedCode = []; diagramCode = []; renderedMarkdown = []; toggledDetails = []; codeOffsets = [:]
             for reset in copiedResets.values { reset.cancel() }
             copiedResets = [:]
             scrollLatch = nil; thumbDrag = nil
@@ -51,19 +51,53 @@ public final class MarkdownView: DSView {
         public var unwrappedCode: Set<Int> = []
         public var diagramCode: Set<Int> = []
         public var renderedMarkdown: Set<Int> = []
+        /// Raw `details` blocks the reader opened or closed (`MarkdownLayout.detailsKey`).
+        public var toggledDetails: Set<Int> = []
         public init() {}
     }
     public var layoutChoices: LayoutChoices {
         get {
             var choices = LayoutChoices()
             choices.unwrappedCode = unwrappedCode; choices.diagramCode = diagramCode; choices.renderedMarkdown = renderedMarkdown
+            choices.toggledDetails = toggledDetails
             return choices
         }
         set {
             guard newValue != layoutChoices else { return }
             unwrappedCode = newValue.unwrappedCode; diagramCode = newValue.diagramCode; renderedMarkdown = newValue.renderedMarkdown
+            toggledDetails = newValue.toggledDetails
             invalidate()
         }
+    }
+    private var toggledDetails: Set<Int> = []
+
+    /// A link that stays in the message: a `details` summary (`candy-details:`) toggles its block. True when handled.
+    func followInternalLink(_ url: URL) -> Bool {
+        if url.scheme == nil, url.absoluteString.hasPrefix("#") {
+            // T3 never follows the fragment itself; it scrolls the target to the top (`handleMarkdownFragmentClick`,
+            // markdownFragments.ts:55-72), and a link to nothing does nothing.
+            if let y = fragmentTop(url.absoluteString), let clip = enclosingScrollView?.contentView {
+                scrollToVisible(NSRect(x: 0, y: y, width: 1, height: clip.bounds.height))
+            }
+            return true
+        }
+        guard url.scheme == "candy-details", let key = Int(url.absoluteString.dropFirst("candy-details:".count)) else { return false }
+        if toggledDetails.contains(key) { toggledDetails.remove(key) } else { toggledDetails.insert(key) }
+        invalidate()
+        onLayoutChoicesChange?(layoutChoices)
+        onHeightChange?()
+        return true
+    }
+    /// The y of the element `href` (`#…`) names in this message, in drawing order (`MarkdownFragments.target`).
+    func fragmentTop(_ href: String) -> CGFloat? {
+        guard bounds.width > 0 else { return nil }
+        var anchors: [(id: String, y: CGFloat)] = []
+        for item in layout(forWidth: bounds.width).items {
+            guard case .text(let box, let origin) = item else { continue }
+            anchors += box.anchors().map { ($0.id, origin.y + $0.y) }
+        }
+        guard let id = MarkdownFragments.target(href, in: anchors.map(\.id)) else { return nil }
+        return anchors.first { $0.id == id }?.y
     }
     /// A toggle changed `layoutChoices`.
     public var onLayoutChoicesChange: ((LayoutChoices) -> Void)?
@@ -79,7 +113,7 @@ public final class MarkdownView: DSView {
             }
             clearAssistantSelection()
             if messageID == nil && !fadesNewBlocks {
-                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; codeOffsets = [:]
+                unwrappedCode = []; diagramCode = []; renderedMarkdown = []; toggledDetails = []; codeOffsets = [:]
             }
             let previous = wraps == wrapsCode ? cache[bounds.width] : nil
             wrapsCode = wraps
@@ -368,7 +402,8 @@ public final class MarkdownView: DSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if hasDiagrams { invalidate() }
+        // A `picture` picks its source by the view's appearance (markdownHast.ts:122-145).
+        if hasDiagrams || MarkdownLayout.hasThemedImage(document.blocks) { invalidate() }
     }
 
     // MARK: Background layout
@@ -489,12 +524,12 @@ public final class MarkdownView: DSView {
             nonisolated(unsafe) let bodyColor = bodyColor
             let body = body
             let document = document, skills = inlineSkills, wrapsCode = wrapsCode, unwrappedCode = unwrappedCode, cwd = cwd,
-                runsShell = onRunShellCommand != nil, streaming = streaming
+                runsShell = onRunShellCommand != nil, streaming = streaming, toggledDetails = toggledDetails, isDark = effectiveAppearance.isDark
             layoutInBackground(width) {
                 MarkdownLayout(document: MarkdownContextChips.modelDocument(MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: skills), hiddenContextIds: contexts?.inlineAudioContextIds ?? []), models: contexts?.models ?? [:]), width: width,
                                wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd,
                                diagrams: diagrams, contexts: contexts, runsShell: runsShell, streaming: streaming,
-                               reusing: reuse, parallel: true, body: body)
+                               reusing: reuse, parallel: true, body: body, toggledDetails: toggledDetails, isDark: isDark)
             }
             return standIn(width)
         }
@@ -502,7 +537,8 @@ public final class MarkdownView: DSView {
         let made = MarkdownLayout(document: MarkdownContextChips.document(MarkdownInlineSkills.document(document, skills: inlineSkills), hiddenContextIds: contextChips?.inlineAudioContextIds ?? []), width: width,
                                   wrapsCode: wrapsCode, unwrappedCode: unwrappedCode, bodyColor: bodyColor, cwd: cwd, diagrams: diagrams, contexts: contextChips,
                                   runsShell: onRunShellCommand != nil,
-                                  streaming: streaming, reusing: reuse, body: body)
+                                  streaming: streaming, reusing: reuse, body: body, toggledDetails: toggledDetails,
+                                  isDark: effectiveAppearance.isDark)
         if reuse != nil { reusable = nil }
         store(made, width)
         lastLayout = made
@@ -1458,6 +1494,51 @@ public final class MarkdownView: DSView {
         return out + String(repeating: "\n", count: newlines)
     }
 
+    /// The selection as ⌘C copies it, as Markdown (`chatMarkdownClipboardPayload`): inside one box its inline Markdown,
+    /// or a code block's text as written; across boxes each block with its marker, a blank line between blocks and one
+    /// line break between list items. A heading stays one line and a quote marks every line.
+    func copiedMarkdown(_ range: NSRange) -> String {
+        var pieces: [(text: String, box: MarkdownTextBox)] = []
+        for (box, _, offset) in selectionBoxes {
+            let overlap = NSIntersectionRange(range, NSRange(location: offset, length: (box.text as NSString).length))
+            guard overlap.length > 0 else { continue }
+            pieces.append((box.copyMarkdown(NSRange(location: overlap.location - offset, length: overlap.length)), box))
+        }
+        guard pieces.count > 1 else {
+            guard let only = pieces.first else { return "" }
+            return only.box.copyFence == nil ? MarkdownSelectionCopy.escapeBlockStarts(only.text) : only.text
+        }
+        var out = ""
+        var previousQuote: String?
+        var previousList = false
+        for (index, (text, box)) in pieces.enumerated() {
+            let marker = box.copyMarker ?? ""
+            let quote = String(marker.prefix { $0 == ">" || $0 == " " })
+            let block: String
+            if box.copyFence != nil {
+                // Code copies as shown, without fences (markdown-clipboard.ts:88-91).
+                block = text
+            } else if marker.hasPrefix("#") {
+                // A trailing `#` run would close the ATX heading.
+                block = marker + text.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/[ \t]*\n[ \t]*/#, with: " ")
+                    .replacing(#/(^|[ \t])(#+)$/#) { $0.1 + "\\" + $0.2 }
+            } else {
+                let body = MarkdownSelectionCopy.escapeBlockStarts(text.trimmingCharacters(in: .whitespaces))
+                block = marker + (quote.contains(">") ? body.replacingOccurrences(of: "\n", with: "\n" + quote) : body)
+            }
+            if index > 0 {
+                if previousList, box.copyListItem { out += "\n" }
+                else if let previousQuote, previousQuote.contains(">"), quote.contains(">") {
+                    out += "\n" + String(quote.reversed().drop { $0 == " " }.reversed()) + "\n"
+                } else { out += "\n\n" }
+            }
+            out += block
+            previousQuote = quote
+            previousList = box.copyListItem
+        }
+        return out
+    }
+
     /// Every line box the selection covers (`range.getClientRects()`).
     private func selectedLineRects(_ range: NSRange) -> [NSRect] {
         var rects: [NSRect] = []
@@ -1491,7 +1572,7 @@ public final class MarkdownView: DSView {
         if event.keyCode == 48, let cite = citeButton?.cite, cite.isEnabled { window?.makeFirstResponder(cite); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c", let range = assistantRange {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(copiedText(range), forType: .string)
+            NSPasteboard.general.setString(copiedMarkdown(range), forType: .string)
             return
         }
         super.keyDown(with: event)
@@ -2013,7 +2094,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         didSet {
             // A pull request link shows its card instead of the URL. A quote card is `AssistantCitationEmbed`, which
             // replaces the link and has no URL tooltip (AssistantCitationChip.tsx:117 at 4928).
-            tooltip.text = hasPreview || citation != nil ? "" : url?.absoluteString ?? ""
+            tooltip.text = hasPreview || citation != nil || url?.scheme == "candy-details" ? "" : url?.absoluteString ?? ""
             window?.invalidateCursorRects(for: self)
         }
     }
@@ -2075,6 +2156,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
         tooltip.hide()
         pending?.cancel()
         if previewing { previewing = false; handler?.hideLinkPreview(anchor: self) }
+        if owner.followInternalLink(url) { return }
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)
@@ -2085,7 +2167,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard let url, let owner else { return }
+        guard let url, let owner, url.scheme != "candy-details" else { return }
         tooltip.hide()
         if let handler {
             handler.showLinkMenu(url, event: event, in: self, from: owner)
@@ -2111,6 +2193,7 @@ private final class MarkdownLinkHitView: NSView, HoverSyncClient {
     override func accessibilityLabel() -> String? { url?.absoluteString }
     override func accessibilityPerformPress() -> Bool {
         guard let url, let owner else { return false }
+        if owner.followInternalLink(url) { return true }
         if let citation = ThreadAssistantCitation.parse(url.absoluteString) {
             // A quote card goes to the quoted response (`useCitationSourceLinkProps`, AssistantCitationChip.tsx:36-52 at 4928).
             MarkdownView.onOpenCitation?(citation)

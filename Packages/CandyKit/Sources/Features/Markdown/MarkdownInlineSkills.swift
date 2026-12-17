@@ -43,6 +43,7 @@ public enum MarkdownInlineSkills {
             case .alert(let kind, let children): return .alert(kind, children.map(block))
             case .list(var list): list.items = list.items.map { var item = $0; item.blocks = item.blocks.map(block); return item }; return .list(list)
             case .table(var table): table.header = table.header.map { runs($0, byName: skills) }; table.rows = table.rows.map { $0.map { runs($0, byName: skills) } }; return .table(table)
+            case .container(let c): return .container(c.mapping(runs: { runs($0, byName: skills) }, blocks: block))
             default: return b
             }
         }

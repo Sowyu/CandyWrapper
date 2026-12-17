@@ -72,9 +72,44 @@ final class MarkdownTextBox {
     /// with the continuation indent of the items around it (markdown-clipboard.ts:129-152, #39150). Set once while
     /// the layout is built.
     var copyMarker: String?
+    /// A code block's language: a copy across boxes fences this box's text.
+    var copyFence: String?
+    /// Inside a list item: a copy joins it to the box before with one line break, not a blank line.
+    var copyListItem = false
+
+    /// The selection as Markdown (`serializeNode`, markdown-clipboard.ts:526-640): styled runs keep their markers,
+    /// links their destinations and footnote calls their labels, and prose escapes what would read as Markdown.
+    func copyMarkdown(_ range: NSRange) -> String {
+        guard copyFence == nil, let storage = storage.textStorage, range.upperBound <= storage.length else { return copyText(range) }
+        var out = "", group = "", style = 0
+        var link: URL?
+        storage.enumerateAttributes(in: range) { attributes, r, _ in
+            let copy = attributes[.markdownCopyText] as? String
+            let text = copy ?? storage.attributedSubstring(from: r).string
+            guard !text.isEmpty else { return }
+            let s = attributes[.markdownCopyStyle] as? Int ?? 0, l = attributes[.markdownCopyLink] as? URL
+            if s != style || l != link {
+                out += MarkdownSelectionCopy.wrap(group, style: style, link: link)
+                group = ""; style = s; link = l
+            }
+            group += copy != nil || s & MarkdownSelectionCopy.code != 0 ? text : MarkdownSelectionCopy.escapeProse(text)
+        }
+        return out + MarkdownSelectionCopy.wrap(group, style: style, link: link)
+    }
 
     /// `range` of the text as copying puts it on the pasteboard: a formula's placeholder becomes its TeX.
     func copyText(_ range: NSRange) -> String { copyPieces(range).map(\.text).joined() }
+
+    /// The element ids in the text (`.markdownAnchor`), each with the top of the line it starts on, relative to the box.
+    func anchors() -> [(id: String, y: CGFloat)] {
+        guard let storage = storage.textStorage else { return [] }
+        var out: [(id: String, y: CGFloat)] = []
+        storage.enumerateAttribute(.markdownAnchor, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let id = value as? String else { return }
+            out.append((id, spans(range).first.map { lineTop(baseline: $0.baseline) } ?? 0))
+        }
+        return out
+    }
 
     /// `copyText` in pieces, each flagged when it is a quote card's copy.
     func copyPieces(_ range: NSRange) -> [(text: String, card: Bool)] {

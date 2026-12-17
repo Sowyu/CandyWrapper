@@ -16,6 +16,7 @@ struct MarkdownMathParserTests {
             case .blockquote(let children), .alert(_, let children): walk(children, run: run, math: math)
             case .table(let table): ([table.header] + table.rows).forEach { $0.forEach { $0.forEach(run) } }
             case .math(let formula): math(formula)
+            case .container(let c): c.summaryRuns.forEach(run); walk(c.blocks, run: run, math: math)
             case .code, .rule, .image: break
             }
         }

@@ -71,11 +71,13 @@ struct MarkdownTests {
         func paragraph(_ text: String) -> MarkdownBlock { .paragraph([InlineRun(text: text)]) }
         #expect(MarkdownDocument(parsing: "<task>\nInvestigate the update regressions.\n</task>", preservesLineBreaks: true).blocks
                 == [paragraph("<task> Investigate the update regressions. </task>")])
+        // Since 6316 an assistant reply's HTML is parsed: a tag the sanitizer doesn't know gives way to its text.
+        func plain(_ text: String) -> MarkdownBlock { .container(MarkdownContainer(kind: .plain, blocks: [paragraph(text)])) }
         #expect(MarkdownDocument(parsing: "<context>\nsome context\n</context>\n\nPlease fix it.").blocks
-                == [paragraph("<context> some context </context>"), paragraph("Please fix it.")])
-        #expect(MarkdownDocument(parsing: "> <task>\n> do it\n> </task>").blocks == [.blockquote([paragraph("<task> do it </task>")])])
+                == [plain("some context"), paragraph("Please fix it.")])
+        #expect(MarkdownDocument(parsing: "> <task>\n> do it\n> </task>").blocks == [.blockquote([plain("do it")])])
         guard case .list(let list)? = MarkdownDocument(parsing: "- <task>\n  do it\n  </task>").blocks.first else { Issue.record("list"); return }
-        #expect(list.items.first?.blocks == [paragraph("<task> do it </task>")])
+        #expect(list.items.first?.blocks == [plain("do it")])
     }
 
     /// #29261: the HDL samples of T3's syntaxHighlighting.test.ts (5258) get keywords and comments, by fence and extension.

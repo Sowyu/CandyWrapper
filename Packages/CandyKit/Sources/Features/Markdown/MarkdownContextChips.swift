@@ -116,6 +116,7 @@ public struct MarkdownContextChips: Equatable {
             case .alert(let kind, let children): return .alert(kind, children.map(block))
             case .list(var list): list.items = list.items.map { var item = $0; item.blocks = item.blocks.map(block); return item }; return .list(list)
             case .table(var table): table.header = table.header.map(runs); table.rows = table.rows.map { $0.map(runs) }; return .table(table)
+            case .container(let c): return .container(c.mapping(runs: runs, blocks: block))
             default: return b
             }
         }
@@ -183,6 +184,7 @@ public struct MarkdownContextChips: Equatable {
                 case .list(let list): list.items.forEach { visit($0.blocks) }
                 case .blockquote(let b), .alert(_, let b): visit(b)
                 case .table(let t): ([t.header] + t.rows).forEach { $0.forEach(visit) }
+                case .container(let c): visit(c.summaryRuns); visit(c.blocks)
                 case .code, .rule, .image, .math: break
                 }
             }
@@ -331,6 +333,7 @@ public struct MarkdownContextChips: Equatable {
             case .alert(let kind, let children): return .alert(kind, children.map(block))
             case .list(var list): list.items = list.items.map { var item = $0; item.blocks = item.blocks.map(block); return item }; return .list(list)
             case .table(var table): table.header = table.header.map(runs); table.rows = table.rows.map { $0.map(runs) }; return .table(table)
+            case .container(let c): return .container(c.mapping(runs: runs, blocks: block))
             default: return b
             }
         }
