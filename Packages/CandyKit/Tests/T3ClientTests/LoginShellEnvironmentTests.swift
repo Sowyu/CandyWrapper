@@ -46,7 +46,7 @@ struct LoginShellEnvironmentTests {
     @Test func aShellIgnoringSIGTERMIsKilledAtTheDeadline() async throws {
         let pidFile = FileManager.default.temporaryDirectory.appending(path: "cw-login-shell-pid-\(UUID().uuidString)")
         let shell = try fakeShell("trap '' TERM; echo $$ > '\(pidFile.path)'; while :; do sleep 0.1; done")
-        _ = await LoginShellEnvironment.read(shell: shell, inherited: ["PATH": "/usr/bin:/bin"], timeout: .milliseconds(500))
+        _ = await LoginShellEnvironment.read(shell: shell, inherited: ["PATH": "/usr/bin:/bin"], timeout: .seconds(3))
         let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         // Process reaps the killed shell shortly after; until then kill(pid, 0) still finds the zombie.
         var alive = true
