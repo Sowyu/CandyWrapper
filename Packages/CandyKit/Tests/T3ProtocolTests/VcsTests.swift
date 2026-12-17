@@ -82,4 +82,16 @@ struct VcsTests {
         #expect(GitErrorText.branchAction(RPCTypedError(tag: "GitCommandError", fields: ["detail": .string("local changes")])) == "local changes")
         #expect(GitErrorText.branchAction(e) == GitErrorText.message(e))
     }
+
+    /// `mergeBranchRefPages` (5fa9b7d293): a later remote namesake never replaces the local branch.
+    @Test(arguments: [
+        ([[("origin/topic", false)], [("origin/topic", true), ("second", false)]], [("origin/topic", false), ("second", false)]),
+        ([[("topic", true)], [("topic", false)]], [("topic", false)]),
+        ([[("a", false), ("b", false)], [("a", false)]], [("a", false), ("b", false)]),
+    ])
+    func refPagesMerge(pages: [[(String, Bool)]], expected: [(String, Bool)]) {
+        let merged = VcsListRefsResult.mergedRefs(pages.map { $0.map { VcsRef(name: $0.0, isRemote: $0.1) } })
+        #expect(merged.map(\.name) == expected.map(\.0))
+        #expect(merged.map { $0.isRemote == true } == expected.map(\.1))
+    }
 }

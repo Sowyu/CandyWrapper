@@ -161,6 +161,18 @@ public struct VcsListRefsResult: Codable, Hashable, Sendable {
     public var hasPrimaryRemote: Bool
     public var nextCursor: Int?
     public var totalCount: Int
+
+    /// `mergeBranchRefPages` (vcsRef.ts:15-27): one ref per name in first-seen order. Older servers can list a
+    /// local branch and a remote one under the same short name, and the local one wins.
+    public static func mergedRefs(_ pages: [[VcsRef]]) -> [VcsRef] {
+        var refs: [VcsRef] = []
+        var at: [String: Int] = [:]
+        for ref in pages.joined() {
+            guard let i = at[ref.name] else { at[ref.name] = refs.count; refs.append(ref); continue }
+            if ref.isRemote != true || refs[i].isRemote == true { refs[i] = ref }
+        }
+        return refs
+    }
 }
 
 /// `GitStackedAction` (git.ts:18-24).

@@ -715,21 +715,21 @@ final class ScheduledTaskFormView: DSView {
         func load(_ next: Int?, picker: BranchPickerView) {
             self.baseBranchTask?.cancel()
             picker.statusText = next == nil ? "Loading refs..." : "Loading more refs..."
+            picker.isLoadingRefs = next == nil
             let sanitized = BranchToolbarLogic.sanitizeNewRefName(query)
             self.baseBranchTask = Task { [weak picker] in
                 do {
                     let json = try await request(environmentId, VcsRPC.listRefs, VcsRPC.listRefsInput(cwd: cwd, query: sanitized, cursor: next))
                     guard !Task.isCancelled, let picker, picker.window != nil else { return }
                     let page = try json.decode(as: VcsListRefsResult.self)
-                    if next == nil { refs = [] }
-                    var known = Set(refs.map(\.name))
-                    refs += page.refs.filter { known.insert($0.name).inserted }
-                    for r in page.refs { self.refIsRemote[r.name] = r.isRemote == true }
+                    refs = VcsListRefsResult.mergedRefs([next == nil ? [] : refs, page.refs])
+                    for r in refs { self.refIsRemote[r.name] = r.isRemote == true }
                     cursor = page.nextCursor
+                    picker.isLoadingRefs = false
                     picker.rows = refs.map { BranchPickerView.Row(value: $0.name, title: $0.name, badge: $0.isRemote == true ? "Remote" : nil) }
                     picker.hasNextPage = cursor != nil
                     picker.statusText = cursor == nil ? nil : "Showing \(refs.count) of \(page.totalCount) refs"
-                } catch { if !Task.isCancelled { picker?.statusText = String(describing: error) } }
+                } catch { if !Task.isCancelled { picker?.isLoadingRefs = false; picker?.statusText = String(describing: error) } }
             }
         }
         picker.onQuery = { [weak picker] value in guard let picker else { return }; query = value; load(nil, picker: picker) }
