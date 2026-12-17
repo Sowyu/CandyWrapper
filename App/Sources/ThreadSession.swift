@@ -750,13 +750,18 @@ final class ThreadController {
     private var fileLookupSequence = 0
 
     /// Opens a chat file link, first finding the file the agent cited (#33943, #35036).
+    /// The other projects' roots to search for a link naming only a file, or nil when the link needs no lookup.
+    private func citedFileRoots(_ meta: FileLinkMeta) -> [String]? {
+        guard meta.workspaceRelativePath.map({ WorkspaceLinkLookup.query($0, cwd: "") != nil }) == true,
+              let env = files.workspaceEnvironmentId else { return nil }
+        let threadProject = sidebar?.snapshot?.threads.first { $0.id == openThreadId }?.projectId
+        return (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == env && $0.id != threadProject }.map(\.workspaceRoot)
+    }
+
     func openCitedFile(_ meta: FileLinkMeta, open: @escaping (FileLinkMeta) -> Void) {
         fileLookupSequence += 1
         let claimed = fileLookupSequence
-        guard meta.workspaceRelativePath.map({ WorkspaceLinkLookup.query($0, cwd: "") != nil }) == true,
-              let env = files.workspaceEnvironmentId else { open(meta); return }
-        let threadProject = sidebar?.snapshot?.threads.first { $0.id == openThreadId }?.projectId
-        let roots = (sidebar?.snapshot?.projects ?? []).filter { $0.id.environmentId == env && $0.id != threadProject }.map(\.workspaceRoot)
+        guard let roots = citedFileRoots(meta) else { open(meta); return }
         let revision = files.openRevision, thread = openThreadId
         Task { [weak self] in
             let found = await self?.files.citedFile(meta, otherRoots: roots)
@@ -1544,6 +1549,11 @@ final class ThreadController {
             self.shellOpen(env, OpenInEditors.launchInput(cwd: meta.targetPath, editor: editor), failure: "Unable to open file")
         }
         MarkdownView.resolveOpenInDiff = { [weak self] meta, cwd in self?.panel.openInDiffAction(meta, cwd: cwd) }
+        // "Preview media" signs the file the workspace lookup finds (e0bd19215b).
+        MarkdownView.resolveCitedFile = { [weak self] meta in
+            guard let self, let roots = self.citedFileRoots(meta) else { return nil }
+            return await self.files.citedFile(meta, otherRoots: roots)
+        }
         // Reveal resolves the cited file first, as opening does (#33943).
         MarkdownView.onRevealFile = { [weak self] meta in
             guard let self, let env = self.openThreadId?.environmentId else { return }
