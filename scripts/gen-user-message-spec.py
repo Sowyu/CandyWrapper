@@ -59,10 +59,13 @@ def body(text_html):
             f'<div><div class="{MD_ROOT}">{text_html}</div></div></div></div></div>')
 
 def lone_image(corner):
-    """A lone image keeps its own shape (:722-760, loneImage)."""
+    """A loaded lone image takes its own size, at most 192px tall (LoneMessageImage, TimelineUserMessageRow.tsx:115-158
+    and loneImageFrameSize at 6360, #58212)."""
+    _, w, h = IMAGES["wide"]
     return (f'<div class="grid max-w-full"><div class="bg-background/70 {MEDIA_EDGE} overflow-hidden rounded-2xl{corner}">'
             f'<button type="button" class="block h-full w-full cursor-zoom-in" aria-label="Preview screenshot.png">'
-            f'<img alt="screenshot.png" src="{image_src("wide")}" class="block transform-gpu h-48 w-auto min-w-24 max-w-full object-contain"></button></div></div>')
+            f'<img alt="screenshot.png" src="{image_src("wide")}" class="block max-w-full transform-gpu object-contain h-auto" '
+            f'style="width:{w}px;aspect-ratio:{w} / {h};min-height:{min(24, h)}px"></button></div></div>')
 
 def collage(keys):
     """Several images share one rounded shape split by hairlines (:722-775, collage with three images)."""

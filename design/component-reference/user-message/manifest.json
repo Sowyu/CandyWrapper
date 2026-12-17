@@ -8,7 +8,7 @@
     "width" : 640
   },
   "media.above-text" : {
-    "height" : 242.75,
+    "height" : 86.75,
     "width" : 640
   },
   "media.collage" : {
@@ -16,7 +16,7 @@
     "width" : 640
   },
   "media.image-only" : {
-    "height" : 192,
+    "height" : 36,
     "width" : 640
   },
   "model-switch" : {
