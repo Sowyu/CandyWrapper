@@ -50,7 +50,8 @@ public enum TurnDiffs {
             if let runId = message.runId { lastAssistant[runId] = message.id }
         }
         return projection.checkpoints.compactMap { checkpoint in
-            guard let ordinal = checkpoint.appRunOrdinal, let runId = checkpoint.runId else { return nil }
+            // A revert keeps the checkpoints of the turns it discarded, marked stale (#51090).
+            guard let ordinal = checkpoint.appRunOrdinal, let runId = checkpoint.runId, checkpoint.status != "stale" else { return nil }
             let assistantMessageId = lastAssistant[runId]
             return TurnDiffSummary(
                 checkpointId: checkpoint.id, scopeId: checkpoint.scopeId, runId: runId, checkpointTurnCount: ordinal,

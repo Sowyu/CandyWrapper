@@ -101,7 +101,9 @@ public final class ContentSearchView: DSView {
         case .results(let count, let truncated, let files):
             let f = NumberFormatter()
             f.numberStyle = .decimal
-            statusLabel.text = "\(f.string(from: count as NSNumber) ?? "\(count)")\(truncated ? "+" : "") results in \(f.string(from: files as NSNumber) ?? "\(files)") files"
+            // One result or one file reads singular; a capped count stays "results" (#48658).
+            let results = truncated || count != 1 ? "results" : "result"
+            statusLabel.text = "\(f.string(from: count as NSNumber) ?? "\(count)")\(truncated ? "+" : "") \(results) in \(f.string(from: files as NSNumber) ?? "\(files)") \(files == 1 ? "file" : "files")"
         }
         statusLine.isHidden = !showsStatus
         empty.text = emptyMessage
@@ -121,12 +123,19 @@ public final class ContentSearchView: DSView {
         for (i, m) in visible {
             if let last = groups.last, last.0 == m.path { groups[groups.count - 1].1.append((i, m)) } else { groups.append((m.path, [(i, m)])) }
         }
+        // `max(2.5rem, Nch)`: the line number column widens past five digits so 100,000 and up stay inside (#54816).
+        let digits = visible.map { String($0.element.lineNumber).count }.max() ?? 0
+        let zero = NSAttributedString(string: "0", attributes: [.font: DSFont.mono(12)]).size().width
+        let numberWidth = max(40, ceil(CGFloat(digits) * zero))
+        // A file's badge counts every match, not only the rows shown so far (#50256).
+        var matchCounts: [String: Int] = [:]
+        for match in matches { matchCounts[match.path, default: 0] += 1 }
         for (path, items) in groups {
-            let header = GroupHeader(path: path, count: items.count)
+            let header = GroupHeader(path: path, count: matchCounts[path] ?? items.count)
             headerViews.append(header)
             document.addSubview(header)
             for (index, match) in items {
-                let row = MatchRow(match: match, index: index)
+                let row = MatchRow(match: match, index: index, numberWidth: numberWidth)
                 row.isSelected = index == selectedIndex
                 row.onHover = { [weak self] in self?.select(index, scroll: false) }
                 row.onClick = { [weak self] in self?.open(index) }
@@ -346,8 +355,11 @@ public final class ContentSearchView: DSView {
         var onClick: (@MainActor () -> Void)?
         private var tracking: NSTrackingArea?
 
-        init(match: ProjectContentMatch, index: Int) {
+        private let numberWidth: CGFloat
+
+        init(match: ProjectContentMatch, index: Int, numberWidth: CGFloat = 40) {
             self.index = index
+            self.numberWidth = numberWidth
             number = LabelView("\(match.lineNumber)", font: DSFont.mono(12))
             line = CodeLineView(match: match)
             super.init(frame: .zero)
@@ -360,8 +372,8 @@ public final class ContentSearchView: DSView {
 
         override func layout() {
             super.layout()
-            number.frame = NSRect(x: 12, y: 6, width: 40, height: 16)
-            line.frame = NSRect(x: 12 + 40 + 12, y: 6, width: max(0, bounds.width - 76), height: 16)
+            number.frame = NSRect(x: 12, y: 6, width: numberWidth, height: 16)
+            line.frame = NSRect(x: 12 + numberWidth + 12, y: 6, width: max(0, bounds.width - 36 - numberWidth), height: 16)
         }
 
         override func updateLayer() {

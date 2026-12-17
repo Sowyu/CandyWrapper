@@ -90,6 +90,15 @@ struct PaletteScoringTests {
             ]) == ["Goldbug notes", "Goldbug processes"])
         }
 
+        @Test("orders equal matches by use even when both reach the use cap")
+        func useBreaksCappedTies() {
+            #expect(rankTitles("merge", [
+                thread("Verification rules: pre-merge fresh base", activityAt: now,
+                       opens: ThreadOpens(openedAt: now, score: 10, picks: [])),
+                thread("Merge queue", activityAt: now, opens: ThreadOpens(openedAt: now, score: 53, picks: [])),
+            ]) == ["Merge queue", "Verification rules: pre-merge fresh base"])
+        }
+
         @Test("puts the thread picked for a query first when that query is typed again")
         func queryPicks() {
             let threads = [

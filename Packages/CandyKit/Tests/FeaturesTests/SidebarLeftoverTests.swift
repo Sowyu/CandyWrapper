@@ -146,6 +146,19 @@ struct SidebarLeftoverTests {
         #expect(P.appendSegment("~/code/de", "demo") == "~/code/demo/")
         #expect(P.resolveForDispatch("../other/", cwd: "/w/project") == "/w/other")
         #expect(P.resolveForDispatch(" ~/x/ ", cwd: nil) == "~/x")
+        // 6347 projects.test.ts (#46618, #46889, #44576): dot segments collapse, `~/..` stays for the server.
+        let dispatched: [(String, String?, String)] = [
+            ("/home/me/code/app/..", nil, "/home/me/code"), ("/home/me/./code/../app/", "/workspace", "/home/me/app"),
+            ("C:\\Users\\me\\app\\..", nil, "C:\\Users\\me"), ("///home/me/../other", nil, "/home/other"),
+            ("~/code/app/..", nil, "~/code"), ("~/code/./app/../lib/", nil, "~/code/lib"), ("~/../shared", nil, "~/../shared"),
+            ("./docs\\archive", "/workspace/app", "/workspace/app/docs\\archive"),
+            ("./docs\\archive/../other", "/workspace/app", "/workspace/app/other"),
+            ("..\\sibling\\sub", "C:\\workspace\\app", "C:\\workspace\\sibling\\sub"),
+            ("./docs/archive", "\\\\server\\share\\app", "\\\\server\\share\\app\\docs\\archive"),
+        ]
+        for (value, cwd, expected) in dispatched { #expect(P.resolveForDispatch(value, cwd: cwd) == expected, "\(value)") }
+        #expect(P.inferTitle("/home/me/code") == "code" && P.inferTitle("~/code") == "code" && P.inferTitle("//server/share") == "share")
+        #expect(P.cloneDirectoryName("file:///repo.git") == "repo" && P.cloneDirectoryName("https://github.com") == "")
         #expect(P.inferTitle("/w/My App/") == "My App")
         let entries = [P.Entry(name: "demo", fullPath: "/s/demo"), P.Entry(name: ".git", fullPath: "/s/.git"), P.Entry(name: "Docs", fullPath: "/s/Docs")]
         #expect(P.filter(entries, query: "d").visible.map(\.name) == ["demo", "Docs"])

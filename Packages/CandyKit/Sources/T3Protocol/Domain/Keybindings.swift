@@ -323,6 +323,28 @@ public struct Keymap: Sendable, Equatable {
         effectiveShortcuts(for: command, context: context).first?.label
     }
 
+    /// `shortcutContextForCommand` (6347 web keybindings.ts, #57933): the focus or panel state the latest rule for
+    /// `command` that can apply needs, so a palette row names a binding that only works there. Platform keys keep
+    /// their real values, and a negated key stays unset.
+    public func shortcutContext(for command: String, base: KeybindingContext = KeybindingContext()) -> KeybindingContext {
+        for rule in rules.reversed() where rule.command == command {
+            var context = base
+            func collect(_ node: KeybindingWhenNode?) {
+                switch node {
+                case .and(let left, let right): collect(left); collect(right)
+                case .or(let left, _): collect(left)
+                case .identifier(let name) where !["isMac", "isDesktop", "isWeb"].contains(name):
+                    if context.values[name] == nil { context.values[name] = true }
+                default: break
+                }
+            }
+            collect(rule.whenAst)
+            // Skips rules disabled, written for another platform or shadowed there.
+            if !effectiveShortcuts(for: command, context: context).isEmpty { return context }
+        }
+        return base
+    }
+
     /// `THREAD_JUMP_KEYBINDING_COMMANDS` and `MODEL_PICKER_JUMP_KEYBINDING_COMMANDS`.
     public static let threadJumpCommands = (1...9).map { "thread.jump.\($0)" }
     public static let modelPickerJumpCommands = (1...9).map { "modelPicker.jump.\($0)" }

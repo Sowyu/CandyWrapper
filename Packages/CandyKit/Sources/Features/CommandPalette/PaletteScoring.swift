@@ -839,9 +839,14 @@ public enum PaletteScoring {
 
     /// 1 for a stale, never-opened thread, about 2 for one active today, up to 2.5 for threads opened often.
     static func threadUsageBoost(_ thread: ThreadSearchSubject, now: Double) -> Double {
+        min(useBoostLimit, threadUse(thread, now: now))
+    }
+
+    /// `threadUse` (#51201): use before the cap, which orders threads whose capped scores tie.
+    static func threadUse(_ thread: ThreadSearchSubject, now: Double) -> Double {
         let recency = thread.activityAt.map { decay(now - $0) } ?? 0
         let opens = thread.opens.map { $0.score * decay(now - $0.scoreTime) } ?? 0 // 6316 paletteSearch.ts:1359-1361
-        return min(useBoostLimit, 1 + recency + 0.5 * log2(1 + opens))
+        return 1 + recency + 0.5 * log2(1 + opens)
     }
 
     // MARK: Ranking (paletteSearch.ts:802-1205)
@@ -864,6 +869,8 @@ public enum PaletteScoring {
         public var pickedAt: Double?
         /// Picked for exactly this query.
         public var pickedExactly = false
+        /// A thread's use past the cap; breaks ties between equal scores (#51201).
+        public var use: Double?
 
         public init(score: Double, quality: Double, groupQuality: Double? = nil, strong: Bool, ranges: [SearchRange],
                     explain: (() -> SearchMatchHint?)? = nil, pickedAt: Double? = nil, pickedExactly: Bool = false) {
@@ -973,11 +980,14 @@ public enum PaletteScoring {
                 : (checkedHint ?? matchHint(fieldQuery, thread, typos: typos))
         }
         let pick = picks ? activePick(thread, normalizedQuery, now: now) : nil
-        return SearchMatch(score: match.quality * threadUsageBoost(thread, now: now), quality: match.quality,
+        let use = threadUse(thread, now: now)
+        var result = SearchMatch(score: match.quality * min(useBoostLimit, use), quality: match.quality,
                            // A thread's whole title never lifts its group over a command or project of that name.
                            groupQuality: min(match.quality, wholeName - 0.01),
                            strong: match.strong, ranges: match.primaryRanges, explain: explain,
                            pickedAt: pick?.at, pickedExactly: pick != nil && pick!.query == pickedQuery(normalizedQuery))
+        result.use = use
+        return result
     }
 
     /// When the user last used a thread: their last message or their last open.
@@ -1046,6 +1056,7 @@ public enum PaletteScoring {
                 if matchClass(l.quality) != matchClass(r.quality) { return matchClass(l.quality) > matchClass(r.quality) }
                 if (l.pickedAt ?? 0) != (r.pickedAt ?? 0) { return (l.pickedAt ?? 0) > (r.pickedAt ?? 0) }
                 if l.score != r.score { return l.score > r.score }
+                if (l.use ?? 0) != (r.use ?? 0) { return (l.use ?? 0) > (r.use ?? 0) }
                 return le.offset < re.offset
             }.map(\.element)
             let best = entry.1.map { matchClass($0.match.groupQuality ?? $0.match.quality) }.max() ?? 0

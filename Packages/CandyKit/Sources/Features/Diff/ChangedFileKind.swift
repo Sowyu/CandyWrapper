@@ -1,22 +1,26 @@
 import Foundation
 
-/// `classifyChangedFile` (4928 packages/shared/src/changedFileKind.ts:24-104): sorts a changed file by its path alone.
+/// `classifyChangedFile` (6347 packages/shared/src/changedFileKind.ts): sorts a changed file by its path alone.
 /// Lockfiles and build output are generated, test support is kept apart from the tests, and prose is its own kind.
 public enum ChangedFileKind: String, Sendable {
     case code, tests, mocks, generated, docs
 
     public init(path: String) {
-        var segments = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        // Paths come from Git, where `/` is the only separator and `\` is a legal filename character (#45395).
+        var segments = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let name = segments.popLast() ?? ""
         let dirs = Set(segments.map { $0.lowercased() })
-        func matches(_ re: NSRegularExpression) -> Bool { re.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil }
+        func matches(_ re: NSRegularExpression, _ s: String? = nil) -> Bool {
+            let s = s ?? name
+            return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        }
         if Self.generatedFiles.contains(name.lowercased()) || matches(Self.generatedName) || !dirs.isDisjoint(with: Self.generatedDirs) {
             self = .generated
-        } else if matches(Self.mockName) || !dirs.isDisjoint(with: Self.mockDirs) {
+        } else if matches(Self.mockName) || matches(Self.mockPrefix) || !dirs.isDisjoint(with: Self.mockDirs) {
             self = .mocks
         } else if matches(Self.testName) || matches(Self.classTestName) || !dirs.isDisjoint(with: Self.testDirs) {
             self = .tests
-        } else if matches(Self.docsName) && !matches(Self.notDocsName) {
+        } else if matches(Self.docsName) && !matches(Self.notDocsName) && !matches(Self.requirementsPath, path) {
             self = .docs
         } else {
             self = .code
@@ -34,23 +38,28 @@ public enum ChangedFileKind: String, Sendable {
         try! NSRegularExpression(pattern: pattern, options: options)
     }
 
-    private static let generatedFiles: Set<String> = [
-        "bun.lock", "bun.lockb", "cargo.lock", "composer.lock", "deno.lock", "flake.lock", "gemfile.lock", "go.sum",
-        "gradle.lockfile", "mix.lock", "npm-shrinkwrap.json", "package-lock.json", "packages.lock.json", "pipfile.lock",
-        "pnpm-lock.yaml", "podfile.lock", "poetry.lock", "pubspec.lock", "uv.lock", "yarn.lock",
+    static let generatedFiles: Set<String> = [
+        ".terraform.lock.hcl", "bun.lock", "bun.lockb", "cargo.lock", "composer.lock", "deno.lock", "flake.lock",
+        "gemfile.lock", "go.sum", "go.work.sum", "gradle.lockfile", "mix.lock", "module.bazel.lock",
+        "npm-shrinkwrap.json", "package-lock.json", "package.resolved", "packages.lock.json", "pdm.lock",
+        "pipfile.lock", "pixi.lock", "pnpm-lock.yaml", "podfile.lock", "poetry.lock", "pubspec.lock", "uv.lock", "yarn.lock",
     ]
-    private static let generatedName = re(#"(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.(js|css)\.map$)"#)
+    private static let generatedName = re(#"(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.(gw\.)?go$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts)$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)"#, .caseInsensitive)
     private static let generatedDirs: Set<String> = ["__generated__", "_generated", "generated"]
-    private static let mockName = re(#"(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|^(mocks?|fixtures?|stubs?|fakes?)([-_.A-Z]|$))"#)
+    private static let mockName = re(#"(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)"#, .caseInsensitive)
+    /// Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
+    private static let mockPrefix = re(#"^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)"#)
     private static let mockDirs: Set<String> = [
         "__fixtures__", "__mocks__", "__snapshots__", "fakes", "fixture", "fixtures", "mock", "mocks", "stubs", "testdata",
     ]
-    private static let testName = re(#"(\.(test|spec|e2e|eval|stories)\.[^.]+$|_(test|spec)\.[^.]+$|^test_.+\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)"#, .caseInsensitive)
+    private static let testName = re(#"(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)"#, .caseInsensitive)
     /// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
     private static let classTestName = re(#"(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$"#)
     private static let testDirs: Set<String> = ["__tests__", "__test__", "cypress", "e2e", "evals", "spec", "specs", "test", "tests"]
     private static let docsName = re(#"\.(md|mdx|markdown|rst|adoc|txt)$"#, .caseInsensitive)
-    private static let notDocsName = re(#"^(requirements.*|constraints.*|CMakeLists|robots|llms)\.txt$"#, .caseInsensitive)
+    /// Plain-text files that tools read as config or input, not prose.
+    private static let notDocsName = re(#"^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$"#, .caseInsensitive)
+    private static let requirementsPath = re(#"(^|/)requirements/[^/]+\.txt$"#, .caseInsensitive)
 }
 
 /// `orderDiffFilesLikeTree` (4928 diffFileTree.logic.ts:88-129): a flat list in tree order. Each directory stays

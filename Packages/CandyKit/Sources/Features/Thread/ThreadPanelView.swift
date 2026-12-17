@@ -1891,7 +1891,7 @@ public final class ThreadPanelView: DSView {
         }
         if rightPanelOpen, panelState.active?.kind == .diff { diffPanel.setSummaries(summaries) }
         if rightPanelOpen, panelState.active?.kind == .diff {
-            diffPanel.refreshToolCall(projection?.visibleTurnItems ?? [])
+            diffPanel.refreshToolCall(projection?.visibleTurnItems ?? [], projection: projection)
         }
         model.setProjection(projection)
         // A large thread derives its rows in the background. Until they apply, the shown rows are the last

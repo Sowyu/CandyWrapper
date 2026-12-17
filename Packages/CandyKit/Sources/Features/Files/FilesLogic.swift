@@ -193,14 +193,58 @@ public enum FilePicker {
         SearchRanking.normalize(query, trimLeading: leadingMarks).filter { !$0.isWhitespace }
     }
 
-    /// `findMatchIndices` (5258 ProjectFilePicker.logic.ts:18-49): walks code points, so an emoji
-    /// is never split (#42805), and maps a lowercased "İ", which grows to two code points, back to
-    /// the letter it came from (#41216). Offsets are UTF-16, as the label draws them.
-    static func matchIndices(_ value: String, _ query: String) -> [Int]? {
-        let q = Array(query.unicodeScalars)
-        if q.isEmpty { return [] }
+    /// Accents only: Indic and Thai vowel signs are letters and still have to match.
+    private static func isAccent(_ s: Unicode.Scalar) -> Bool {
+        switch s.value {
+        case 0x300...0x36F, 0x1AB0...0x1AFF, 0x1DC0...0x1DFF, 0xFE20...0xFE2F: true
+        default: false
+        }
+    }
+
+    /// `foldCharacter` (6347): drops accents and reads a final sigma as a medial one (#55652).
+    static func fold(_ char: String) -> String {
+        var scalars = String.UnicodeScalarView(char.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !isAccent($0) })
+        if let i = scalars.firstIndex(of: "ς") { scalars.replaceSubrange(i...i, with: ["σ"]) }
+        return String(scalars)
+    }
+
+    /// `composedCharacters`: a letter and the marks or jamo that compose onto it (NFD が, 한) are one character.
+    /// Nothing below U+0300 composes onto the character before it.
+    static func composedCharacters(_ text: String) -> [String] {
+        var chars: [String] = []
+        for scalar in text.unicodeScalars {
+            let char = String(scalar)
+            if let previous = chars.last, scalar.value >= 0x300,
+               (previous + char).precomposedStringWithCanonicalMapping
+                != previous.precomposedStringWithCanonicalMapping + char.precomposedStringWithCanonicalMapping {
+                chars[chars.count - 1] = previous + char
+            } else {
+                chars.append(char)
+            }
+        }
+        return chars
+    }
+
+    /// `findMatchIndices` (6347 ProjectFilePicker.logic.ts): folds accents, maps a lowercased "İ", which grows,
+    /// back to the letter it came from (#41216), and widens each highlight to whole graphemes so 👍🏽 or किताबें
+    /// is never cut (#57923). Offsets are UTF-16, as the label draws them.
+    static func matchIndices(_ value: String, _ queryChars: [String]) -> [Int]? {
+        if queryChars.isEmpty { return [] }
         // Whole-string lowercasing keeps context rules like the Greek final sigma.
         let normalized = value.lowercased()
+        if value.utf16.allSatisfy({ $0 < 0x80 }) {
+            // Each folded query character must match exactly one ASCII character.
+            let units = Array(normalized.utf16)
+            var out: [Int] = []
+            var offset = 0
+            for char in queryChars {
+                guard char.utf16.count == 1, let c = char.utf16.first,
+                      let i = units[offset...].firstIndex(of: c) else { return nil }
+                out.append(i)
+                offset = i + 1
+            }
+            return out
+        }
         var spans: [(Int, Int)] = []
         if normalized.utf16.count != value.utf16.count {
             var source = 0
@@ -212,27 +256,62 @@ public enum FilePicker {
         }
         var out: [Int] = []
         var k = 0, offset = 0
-        for scalar in normalized.unicodeScalars {
-            let length = scalar.utf16.count
-            if scalar == q[k] {
-                let (start, end) = offset < spans.count ? spans[offset] : (offset, offset + length)
+        var highlighting = false
+        for char in composedCharacters(normalized) {
+            let folded = fold(char)
+            let length = char.utf16.count
+            let start = offset < spans.count ? spans[offset].0 : offset
+            let end = offset + length - 1 < spans.count ? spans[offset + length - 1].1 : offset + length
+            offset += length
+            // An accent has no match of its own; it joins the highlight of the letter before it.
+            if !folded.isEmpty && k == queryChars.count { break }
+            if folded.isEmpty ? highlighting : folded == queryChars[k] {
                 var i = max(start, (out.last ?? -1) + 1)
                 while i < end { out.append(i); i += 1 }
-                k += 1
-                if k == q.count { return out }
+                if !folded.isEmpty { k += 1 }
+                highlighting = true
+            } else if !folded.isEmpty {
+                highlighting = false
             }
-            offset += length
         }
-        return nil
+        return k == queryChars.count ? wholeGraphemes(value, out) : nil
+    }
+
+    /// `wholeGraphemes`: a bold part is shaped alone, so a highlight inside a cluster takes the whole cluster.
+    static func wholeGraphemes(_ value: String, _ indices: [Int]) -> [Int] {
+        guard !indices.isEmpty else { return [] }
+        var bounds: [Int] = [0]
+        for c in value { bounds.append(bounds.last! + c.utf16.count) }
+        // The cluster holding UTF-16 offset `x`: its start and end.
+        func cluster(_ x: Int) -> (Int, Int) {
+            var lo = 0, hi = bounds.count - 1
+            while hi - lo > 1 { let mid = (lo + hi) / 2; if bounds[mid] <= x { lo = mid } else { hi = mid } }
+            return (bounds[lo], bounds[hi])
+        }
+        var whole: [Int] = []
+        var i = 0
+        while i < indices.count {
+            var j = i
+            while j + 1 < indices.count && indices[j + 1] == indices[j] + 1 { j += 1 }
+            let from = max(cluster(indices[i]).0, (whole.last ?? -1) + 1)
+            let to = cluster(indices[j]).1
+            var n = from
+            while n < to { whole.append(n); n += 1 }
+            i = j + 1
+        }
+        return whole
     }
 
     public static func matches(_ entries: [ProjectEntry], query rawQuery: String, limit: Int = resultLimit) -> [Match] {
         guard limit > 0 else { return [] }
-        let query = normalize(rawQuery)
+        let queryChars = composedCharacters(normalize(rawQuery)).map(fold).filter { !$0.isEmpty }
         var out: [Match] = []
         for entry in entries where !entry.isDirectory {
-            out.append(Match(name: entry.name, nameMatches: matchIndices(entry.name, query) ?? [],
-                             path: entry.path, pathMatches: matchIndices(entry.path, query) ?? []))
+            let nameMatches = matchIndices(entry.name, queryChars)
+            // The path bolds the name's match, not the first letters it finds across folder names (#57924).
+            let shift = entry.path.utf16.count - entry.name.utf16.count
+            let pathMatches = nameMatches.map { $0.map { $0 + shift } } ?? matchIndices(entry.path, queryChars)
+            out.append(Match(name: entry.name, nameMatches: nameMatches ?? [], path: entry.path, pathMatches: pathMatches ?? []))
             if out.count >= limit { break }
         }
         return out

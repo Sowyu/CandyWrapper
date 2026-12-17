@@ -30,6 +30,8 @@ struct ToolCallDiffTests {
             for text in contents {
                 let preview = ToolCallDiff(fileName: "file with spaces.ts", diffStr: text, changes: [change(operation)])
                 let diff = UnifiedDiff(preview.patch ?? "")
+                #expect(preview.patch?.contains(operation == "add" ? "\nnew file mode 100644\n--- /dev/null\n+++ \"b/"
+                    : "\ndeleted file mode 100644\n--- \"a/file with spaces.ts\"\n+++ /dev/null\n") == true)
                 #expect(diff.files.map(\.path) == ["file with spaces.ts"])
                 let expected = text.hasSuffix("\n") ? String(text.dropLast()) : text
                 #expect(diff.lines.map { diff.text($0) }.joined(separator: "\n") == expected)
@@ -60,6 +62,14 @@ struct ToolCallDiffTests {
         #expect(diff.lines.first?.oldNumber == 4 && diff.lines.first?.newNumber == 4)
         #expect(diff.text(diff.lines[0]) == "let a=1")
         #expect(ToolCallDiff.render(patch, ignoringWhitespace: false).additions == 2)
+        // Only `git diff -w` whitespace hides: a no-break space stays a change (#53183).
+        let nbsp = ToolCallDiff(fileName: "a.ts", diffStr: "@@ -1 +1 @@\n-const x = 1;\n+const\u{a0}x = 1;\n").patch!
+        let rendered = ToolCallDiff.render(nbsp, ignoringWhitespace: true)
+        #expect(rendered.additions == 1 && rendered.deletions == 1)
+        // A one-sided hunk keeps its lines where they were (#50392).
+        let added = ToolCallDiff(fileName: "a.ts", diffStr: "@@ -1,2 +1,4 @@\n a\n+b\n+a\n b\n").patch!
+        let kept = ToolCallDiff.render(added, ignoringWhitespace: true)
+        #expect(kept.lines.map(\.kind) == [.context, .addition, .addition, .context])
     }
 
     @Test func truncation() {
@@ -219,5 +229,42 @@ struct ToolCallDiffPanelTests {
         #expect(paths(ToolCallDiff(fileName: "/backup \(root)/a.md", diffStr: hunk, workspaceRoot: root).patch) == ["/backup \(root)/a.md"])
         #expect(paths(ToolCallDiff(fileName: "C:\\repo\\src\\a.ts", diffStr: hunk, workspaceRoot: "c:\\repo").patch) == ["src\\a.ts"])
         #expect(ToolCallDiff(fileName: "\(root)/a.ts", diffStr: hunk).patch?.contains("a/\(root)/a.ts") == true)
+        // ACP joins files with an empty line, not `diff --git` (#52565).
+        let acp = "--- \(root)/a.ts\n+++ \(root)/a.ts\n\(hunk)\n--- \(root)/b.ts\n+++ \(root)/b.ts\n\(hunk)"
+        #expect(paths(ToolCallDiff(fileName: "\(root)/a.ts", diffStr: acp, workspaceRoot: root).patch) == ["a.ts", "b.ts"])
+    }
+
+    /// 6347 toolCallDiff.test.ts (#47325): a workspace whose name a quoted header escapes.
+    @Test(arguments: ["/repo\"name", "/repo\tname"])
+    func quotedWorkspaceHeaders(_ root: String) {
+        let diffStr = "@@ -1 +1 @@\n-x\n+y\n"
+        let patch = ToolCallDiff(fileName: "\(root)/src/a.ts", diffStr: diffStr, workspaceRoot: root).patch
+        #expect(patch?.hasSuffix(diffStr) == true)
+        #expect(UnifiedDiff(patch ?? "").files.map(\.path) == ["src/a.ts"])
+    }
+
+    /// 6347 toolCallDiff.test.ts (#48601, #48866): OpenCode `Index:` headers and truncated multi-file patches.
+    @Test func multiFilePatches() {
+        func change(_ operation: String, _ path: String) -> JSONValue { ToolCallDiffTests().change(operation, path) }
+        func file(_ path: String, _ body: String = "") -> String {
+            "Index: \(path)\n===================================================================\n--- \(path)\n+++ \(path)\n\(body)"
+        }
+        let multi = file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") + file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n")
+            + file("/w/empty.txt")
+        let patch = ToolCallDiff(fileName: "/w/new.txt", diffStr: multi,
+                                 changes: [change("add", "/w/new.txt"), change("update", "/w/second.txt"), change("add", "/w/empty.txt")],
+                                 workspaceRoot: "/w").patch
+        #expect(patch?.contains("Index: new.txt\n") == true)
+        #expect(patch?.contains("Index: second.txt\n") == true)
+        #expect(patch?.contains("\n--- /w/x\n+++ /w/y\n") == true)
+        for operation in ["add", "delete"] {
+            let firstFile = ["diff --git \"a/first.ts\" \"b/first.ts\"", "--- \(operation == "add" ? "/dev/null" : "\"a/first.ts\"")",
+                             "+++ \(operation == "add" ? "\"b/first.ts\"" : "/dev/null")",
+                             operation == "add" ? "@@ -0,0 +1,1 @@" : "@@ -1,1 +0,0 @@", operation == "add" ? "+first" : "-first", ""]
+                .joined(separator: "\n")
+            let cut = ToolCallDiff(fileName: "first.ts", diffStr: firstFile + "diff --git \"a/second.ts\" \"b/sec\n… output truncated for transport",
+                                   changes: [change(operation, "first.ts"), change("update", "second.ts")])
+            #expect(cut.patch == firstFile)
+        }
     }
 }

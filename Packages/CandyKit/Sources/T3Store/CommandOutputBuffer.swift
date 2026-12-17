@@ -50,17 +50,15 @@ public struct CommandOutputBuffer: Sendable {
                     if input[i] == "\u{1b}" { i += 1 }
                 } else if input[i] == "7" { saved = (row, column) }
                 else if input[i] == "8", let saved { move(saved.0, saved.1) }
+                // RIS clears like `clear` (ESC[3J ESC[2J) and forgets the saved cursor (#57804).
+                else if input[i] == "c" { csi("J", [3]); csi("J", [2]); saved = nil }
+                else if input[i] == "E" { newline() }
+                // IND is a line feed that keeps the column (#57806).
+                else if input[i] == "D" { let col = column; newline(); column = col }
             } else {
                 switch char {
                 case "\r": column = 0
-                case "\n", "\r\n":
-                    row += 1; column = 0
-                    if row == lines.count { lines.append([]) }
-                    while lines.count > 64 {
-                        settled += Self.string(lines.removeFirst()) + "\n"
-                        row -= 1
-                        if let old = saved { saved = (max(0, old.0 - 1), old.1) }
-                    }
+                case "\n", "\r\n": newline()
                 case "\u{8}": column = max(0, column - 1)
                 case "\t": column = min(Self.limit, (column / 8 + 1) * 8)
                 default:
@@ -139,6 +137,16 @@ public struct CommandOutputBuffer: Sendable {
         }
     }
 
+    private mutating func newline() {
+        row += 1; column = 0
+        if row == lines.count { lines.append([]) }
+        while lines.count > 64 {
+            settled += Self.string(lines.removeFirst()) + "\n"
+            row -= 1
+            if let old = saved { saved = (max(0, old.0 - 1), old.1) }
+        }
+    }
+
     private mutating func move(_ r: Int, _ c: Int) {
         row = max(0, min(lines.count - 1, r)); column = max(0, min(Self.limit, c))
     }
@@ -153,7 +161,7 @@ public struct CommandOutputBuffer: Sendable {
         let value = parameters.first ?? 0, amount = min(Self.limit, max(1, value))
         switch command {
         case "A": move(row - amount, column)
-        case "B": move(row + amount, column)
+        case "B", "e": move(row + amount, column)
         case "C", "a": move(row, column + amount)
         case "D": move(row, column - amount)
         case "E": move(row + amount, 0)
@@ -162,16 +170,44 @@ public struct CommandOutputBuffer: Sendable {
         case "d": move(amount - 1, column)
         case "H", "f": move(amount - 1, min(Self.limit, max(1, parameters.count > 1 ? parameters[1] : 1)) - 1)
         case "K": eraseLine(value)
+        // 6347 terminalOutput.ts `case "J"`: 0 drops the rows below, 2 starts a fresh screen at its top, 3 drops
+        // only the scrollback.
         case "J":
-            if value == 2 || value == 3 {
-                if value == 3 { settled = ""; truncated = true }
-                lines = Array(repeating: [], count: lines.count)
+            if value == 3 {
+                if !settled.isEmpty { truncated = true }
+                settled = ""
+            } else if value == 2 {
+                lines = [[]]; row = 0; column = 0
             } else if value == 1 {
                 for index in 0..<row { lines[index] = [] }; eraseLine(1)
             } else if value == 0 {
                 eraseLine(0)
-                for index in (row + 1)..<lines.count { lines[index] = [] }
+                lines.removeSubrange((row + 1)...)
             }
+        // ICH inserts blanks at the cursor and pushes the rest right (#57301).
+        case "@":
+            guard column < lines[row].count else { break }
+            if column > 0, lines[row][column] == Self.wideTail { lines[row][column - 1] = " "; lines[row][column] = " " }
+            lines[row].insert(contentsOf: Array(repeating: " ", count: amount), at: column)
+            if lines[row].count > Self.limit { lines[row].removeLast(lines[row].count - Self.limit); truncated = true }
+        // IL: lines pushed past the live window fall off, as below a screen's bottom (#57828).
+        case "L":
+            lines.insert(contentsOf: Array(repeating: [], count: min(amount, 64)), at: row)
+            if lines.count > 64 { lines.removeLast(lines.count - 64) }
+            column = 0
+        // DL: rows below move up and blank rows refill the bottom (#57831).
+        case "M":
+            let deleted = min(amount, lines.count - row)
+            lines.removeSubrange(row..<(row + deleted))
+            lines += Array(repeating: [], count: deleted)
+            column = 0
+        // REP repeats the cell left of the cursor, both columns of a wide one (#57808).
+        case "b":
+            guard column > 0, column <= lines[row].count else { break }
+            let left = lines[row][column - 1]
+            let cell = left == Self.wideTail && column > 1 ? lines[row][column - 2] : left
+            guard cell != Self.wideTail else { break }
+            write(Array(repeating: cell, count: min(amount, (Self.limit + cell.utf16.count - 1) / cell.utf16.count)))
         case "s": saved = (row, column)
         case "u": if let saved { move(saved.0, saved.1) }
         default: break

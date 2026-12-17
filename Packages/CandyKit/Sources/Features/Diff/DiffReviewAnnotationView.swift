@@ -23,12 +23,8 @@ public enum DiffReviewContext {
         let indices = file.hunks.flatMap { Array($0.lines) }
         guard let a = indices.firstIndex(of: start), let b = indices.firstIndex(of: end) else { return nil }
         let lower = min(a, b), upper = max(a, b)
-        let lines = indices[lower...upper].map { diff.lines[$0] }
-        func range(_ right: Bool) -> (Int32, Int) {
-            let values = lines.map { right ? $0.newNumber : $0.oldNumber }.filter { $0 > 0 }
-            return (values.first ?? 0, values.count)
-        }
-        let old = range(false), new = range(true)
+        let selected = Array(indices[lower...upper])
+        let lines = selected.map { diff.lines[$0] }
         let first = lines[0], last = lines[lines.count - 1]
         let marker = lines.allSatisfy { $0.kind == first.kind } ? first.kind == .addition ? "+" : first.kind == .deletion ? "-" : "" : ""
         let firstNumber = first.newNumber > 0 ? first.newNumber : first.oldNumber
@@ -40,15 +36,51 @@ public enum DiffReviewContext {
             : firstNumber == lastNumber ? "\(marker)\(firstNumber)" : "\(marker)\(firstNumber) to \(marker)\(lastNumber)"
         let base = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? path
         let chipRange = marker.isEmpty || counted ? label : "L\(firstNumber)" + (firstNumber == lastNumber ? "" : " to L\(lastNumber)") + (marker == "-" ? " (before)" : "")
-        let patch = (["@@ -\(old.0),\(old.1) +\(new.0),\(new.1) @@"] + lines.map {
-            ($0.kind == .addition ? "+" : $0.kind == .deletion ? "-" : " ") + diff.text($0)
-        }).joined(separator: "\n")
+        let patch = excerpt(diff, file: file, selected)
         return .object(["version": .number(1), "contextId": .string(ComposerContext.kindScopedId("review-comment", id)),
             "kind": .string("review-comment"), "label": .string(ComposerContext.sanitizeLabel("\(base) \(chipRange)", kind: "review-comment")),
             "sectionId": .string(section), "sectionTitle": .string(title), "filePath": .string(path),
             "startIndex": .number(Double(lower)), "endIndex": .number(Double(upper)), "rangeLabel": .string(label),
             "text": .string(String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16000))),
             "diff": .string(String(patch.prefix(32000))), "fenceLanguage": .string("diff")])
+    }
+
+    /// `formatDiffExcerpt` (6347 shared/src/diffExcerpt.ts, #47431): a selection can span hunks whose gap isn't
+    /// loaded, so each run of consecutive lines gets its own header and keeps its line numbers.
+    static func excerpt(_ diff: UnifiedDiff, file: UnifiedDiff.File, _ selected: [Int]) -> String {
+        // Where each row sits on both sides, the side it doesn't have included: the next line there.
+        var positions: [Int: (old: Int, new: Int)] = [:]
+        let wanted = Set(selected)
+        for hunk in file.hunks {
+            var old = hunk.oldCount == 0 ? hunk.oldStart + 1 : hunk.oldStart
+            var new = hunk.newCount == 0 ? hunk.newStart + 1 : hunk.newStart
+            for index in hunk.lines {
+                if wanted.contains(index) { positions[index] = (old, new) }
+                if diff.lines[index].oldNumber > 0 { old += 1 }
+                if diff.lines[index].newNumber > 0 { new += 1 }
+            }
+        }
+        var runs: [[Int]] = []
+        for index in selected {
+            if let previous = runs.last?.last, let p = positions[previous], let q = positions[index],
+               q.old == p.old + (diff.lines[previous].oldNumber > 0 ? 1 : 0),
+               q.new == p.new + (diff.lines[previous].newNumber > 0 ? 1 : 0) {
+                runs[runs.count - 1].append(index)
+            } else {
+                runs.append([index])
+            }
+        }
+        return runs.flatMap { run -> [String] in
+            func range(_ old: Bool) -> String {
+                let count = run.filter { (old ? diff.lines[$0].oldNumber : diff.lines[$0].newNumber) > 0 }.count
+                let position = positions[run[0]].map { old ? $0.old : $0.new } ?? 1
+                return "\(count == 0 ? position - 1 : position),\(count)"
+            }
+            return ["@@ -\(range(true)) +\(range(false)) @@"] + run.map {
+                let line = diff.lines[$0]
+                return (line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ") + diff.text(line)
+            }
+        }.joined(separator: "\n")
     }
 }
 
@@ -57,7 +89,8 @@ final class DiffReviewAnnotationView: DSView, DiffAnnotationContent {
     let editor = TextareaView(placeholder: "Add a comment…", size: .sm)
     let submit = ButtonView("Comment", size: .xs)
     let cancel = ButtonView("Cancel", variant: .ghostMuted, size: .xs)
-    private let hint = LabelView(RedesignCopy.mac("⌘/Ctrl Enter to send", "⌘Enter to send"), font: DSFont.ui(10), color: Themed.color(\.mutedForeground, 0.7))
+    // T3 names the platform's own shortcut (#40274).
+    private let hint = LabelView(RedesignCopy.mac("⌘ + Enter to send", "⌘Enter to send"), font: DSFont.ui(10), color: Themed.color(\.mutedForeground, 0.7))
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
     override init(frame: NSRect) {
@@ -69,13 +102,20 @@ final class DiffReviewAnnotationView: DSView, DiffAnnotationContent {
         cancel.action = { [weak self] in self?.onCancel?() }
         editor.onCommand = { [weak self] command in
             if command == #selector(NSResponder.cancelOperation(_:)) { self?.onCancel?(); return true }
-            if command == #selector(NSResponder.insertNewline(_:)), NSApp.currentEvent?.modifierFlags.intersection([.command, .control]).isEmpty == false {
+            // ⌘ or Ctrl, without Shift or Option, sends (#49976).
+            if command == #selector(NSResponder.insertNewline(_:)), let flags = NSApp.currentEvent?.modifierFlags,
+               !flags.isDisjoint(with: [.command, .control]), flags.isDisjoint(with: [.shift, .option]) {
                 if self?.submit.isEnabled == true { self?.submit.action?() }; return true
             }
             return false
         }
         // Completes only inside a pull request's Code tab, where the detail panel gives the scope.
         PullRequestCompletion.attach(to: editor)
+    }
+
+    /// Escape from the comment's buttons cancels the comment instead of closing the panel around it (#48148).
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
     }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 114) }
     func height(forWidth width: CGFloat) -> CGFloat { 114 }

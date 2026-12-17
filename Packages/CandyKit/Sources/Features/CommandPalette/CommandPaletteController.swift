@@ -248,7 +248,10 @@ public final class CommandPaletteController {
         let hinted = entry.match == nil && entry.matchHint != nil
         let line = hinted && entry.description == nil ? nil : entry.matchLine
         var item = CommandPaletteItem(entry.title, icon: entry.icon, description: hinted ? nil : entry.description,
-                                      shortcut: entry.shortcutCommand.flatMap { ActiveKeymap.keymap.label(for: $0) },
+                                      shortcut: entry.shortcutCommand.flatMap { command in
+                                          let keymap = ActiveKeymap.keymap
+                                          return keymap.label(for: command, context: keymap.shortcutContext(for: command))
+                                      },
                                       timestamp: entry.timestamp, isSubmenu: entry.isSubmenu, isDisabled: entry.isDisabled,
                                       titleEmphasis: entry.titleEmphasis, match: line?.text, note: entry.note)
         item.descriptionBelow = entry.descriptionBelow

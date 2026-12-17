@@ -21,6 +21,23 @@ struct PanelCompletionTests {
         #expect(record["diff"] == .string("@@ -10,2 +13,1 @@\n line 10\n-line 11"))
     }
 
+    /// 6347 reviewCommentContext.test.ts (#47431): each run of consecutive lines gets its own hunk header.
+    @Test(arguments: [
+        (["@@ -1,3 +1,3 @@", " Line 1", "-Line 2", "+First change", " Line 3", "@@ -21,3 +21,3 @@", " Line 21", "-Line 22",
+          "+Second change", " Line 23"], "First change", "Second change",
+         "@@ -3,1 +2,2 @@\n+First change\n Line 3\n@@ -21,2 +21,2 @@\n Line 21\n-Line 22\n+Second change"),
+        (["@@ -5,0 +6,1 @@", "+inserted", "@@ -20,1 +20,0 @@", "-line 20", "@@ -32,1 +32,1 @@", "-line 32", "+changed 32"],
+         "inserted", "changed 32",
+         "@@ -5,0 +6,1 @@\n+inserted\n@@ -20,1 +20,0 @@\n-line 20\n@@ -32,1 +32,1 @@\n-line 32\n+changed 32"),
+    ] as [([String], String, String, String)])
+    func excerptsSplitAcrossHunks(_ hunks: [String], _ from: String, _ to: String, _ expected: String) throws {
+        let diff = UnifiedDiff((["diff --git a/notes.txt b/notes.txt", "--- a/notes.txt", "+++ b/notes.txt"] + hunks).joined(separator: "\n") + "\n")
+        let start = try #require(diff.lines.indices.first { diff.text(diff.lines[$0]) == from })
+        let end = try #require(diff.lines.indices.first { diff.text(diff.lines[$0]) == to })
+        let record = try #require(DiffReviewContext.record(diff: diff, path: "notes.txt", start: start, end: end, text: "Check", section: "s", title: "T", id: "r"))
+        #expect(record["diff"] == .string(expected))
+    }
+
     @Test func cardsFollowComposerRecordsAndIgnoreDifferentCode() throws {
         let diff = UnifiedDiff(Self.patch)
         let record = try #require(DiffReviewContext.record(diff: diff, path: "a.swift", start: 0, end: 0, text: "Why?", section: "diff", title: "Diff", id: "review"))

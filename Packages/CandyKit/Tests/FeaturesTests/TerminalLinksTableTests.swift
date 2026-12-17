@@ -332,6 +332,49 @@ struct TerminalLinksTableTests {
         #expect(Self.ex("ERROR in ./src/index.js 5:0-30", continues: true) == [Self.path("./src/index.js", 9)])
     }
 
+    /// The rows terminal-links.test.ts gained between 6316 and 6347.
+    @Test func toolLocationsFrom6347() {
+        for (line, text) in [
+            ("make: *** [Makefile:2: all] Error 1", "Makefile:2"), ("make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"),
+            ("In file included from main.c:1:", "main.c:1"), ("In file included from b.h:1,", "b.h:1"),
+            ("                 from main.c:1:", "main.c:1"), ("#1  0x0000555555555154 in main () at m.c:6", "m.c:6"),
+            (#"psql:bad.sql:2: ERROR:  syntax error at or near "selec""#, "bad.sql:2"),
+            ("bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a", "bad.xml:3"),
+            ("ok.xml:2: element b: Schemas validity error : Element 'b': This element is not expected. Expected is ( c ).", "ok.xml:2"),
+            ("go.mod:4: unknown directive: bogus", "go.mod:4"), ("go.work:2: unknown directive: bogus", "go.work:2"),
+            ("Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"), ("Main.hx:5: hello", "Main.hx:5"),
+            ("deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"), ("build.zsh:2: parse error near `\\n'", "build.zsh:2"),
+            ("setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"), ("scanner.l:2: unrecognized rule", "scanner.l:2"),
+            ("lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"),
+            ("configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"),
+            ("Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"),
+            ("m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"),
+            ("hello.cob:5: error: syntax error, unexpected Identifier", "hello.cob:5"),
+            ("PAYROLL.CBL:12: warning: line not terminated by a newline", "PAYROLL.CBL:12"),
+        ] { #expect(Self.ex(line) == [Self.path(text, Self.at(line, text))], "\(line)") }
+        for text in ["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"] {
+            #expect(Self.ex("\(text): error TS2322: Type 'number' is not assignable") == [Self.path(text, 0)], "\(text)")
+        }
+        for (text, rest, fallback) in [
+            ("Program.cs(12,5)", ": warning CA1822: Member 'Run' does not access instance data", "Program.cs:12:5"),
+            ("src/Foo.cs(3,1)", ": warning IDE0005: Using directive is unnecessary.", "src/Foo.cs:3:1"),
+            ("main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"),
+            ("source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"),
+            ("main.pas(12,5)", #" Error: Identifier not found "x""#, "main.pas:12:5"),
+            // Nim's `(12, 5) Error:` (#57433) has no T3 test.
+            ("src/app.nim(12, 5)", " Error: undeclared identifier: 'x'", "src/app.nim:12:5"),
+        ] { #expect(Self.ex(text + rest) == [Self.path(text, 0, fallback: (fallback, Self.n(text)))], "\(text)") }
+        let prettier = "[error] bad.js: SyntaxError: Unexpected token (2:11)"
+        #expect(Self.ex(prettier) == Self.spans(prettier, "bad.js", "bad.js:2:11"))
+        for line in ["copied from notes.md:3,", "failed at notes.md:3", "notes.md:3: parser error in the plan", "see go.mod:4 for details",
+                     "make[1]: *** [Makefile:2: all] Error 1"] {
+            #expect(Self.ex(line).isEmpty, "\(line)")
+        }
+        for line in ["In file included from notes.md:3,", "psql:bad.sql:2: ERROR:", "bad.xml:3: parser error : x"] {
+            #expect(Self.ex(line, continues: true).isEmpty, "\(line)")
+        }
+    }
+
     @Test func detectorPrefersFallbacksAndInnerPaths() {
         #expect(TerminalLinks.detector("./src/a.js:1:function inner() {").map(\.text) == ["./src/a.js:1"])
         #expect(TerminalLinks.detector(#"sh -c "cd app && ./run.sh""#).map(\.text) == ["./run.sh"])

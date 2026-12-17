@@ -284,16 +284,21 @@ final class DiffStatView: DSView {
 
     private func width(_ s: String) -> CGFloat { TextLine(NSAttributedString(string: s, attributes: [.font: font])).width }
 
-    /// `formatCompactDiffCount` (DiffStatLabel.tsx): 999, 1.2k, 21k, 1.5m.
+    /// `formatCompactDiffCount` (DiffStatLabel.tsx): 999, 1.2k, 21k, 1.5m. An exact half step rounds up, so 1,250
+    /// reads 1.3k (#49915).
     static func compact(_ value: Int) -> String {
-        func unit(_ v: Double, _ suffix: String) -> String {
-            v < 10 ? String(format: "%.1f", v).replacingOccurrences(of: ".0", with: "") + suffix : "\(Int(v.rounded()))\(suffix)"
+        func unit(_ step: Double, _ suffix: String) -> String {
+            let v = Double(value) / step
+            guard v < 10 else { return "\(Int(v.rounded()))\(suffix)" }
+            // `Math.round(value / (step / 10)) / 10`, divided once so 1,150 is exactly 11.5 tenths.
+            let tenths = (Double(value) / (step / 10)).rounded(.toNearestOrAwayFromZero) / 10
+            return (tenths == tenths.rounded() ? "\(Int(tenths))" : "\(tenths)") + suffix
         }
         if value < 1000 { return "\(value)" }
         // 999,500 rounds to 1m, not 1000k (4928 DiffStatLabel.tsx, #23723).
-        if value < 999_500 { return unit(Double(value) / 1000, "k") }
-        if value < 999_500_000 { return unit(Double(value) / 1_000_000, "m") }
-        return unit(Double(value) / 1_000_000_000, "b")
+        if value < 999_500 { return unit(1000, "k") }
+        if value < 999_500_000 { return unit(1_000_000, "m") }
+        return unit(1_000_000_000, "b")
     }
 
     override func draw(_ dirtyRect: NSRect) {

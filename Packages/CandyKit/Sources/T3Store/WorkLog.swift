@@ -758,6 +758,7 @@ public enum WorkLog {
             return entry.detail?.collapsedWhitespace.nonEmpty ?? entry.label
         }
         if let presentation = toolPresentation(entry) { return presentation.displayName }
+        if entry.itemType == .commandExecution, let label = commandDescription(entry) { return label }
         if let command = entry.command, !command.jsTrimmed.isEmpty { return commandDisplayText(command) }
         if let label = commandlessCommandLabel(entry, status: liveActivityToolStatus(entry.toolLifecycleStatus, presentTense: false)) {
             return label
@@ -780,7 +781,7 @@ public enum WorkLog {
         if !compactDetail.isEmpty, !providerRetry, action != .read, !detailIsSearchOutput { return compactDetail }
         if let changed = entry.changedFiles, let first = changed.first, !first.isEmpty {
             let path = formatWorkspaceRelativePath(first, workspaceRoot: workspaceRoot)
-            return changed.count == 1 ? path : "\(path) +\(changed.count - 1) more"
+            return changed.count == 1 ? fileLabel(entry, label: path) ?? path : "\(path) +\(changed.count - 1) more"
         }
         if action == .read && entry.viewedImagePath == nil { return "Read file" }
         let heading = normalizeCompactToolLabel(entry.toolTitle?.nonEmpty ?? entry.label)
@@ -810,6 +811,7 @@ public enum WorkLog {
         var withStatus = entry
         withStatus.toolLifecycleStatus = status
         if let presentation = toolPresentation(withStatus) { return presentation.displayName }
+        if let description = commandDescription(entry) { return description }
         if let command = entry.command?.jsTrimmed.nonEmpty {
             let verb = switch status {
             case .inProgress: "Running"
@@ -824,6 +826,57 @@ public enum WorkLog {
             return "\(verb) \(program ?? "command")"
         }
         return commandlessCommandLabel(entry, status: status) ?? displayLabel(entry, workspaceRoot: workspaceRoot)
+    }
+
+    /// `workEntryCommandDescription` (6347 work-log/presentation.ts, #57448): the provider's own description of a
+    /// command, like Claude's "List files", with the status in front when it did not simply finish.
+    static func commandDescription(_ entry: WorkLogEntry) -> String? {
+        guard let item = entry.structuredPayload, item.type == .commandExecution,
+              let label = item.string("description")?.jsTrimmed, !label.isEmpty else { return nil }
+        switch entry.toolLifecycleStatus {
+        case .declined: return "Declined · \(label)"
+        case .stopped: return "Stopped · \(label)"
+        case .inProgress: return "Running · \(label)"
+        default: return displayIndicatesFailure(entry) ? "Failed · \(label)" : label
+        }
+    }
+
+    /// `fileChangeOperation` (6347 shared/src/toolActivity.ts): the operation of a single-file change.
+    static func fileChangeOperation(_ item: TurnItem) -> String? {
+        guard let changes = item["changes"]?.arrayValue, !changes.isEmpty else { return item.string("operation") }
+        guard changes.count == 1 else { return nil }
+        let change = changes[0]
+        switch change["operation"]?.stringValue {
+        case "add", "create": return "create"
+        case "modify", "update", "edit":
+            let old = change["oldPath"]?.stringValue ?? ""
+            return !old.isEmpty && old != change["path"]?.stringValue ? "move" : "edit"
+        case "delete": return "delete"
+        case "move": return "move"
+        default: return nil
+        }
+    }
+
+    /// `workEntryFileAction` (6347 presentation.ts, #57460): "create" or "edit" for a one-file change.
+    public static func fileAction(_ entry: WorkLogEntry) -> String? {
+        guard let item = entry.structuredPayload, item.type == .fileChange else { return nil }
+        let action = fileChangeOperation(item)
+        return action == "create" || action == "edit" ? action : nil
+    }
+
+    /// `workEntryFileLabel` (6347 presentation.ts, #57460): "Created a.ts" or "Edited a.ts", so a new file reads apart
+    /// from an edit.
+    static func fileLabel(_ entry: WorkLogEntry, label: String? = nil) -> String? {
+        guard let action = fileAction(entry), let label = label ?? entry.changedFiles?.first, !label.isEmpty else { return nil }
+        let create = action == "create"
+        switch entry.toolLifecycleStatus {
+        case .declined: return "Declined · \(label)"
+        case .stopped: return "Stopped · \(label)"
+        case .failed: return create ? "Failed to create \(label)" : "Failed to edit \(label)"
+        case .inProgress: return create ? "Creating \(label)" : "Editing \(label)"
+        case .completed: return create ? "Created \(label)" : "Edited \(label)"
+        default: return nil
+        }
     }
 
     /// `genericCommandStatusLabel` (work-log/presentation.ts:258-272 at 5258).

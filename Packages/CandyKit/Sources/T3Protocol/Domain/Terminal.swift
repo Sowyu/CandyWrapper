@@ -265,7 +265,7 @@ public enum TerminalLabels {
     }
 
     /// `terminalNumber`: `term-N` or `terminal-N`, optionally followed by `-<uuid>`.
-    static func number(_ terminalId: String) -> String? {
+    public static func number(_ terminalId: String) -> String? {
         let pattern = #"^term(?:inal)?-(\d+)(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
               let match = regex.firstMatch(in: terminalId, range: NSRange(terminalId.startIndex..., in: terminalId)),

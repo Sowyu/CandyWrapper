@@ -44,6 +44,9 @@ struct TerminalStateTests {
         // An empty drawer with a right-panel terminal the server lists: a new terminal, not the panel's.
         #expect(reuse(["term-1"], "", ["term-1"], []) == nil)
         #expect(reuse(["term-1", "term-1", "term-3"], "term-1", ["term-1"], []) == "term-3")
+        // #49785: a setup script's shell keeps its output.
+        #expect(reuse(["setup-abc", "term-2"], "setup-abc", [], []) == "term-2")
+        #expect(reuse(["setup-abc"], "setup-abc", [], []) == nil)
         #expect(ProjectScript.terminalInput("npm test") == " npm test\r")
     }
 

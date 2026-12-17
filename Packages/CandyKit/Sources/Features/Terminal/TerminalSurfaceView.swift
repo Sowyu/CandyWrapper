@@ -386,8 +386,17 @@ public final class TerminalSurfaceView: DSView, @preconcurrency TerminalViewDele
         guard hasSelection, let raw = selectionText else { return nil }
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: #"^\n+|\n+$"#, with: "", options: .regularExpression)
         guard !text.isEmpty, let selection = terminal.selection else { return nil }
-        let start = min(selection.start.row, selection.end.row) + 1
-        return (text, start, max(start, max(selection.start.row, selection.end.row) + 1))
+        // 6347 numbers only the rows that hold selected text, so blank rows dragged over don't widen the range (#46703).
+        let (lo, hi) = (selection.start.row, selection.start.col) <= (selection.end.row, selection.end.col)
+            ? (selection.start, selection.end) : (selection.end, selection.start)
+        let core = terminal.getTerminal()
+        let filled = (lo.row...hi.row).filter { row in
+            let from = Position(col: row == lo.row ? lo.col : 0, row: row)
+            let to = Position(col: row == hi.row ? hi.col : core.cols, row: row)
+            return !core.getText(start: from, end: to).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard let first = filled.first, let last = filled.last else { return nil }
+        return (text, first + 1, last + 1)
     }
 
     @objc private func menuAddToChat() {
@@ -455,6 +464,12 @@ final class InputTerminalView: TerminalView {
     override func mouseDown(with event: NSEvent) {
         surface?.cancelSelectionPopup()
         surface?.onFocus?()
+        // Control-click opens the menu without starting a selection, so Add to chat keeps the selected text
+        // (6347 surface.ts `isTerminalPrimaryPress`, #43078).
+        if event.modifierFlags.contains(.control), let menu = menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         super.mouseDown(with: event)
     }
 
