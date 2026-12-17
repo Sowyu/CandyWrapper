@@ -188,7 +188,8 @@ struct WorkDetail: Hashable {
 
     /// `ToolOutput` (V2ItemInspector.tsx:149-175): the images, then the text, else loading, error or empty.
     /// The images are the fetched item's (`useFetchedTurnItem`, :103-137), which the row's source ids name.
-    mutating func addFetched(_ output: ToolOutputState?, row: ProjectedTurnItem) {
+    /// `highlightsJSON`: a tool's result, not a command's log, takes JSON colors when it is JSON (V2ItemInspector.tsx:234).
+    mutating func addFetched(_ output: ToolOutputState?, row: ProjectedTurnItem, highlightsJSON: Bool = false) {
         if case .fetched(.output(_, let count))? = output {
             images(ToolOutputImage.list(threadId: row.sourceThreadId, itemId: row.sourceItemId, count: count))
         }
@@ -201,7 +202,7 @@ struct WorkDetail: Hashable {
         case .loading: mono("Loading output…", .note)
         case .failed(let message): mono("Couldn't load output: " + message, .error)
         case .fetched(.gone): mono("Couldn't load output: Output is no longer available.", .error)
-        case .fetched(.output(let text?, _)) where !text.isEmpty: mono(text, .output)
+        case .fetched(.output(let text?, _)) where !text.isEmpty: mono(text, highlightsJSON && Self.isJSONToolText(text) ? .json : .output)
         case .fetched(.output(_, let count)): if count == 0 { mono("No output.", .note) }
         // A read shows its excerpt before reaching here; another row shows the text.
         case .fetched(.fileRead(_, let text)):
@@ -222,6 +223,32 @@ struct WorkDetail: Hashable {
 
     mutating func images(_ images: [ToolOutputImage]) {
         for image in images { blocks.append(Block(text: "", kind: .image(.toolOutput(image)), gap: blocks.isEmpty ? 0 : 6)) }
+    }
+
+    private static let blankLines = try! NSRegularExpression(pattern: #"\n\s*\n"#)
+    private static let lineBreaks = try! NSRegularExpression(pattern: #"\n\s*"#)
+
+    /// `isJsonToolText` (work-log/itemDetail.ts:129-140 at 6360): one JSON document, documents split by blank lines, or
+    /// one object or array per line. Text that cannot start JSON is turned away before any split (#57940).
+    // ponytail: text past 1 MB never counts as JSON, so a huge output skips the parse and the colors; raise it if big JSON shows plain
+    static func isJSONToolText(_ text: String) -> Bool {
+        guard text.utf8.count <= 1_000_000 else { return false }
+        func parses<S: StringProtocol>(_ s: S) -> Bool { (try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed)) != nil }
+        if parses(text) { return true }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, "[{\"0123456789ntf-".contains(first) else { return false }
+        func split(_ re: NSRegularExpression) -> [String] {
+            let ns = trimmed as NSString
+            var parts: [String] = [], at = 0
+            for m in re.matches(in: trimmed, range: NSRange(location: 0, length: ns.length)) {
+                parts.append(ns.substring(with: NSRange(location: at, length: m.range.location - at)))
+                at = NSMaxRange(m.range)
+            }
+            return parts + [ns.substring(from: at)]
+        }
+        let documents = split(blankLines)
+        if documents.count > 1, documents.allSatisfy(parses) { return true }
+        return split(lineBreaks).allSatisfy { ($0.hasPrefix("[") || $0.hasPrefix("{")) && parses($0) }
     }
 
     /// `formatToolValue`: a string as is, else pretty JSON (`{}` and `[]` show nothing).
@@ -257,13 +284,14 @@ struct WorkDetail: Hashable {
                 let pairs = fields.keys.sorted().compactMap { key -> [String]? in fields[key].map { [key, compact($0)] } }
                 if !pairs.isEmpty { d.blocks.append(Block(text: "", kind: .args(pairs), gap: d.blocks.isEmpty ? 0 : 6)) }
             } else if let text = toolValue(args) {
-                d.mono(text, .json)
+                // `StructuredValue highlightJson` (V2ItemInspector.tsx:114 at 6360): only text that is JSON gets its colors.
+                d.mono(text, isJSONToolText(text) ? .json : .output)
             }
             if d.fetches, let row {
-                d.addFetched(output, row: row)
+                d.addFetched(output, row: row, highlightsJSON: command == nil)
             } else {
                 d.images(ToolOutputImage.list(threadId: item.threadId, itemId: item.id, count: TurnItemDetail.outputImageCount(item)))
-                if let text = toolValue(item.output), !text.isEmpty { d.mono(text, .output) }
+                if let text = toolValue(item.output), !text.isEmpty { d.mono(text, isJSONToolText(text) ? .json : .output) }
             }
         }
         switch item.type {
