@@ -181,6 +181,12 @@ public struct EnvironmentHTTP: Sendable {
         return try await send("POST", path, token: token, body: data, contentType: data == nil ? nil : "application/json", as: T.self)
     }
 
+    /// Authenticated request with a raw body, for routes like `api/voice/transcribe` that take bytes. An empty
+    /// reply (204) reads as null.
+    public func send(_ method: String, _ path: String, body: Data?, contentType: String?, token: String) async throws -> JSONValue {
+        try await send(method, path, token: token, body: body, contentType: contentType, as: JSONValue.self)
+    }
+
     // MARK: Host access (Settings > Connections)
 
     /// `GET /api/connect/link-state` (needs `relay:read`).
@@ -348,6 +354,7 @@ public struct EnvironmentHTTP: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw EnvironmentHTTPError.status(http.statusCode, try? JSONDecoder().decode(EnvironmentHTTPErrorBody.self, from: data))
         }
+        if data.isEmpty, let empty = JSONValue.null as? T { return empty }
         do {
             return try JSONValue(parsing: data).decode(as: T.self)
         } catch {

@@ -103,7 +103,7 @@ PATHS = {"/settings/chat": "chat", "/settings/diffs": "diffs", "/settings/thread
          "/settings/keybindings": "keybindings", "/settings/snap-shot": "snapShots", "/settings/providers": "providers",
          "/settings/integrations": "integrations", "/settings/scheduled-tasks": "scheduledTasks",
          "/settings/source-control": "sourceControl", "/settings/storage": "storage", "/settings/connections": "connections", "/settings/beta": "beta",
-         "/settings/archived": "archive", "/settings/tools": "tools"}
+         "/settings/archived": "archive", "/settings/tools": "tools", "/settings/voice": "voice"}
 
 # CandyWrapper's own rows that 4928's catalog no longer lists, each placed after the T3 item it followed: the Cursor
 # Keychain switch shown to servers that still send the setting.
@@ -133,13 +133,16 @@ CANDY_ITEMS = [
     '        .item(SettingsSearchItem(id: "thread-tabs", title: "Tabs", to: .beta, searchTerms: ["experimental tab strip open threads pages cmd click new tab redesign"])),',
 ]
 
-# Pages CandyWrapper doesn't have yet: voice dictation and the secrets store. Their rows stay out of search.
-UNPORTED_PATHS = {"/settings/voice", "/settings/secrets"}
+# Pages CandyWrapper doesn't have yet: the secrets store. Their rows stay out of search.
+UNPORTED_PATHS = {"/settings/secrets"}
 # 4928 rows CandyWrapper doesn't draw yet, so a search never lands on a page without them. Remove an id when its row lands.
-UNPORTED_IDS = {"screen-reader-announcements", "keep-awake-while-agents-work", "ghq-clone-layout", "welcome-page", "text-generators",
+UNPORTED_IDS = {"screen-reader-announcements", "text-generators",
                 "device-sources",
                 # 6316 rows owned by other agents or not drawn yet (docs/research/nightly-diff-6316-settings-panels.md S6).
-                "sidebar-row-layout", "minimap-system-audio"}
+                "minimap-system-audio",
+                # Voice rows not drawn yet (VoiceSettingsView.swift's ponytail note).
+                "speech-project-dictionary", "speech-post-processing-model", "speech-models", "speech-hardware",
+                "speech-streaming", "microphone-test", "transcription-test"}
 
 
 def swift_string(literal):

@@ -6,11 +6,12 @@ import T3Store
 /// Settings > Providers logic (ProviderSettingsPanel.tsx, ProviderInstanceCard.tsx, ProviderModelsSection.tsx,
 /// providerStatus.ts, providerDriverMeta.ts).
 public enum ProvidersLogic {
-    /// `providerClients` in presentation order: driver, label, whether it has a default instance.
+    /// `providerClients` in presentation order: driver, label, whether it has a default instance
+    /// (6316 client-runtime providerClients.ts:50-74). 6316 dropped Grok's client, so its instances list last.
     public static let drivers: [(driver: String, label: String, hasDefault: Bool)] = [
-        ("codex", "Codex", true), ("claudeAgent", "Claude", true), ("cursor", "Cursor", true), ("grok", "Grok", true),
-        ("opencode", "OpenCode", true), ("antigravity", "Antigravity", true), ("muse", "Muse Code", true), ("pi", "Pi", true),
-        ("fx", "fx", true), ("acpRegistry", "ACP Registry", false),
+        ("codex", "Codex", true), ("claudeAgent", "Claude", true), ("cursor", "Cursor", true), ("fx", "fx", true),
+        ("opencode", "OpenCode", true), ("antigravity", "Antigravity", true), ("kiro", "Kiro", true), ("muse", "Muse Code", true),
+        ("pi", "Pi", true), ("acpRegistry", "ACP Registry", false),
     ]
 
     /// T3 3814 provider-fx/src/client.ts:12-16. Older runtimes must never receive an fx mutation.
@@ -19,6 +20,20 @@ public enum ProvidersLogic {
     }
 
     public static func label(_ driver: String) -> String? { drivers.first { $0.driver == driver }?.label }
+
+    public struct UpdateMachine: Sendable {
+        public var environmentId: String
+        public var label: String
+        public var candidates: [ServerProvider]
+    }
+
+    /// `useProviderUpdates().machines` (6316 ProviderUpdatesAction.tsx:88-109): each machine with one-click updates.
+    public static func updateMachines(_ environments: [(id: String, label: String, providers: [ServerProvider])]) -> [UpdateMachine] {
+        environments.compactMap { e in
+            let candidates = ProviderUpdateCandidates.candidates(e.providers).filter { ProviderUpdateCandidates.canOneClick($0, among: e.providers) }
+            return candidates.isEmpty ? nil : UpdateMachine(environmentId: e.id, label: e.label, candidates: candidates)
+        }
+    }
 
     /// `readsUsage` (6316 ProviderInstanceCard.tsx:1006-1008): the Usage page reads this driver (`PROVIDER_PRESENTATION`).
     public static func readsUsage(_ driver: String) -> Bool { UsageProviderKind.allCases.contains { $0.driverKind == driver } }
@@ -406,13 +421,7 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
     }
 
     /// `selectSingleEnvironmentScope`: the chosen environment, else the primary, else the first connected.
-    var environment: SettingsScopeEnvironment? {
-        let scope = context.scope
-        if let machine = scope.selection.machine { return scope.environments.first { $0.id == machine && $0.connected && $0.settings != nil } }
-        let ids = scope.environmentIds
-        let candidates = scope.environments.filter { ids.contains($0.id) }
-        return candidates.first { $0.id == scope.primaryId && $0.connected } ?? candidates.first { $0.connected && $0.settings != nil }
-    }
+    var environment: SettingsScopeEnvironment? { context.scope.singleEnvironment }
 
     private func update() {
         let scope = context.scope
@@ -437,6 +446,16 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         providers.add.isEnabled = env.canWrite
         providers.addRow.isEnabled = env.canWrite
         providers.refresh.isEnabled = !refreshing
+        // `ProviderUpdatesAction` (6316 ProviderUpdatesAction.tsx:88-109, 140-178): every connected machine this
+        // connection may manage, with its one-click provider updates.
+        let machines = ProvidersLogic.updateMachines(context.scope.connected.filter(\.canWrite).map { e in
+            (e.id, e.label, context.configs[e.id]?.providers ?? [])
+        })
+        providers.setUpdates(machines.isEmpty && !updatingAll ? nil : (updatingAll ? "Updating…" : "Update all"),
+                             tooltip: machines.map { m in "\(m.label): " + m.candidates.map { ProvidersLogic.label($0.driver) ?? $0.driver }.joined(separator: ", ") }
+                                .joined(separator: "\n"))
+        providers.update.isEnabled = !updatingAll
+        providers.update.action = { [weak self] in self?.updateAll(machines) }
         let last = live.map { $0.checkedAt ?? "" }.max()
         providers.setChecked(refreshing ? "Refreshing providers" : last.map { iso -> String in
             let label = TimestampFormat.formatRelativeTimeLabel(iso, nowMs: context.nowMs())
@@ -913,7 +932,9 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
                 host.onDismiss = { [weak dialog, weak terminal] in previous?(); terminal?.close(); dialog?.panelContent = [] }
             }
         }
-        actions.append(signIn)
+        // 6316's editor header has no sign-in (ProviderInstanceCard.tsx:1322-1353): the Setup section's Account row
+        // signs in. Redesign keeps its header action.
+        if ThemeRuntime.isDither(dark: effectiveAppearance.isDark) { actions.append(signIn) }
         header.headerAction = actions.isEmpty ? nil : SettingsControlGroup(actions, gap: 6)
         let name = InputView(placeholder: ProvidersLogic.label(row.driver) ?? "Instance label", text: row.instance["displayName"]?.stringValue ?? "", size: .sm)
         name.frame.size = NSSize(width: 224, height: 28)
@@ -955,7 +976,13 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
            let email = provider?.auth?["email"]?.stringValue, !email.isEmpty {
             status.statusLineHeight = 17
         }
-        status.status = statusLine(row, provider)
+        let signedIn = provider?.auth?["status"]?.stringValue == "authenticated" && !(provider?.auth?["email"]?.stringValue ?? "").isEmpty
+        if !ThemeRuntime.isDither(dark: effectiveAppearance.isDark), row.enabled, !signedIn {
+            let summary = ProvidersLogic.summary(provider)
+            status.detailView = ProviderStatusLineView(headline: summary.headline, detail: summary.detail, key: ProvidersLogic.statusKey(provider))
+        } else {
+            status.status = statusLine(row, provider)
+        }
         // `Usage access` (6316 ProviderInstanceCard.tsx:1006-1010, :1473-1485, #43948): for agents the Usage page reads,
         // on only once allowed. Saved by rewriting the instance like the name.
         var usageRow: SettingsRowView?
@@ -977,9 +1004,23 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         // ProviderSettingsPanel.tsx:970-1014: a managed Codex instance gets the ChatGPT setup and its own
         // folded Runtime card instead of the generic sign-in and config fields.
         let managedCodex = row.driver == "codex" && CodexSetupLogic.setupMode(row.instance["config"]) == "managed"
-        if managedCodex {
+        // 6316 ProviderSettingsPanel.tsx:1431-1490: Antigravity, managed Codex, then any provider the server can install.
+        let installs = row.driver == "antigravity" || (!readOnly && provider?.setup?["canInstall"]?.boolValue == true)
+        if row.driver == "antigravity" || (!managedCodex && installs) {
+            let binary = row.instance["config"]?["binaryPath"]?.stringValue ?? ""
+            let enable: @MainActor () -> Void = { [weak self] in
+                var o = current().objectValue ?? [:]
+                o["enabled"] = .bool(true)
+                self?.upsert(row, .object(o), env: env.id)
+            }
+            sections.append(SettingsSectionView(title: "Setup", rows: ProviderSetupRows.rows(
+                context: context, environment: env.id, environmentLabel: env.label, instance: row.instanceId, provider: provider,
+                binaryPath: row.driver == "antigravity" ? binary : "", enabled: row.enabled, readOnly: readOnly, name: ProvidersLogic.label(row.driver) ?? provider?.displayName ?? row.driver,
+                managedRuntime: row.driver == "antigravity", onEnable: enable,
+                onHeightChange: { [weak self] in self?.onHeightChange?() })))
+        } else if managedCodex {
             sections.append(SettingsSectionView(title: "Setup", rows: [codexSetup(row, provider: provider, env: env.id, readOnly: readOnly, current: current)]))
-        } else if provider?.setup?["canAuthenticate"]?.boolValue == true || row.driver == "acpRegistry" {
+        } else if !readOnly && provider?.setup?["canAuthenticate"]?.boolValue == true || row.driver == "acpRegistry" {
             let auth = ProviderAuthenticationView(context: context, environment: env.id, label: env.label,
                 instance: row.instanceId, provider: provider, readOnly: readOnly)
             auth.onHeightChange = { [weak self] in self?.onHeightChange?() }
@@ -1251,6 +1292,30 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
         return b
     }
 
+    private var updatingAll = false
+
+    /// `updateAll`: every candidate at once, then one toast naming the failures.
+    private func updateAll(_ machines: [ProvidersLogic.UpdateMachine]) {
+        guard !updatingAll, let request = context.request else { return }
+        updatingAll = true
+        refresh()
+        Task { [weak self] in
+            // ponytail: one update after another where T3 runs them together; run them in parallel if a long list waits.
+            var failures: [String] = []
+            for m in machines {
+                for p in m.candidates {
+                    let input: JSONValue = .object(["provider": .string(p.driver), "instanceId": .string(p.instanceId.rawValue)])
+                    do { _ = try await request(m.environmentId, "server.updateProvider", input) }
+                    catch { failures.append("\(m.label): \(ProvidersLogic.label(p.driver) ?? p.driver): \(error)") }
+                }
+            }
+            guard let self else { return }
+            if !failures.isEmpty { self.context.toast?("Could not update providers", failures.joined(separator: "\n"), .error) }
+            self.updatingAll = false
+            self.refresh()
+        }
+    }
+
     private func runUpdate(_ env: String, _ p: ServerProvider, target: String?) {
         guard let request = context.request, !updatingInstances.contains(p.instanceId.rawValue) else { return }
         updatingInstances.insert(p.instanceId.rawValue)
@@ -1304,6 +1369,65 @@ public final class ProvidersSettingsView: ScopedSettingsPage {
     }
 }
 
+/// The editor's Status line when the provider isn't signed in (6316 ProviderInstanceCard.tsx:1097-1135, 1355-1364):
+/// `flex flex-wrap items-baseline gap-x-1.5` of a 6pt dot for a warning or an error, the headline, and "· detail",
+/// which takes its own line when it doesn't fit beside the headline. Sits `pt-0.5` under the title, in 12pt muted text.
+final class ProviderStatusLineView: DSView, SettingsGroupRow {
+    private let dot = CALayer()
+    private let dotColor: NSColor?
+    private let headline = LabelView("", font: DSFont.ui(12), color: Themed.color(\.mutedForeground))
+    private let detail = TextBlockView()
+
+    init(headline text: String, detail detailText: String?, key: String) {
+        dotColor = key == "error" ? Themed.color(\.destructive) : key == "warning" ? Themed.color(\.warning) : nil
+        super.init(frame: .zero)
+        headline.text = text
+        headline.lineHeight = 16
+        detail.text = detailText.map { "· " + $0 } ?? ""
+        detail.font = DSFont.ui(12)
+        detail.lineHeight = 16
+        detail.color = Themed.color(\.mutedForeground)
+        detail.isHidden = detailText == nil
+        dot.cornerRadius = 3
+        dot.isHidden = dotColor == nil
+        layer?.addSublayer(dot)
+        addSubview(headline)
+        addSubview(detail)
+    }
+
+    private var lead: CGFloat { dotColor == nil ? 0 : 6 + 6 }
+    private func detailInline(_ width: CGFloat) -> Bool {
+        lead + ceil(headline.textWidth) + 6 + detailWidth <= width
+    }
+    private var detailWidth: CGFloat { ceil((detail.text as NSString).size(withAttributes: [.font: DSFont.ui(12)]).width) }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard !detail.isHidden else { return 2 + 16 }
+        return detailInline(width) ? 2 + 16 : 2 + 16 + detail.height(forWidth: width)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        dot.frame = CGRect(x: 0, y: 2 + 5, width: 6, height: 6)
+        CATransaction.commit()
+        let hw = min(ceil(headline.textWidth) + 1, max(0, w - lead))
+        headline.frame = NSRect(x: lead, y: 2, width: hw, height: 16)
+        guard !detail.isHidden else { return }
+        if detailInline(w) {
+            detail.frame = NSRect(x: lead + hw + 5, y: 2, width: max(0, w - lead - hw - 5), height: 16)
+        } else {
+            detail.frame = NSRect(x: 0, y: 18, width: w, height: detail.height(forWidth: w))
+        }
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        dot.backgroundColor = dotColor?.cgColor(in: self)
+    }
+}
+
 extension NSView {
     /// Whether the window's first responder is this view or inside it (a focused field).
     var isFirstResponderInside: Bool {
@@ -1319,6 +1443,9 @@ final class ProvidersSectionView: DSView, SettingsGroupRow {
     private let title = LabelView("Providers", font: DSFont.ui(14), color: Themed.color(\.contrastForeground, 0.7))
     let add = ButtonView(nil, icon: .plus, variant: .ghostMuted, size: .iconXs)
     let refresh = ButtonView("", icon: .refreshCw, variant: .ghostMuted, size: .xs)
+    /// `ProviderUpdatesAction`: "Update all", only while some machine has a one-click provider update.
+    let update = ButtonView("Update all", variant: .ghostMuted, size: .xs)
+    private var updateTooltip: TooltipController?
     private let card = BoxView()
     private let listFill = CALayer()
     private let divider = CALayer()
@@ -1353,6 +1480,9 @@ final class ProvidersSectionView: DSView, SettingsGroupRow {
         refresh.setAccessibilityLabel("Refresh provider status")
         _ = TooltipController.attach(to: refresh, text: "Refresh provider status")
         addSubview(refresh)
+        update.isHidden = true
+        updateTooltip = TooltipController.attach(to: update, text: "")
+        addSubview(update)
         var style = BoxStyle()
         style.radius = 14
         style.border = Themed.color(\.contrastBorder, 0.6)
@@ -1368,6 +1498,12 @@ final class ProvidersSectionView: DSView, SettingsGroupRow {
     }
 
     func setChecked(_ text: String?) { refresh.title = text ?? ""; needsLayout = true }
+    func setUpdates(_ title: String?, tooltip: String) {
+        update.isHidden = title == nil
+        update.title = title ?? ""
+        updateTooltip?.text = tooltip
+        needsLayout = true
+    }
 
     private var twoColumns: Bool { bounds.width >= 768 }
 
@@ -1387,12 +1523,22 @@ final class ProvidersSectionView: DSView, SettingsGroupRow {
     override func layout() {
         super.layout()
         let w = bounds.width
-        title.frame = NSRect(x: 16, y: 4, width: ceil(title.textWidth) + 1, height: 20)
+        // The section title of SettingsSectionView: 6316's `text-base font-semibold text-foreground` (settingsLayout.tsx:259).
+        let dither = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        let classic = DesignGeometry.usesClassic(self)
+        title.font = classic ? DSFont.ui(14) : DSFont.ui(16, weight: .semibold)
+        title.lineHeight = classic ? 20 : 24
+        title.color = Themed.color(\.contrastForeground, classic ? 0.7 : 1)
+        title.frame = NSRect(x: 16, y: classic ? 4 : 2, width: ceil(title.textWidth) + 1, height: title.lineHeight ?? 20)
         add.frame = NSRect(x: title.frame.maxX + 4, y: 2, width: 24, height: 24)
         // Redesign keeps one way to add a provider, the list's last row: the "+" by the title repeated it (G4, round 2).
-        add.isHidden = ThemeRuntime.isDither(dark: effectiveAppearance.isDark)
+        add.isHidden = dither
+        // `-me-2 flex gap-2`: the ghost buttons' padding sits past the card's text edge.
         let rs = refresh.intrinsicContentSize
-        refresh.frame = NSRect(x: w - 16 - rs.width, y: (28 - rs.height) / 2, width: rs.width, height: rs.height)
+        let edge = classic ? w - 16 : w - 8
+        refresh.frame = NSRect(x: edge - rs.width, y: (28 - rs.height) / 2, width: rs.width, height: rs.height)
+        let us = update.intrinsicContentSize
+        update.frame = NSRect(x: refresh.frame.minX - 8 - us.width, y: (28 - us.height) / 2, width: us.width, height: us.height)
         card.frame = NSRect(x: 0, y: 38, width: w, height: bounds.height - 38)
         // Not `insetBy`: on a card smaller than 2pt it returns `.null`, whose infinite origin crashed
         // CALayer when the page laid out before it had a size (opening Providers from a link).

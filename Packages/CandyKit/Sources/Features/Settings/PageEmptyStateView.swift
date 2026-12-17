@@ -19,6 +19,10 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
     private let title: LabelView
     private let detail = TextBlockView()
     private let tiles: [PageEmptyTileView]
+    /// Children that are a single control, such as Projects' Add project button, centred `gap-7` under the text.
+    var accessory: NSView? {
+        didSet { oldValue?.removeFromSuperview(); accessory.map(addSubview); needsLayout = true }
+    }
     /// Space above the column (`pt-20` on the archive's empty section, `py-12` on a no-match state).
     var topPadding: CGFloat = 0
     var bottomPadding: CGFloat = 0
@@ -57,7 +61,8 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
         let w = min(width, 600)
         let text = 20 + 6 + detail.height(forWidth: min(w, 480))
         let t = tilesFrame(w).height
-        return topPadding + 36 + 28 + text + (tiles.isEmpty ? 0 : 28 + t) + bottomPadding
+        let a = accessory.map { 28 + $0.intrinsicContentSize.height } ?? 0
+        return topPadding + 36 + 28 + text + (tiles.isEmpty ? 0 : 28 + t) + a + bottomPadding
     }
 
     override func layout() {
@@ -73,6 +78,11 @@ final class PageEmptyStateView: DSView, SettingsGroupRow {
         let dh = detail.height(forWidth: tw)
         detail.frame = NSRect(x: (bounds.width - tw) / 2, y: y, width: tw, height: dh)
         y += dh + 28
+        if let accessory {
+            let s = accessory.intrinsicContentSize
+            accessory.frame = NSRect(x: ((bounds.width - s.width) / 2).rounded(), y: y, width: s.width, height: s.height)
+            y += s.height + 28
+        }
         guard !tiles.isEmpty else { return }
         let f = tilesFrame(w)
         var x = x0 + (w - f.width) / 2
@@ -135,28 +145,32 @@ final class PageEmptyTileView: BoxView {
         boxStyle = box
     }
 
+    /// `border p-3` in a border box: the content starts 13pt inside the tile's edge. Redesign keeps its 12.
+    private var inset: CGFloat { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) ? 12 : 13 }
+
     func height(forWidth width: CGFloat) -> CGFloat {
-        12 + badgeHeight + 20 + 4 + detail.height(forWidth: width - 24) + buttonHeight + 12
+        inset + badgeHeight + 20 + 4 + detail.height(forWidth: width - 2 * inset) + buttonHeight + inset
     }
 
     override func layout() {
         super.layout()
+        let inner = bounds.width - 2 * inset
         if let badge {
             // `flex items-center justify-between`: the icon left, the badge right, on one 18pt line.
-            icon.frame = NSRect(x: 12, y: 12 + 2, width: 14, height: 14)
+            icon.frame = NSRect(x: inset, y: inset + 2, width: 14, height: 14)
             let bw = badge.intrinsicContentSize.width
-            badge.frame = NSRect(x: bounds.width - 12 - bw, y: 12, width: bw, height: 18)
-            title.frame = NSRect(x: 12, y: 12 + badgeHeight, width: bounds.width - 24, height: 20)
+            badge.frame = NSRect(x: bounds.width - inset - bw, y: inset, width: bw, height: 18)
+            title.frame = NSRect(x: inset, y: inset + badgeHeight, width: inner, height: 20)
         } else {
-            icon.frame = NSRect(x: 12, y: 12 + 3, width: 14, height: 14)
-            title.frame = NSRect(x: 12 + 14 + 8, y: 12, width: bounds.width - 24 - 22, height: 20)
+            icon.frame = NSRect(x: inset, y: inset + 3, width: 14, height: 14)
+            title.frame = NSRect(x: inset + 14 + 8, y: inset, width: inner - 22, height: 20)
         }
-        let dy = 12 + badgeHeight + 24
-        detail.frame = NSRect(x: 12, y: dy, width: bounds.width - 24, height: detail.height(forWidth: bounds.width - 24))
+        let dy = inset + badgeHeight + 24
+        detail.frame = NSRect(x: inset, y: dy, width: inner, height: detail.height(forWidth: inner))
         if let button {
             // `mt-auto -ml-2`: pinned to the foot, starting on the text edge less the button's own padding.
             let w = button.intrinsicContentSize.width
-            button.frame = NSRect(x: 12 - 8, y: bounds.height - 12 - 24, width: w, height: 24)
+            button.frame = NSRect(x: inset - 8, y: bounds.height - inset - 24, width: w, height: 24)
         }
     }
 }

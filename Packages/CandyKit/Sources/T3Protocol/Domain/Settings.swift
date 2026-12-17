@@ -156,6 +156,23 @@ public struct ClientSettings: Equatable, Sendable {
         "snapShotShortcut": SettingSpec(.any, .object(["kind": .string("both-shift-keys")])),
         // 6316 contracts/readAloud.ts:24-62; `ReadAloudSettings` reads it.
         "readAloud": SettingSpec(.any, ReadAloudSettings().encoded),
+        // Dictation (6316 contracts settings.ts:624-643).
+        "voiceShortcutMode": SettingSpec(.literals(["auto", "hold", "toggle"]), .string("auto")),
+        "voiceMicrophones": SettingSpec(.any, .array([])),
+        "speechLanguage": SettingSpec(.string(maxLength: 16), .string("auto")),
+        "speechTranslateToEnglish": SettingSpec(.bool, .bool(false)),
+        "speechCustomWords": SettingSpec(.any, .array([])),
+        "speechSilenceFiltering": SettingSpec(.bool, .bool(true)),
+        "speechStreaming": SettingSpec(.bool, .bool(true)),
+        "speechRemoveFillerWords": SettingSpec(.bool, .bool(true)),
+        "speechPostProcessingPrompt": SettingSpec(.any, .object(["mode": .string("default"), "customInstructions": .string("")])),
+        "speechCorrectionWord": SettingSpec(.string(maxLength: 50), .string("")),
+        // T3 keeps these three device grants in their own localStorage keys (apps/web/src/speech/voiceConsent.ts:14-16):
+        // where audio goes (`{id, destination}`, "off", or null before the first choice), the cleanup grant id, and
+        // the Raw audio choice (null, true or false). CandyWrapper keeps them with the client settings, on this Mac only.
+        "voiceAudioGrant": SettingSpec(.any, .null),
+        "voiceCleanupGrant": SettingSpec(.any, .null),
+        "voiceRawAudio": SettingSpec(.any, .null),
         "snapShotPlaySound": SettingSpec(.bool, .bool(true)),
         "snapShotSound": SettingSpec(.literals(["soft-pop", "camera-shutter"]), .string("soft-pop")),
         "snapShotFlash": SettingSpec(.bool, .bool(true)),
@@ -272,6 +289,9 @@ public struct ServerSettingsValues: Equatable, Sendable {
         "providerHealthRefreshInterval": SettingSpec(.any, .number(300_000)),
         "newWorktreesStartFromOrigin": SettingSpec(.bool, .bool(true)),
         "addProjectBaseDirectory": SettingSpec(.string(maxLength: 4096), .string("")),
+        // 6316 settings.ts:1684 and 1507.
+        "ghqCloneLayout": SettingSpec(.bool, .bool(false)),
+        "keepAwakeWhileAgentsWork": SettingSpec(.bool, .bool(true)),
         "defaultRuntimeMode": SettingSpec(.literals(["approval-required", "auto-accept-edits", "auto", "full-access"]), .string("full-access")),
         // `OmittedWhenNull`: absent on the wire means null (inherit t3.json, then local).
         "defaultThreadEnvMode": SettingSpec(.any, .null),

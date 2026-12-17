@@ -304,6 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return await settings.saveActions(writes)
         }
         threads.composer.openProviderSetup = { [weak settings] in settings?.open(.providers) }
+        threads.composer.openVoiceSettings = { [weak settings] in settings?.open(.voice) }
+        DictationSession.shared.openVoiceSettings = threads.composer.openVoiceSettings
         // The model picker's Add provider: Settings' wizard over the chat, writing through Settings' context.
         threads.composer.presentAddProvider = { [weak settings, weak threads] env, label, existing, window in
             guard let settings else { return }
@@ -464,6 +466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let welcome = WelcomeOnboardingController(window: window, environments: environments, composer: threads.composer, settings: settings)
         welcomeOnboarding = welcome
         welcome.toasts = threads.panel.toasts
+        // About's Welcome page row, and Settings > Projects' "Import projects and their threads" (ProjectsSettings.tsx:93-116).
+        settings.pageContext.openWelcome = { [weak settings, weak welcome] env in settings?.close(); welcome?.show(environment: env) }
         // `openNewThread(projectRef)` once the wizard lands on an imported project (routes/welcome.tsx:48-56).
         welcome.openProject = { [weak threads, weak sidebar] env, local in
             let id = ProjectId(local).scoped(to: env)

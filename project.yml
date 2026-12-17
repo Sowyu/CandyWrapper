@@ -69,6 +69,11 @@ targets:
           rm -rf "$f/Versions/B/XPCServices" "$f/XPCServices" "$f/Versions/B/Headers" "$f/Headers" \
             "$f/Versions/B/PrivateHeaders" "$f/PrivateHeaders" "$f/Versions/B/Modules" "$f/Modules"
           /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime "$f/Versions/B"
+    # The hardened runtime blocks the microphone without this. scripts/release signs with the same file.
+    entitlements:
+      path: App/Resources/CandyWrapper.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
     info:
       path: App/Resources/Info.plist
       properties:
@@ -81,6 +86,8 @@ targets:
         NSHighResolutionCapable: true
         NSPrincipalClass: NSApplication
         NSQuitAlwaysKeepsWindows: true
+        # Dictation asks for the microphone on the first press of the composer's mic, never earlier.
+        NSMicrophoneUsageDescription: CandyWrapper records your voice while you dictate into the composer, and sends the recording to the environment you chose in Settings > Voice to turn it into text.
         # Sparkle (B6, B7): one signed feed on the `appcast` release of Sowyu/CandyWrapper, checked hourly,
         # nothing downloads until the user asks (T3's autoDownload false, DesktopUpdates.ts:933-934). An empty
         # feed URL turns the updater off, as T3 does for development builds (DesktopUpdates.ts:258-273).

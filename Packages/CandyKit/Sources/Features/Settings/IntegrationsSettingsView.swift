@@ -5,7 +5,6 @@ import T3Protocol
 /// Settings > Integrations (IntegrationsSettings.tsx, ProjectDefaultsSettings.tsx with `category="integrations"`):
 /// agent browser access, the browser defaults this device keeps, and the device hub rows.
 public final class IntegrationsSettingsView: ScopedSettingsPage {
-    private var deviceInventoryTask: Task<Void, Never>?
     /// Device sources under Devices (IntegrationsSettings.tsx:868-893 at 4928), in place of the Device hosts rows.
     private var deviceSources: DeviceSourcesSection?
     public init(context: SettingsPageContext, groups: Set<String>? = nil) {
@@ -15,6 +14,7 @@ public final class IntegrationsSettingsView: ScopedSettingsPage {
             body.append(devicesSection())
             let sources = DeviceSourcesSection(context: context)
             deviceSources = sources
+            sources.onStateChange = { [weak self] in self?.refresh() }
             anchors["device-sources"] = sources.section
             // Device hosts became rows of Device sources; its old anchor lands there. Both keys are in the Devices
             // slice (ConcernSettingsView), since the slice filter keys the section by either.
@@ -30,7 +30,8 @@ public final class IntegrationsSettingsView: ScopedSettingsPage {
 
     private func pullRequestRow() -> SettingsRowView {
         let links = clientSwitch("pull-request-links-open-in-app",
-            "Clicking a pull request link opens it in CandyWrapper. Turn off to open pull request links like any other link, on GitHub or your git host.",
+            // 6316 IntegrationsSettings.tsx:842.
+            "Clicking a pull request link opens it in CandyWrapper. Turn off to open pull request links like any other link, on your git host.",
             key: "pullRequestLinksOpenInApp", reset: "open pull requests in CandyWrapper", label: "Open pull requests in CandyWrapper")
         links.title = "Open pull requests in CandyWrapper"
         return links
@@ -256,16 +257,24 @@ public final class IntegrationsSettingsView: ScopedSettingsPage {
         }
         binder.add { [weak self, weak agent, weak hub] in
             guard let self else { return }
-            // Outside a project, agent access writes through `device.configure` too.
-            (agent?.control as? SwitchView)?.isEnabled = self.context.scope.canWrite
-            (hub?.control as? SwitchView)?.isEnabled = self.context.scope.canWrite && !self.context.scope.isProjectScope
+            let scope = self.context.scope
+            // Outside a project, agent access writes through `device.configure` too. It waits for a hub on some
+            // connected environment (6316 IntegrationsSettings.tsx:1074-1079).
+            let anyHub = scope.connected.contains { $0.settings?.bool("enableDeviceSupport") == true }
+            (agent?.control as? SwitchView)?.isEnabled = scope.canWrite && !scope.connected.isEmpty && (scope.isProjectScope || anyHub)
+            (hub?.control as? SwitchView)?.isEnabled = scope.canWrite && !scope.isProjectScope
+            // The local host's tool versions, from the scope's environment (DeviceToolVersions.tsx:20-53).
+            let tools = self.deviceSources?.localTools(scope.primaryId)
+            hub?.detail = "Open simulators and emulators in the Device panel. Hub: " + Self.toolLabel(tools?.hub, known: tools != nil)
+            agent?.detail = "New agent sessions can open and drive these devices. agent-device: " + Self.toolLabel(tools?.agent, known: tools != nil)
         }
-        let inspect = ButtonView("Check devices", variant: .outline, size: .sm)
-        inspect.action = { [weak self] in self?.showDeviceInventory() }
-        let inventoryRow = row("device-inventory", detail: "Check simulator support and installed device tools on each environment.", control: inspect)
-        inventoryRow.title = "Device support"
-        let s = section("devices", "Devices", [hub, agent, inventoryRow])
-        return s
+        return section("devices", "Devices", [hub, agent])
+    }
+
+    /// `DeviceToolVersions`' trigger text.
+    static func toolLabel(_ tool: DevicePanelToolVersion?, known: Bool) -> String {
+        if let version = tool?.displayedVersion { return "v" + version }
+        return known ? "Not installed" : "Version unknown"
     }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -274,52 +283,6 @@ public final class IntegrationsSettingsView: ScopedSettingsPage {
         if window != nil { deviceSources?.refresh() }
     }
 
-    private func showDeviceInventory() {
-        guard let request = context.request else { return }
-        let dialog = DialogView(title: "Device support", message: "Checking devices…")
-        guard let modal = context.presentDialog?(dialog) else { return }
-        let previous = modal.onDismiss
-        modal.onDismiss = { [weak self] in self?.deviceInventoryTask?.cancel(); self?.deviceInventoryTask = nil; previous?() }
-        let targets = context.scope.targets
-        deviceInventoryTask?.cancel()
-        deviceInventoryTask = Task { [weak self, weak dialog] in
-            var content: [NSView] = []
-            for target in targets {
-                do {
-                    let reply = try await request(target.environmentId, "device.list", .object(["inspectOnly": .bool(true)]))
-                    guard let self, let dialog, !Task.isCancelled else { return }
-                    let state = try JSONValueDecoder().decode(DevicePanelState.self, from: reply)
-                    content.append(LabelView(target.label, font: DSFont.ui(14, weight: .medium)))
-                    if state.hosts.isEmpty {
-                        content.append(TextBlockView(state.hostStatusDetail ?? "No simulators or emulators were found on this environment.", font: DSFont.ui(12), color: Themed.color(\.mutedForeground)))
-                    }
-                    for host in state.hosts {
-                        let row = DeviceHostStatusView(host: host, state: state)
-                        row.onRequest = { [weak self] payload in
-                            guard let self, self.context.scope.canWrite, !self.context.scope.isProjectScope else { return }
-                            self.deviceInventoryTask?.cancel()
-                            self.deviceInventoryTask = Task { [weak self, weak dialog] in
-                                do {
-                                    _ = try await request(target.environmentId, "device.list", .object(payload))
-                                    guard !Task.isCancelled else { return }
-                                    dialog?.message = "Device tools updated. Close and check devices again to refresh the inventory."
-                                } catch { if !Task.isCancelled { self?.context.toast?("Unable to configure devices", String(describing: error), .error) } }
-                            }
-                        }
-                        content.append(row)
-                    }
-                    for device in state.devices {
-                        content.append(LabelView("\(device.name) · \(device.version) · \(device.booted ? "Running" : "Stopped")", font: DSFont.ui(12)))
-                    }
-                    dialog.message = nil; dialog.panelContent = content
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    content.append(LabelView(target.label + ": " + String(describing: error), font: DSFont.ui(12)))
-                    dialog?.message = nil; dialog?.panelContent = content
-                }
-            }
-        }
-    }
     private func configureDevice(_ patch: [String: JSONValue]) {
         guard context.scope.canWrite, let request = context.request else { return }
         let targets = context.scope.targets

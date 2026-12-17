@@ -7,7 +7,7 @@ final class BrowserSettingsPage: ScopedSettingsPage {
     private let bindings: IntegrationsSettingsView
     private var desktopControls: [ControlView] = []
     private var profileList: BrowserProfileList?
-    private var advanced: SettingsFoldedSectionView?
+    private var advanced: SettingsAdvancedRows?
 
     init(context: SettingsPageContext) {
         bindings = IntegrationsSettingsView(context: context, groups: ["browser"])
@@ -31,9 +31,10 @@ final class BrowserSettingsPage: ScopedSettingsPage {
         let engine = take("browser-search-engine")
         let custom = (bindings.anchor("browser") as! SettingsSectionView).group.rows.compactMap { $0 as? SettingsRowView }.first { $0.title == "Custom search URL" }!
         let advancedRows = [take("browser-default-viewport"), take("browser-default-zoom"), take("browser-default-appearance")]
-        let folded = SettingsFoldedSectionView(title: "Advanced", rows: advancedRows)
+        // `AdvancedSettings` (IntegrationsSettings.tsx:1702-1714): the card's in-row fold, chevron first.
+        let folded = SettingsAdvancedRows(rows: advancedRows)
         advanced = folded
-        folded.onToggle = { [weak self] in self?.onHeightChange?() }
+        folded.onHeightChange = { [weak self] in self?.onHeightChange?() }
         let recordings = [take("browser-recording-frame-rate"), take("browser-recording-key-presses"), take("browser-recording-mouse-presses")]
         // The original binder refreshes its group after hidden rows change. Its new owner keeps the rows.
         // Clear it before anything adopts them: clearing removes the rows from whatever holds them.
@@ -61,7 +62,7 @@ final class BrowserSettingsPage: ScopedSettingsPage {
     }
 
     override func anchor(_ id: String) -> NSView? {
-        if ["browser-default-viewport", "browser-default-zoom", "browser-default-appearance"].contains(id) { advanced?.isOpen = true }
+        if ["browser-default-viewport", "browser-default-zoom", "browser-default-appearance"].contains(id) { advanced?.setOpen(true) }
         return super.anchor(id)
     }
 
@@ -69,10 +70,13 @@ final class BrowserSettingsPage: ScopedSettingsPage {
         (view as? ControlView).map { [$0] } ?? view.subviews.flatMap { controls(in: $0) }
     }
 
-    private final class BrowserProfileList: BoxView, SettingsGroupRow {
+    /// `mt-2 mb-2 rounded-lg border border-border/60` around `px-3 py-2` rows (IntegrationsSettings.tsx:1458-1467):
+    /// the bottom margin stays outside the border.
+    private final class BrowserProfileList: DSView, SettingsGroupRow {
         private let context: SettingsPageContext
         private weak var bindings: IntegrationsSettingsView?
         private var rows: [NSView] = []
+        private let outline = BoxView()
         init(context: SettingsPageContext, bindings: IntegrationsSettingsView) {
             self.context = context
             self.bindings = bindings
@@ -80,7 +84,8 @@ final class BrowserSettingsPage: ScopedSettingsPage {
             var style = BoxStyle()
             style.radius = 8
             style.border = Themed.color(\.border, 0.6)
-            boxStyle = style
+            outline.boxStyle = style
+            addSubview(outline)
             refresh()
         }
         func refresh() {
@@ -90,19 +95,19 @@ final class BrowserSettingsPage: ScopedSettingsPage {
                 let name = profile["name"]?.stringValue ?? "Profile"
                 let label = LabelView(name, font: DSFont.ui(14))
                 label.lineHeight = 20
-                label.frame = NSRect(x: 12, y: 12, width: ceil(label.textWidth), height: 20)
+                label.frame = NSRect(x: 12, y: 10, width: ceil(label.textWidth), height: 20)
                 label.alphaValue = context.desktopAvailable ? 1 : 0.64
                 row.addSubview(label)
                 if profile["id"]?.stringValue == BrowserProfiles.defaultId(context.client) {
                     let badge = BadgeView("Default")
-                    badge.frame = NSRect(origin: NSPoint(x: label.frame.maxX + 8, y: 12), size: badge.intrinsicContentSize)
+                    badge.frame = NSRect(origin: NSPoint(x: label.frame.maxX + 8, y: (40 - badge.intrinsicContentSize.height) / 2), size: badge.intrinsicContentSize)
                     badge.alphaValue = context.desktopAvailable ? 1 : 0.64
                     row.addSubview(badge)
                 }
                 let menu = ButtonView(nil, icon: .moreVertical, variant: .ghostMuted, size: .iconXs).menuTrigger()
                 menu.isEnabled = context.desktopAvailable
                 menu.setAccessibilityLabel(name + " options")
-                menu.frame = NSRect(x: max(0, bounds.width - 36), y: 10, width: 24, height: 24)
+                menu.frame = NSRect(x: max(0, bounds.width - 36), y: 8, width: 24, height: 24)
                 menu.action = { [weak self, weak menu] in
                     guard let self, let menu else { return }
                     var makeDefault = MenuItem("Use as default")
@@ -125,11 +130,12 @@ final class BrowserSettingsPage: ScopedSettingsPage {
             }
             needsLayout = true
         }
-        func height(forWidth width: CGFloat) -> CGFloat { 2 + CGFloat(rows.count) * 44 + 8 }
+        func height(forWidth width: CGFloat) -> CGFloat { 2 + CGFloat(rows.count) * 40 + 8 }
         override func layout() {
             super.layout()
+            outline.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 8))
             for (i, row) in rows.enumerated() {
-                row.frame = NSRect(x: 1, y: 1 + CGFloat(i) * 44, width: bounds.width - 2, height: 44)
+                row.frame = NSRect(x: 1, y: 1 + CGFloat(i) * 40, width: bounds.width - 2, height: 40)
                 row.subviews.compactMap { $0 as? ButtonView }.first?.frame.origin.x = max(0, row.bounds.width - 36)
             }
         }

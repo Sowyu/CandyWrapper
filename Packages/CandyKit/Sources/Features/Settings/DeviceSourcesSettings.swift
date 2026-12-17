@@ -222,6 +222,13 @@ final class DeviceSourcesSection {
     private var subscriptions: [String: Task<Void, Never>] = [:]
     private var testing: Set<String> = []
     private var busy = false
+    /// A pushed device state arrived, for rows outside this section that read it.
+    var onStateChange: (() -> Void)?
+
+    /// The tool versions of an environment's own machine, once its device state arrived.
+    func localTools(_ environmentId: String?) -> DevicePanelToolVersions? {
+        environmentId.flatMap { states[$0] }?.hosts.first { $0.kind == "local" }?.tools
+    }
 
     init(context: SettingsPageContext) {
         self.context = context
@@ -255,6 +262,7 @@ final class DeviceSourcesSection {
                 guard let self, let state = try? JSONValueDecoder().decode(DevicePanelState.self, from: value) else { return }
                 self.states[id] = state
                 self.refresh()
+                self.onStateChange?()
             }
         }
     }

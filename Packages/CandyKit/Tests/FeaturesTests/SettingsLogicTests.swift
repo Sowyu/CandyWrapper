@@ -211,9 +211,10 @@ struct SettingsLogicTests {
         #expect(KeybindingsLogic.binding(from: KeyStroke(key: "?", physicalKey: "/", meta: true, shift: true)) == "mod+shift+/")
         #expect(KeybindingsLogic.binding(from: KeyStroke(key: "-", physicalKey: "/", meta: true)) == "mod+-")
         #expect(KeybindingsLogic.binding(from: KeyStroke(key: "5", physicalKey: "1", alt: true)) == "alt+1")
-        #expect(KeybindingsLogic.pillParts("mod+shift+k") == ["⌘", "⇧", "K"])
+        // ⌃ ⌥ ⇧ ⌘ (keybindings.ts:369-385).
+        #expect(KeybindingsLogic.pillParts("mod+shift+k") == ["⇧", "⌘", "K"])
         // 5258 #40808: a literal "+" key is one plus keycap.
-        #expect(KeybindingsLogic.pillParts("mod+shift++") == ["⌘", "⇧", "+"])
+        #expect(KeybindingsLogic.pillParts("mod+shift++") == ["⇧", "⌘", "+"])
         #expect(KeybindingsLogic.pillParts("+") == ["+"])
     }
 

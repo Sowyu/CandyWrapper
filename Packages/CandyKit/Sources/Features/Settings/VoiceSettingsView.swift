@@ -1,30 +1,465 @@
 import AppKit
 import DesignSystem
+import T3Protocol
 
-/// The Voice page's place in the nav (settingsSearch.ts:146, SettingsSidebarNav.tsx `MicIcon`). T3's page
-/// (VoiceSettingsPanel.tsx) configures composer dictation, which CandyWrapper doesn't have yet, so the page says so.
-// ponytail: notice only, port VoiceSettingsPanel.tsx when the composer gets dictation (`/api/voice/*`, composer.dictation).
-public final class VoiceSettingsView: SettingsPageBase {
-    public override init(context: SettingsPageContext) {
-        super.init(context: context)
-        // Redesign shows it as a state card like Archive's empty page, with what it will hold.
-        if ThemeRuntime.isDither(dark: NSApp.effectiveAppearance.isDark) {
-            let copy = StateCopy(title: "Dictation isn't here yet",
-                                 detail: "CandyWrapper's composer can't take dictation yet. Its microphone and language settings will appear here.")
-            items = [SettingsGroupView(rows: [KeybindingsSettingsView.EmptyMessageRow("Voice dictation isn't available in CandyWrapper yet.", redesign: copy)])]
-        } else {
-            items = [SettingsNoticeView("Voice dictation isn't available in CandyWrapper yet.")]
-        }
-        items.append(readAloudSection()) // ReadAloudSettingsSection.swift
+/// Settings > Voice (6316 settings/VoiceSettingsPanel.tsx:1399-2063): the scope sentence, Transcription with Transcribe
+/// with, Model, Language, Your dictionary, Clean up transcripts, Raw audio and a folded Advanced, then Read aloud.
+/// Dictation goes to an environment that transcribes (`voiceTranscription`); its status and models load from
+/// `/api/voice/*` when the page opens.
+// ponytail: environment transcription only. Apple Speech ("On this Mac") and the cloud providers with their key
+// dialogs, the model browser, hardware and unload rows, the microphone test and the project dictionary come when
+// someone asks for them.
+public final class VoiceSettingsView: ScopedSettingsPage {
+    private var advanced: SettingsAdvancedRows?
+    /// The status and models of the environment the page describes, by environment id.
+    private var status: (environmentId: String, value: Speech.Status?)?
+    private var models: [Speech.Model] = []
+    private var loading: String?
+    private var downloadPoll: Timer?
+    private var requestedDownload: String?
+
+    public init(context: SettingsPageContext) {
+        super.init(context: context, sentence: true)
+        usesBoundary = false
+        body = [transcriptionSection(), readAloudSection()]
     }
     required init?(coder: NSCoder) { fatalError() }
+    isolated deinit { downloadPoll?.invalidate() }
+
+    // MARK: Destination
+
+    /// Environments that can take dictation (`voiceTranscription`), in the scope's order.
+    private var transcribers: [SettingsScopeEnvironment] {
+        context.scope.environments.filter { $0.connected && $0.capabilities.contains("voiceTranscription") }
+    }
+
+    private var choice: Speech.AudioChoice { Speech.AudioChoice(client) }
+
+    /// The environment the page shows a model for: the chosen one, or the same-machine default before any choice.
+    private var describedEnvironment: (id: String?, firstUse: Bool) {
+        let primary = context.scope.primaryId
+        let local = primary.map { id in transcribers.contains { $0.id == id } && (context.isClientHost?(id) ?? false) } ?? false
+        let d = Speech.destination(choice, primaryId: primary, primaryTranscribesHere: local)
+        return (d.environmentId, d.firstUse)
+    }
+
+    public override func didShow() {
+        super.didShow()
+        loadStatus(force: true)
+    }
+
+    private func loadStatus(force: Bool = false) {
+        guard let env = describedEnvironment.id, let request = context.voiceRequest else {
+            status = nil
+            return
+        }
+        guard force || status?.environmentId != env, loading != env else { return }
+        loading = env
+        if status?.environmentId != env { status = (env, nil) }
+        Task { @MainActor [weak self] in
+            let statusJSON = try? await request(env, "GET", Speech.statusPath, nil)
+            let modelsJSON = try? await request(env, "GET", Speech.modelsPath, nil)
+            guard let self, self.loading == env else { return }
+            self.loading = nil
+            self.status = (env, statusJSON.map(Speech.Status.init) ?? Speech.Status(.object(["supported": .bool(false), "reason": .string("status unavailable")])))
+            self.models = modelsJSON.map(Speech.Model.list) ?? []
+            self.pollWhileDownloading()
+            self.refresh()
+        }
+    }
+
+    /// T3 polls the catalog every second while a model downloads (useEnvironmentSpeechInput.ts:338-367).
+    private func pollWhileDownloading() {
+        let downloading = models.contains { $0.state == "downloading" || $0.state == "verifying" } || requestedDownload != nil
+        if downloading, downloadPoll == nil, window != nil {
+            downloadPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.loadStatus(force: true) }
+            }
+        } else if !downloading || window == nil {
+            downloadPoll?.invalidate()
+            downloadPoll = nil
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { downloadPoll?.invalidate(); downloadPoll = nil }
+    }
+
+    private func run(_ failure: String, _ path: String, modelId: String) {
+        guard let env = describedEnvironment.id, let request = context.voiceRequest else { return }
+        if path == Speech.downloadPath { requestedDownload = modelId }
+        refresh()
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await request(env, "POST", path, .object(["modelId": .string(modelId)]))
+                // A finished download of a model that isn't the active one still needs selecting (`needs-selection`).
+                if path == Speech.downloadPath { _ = try? await request(env, "POST", Speech.selectPath, .object(["modelId": .string(modelId)])) }
+            } catch {
+                self?.context.toast?(failure, "\(error)", .error)
+            }
+            self?.requestedDownload = nil
+            self?.loadStatus(force: true)
+        }
+    }
+
+    // MARK: Rows
+
+    private func transcriptionSection() -> SettingsSectionView {
+        let destinationSelect = settingsSelect([], width: nil, hideIndicator: false)
+        destinationSelect.setAccessibilityLabel("Transcribe with")
+        var destinationIconIsOff: Bool?
+        let destination = row("voice-transcription-destination", title: "Transcribe with", detail: "Where your speech is turned into text.", control: destinationSelect)
+        var values: [Speech.AudioChoice] = []
+
+        let modelButton = ButtonView("Download", icon: .download, variant: .outline, size: .sm)
+        let model = row(nil, title: "Model", detail: "", control: modelButton)
+
+        let languageSelect = settingsSelect(["Auto"], width: nil, hideIndicator: false)
+        languageSelect.setAccessibilityLabel("Transcription language")
+        let language = row("speech-language", title: "Language", detail: "", control: languageSelect)
+        var languageCodes: [String] = []
+        languageSelect.onChange = { [weak self] i in
+            self?.context.writeClient?(["speechLanguage": .string(i == 0 ? "auto" : languageCodes[i - 1])])
+        }
+
+        let dictionaryEditor = SpeechDictionaryEditor(label: "dictionary")
+        dictionaryEditor.onChange = { [weak self] words in self?.context.writeClient?(["speechCustomWords": words]) }
+        let dictionary = row("speech-dictionary", title: "Your dictionary", detail: "Names and terms to spell your way, saved on this device.")
+        dictionary.footer = dictionaryEditor
+
+        let cleanupSwitch = SwitchView(isOn: false)
+        cleanupSwitch.setAccessibilityLabel("Clean up transcripts")
+        cleanupSwitch.onChange = { [weak self] on in
+            self?.context.writeClient?(["voiceCleanupGrant": on ? .string(UUID().uuidString.lowercased()) : .null])
+        }
+        let cleanup = row("speech-post-processing", title: "Clean up transcripts",
+                          detail: "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.", control: cleanupSwitch)
+
+        let rawSwitch = SwitchView(isOn: false)
+        rawSwitch.setAccessibilityLabel("Raw audio")
+        rawSwitch.onChange = { [weak self] on in self?.context.writeClient?(["voiceRawAudio": .bool(on)]) }
+        let raw = row("voice-raw-audio", title: "Raw audio", detail: "Attach a recording instead of transcribing it when the model supports audio.", control: rawSwitch)
+
+        let advancedRows = advancedRows(cleanupOn: { [weak self] in self?.client["voiceCleanupGrant"] != .null })
+        let advanced = SettingsAdvancedRows(rows: advancedRows.rows)
+        advanced.onHeightChange = { [weak self] in self?.onHeightChange?() }
+        self.advanced = advanced
+
+        destinationSelect.onChange = { [weak self] i in
+            guard let self, values.indices.contains(i) else { return }
+            self.context.writeClient?(values[i].patch)
+            self.loadStatus()
+        }
+
+        binder.add { [weak self] in
+            guard let self else { return }
+            let envs = self.transcribers
+            let described = self.describedEnvironment
+            let choice = self.choice
+            // Off, then "On an environment" (VoiceSettingsPanel.tsx:1620-1680). Before any choice the same-machine
+            // environment stands in, or "Not set".
+            var labels = ["Off"], glyphs: [IconDefinition?] = [DictationIcons.micOff]
+            values = [.off]
+            for env in envs {
+                labels.append(env.label)
+                glyphs.append(IconName.monitor.definition)
+                values.append(.environment(env.id))
+            }
+            destinationSelect.options = labels
+            destinationSelect.optionGlyphs = glyphs
+            destinationSelect.groupLabels = envs.isEmpty ? [:] : [1: "On an environment"]
+            let chosenLabel: String
+            switch choice {
+            case .environment(let id):
+                destinationSelect.selectedIndex = values.firstIndex(of: .environment(id))
+                chosenLabel = self.context.scope.environments.first { $0.id == id }?.label ?? "Chosen environment (unavailable)"
+            case .unset:
+                destinationSelect.selectedIndex = nil
+                chosenLabel = described.id.flatMap { id in envs.first { $0.id == id }?.label } ?? "Not set"
+            case .off, .unsupported:
+                destinationSelect.selectedIndex = 0
+                chosenLabel = "Off"
+            }
+            destinationSelect.placeholder = chosenLabel
+            destinationSelect.valueLabels = labels.indices.map { i in i == destinationSelect.selectedIndex ? chosenLabel : labels[i] }
+            let off = described.id == nil
+            if off != destinationIconIsOff {
+                destinationIconIsOff = off
+                destinationSelect.leading = IconView(definition: off ? DictationIcons.micOff : IconName.monitor.definition, size: 16,
+                                                     color: Themed.color(\.foreground))
+            }
+            let chosen: SettingsScopeEnvironment? = if case .environment(let id) = choice { self.context.scope.environments.first { $0.id == id } } else { nil }
+            if let chosen, !chosen.capabilities.contains("voiceTranscription") {
+                destination.detail = "\(chosen.label) can’t transcribe audio locally. Choose another destination."
+            } else if described.firstUse, let id = described.id, let env = envs.first(where: { $0.id == id }) {
+                destination.detail = "Your first dictation uses \(env.label), so audio stays on this computer."
+            } else {
+                destination.detail = "Where your speech is turned into text."
+            }
+
+            // Model and Language follow the described environment's status.
+            let status = self.status?.environmentId == described.id ? self.status?.value : nil
+            let loadingStatus = described.id != nil && status == nil
+            model.isHidden = status == nil
+            if let status {
+                if !status.supported {
+                    model.detail = "This environment can’t transcribe audio: \(status.reason ?? "unknown reason")."
+                    modelButton.isHidden = true
+                } else {
+                    let listed = self.models.first(where: \.active) ?? self.models.first { $0.id == status.modelId }
+                    let id = listed?.id ?? status.modelId
+                    let name = listed?.name ?? status.model, size = listed?.size ?? status.size
+                    var state = listed?.state ?? (status.state == "missing-model" ? "downloadable" : "installed")
+                    if self.requestedDownload == id, state == "downloadable" { state = "downloading" }
+                    let needsSelection = state == "installed" && listed != nil && listed?.active == false
+                    let stateLabel: String? = switch state {
+                    case "verifying": "Verifying download…"
+                    case "downloading": "\(Speech.downloadPercent(listed?.downloaded ?? 0, size))% downloaded"
+                    case "downloadable": "Not downloaded"
+                    default: needsSelection ? nil : "Ready"
+                    }
+                    model.detail = "\(name) · \(StorageCleanupReport.formatBytes(size))" + (stateLabel.map { " · \($0)" } ?? "")
+                    modelButton.isHidden = state != "downloadable" && !needsSelection
+                    modelButton.title = needsSelection ? "Use model" : "Download"
+                    modelButton.icon = needsSelection ? nil : .download
+                    modelButton.isEnabled = self.requestedDownload == nil
+                    modelButton.action = { [weak self] in
+                        if needsSelection { self?.run("Could not select the model", Speech.selectPath, modelId: id) }
+                        else { self?.run("Could not download the model", Speech.downloadPath, modelId: id) }
+                    }
+                }
+            }
+            language.isHidden = described.id == nil || (status != nil && status?.supported != true)
+            if loadingStatus {
+                language.detail = "Checking which languages the model supports…"
+                languageSelect.isEnabled = false
+                languageSelect.options = [""]
+                languageSelect.selectedIndex = nil
+            } else if let status, status.supported {
+                languageSelect.isEnabled = true
+                let intent = self.client.string("speechLanguage")
+                let resolved = Speech.effectiveLanguage(languages: status.languages, detects: status.supportsLanguageDetection, intent: intent)
+                language.detail = status.supportsLanguageDetection ? "\(status.model) detects the language automatically." : "\(status.model) uses one fixed language."
+                languageCodes = status.languages.sorted { Self.languageName($0).localizedCompare(Self.languageName($1)) == .orderedAscending }
+                languageSelect.options = ["Auto"] + languageCodes.map(Self.languageName)
+                languageSelect.selectedIndex = intent == "auto" ? 0 : languageCodes.firstIndex(of: intent).map { $0 + 1 }
+                // `SpeechLanguageSelect`'s value: "Auto (English)" when auto resolves to one language.
+                let value = resolved == "auto" ? "Auto-detect" : Self.languageName(resolved)
+                let shown = intent == "auto" && resolved != "auto" ? "Auto (\(value))" : value
+                languageSelect.valueLabels = languageSelect.options.indices.map { $0 == languageSelect.selectedIndex ? shown : languageSelect.options[$0] }
+            }
+
+            dictionaryEditor.words = self.client["speechCustomWords"]
+            cleanupSwitch.isOn = self.client["voiceCleanupGrant"] != .null
+            rawSwitch.isOn = self.client["voiceRawAudio"].boolValue == true
+            advancedRows.refresh()
+            self.loadStatus()
+        }
+        return section("voice-transcription", "Transcription", [destination, model, language, dictionary, cleanup, raw, advanced])
+    }
+
+    /// The groups under Advanced (VoiceSettingsPanel.tsx:1825-2058): Microphone, Recognition and, with cleanup on, Cleanup.
+    private func advancedRows(cleanupOn: @escaping () -> Bool) -> (rows: [any SettingsGroupRow], refresh: () -> Void) {
+        let micHeader = SettingsAdvancedGroupHeader("Microphone")
+        let microphone = row("voice-microphone", title: "Microphone", detail: "Voice input uses the first connected microphone in this list.")
+        microphone.footer = SettingsGroupNote("System default", color: Themed.color(\.foreground))
+        let modes: [(value: String, label: String, hint: String)] = [
+            ("auto", "Auto", "Tap to toggle, hold to talk"), ("hold", "Hold", "Record while held"), ("toggle", "Toggle", "Tap to start, tap to stop"),
+        ]
+        let shortcut = clientSelect("dictation-shortcut-mode", nil, key: "voiceShortcutMode", options: modes.map { ($0.value, $0.label) },
+                                    width: nil, hideIndicator: false, label: "Dictation shortcut mode")
+        shortcut.title = "Dictation shortcut"
+        (shortcut.control as? SelectView)?.optionDetails = modes.map(\.hint)
+
+        let recognitionHeader = SettingsAdvancedGroupHeader("Recognition")
+        let translate = clientSwitch("speech-translate", "Speak any language and get English text.", key: "speechTranslateToEnglish",
+                                     label: "Translate to English", title: "Translate to English")
+        let silence = clientSwitch("speech-silence-filtering", "Skip silence and background noise before transcribing.",
+                                   key: "speechSilenceFiltering", label: "Silence filtering", title: "Silence filtering")
+        let filler = clientSwitch("remove-filler-words", "Drop “um” and “uh” from transcripts.", key: "speechRemoveFillerWords",
+                                  label: "Remove filler words", title: "Remove filler words")
+
+        let cleanupHeader = SettingsAdvancedGroupHeader("Cleanup")
+        let instructions = clientSelect("speech-post-processing-instructions", nil, key: "speechPostProcessingPrompt",
+                                        options: [], width: nil, hideIndicator: false, label: "Cleanup instructions")
+        instructions.title = "Instructions"
+        let instructionsSelect = settingsSelect(["Built-in", "Custom"], width: nil, hideIndicator: false)
+        instructionsSelect.setAccessibilityLabel("Cleanup instructions")
+        instructions.control = instructionsSelect
+        instructions.accessories = []
+        instructionsSelect.onChange = { [weak self] i in
+            guard let self else { return }
+            let prompt = self.client["speechPostProcessingPrompt"]
+            var custom = prompt["customInstructions"]?.stringValue ?? ""
+            if i == 1, custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { custom = Speech.defaultCleanupPrompt }
+            self.context.writeClient?(["speechPostProcessingPrompt": .object(["mode": .string(i == 1 ? "custom" : "default"), "customInstructions": .string(custom)])])
+        }
+        let cue = InputView(placeholder: "sorry")
+        cue.setAccessibilityLabel("Correction cue")
+        cue.frame.size = NSSize(width: 160, height: 28)
+        cue.onCommit = { [weak self] text in
+            let next = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50))
+            if next != self?.client.string("speechCorrectionWord") { self?.context.writeClient?(["speechCorrectionWord": .string(next)]) }
+        }
+        let correction = row("speech-correction-word", title: "Correction cue", detail: "The phrase you say to fix a mistake, like “scratch that”.", control: cue)
+
+        let rows: [any SettingsGroupRow] = [micHeader, microphone, shortcut, recognitionHeader, translate, silence, filler, cleanupHeader, instructions, correction]
+        let refresh = { [weak self] in
+            guard let self else { return }
+            let status = self.status?.value
+            translate.isHidden = status?.supportsTranslation != true
+            let on = cleanupOn()
+            for r in [cleanupHeader, instructions, correction] as [NSView] { r.isHidden = !on }
+            let custom = self.client["speechPostProcessingPrompt"]["mode"]?.stringValue == "custom"
+            instructionsSelect.selectedIndex = custom ? 1 : 0
+            instructions.detail = custom ? "Your own instructions for cleanup." : "Fix punctuation, numbers, lists, and spoken corrections."
+            if cue.window?.firstResponder !== cue { cue.text = self.client.string("speechCorrectionWord") }
+            shortcut.detail = (modes.first { $0.value == self.client.string("voiceShortcutMode") }?.hint ?? modes[0].hint) + "."
+        }
+        return (rows, refresh)
+    }
+
+    /// Search targets under Advanced open it first (`advancedTargetIds`, VoiceSettingsPanel.tsx:1508-1523).
+    public override func anchor(_ id: String) -> NSView? {
+        if ["voice-input", "voice-microphone", "dictation-shortcut-mode", "speech-silence-filtering", "remove-filler-words",
+            "speech-correction-word", "speech-post-processing-model"].contains(id) { advanced?.setOpen(true) }
+        return super.anchor(id)
+    }
+
+    /// `languageLabel`: the language's English name.
+    static func languageName(_ code: String) -> String {
+        Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+    }
 }
 
 extension SettingsSection {
     /// lucide `mic` (lucide-static 0.564.0), outside the generated icon set.
-    static let micIcon = IconDefinition(viewBox: IconViewBox(x: 0, y: 0, width: 24, height: 24), elements: [
-        IconElement(.path(d: "M12 19v3")),
-        IconElement(.path(d: "M19 10v2a7 7 0 0 1-14 0v-2")),
-        IconElement(.rect(x: 9, y: 2, w: 6, h: 13, rx: 3, ry: 3)),
-    ])
+    static let micIcon = DictationIcons.mic
+}
+
+/// `AdvancedGroup`'s heading inside the fold: `px-4 pt-4 pb-1 text-xs font-semibold text-muted-foreground`.
+final class SettingsAdvancedGroupHeader: DSView, SettingsGroupRow {
+    private let label: LabelView
+
+    init(_ title: String) {
+        label = LabelView(title, font: DSFont.ui(12, weight: .semibold), color: Themed.color(\.mutedForeground))
+        super.init(frame: .zero)
+        label.lineHeight = 16
+        addSubview(label)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func height(forWidth width: CGFloat) -> CGFloat { 36 }
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 16, y: 16, width: max(0, bounds.width - 32), height: 16)
+    }
+}
+
+/// `DictionaryEditor` (VoiceSettingsPanel.tsx:380-470): a field that takes words separated by commas, Add, and the
+/// saved terms as removable chips (`rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs`).
+final class SpeechDictionaryEditor: DSView, SettingsGroupRow {
+    private let input = InputView(placeholder: "Add words, separated by commas")
+    private let add = ButtonView("Add", icon: .plus, variant: .outline, size: .default)
+    private var chips: [Chip] = []
+    var onChange: ((JSONValue) -> Void)?
+    var words: JSONValue = .array([]) { didSet { if words != oldValue { rebuild() } } }
+
+    init(label: String) {
+        super.init(frame: .zero)
+        input.setAccessibilityLabel("Add a word or phrase to the \(label)")
+        input.onSubmit = { [weak self] in self?.commit() }
+        add.action = { [weak self] in self?.commit() }
+        [input, add].forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Adds the typed words: trimmed, at most 50 characters, without spellings already saved (`SpeechCustomWords`).
+    func commit() {
+        let next = Self.adding(input.text, to: words)
+        input.text = ""
+        if next != words { onChange?(next) }
+    }
+
+    static func adding(_ typed: String, to words: JSONValue) -> JSONValue {
+        var list = words.arrayValue ?? []
+        var seen = Set(list.flatMap { entry in [entry["term"]?.stringValue ?? ""] + (entry["aliases"]?.arrayValue?.compactMap(\.stringValue) ?? []) }
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+        for part in typed.split(separator: ",") {
+            let term = String(part.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50))
+            guard !term.isEmpty, list.count < 100, seen.insert(term.lowercased()).inserted else { continue }
+            list.append(.object(["term": .string(term), "aliases": .array([])]))
+        }
+        return .array(list)
+    }
+
+    private func rebuild() {
+        chips.forEach { $0.removeFromSuperview() }
+        chips = (words.arrayValue ?? []).enumerated().map { i, entry in
+            let chip = Chip(entry["term"]?.stringValue ?? "")
+            chip.remove.action = { [weak self] in
+                guard let self, var list = self.words.arrayValue, list.indices.contains(i) else { return }
+                list.remove(at: i)
+                self.onChange?(.array(list))
+            }
+            addSubview(chip)
+            return chip
+        }
+        needsLayout = true
+    }
+
+    private func chipFrames(width: CGFloat) -> [NSRect] {
+        // mt-2.5 under the 32 pt field, gap-1.5 between chips.
+        var x: CGFloat = 0, y: CGFloat = 42
+        return chips.map { chip in
+            let w = min(width, chip.intrinsicContentSize.width)
+            if x > 0, x + w > width { x = 0; y += 30 }
+            defer { x += w + 6 }
+            return NSRect(x: x, y: y, width: w, height: 24)
+        }
+    }
+
+    /// The row's footer already sits at the text edge, so the field starts at x 0 (VoiceSettingsPanel.tsx:411).
+    func height(forWidth width: CGFloat) -> CGFloat {
+        (chipFrames(width: width).last?.maxY ?? 32) + 8
+    }
+
+    override func layout() {
+        super.layout()
+        let aw = add.intrinsicContentSize.width
+        input.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width - aw - 8), height: 32)
+        add.frame = NSRect(x: bounds.width - aw, y: 0, width: aw, height: 32)
+        for (chip, frame) in zip(chips, chipFrames(width: bounds.width)) { chip.frame = frame }
+    }
+
+    final class Chip: DSView {
+        let label: LabelView
+        let remove = ButtonView(nil, icon: .x, variant: .ghost, size: .iconMicro)
+        init(_ text: String) {
+            label = LabelView(text, font: DSFont.ui(12), color: Themed.color(\.foreground))
+            super.init(frame: .zero)
+            label.lineHeight = 16
+            addSubview(label)
+            addSubview(remove)
+            remove.setAccessibilityLabel("Remove \(text)")
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: 8 + label.intrinsicContentSize.width + 4 + 20 + 2, height: 24)
+        }
+        override func updateLayer() {
+            layer?.cornerRadius = 6
+            layer?.borderWidth = 1
+            layer?.borderColor = Themed.color(\.border, 0.6).cgColor(in: self)
+            layer?.backgroundColor = Themed.color(\.muted, 0.3).cgColor(in: self)
+        }
+        override func layout() {
+            super.layout()
+            label.frame = NSRect(x: 8, y: 4, width: max(0, bounds.width - 34), height: 16)
+            remove.frame = NSRect(x: bounds.width - 22, y: 2, width: 20, height: 20)
+        }
+    }
 }

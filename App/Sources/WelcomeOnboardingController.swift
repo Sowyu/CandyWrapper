@@ -119,11 +119,12 @@ final class WelcomeOnboardingController {
             if let settingsObserver { store.removeObserver(settingsObserver) }; settingsObserver = nil
         }
     }
-    func show() {
+    /// `environment` is the one whose projects the page imports, the primary computer when nil.
+    func show(environment: String? = nil) {
         // Turn on writes through Settings' context, which Settings otherwise wires on its first open.
         settings?.setUpPageContext()
         guard page == nil, let window, let content = window.contentView, let context = settings?.pageContext,
-              let env = environments.primaryId ?? environments.environmentIds.first else { return }
+              let env = environment ?? environments.primaryId ?? environments.environmentIds.first else { return }
         let model = WelcomePageModel(environmentId: env, label: environments.label(env) ?? "this computer")
         model.request = { [weak self] method, payload in
             guard let self else { throw CancellationError() }

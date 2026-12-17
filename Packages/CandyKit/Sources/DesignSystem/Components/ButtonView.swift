@@ -50,6 +50,8 @@ public final class ButtonView: ControlView {
     public var trailingIcon: IconName? { didSet { updateIcons() } }
     /// A trailing icon with its own `size-*` class, like `ChevronDownIcon className="size-3"`; nil takes the button's.
     public var trailingIconSize: CGFloat? { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
+    /// An `opacity-*` class on the trailing icon.
+    public var trailingIconOpacity: CGFloat = 1 { didSet { restyle() } }
     /// `justify-between`: the label at the start, the trailing icon at the end.
     public var justifiesBetween = false { didSet { needsLayout = true } }
     /// A width class such as `sm:w-44`, which beats the content width outside Redesign.
@@ -359,6 +361,7 @@ public final class ButtonView: ControlView {
             if fillsIcon { (iconView as? IconView)?.fillColor = iconColor ?? look.icon }
             (iconView as? SpinnerView)?.color = iconColor ?? look.icon
         }
+        trailingIconView?.alphaValue = trailingIconOpacity
         if variant == .link {
             // Redesign underlines a link at rest too, since it has no other mark that it acts.
             label.isUnderlined = state.hoverOrPressed || ThemeRuntime.isDither(dark: effectiveAppearance.isDark)

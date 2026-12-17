@@ -47,7 +47,7 @@ public enum KeybindingsLogic {
         "rightPanel.close", "view.reopenClosed", "pullRequest.copyNumber", "diff.toggle", "preview.toggle", "preview.refresh",
         "preview.focusUrl", "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "preview.find", "commandPalette.toggle", "filePicker.toggle",
         "projectSearch.toggle", "usage.open", "theme.select", "appearance.cycle", "themeEditor.toggle", "composer.stash",
-        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.host", "composer.cycleHost",
+        "composer.sendAlternate", "composer.sendBackground", "composer.sendAndNewThread", "composer.sendAndNextThread", "composer.dictation", "composer.host", "composer.cycleHost",
         "composer.effort", "composer.increaseEffort", "composer.decreaseEffort", "composer.mode", "composer.workspace",
         "composer.previousWorktree", "composer.branch", "chat.new",
         "chat.newLocal", "chat.newWithoutProject", "chat.find", "editor.openFavorite", "usage.cost", "usage.tokens", "usage.limits",
@@ -90,6 +90,7 @@ public enum KeybindingsLogic {
         case "composer.sendAndNewThread": return "Composer: Send and Start New Thread"
         // KeybindingsSettings.logic.ts:553-622 at 6316.
         case "composer.sendAndNextThread": return "Composer: Send and Go to Next Thread"
+        case "composer.dictation": return "Composer: Start or Finish Dictation"
         case "workspace.focusNext": return "Focus Next Workspace Area"
         case "workspace.focusPrevious": return "Focus Previous Workspace Area"
         case "thread.steerQueuedMessage": return "Queue: Send First Queued Message"
@@ -278,7 +279,8 @@ public enum KeybindingsLogic {
 
     /// `KEYBINDING_GROUPS`: a command joins the first group listing its prefix.
     static let groups: [(id: String, title: String, prefixes: [String])] = [
-        ("navigation", "Navigation", ["sidebar", "rightPanel", "commandPalette", "filePicker", "projectSearch", "editor"]),
+        // 6316 KeybindingsSettings.logic.ts:270-282 leads with `navigation`, so Back and Forward leave Other.
+        ("navigation", "Navigation", ["navigation", "sidebar", "rightPanel", "commandPalette", "filePicker", "projectSearch", "editor"]),
         ("threads", "Threads", ["thread", "chat", "pullRequest"]),
         ("composer", "Composer", ["composer", "modelPicker"]),
         ("terminal", "Terminal", ["terminal"]),
@@ -428,15 +430,10 @@ public enum KeybindingsLogic {
         var parts = rest.isEmpty ? [] : rest.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
         if plusKey { parts.append("+") }
         guard let key = parts.popLast() else { return [] }
-        let mods = parts.map { part in
-            switch part {
-            case "mod": "⌘"
-            case "shift": "⇧"
-            case "alt": "⌥"
-            case "ctrl": "⌃"
-            default: part
-            }
-        }
+        // `formatShortcutKeyParts` (keybindings.ts:369-385): ⌃ ⌥ ⇧ ⌘ whatever order the config file used.
+        let rank = ["ctrl": 0, "alt": 1, "shift": 2, "mod": 3]
+        let glyph = ["ctrl": "⌃", "alt": "⌥", "shift": "⇧", "mod": "⌘"]
+        let mods = parts.sorted { (rank[$0] ?? 4) < (rank[$1] ?? 4) }.map { glyph[$0] ?? $0 }
         return mods + [key.count == 1 ? key.uppercased() : key]
     }
 
