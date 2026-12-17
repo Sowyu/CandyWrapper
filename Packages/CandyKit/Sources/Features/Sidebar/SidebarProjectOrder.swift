@@ -21,7 +21,8 @@ public enum SidebarProjectOrder {
 
     /// The project pickers' groups (`useSortedProjectGroups`, CommandPaletteLookups.ts:62-92 at 4928): the
     /// `sidebarProjectSortOrder` order, Manual reading the stored order, archived groups out and pinned ones first, then
-    /// the `current` project leading the unpinned ones (`pickableProjectGroups`, `buildSidebarProjectPickerEntries`).
+    /// the `current` project leading them all, pinned ones too (`buildSidebarProjectPickerEntries`,
+    /// sidebarProjectGrouping.ts:283-286 at 6316).
     /// The command palette and the draft hero share it (DraftHeroHeadline.tsx:96, #29846).
     @MainActor public static func pickerGroups(_ snapshot: ShellSnapshot, primaryId: String?, current: ProjectId?) -> [SidebarModel.ProjectGroup] {
         let order = sortOrder
@@ -29,9 +30,8 @@ public enum SidebarProjectOrder {
         var groups = order == .manual ? SidebarModel.orderProjectGroups(built, projects: snapshot.projects, preferred: stored)
             : SidebarModel.sortLogicalProjectsForSidebar(built, threads: snapshot.threads, order: order)
         groups = ProjectOrganization.pickable(groups)
-        if let current, let i = groups.firstIndex(where: { $0.memberProjectIds.contains(current) }), !groups[i].pinned {
-            let pinned = groups.filter(\.pinned).count
-            if i > pinned { groups.insert(groups.remove(at: i), at: pinned) }
+        if let current, let i = groups.firstIndex(where: { $0.memberProjectIds.contains(current) }) {
+            groups.insert(groups.remove(at: i), at: 0)
         }
         return groups
     }
