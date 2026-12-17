@@ -193,6 +193,13 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
     /// The filter field over the rows; set it before the menu shows.
     public var search: MenuSearch? { didSet { setUpSearch() } }
     private var searchInput: InputView?
+    /// A text field inside one of the rows has the keyboard.
+    private var editsRowText: Bool {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView else { return false }
+        return field.isDescendant(of: self)
+    }
+    /// The filter field's text, so a host rebuilding the rows keeps the filter.
+    public var searchText: String { searchInput?.text ?? "" }
     private let searchIcon = IconView(name: .search, size: 16)
     private let searchRule = CALayer()
     /// `px-2 pt-1.5 pb-1` around a 26pt field with `pb-1.5` and a 1px rule.
@@ -393,8 +400,9 @@ public final class MenuPopupView: DSView, PopupContent, PressDragMenu, HoverSync
 
     public func popupHandleKey(_ key: PopupKey) -> Bool {
         if key == .escape, let escapeOverride, escapeOverride() { return true }
-        // The filter field keeps letters and caret keys from typeahead and submenu moves.
-        if searchInput != nil {
+        // The filter field, or a text field in a row (the worktree repositories' base branch), keeps letters and caret
+        // keys from typeahead and submenu moves.
+        if searchInput != nil || editsRowText {
             switch key {
             case .character, .space, .left, .right, .home, .end, .tab: return false
             default: break

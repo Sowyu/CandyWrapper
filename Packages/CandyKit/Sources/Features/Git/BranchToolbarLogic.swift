@@ -45,9 +45,11 @@ public enum BranchToolbarLogic {
     }
 
     /// `offersWorkspaceModes` (BranchToolbar.logic.ts:84-92 at 5258, #41269): No project never has git, even while its
-    /// status loads and `isGitRepo` still assumes it does.
-    // ponytail: no `tracksGitRepositories` term, add it with multi-repository projects (#35925)
-    public static func offersWorkspaceModes(isScratchProject: Bool, isGitRepo: Bool) -> Bool { !isScratchProject && isGitRepo }
+    /// status loads and `isGitRepo` still assumes it does. A plain folder that tracks Git repositories offers New
+    /// worktree too (6360, #48899).
+    public static func offersWorkspaceModes(isScratchProject: Bool, isGitRepo: Bool, tracksGitRepositories: Bool = false) -> Bool {
+        !isScratchProject && (isGitRepo || tracksGitRepositories)
+    }
 
     /// `resolveEnvModeLabel`.
     public static func envModeLabel(_ mode: EnvMode) -> String { mode == .worktree ? "New worktree" : "Current checkout" }

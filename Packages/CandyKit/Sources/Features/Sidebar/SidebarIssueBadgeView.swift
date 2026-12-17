@@ -20,7 +20,7 @@ public struct SidebarIssueBadge: Equatable, Sendable {
             text = first.displayKey.hasPrefix("#") ? String(first.displayKey.dropFirst()) : first.displayKey
             label = state.map { "Issue \(first.displayKey): \(first.title), \($0.name)" } ?? "Issue \(first.displayKey): \(first.title)"
         } else {
-            text = "\(issues.count)"
+            text = "+\(issues.count)"
             label = "\(issues.count) linked issues"
         }
     }
@@ -79,7 +79,9 @@ final class SidebarIssueBadgeView: ControlView {
     }
 
     /// `gap-0.5`, and the key at most `max-w-16`.
-    var preferredWidth: CGFloat { 12 + 2 + min(64, ceil(label.textWidth) + 1) }
+    var preferredWidth: CGFloat { 12 + 2 + min(maxTextWidth, ceil(label.textWidth) + 1) }
+    /// The sidebar caps the key at `max-w-16`; the composer chip at `max-w-28` less its padding and glyph.
+    var maxTextWidth: CGFloat = 64
 
     override func layout() {
         super.layout()

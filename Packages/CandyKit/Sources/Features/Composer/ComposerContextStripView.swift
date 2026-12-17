@@ -6,10 +6,24 @@ public struct RunOnOption: Equatable, Sendable {
     public var environmentId: String
     public var label: String
     public var machine: String
-    public init(environmentId: String, label: String, machine: String) {
+    /// Pinned machines list first (useLogicalProjectEnvironments.ts at 6360).
+    public var pinned: Bool
+    public init(environmentId: String, label: String, machine: String, pinned: Bool = false) {
         self.environmentId = environmentId
         self.label = label
         self.machine = machine
+        self.pinned = pinned
+    }
+
+    /// `useLogicalProjectEnvironments`' order: pinned, then this machine, then by label and id.
+    public static func ordered(_ options: [RunOnOption], primaryId: String?) -> [RunOnOption] {
+        options.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            let ap = a.environmentId == primaryId, bp = b.environmentId == primaryId
+            if ap != bp { return ap }
+            let byLabel = a.label.localizedCompare(b.label)
+            return byLabel != .orderedSame ? byLabel == .orderedAscending : a.environmentId < b.environmentId
+        }
     }
 }
 
@@ -33,6 +47,37 @@ public final class ComposerContextStripView: DSView {
     public let runContext = ComposerContextControl().menuTrigger()
     /// `BranchToolbarBranchSelector` in the composer.
     public let branch = ComposerContextControl()
+    /// `WorktreeRepositoriesControl`: which tracked repositories a new worktree takes, between the run context and the branch.
+    public let repositories = ComposerContextControl().menuTrigger()
+    public var showsRepositories = false { didSet { if showsRepositories != oldValue { updateVisibility(); needsLayout = true } } }
+    /// The thread's pull requests and linked issues, before the branch. Hidden while the badge is nil.
+    public let pullRequestBadge = PullRequestBadgeView()
+    let issueBadge = SidebarIssueBadgeView()
+    public private(set) lazy var pullRequestChip = ComposerLinkChip(pullRequestBadge) { [unowned self] in pullRequestBadge.preferredWidth }
+    public private(set) lazy var issueChip = ComposerLinkChip(issueBadge) { [unowned self] in issueBadge.preferredWidth }
+    /// The chips' clicks: the pull request (or the list), a mini list row's URL, and the linked items tab.
+    public var onPullRequest: (() -> Void)?
+    public var onPullRequestURL: ((String) -> Void)?
+    public var onIssues: (() -> Void)?
+    private func wireLinks() {
+        pullRequestBadge.onClick = { [weak self] in self?.onPullRequest?() }
+        pullRequestChip.action = { [weak self] in self?.onPullRequest?() }
+        pullRequestBadge.onOpenURL = { [weak self] url in self?.onPullRequestURL?(url) }
+        issueBadge.action = { [weak self] in self?.onIssues?() }
+        issueChip.action = { [weak self] in self?.onIssues?() }
+    }
+    public func setLinks(pullRequest: SidebarPullRequestBadge?, issues: SidebarIssueBadge?) {
+        guard pullRequest != pullRequestBadge.badge || issues != issueBadge.badge else { return }
+        pullRequestBadge.badge = pullRequest
+        issueBadge.badge = issues
+        pullRequestChip.invalidateIntrinsicContentSize()
+        issueChip.invalidateIntrinsicContentSize()
+        updateVisibility()
+        needsLayout = true
+    }
+    private var linkChips: [NSView] { [pullRequestBadge.badge == nil ? nil : pullRequestChip, issueBadge.badge == nil ? nil : issueChip].compactMap { $0 } }
+    /// The Git controls in order: the run context, the repositories when shown, the branch.
+    private var gitControls: [ComposerContextControl] { showsRepositories ? [runContext, repositories, branch] : [runContext, branch] }
     /// `showGitControls`: the run context and the branch replace "Run on".
     public var showsGitControls = false {
         didSet {
@@ -55,7 +100,7 @@ public final class ComposerContextStripView: DSView {
     public var floatsAsPills = false {
         didSet {
             guard floatsAsPills != oldValue else { return }
-            for c in [runOn, runContext, branch] as [ComposerContextControl] { c.pillSized = floatsAsPills }
+            for c in [runOn, runContext, repositories, branch] as [ComposerContextControl] { c.pillSized = floatsAsPills }
             updateVisibility()
             needsLayout = true; needsDisplay = true
         }
@@ -97,10 +142,16 @@ public final class ComposerContextStripView: DSView {
         branch.glyphAlpha = 0.7
         branch.middleTruncates = true
         branch.setAccessibilityLabel("Branch")
-        for c in [runContext, branch] { c.isHidden = true; addSubview(c) }
+        repositories.plainChevron = true
+        repositories.glyphs = [IconName.folderGit.definition]
+        repositories.setAccessibilityLabel("Repositories in the new worktree")
+        for c in [runContext, repositories, branch] { c.isHidden = true; addSubview(c) }
         separator.isHidden = true
         addSubview(separator)
-        for c in [runOn, runContext, branch] as [ComposerContextControl] { c.onSizeChange = { [weak self] in self?.needsLayout = true } }
+        for chip in [pullRequestChip, issueChip] { chip.isHidden = true; addSubview(chip) }
+        issueBadge.maxTextWidth = 112 - 16 - 14
+        wireLinks()
+        for c in [runOn, runContext, repositories, branch] as [ComposerContextControl] { c.onSizeChange = { [weak self] in self?.needsLayout = true } }
     }
 
     /// The wide Git layout applies: wide, not floating as pills, not the 3814 design.
@@ -109,7 +160,10 @@ public final class ComposerContextStripView: DSView {
     private func updateVisibility() {
         runOn.isHidden = showsGitControls && !(wideGit && showsEnvironment)
         runContext.isHidden = !showsGitControls
+        repositories.isHidden = !(showsGitControls && showsRepositories)
         branch.isHidden = !showsGitControls
+        pullRequestChip.isHidden = !(showsGitControls && pullRequestBadge.badge != nil)
+        issueChip.isHidden = !(showsGitControls && issueBadge.badge != nil)
         separator.isHidden = !(wideGit && showsEnvironment)
     }
 
@@ -174,11 +228,15 @@ public final class ComposerContextStripView: DSView {
     }
 
     /// `ps-1 pe-2 pt-5`: the 24px row starts 20 down.
-    private func controlFrames(width w: CGFloat) -> [(ComposerContextControl, NSRect)] {
+    private func controlFrames(width w: CGFloat) -> [(NSView, NSRect)] {
+        // The linked items chips sit right before the branch (`gap-1` inside the branch selector's wrapper).
+        let flow: [NSView] = showsGitControls ? gitControls.dropLast().map { $0 as NSView } + linkChips + [branch] : [runOn]
+        let chips = showsGitControls ? linkChips : []
+        let chipsWidth = chips.reduce(0) { $0 + $1.intrinsicContentSize.width + 4 }
         if floatsAsPills {
             // Left to right in `DitherPill.height` pills, the 24pt control 4 in from each side and 2 from top and bottom.
             var x: CGFloat = 4
-            return (showsGitControls ? [runContext, branch] : [runOn]).map { control in
+            return flow.map { control in
                 let width = min(control.intrinsicContentSize.width, max(0, w - x - 4))
                 defer { x += width + 8 + DitherPill.spacing }
                 return (control, NSRect(x: x, y: ((bounds.height - 24) / 2).rounded(), width: width, height: 24))
@@ -186,13 +244,13 @@ public final class ComposerContextStripView: DSView {
         }
         if ComposerDesign.uses3814(dark: effectiveAppearance.isDark) {
             var x: CGFloat = 8
-            var result: [(ComposerContextControl, NSRect)] = []
+            var result: [(NSView, NSRect)] = []
             let trailing = showsPermissions ? permissions.intrinsicContentSize.width + 8 : 0
             if wideGit {
                 // The controls host (`flex-1`, `gap-1`): machine, a 14pt separator 2 in from each side, workspace;
                 // the branch takes its width before the permissions (`ml-auto`), and the host gives way first.
-                let right = min(branch.intrinsicContentSize.width, max(0, w - 16 - trailing))
-                let room = max(0, w - 16 - trailing - right - 8)
+                let right = min(branch.intrinsicContentSize.width, max(0, w - 16 - trailing - chipsWidth))
+                let room = max(0, w - 16 - trailing - right - chipsWidth - 8)
                 if showsEnvironment {
                     let width = min(runOn.intrinsicContentSize.width, room)
                     result.append((runOn, NSRect(x: x, y: 8, width: width, height: 24)))
@@ -200,10 +258,17 @@ public final class ComposerContextStripView: DSView {
                     separator.frame = NSRect(x: x, y: 13, width: 1, height: 14)
                     x += 1 + 2 + 4
                 }
-                result.append((runContext, NSRect(x: x, y: 8, width: min(runContext.intrinsicContentSize.width, max(0, 8 + room - x)), height: 24)))
+                let context = min(runContext.intrinsicContentSize.width, max(0, 8 + room - x))
+                result.append((runContext, NSRect(x: x, y: 8, width: context, height: 24)))
+                if showsRepositories {
+                    x += context + 4
+                    result.append((repositories, NSRect(x: x, y: 8, width: min(repositories.intrinsicContentSize.width, max(0, 8 + room - x)), height: 24)))
+                }
+                var cx = w - 8 - trailing - right - chipsWidth
+                for chip in chips { let cw = chip.intrinsicContentSize.width; result.append((chip, NSRect(x: cx, y: 8, width: cw, height: 24))); cx += cw + 4 }
                 result.append((branch, NSRect(x: w - 8 - trailing - right, y: 8, width: right, height: 24)))
             } else {
-                for control in showsGitControls ? [runContext, branch] : [runOn] {
+                for control in flow {
                     let width = min(control.intrinsicContentSize.width, max(0, w - 16 - x - trailing))
                     result.append((control, NSRect(x: x, y: 8, width: width, height: 24)))
                     x += width + 8
@@ -220,8 +285,13 @@ public final class ComposerContextStripView: DSView {
         // branch sits at the end (`justify-end`), giving way first.
         let inner = max(0, w - 12)
         let left = min(runContext.intrinsicContentSize.width, (inner * 0.48).rounded(.down))
-        let right = min(branch.intrinsicContentSize.width, max(0, inner - left - 8))
-        return [(runContext, NSRect(x: 4, y: 20, width: left, height: 24)), (branch, NSRect(x: w - 8 - right, y: 20, width: right, height: 24))]
+        let middle = showsRepositories ? min(repositories.intrinsicContentSize.width, max(0, inner - left - 8)) : 0
+        let right = min(branch.intrinsicContentSize.width, max(0, inner - left - 8 - (showsRepositories ? middle + 4 : 0) - chipsWidth))
+        var frames: [(NSView, NSRect)] = [(runContext, NSRect(x: 4, y: 20, width: left, height: 24))]
+        if showsRepositories { frames.append((repositories, NSRect(x: 4 + left + 4, y: 20, width: middle, height: 24))) }
+        var cx = w - 8 - right - chipsWidth
+        for chip in chips { let cw = chip.intrinsicContentSize.width; frames.append((chip, NSRect(x: cx, y: 20, width: cw, height: 24))); cx += cw + 4 }
+        return frames + [(branch, NSRect(x: w - 8 - right, y: 20, width: right, height: 24))]
     }
 
     /// `useLabelsOverflow`: the width the strip's groups need with every label shown, against the strip's
@@ -242,13 +312,15 @@ public final class ComposerContextStripView: DSView {
     /// Flips compact mode when the measure says so. Returns true when it laid the controls out itself.
     private func updateCompact(width: CGFloat) -> Bool {
         guard width > 0 else { return false }
+        let picker = showsRepositories ? [repositories] : []
         let needed = !showsGitControls ? Self.neededWidth(groups: [runOn], directChild: nil)
-            : wideGit && showsEnvironment ? Self.neededWidth(groups: [runOn, runContext], directChild: branch) + 9
-            : Self.neededWidth(groups: [runContext], directChild: branch)
-        let next = Self.compact(was: labelsCompact, needed: needed, available: width)
+            : wideGit && showsEnvironment ? Self.neededWidth(groups: [runOn, runContext] + picker, directChild: branch) + 9
+            : Self.neededWidth(groups: [runContext] + picker, directChild: branch)
+        let chips = showsGitControls ? linkChips.reduce(0) { $0 + $1.intrinsicContentSize.width + 4 } : 0
+        let next = Self.compact(was: labelsCompact, needed: needed + chips, available: width)
         guard next != labelsCompact else { return false }
         labelsCompact = next
-        let controls = [runOn, runContext, branch]
+        let controls = [runOn, runContext, repositories, branch]
         controls.forEach { $0.labelsHidden = next }
         // The label boxes resize over 180 ms `ease-drawer` and the text fades with them, the controls
         // after them keeping their place (BranchToolbar.tsx:404-405, 532-556; ComposerContextLabel.tsx:28).
@@ -259,7 +331,7 @@ public final class ComposerContextStripView: DSView {
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
             for (control, frame) in controlFrames(width: width) {
                 control.animator().frame = frame
-                control.layoutChildren(animated: true)
+                (control as? ComposerContextControl)?.layoutChildren(animated: true)
             }
         }
         return true
@@ -517,11 +589,37 @@ public final class RunOnControl: ComposerContextControl {
         return item
     }
     private(set) var openList: MenuPopupView?
+    public var isListOpen: Bool { openList?.window != nil }
+    /// A machine's pin toggled from its row (`ProjectPinButton`); the row is not chosen (#49884).
+    public var onPin: (@MainActor (String, Bool) -> Void)?
+    /// `useOrderWhileOpen`: the order the list opened with, so a pin toggled in it doesn't move rows.
+    private var openOrder: [String]?
+    private var pinSlots: [String: ProjectPinSlot] = [:]
+    /// The machine on each list row, by row index.
+    private var rowIds: [Int: String] = [:]
 
     public override init() {
         super.init()
         setAccessibilityLabel("Run on")
         refresh()
+    }
+
+    /// The options in the open list's order, else as given.
+    private var listedOptions: [RunOnOption] {
+        guard let openOrder, openList?.window != nil else { return options }
+        return options.sorted { (openOrder.firstIndex(of: $0.environmentId) ?? .max) < (openOrder.firstIndex(of: $1.environmentId) ?? .max) }
+    }
+
+    private func togglePin(_ environmentId: String) {
+        guard let i = options.firstIndex(where: { $0.environmentId == environmentId }) else { return }
+        let pinned = !options[i].pinned
+        onPin?(environmentId, pinned)
+        options[i].pinned = pinned
+        if let list = openList, list.window != nil {
+            let highlighted = list.highlightedIndex
+            list.setItems(listItems())
+            list.highlightedIndex = highlighted
+        }
     }
 
     public var selected: RunOnOption? { options.first { $0.environmentId == selectedId } }
@@ -543,20 +641,41 @@ public final class RunOnControl: ComposerContextControl {
     public func open(from anchor: NSView? = nil) {
         let trigger = anchor ?? self
         guard interactive, let host = trigger.popupHost else { return }
+        openOrder = options.map(\.environmentId)
         let list = MenuPopupView(items: listItems(), style: .select)
+        list.onHighlight = { [weak self] i in
+            guard let self else { return }
+            let id = i.flatMap { self.rowIds[$0] }
+            for (key, slot) in self.pinSlots { slot.revealed = key == id }
+        }
         list.minimumWidth = trigger.bounds.width
         list.hostPopup = host.open(list, trigger: trigger, placement: .dropdown, swallowsOutsideClick: true)
-        list.highlightOnOpen(options.firstIndex { $0.environmentId == selectedId }.map { $0 + 1 })
+        list.highlightOnOpen(rowIds.first { $0.value == selectedId }?.key)
         openList = list
     }
 
     func listItems() -> [MenuItem] {
         var items: [MenuItem] = [.label("Run on")]
         if let item = autoBalanceMenuItem() { items.append(item) }
-        for option in options {
+        pinSlots = [:]; rowIds = [:]
+        let listed = listedOptions
+        for (index, option) in listed.enumerated() {
+            // `isPinnedSectionBoundary`: one rule after the leading pinned run.
+            if index > 0, !option.pinned, listed[..<index].allSatisfy(\.pinned) { items.append(.separator) }
             var item = MenuItem(option.label, kind: .radio(autoBalanceLabel == nil && option.environmentId == selectedId))
             item.glyph = EnvironmentMachineIcon.definition(option.machine)
             item.extraBottom = 1
+            rowIds[items.count] = option.environmentId
+            if onPin != nil {
+                let id = option.environmentId
+                item.accessory = { [weak self] in
+                    let slot = ProjectPinSlot(name: option.label, pinned: option.pinned)
+                    slot.onToggle = { self?.togglePin(id) }
+                    self?.pinSlots[id] = slot
+                    return slot
+                }
+                item.accessoryWidth = 24
+            }
             item.action = { [weak self] in
                 guard let self, option.environmentId != selectedId || autoBalanceLabel != nil else { return }
                 onChange?(option.environmentId)
@@ -588,4 +707,36 @@ public final class RunOnControl: ComposerContextControl {
         item.mutedUntilHighlighted = true
         return item
     }
+}
+
+/// A linked items chip before the branch (`ThreadPullRequestBadgeControl` and `ThreadLinkedIssueBadgeControl` rendered
+/// as `ComposerControl size="xs"`, BranchToolbarBranchSelector.tsx:968-992 at 6360): the badge's glyph and text in its
+/// tone, padded 8 inside a 24pt control with the `accent` fill on hover. The badge view keeps its own hover list and click.
+public final class ComposerLinkChip: ControlView {
+    public let content: NSView
+    private let width: () -> CGFloat
+    private let fill = CALayer()
+
+    init(_ content: NSView, width: @escaping () -> CGFloat) {
+        self.content = content
+        self.width = width
+        super.init(frame: .zero)
+        scalesWhenPressed = false
+        fill.cornerRadius = 8
+        fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.addSublayer(fill)
+        addSubview(content)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    public override var intrinsicContentSize: NSSize { NSSize(width: 8 + width() + 8, height: 24) }
+    public override func layout() {
+        super.layout()
+        fill.frame = bounds
+        content.frame = NSRect(x: 8, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 16), height: 16)
+    }
+    public override func stateDidChange(from old: State) { super.stateDidChange(from: old); needsDisplay = true }
+    public override func updateLayer() { fill.backgroundColor = state.hoverOrPressed ? Themed.color(\.accent).cgColor(in: self) : nil }
+    public override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
