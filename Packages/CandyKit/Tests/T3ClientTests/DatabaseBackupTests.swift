@@ -94,6 +94,35 @@ struct DatabaseBackupTests {
         #expect(!fm.fileExists(atPath: directory.path + ".retained"))
     }
 
+    /// A server that stopped cleanly leaves a WAL-mode database with no `-wal` or `-shm`, which the system's SQLite
+    /// refuses to open read-only. 1.22.0 failed every update there with "unable to open database file".
+    @Test func backsUpADatabaseItsServerClosedCleanly() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "dbbackup-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let database = DatabaseBackup.database(home: root.appending(path: "home"))
+        try fm.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var server: OpaquePointer?
+        #expect(sqlite3_open(database.path, &server) == SQLITE_OK)
+        #expect(sqlite3_exec(server, "PRAGMA journal_mode = WAL; CREATE TABLE events (payload TEXT); INSERT INTO events VALUES ('a'); PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(server)
+        // T3's bundled SQLite deletes both on close; the system's keeps them.
+        try? fm.removeItem(atPath: database.path + "-wal")
+        try? fm.removeItem(atPath: database.path + "-shm")
+        let before = try Data(contentsOf: database)
+
+        let directory = root.appending(path: "backups/one")
+        let backup = try #require(try DatabaseBackup.make(database: database, in: directory))
+        #expect(try Data(contentsOf: directory.appending(path: "database")) == before)
+        #expect(try Data(contentsOf: database) == before)
+        try backup.restore()
+        var db: OpaquePointer?, statement: OpaquePointer?
+        defer { sqlite3_finalize(statement); sqlite3_close(db) }
+        #expect(sqlite3_open(database.path, &db) == SQLITE_OK)
+        #expect(sqlite3_prepare_v2(db, "SELECT count(*) FROM events", -1, &statement, nil) == SQLITE_OK)
+        #expect(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 1)
+    }
+
     /// A backup that lost its main file must not delete the live database. One of a home without a database does.
     @Test func onlyABackupOfAnEmptyHomeRemovesTheDatabase() throws {
         let fm = FileManager.default

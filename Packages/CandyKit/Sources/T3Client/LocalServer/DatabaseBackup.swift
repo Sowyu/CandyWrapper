@@ -87,18 +87,28 @@ public struct DatabaseBackup: Sendable {
     /// into the main file and deletes the WAL, and the backup lacks them. `-shm` stays out of such a backup: its
     /// count could make SQLite trust pages the copy caught halfway. Nil for a file that isn't a database, which
     /// nothing can lock, so it's copied as it is.
+    ///
+    /// T3's server stops cleanly by deleting `-wal` and `-shm`, and the system's SQLite won't create them for a
+    /// read-only connection: it answers "unable to open database file" (1.22.0 failed every update this way). Such a
+    /// database opens read-write instead, as its server does. With no WAL there is nothing to fold on close, so the
+    /// main file stays byte for byte. A WAL left without its `-shm` is folded on close, after the copy, which the
+    /// next server start would do anyway.
     private static func openSnapshot(_ path: String) throws -> OpaquePointer? {
-        var db: OpaquePointer?
-        var code = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil)
-        // Another process opening or closing the database holds its locks briefly.
-        sqlite3_busy_timeout(db, 5_000)
-        if code == SQLITE_OK { code = sqlite3_exec(db, "BEGIN; SELECT count(*) FROM sqlite_schema;", nil, nil, nil) }
-        if code == SQLITE_OK { return db }
-        let reason = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite error \(code)"
-        sqlite3_close(db)
-        if code == SQLITE_NOTADB { return nil }
+        var failure = ""
+        for flags in [SQLITE_OPEN_READONLY, SQLITE_OPEN_READWRITE] {
+            var db: OpaquePointer?
+            var code = sqlite3_open_v2(path, &db, flags, nil)
+            // Another process opening or closing the database holds its locks briefly.
+            sqlite3_busy_timeout(db, 5_000)
+            if code == SQLITE_OK { code = sqlite3_exec(db, "BEGIN; SELECT count(*) FROM sqlite_schema;", nil, nil, nil) }
+            if code == SQLITE_OK { return db }
+            failure = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite error \(code)"
+            sqlite3_close(db)
+            if code == SQLITE_NOTADB { return nil }
+            if code & 0xFF != SQLITE_CANTOPEN { break }
+        }
         throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: path,
-            NSLocalizedDescriptionKey: "The database could not be read for its backup: \(reason)"])
+            NSLocalizedDescriptionKey: "The database could not be read for its backup: \(failure)"])
     }
 
     /// `restoreDatabaseBackup`: puts every saved file back and removes a sidecar the backup didn't have.
