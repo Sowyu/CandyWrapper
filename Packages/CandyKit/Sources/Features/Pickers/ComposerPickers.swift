@@ -785,10 +785,10 @@ public final class PickerControlsView: DSView {
         func snap(_ v: CGFloat) -> CGFloat { (v * 2).rounded() / 2 }
         model.compactsAdornment = false
         if model.capy, model.naturalWidth > bounds.width - fixed + 0.5 { model.compactsAdornment = true }
-        var x: CGFloat = max(0, bounds.width - min(model.naturalWidth, max(0, bounds.width - fixed)) - fixed)
+        var x: CGFloat = max(0, bounds.width - min(model.shownWidth, max(0, bounds.width - fixed)) - fixed)
         for v in items {
             var w = v.naturalWidth
-            if v === model { w = max(model.minimumWidth, min(w, bounds.width - fixed)) }
+            if v === model { w = max(model.minimumWidth, min(model.shownWidth, bounds.width - fixed)) }
             let h: CGFloat = 28
             if v === traits { x -= 4 }
             v.frame = NSRect(x: fractions ? x : snap(x), y: (bounds.height - h) / 2, width: fractions ? w : snap(x + w) - snap(x), height: h)

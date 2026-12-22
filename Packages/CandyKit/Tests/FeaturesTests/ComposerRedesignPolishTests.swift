@@ -94,9 +94,17 @@ struct ComposerRedesignPolishTests {
             controls.layoutSubtreeIfNeeded()
             #expect(model.compactsAdornment)
             // The name keeps its whole width: the chip is as wide as it asks to be.
-            #expect(model.frame.width >= model.naturalWidth - 0.5)
+            #expect(model.frame.width >= model.shownWidth - 0.5)
             let suffix = try #require(model.adornment)
             #expect(suffix.subviews.contains { $0 is ComposerEffortGlyphView && !$0.isHidden })
+            // Squeezed, the cluster still asks for the whole chip, so the composer can give the words back
+            // (1.22.2 asked for the compact width and stayed at "Sonnet…" and bars in a wide composer).
+            #expect(controls.intrinsicContentSize.width >= full)
+            controls.frame.size.width = controls.intrinsicContentSize.width
+            controls.needsLayout = true
+            controls.layoutSubtreeIfNeeded()
+            #expect(!model.compactsAdornment)
+            #expect(!suffix.subviews.contains { $0 is ComposerEffortGlyphView && !$0.isHidden })
         }
     }
 

@@ -23,7 +23,11 @@ public final class ComposerControlView: ControlView {
     public var minimumWidth: CGFloat = 0
     /// Redesign's model chip short of room: the suffix drops its words (the effort's "Medium" becomes its bars)
     /// before the model's name is cut (the user, 2026-12-22: "Opus…" beside a whole "Medium").
-    var compactsAdornment = false { didSet { if compactsAdornment != oldValue { invalidateIntrinsicContentSize(); needsLayout = true } } }
+    /// Only the frame the cluster hands out follows it (`shownWidth`): the sizes the composer measures stay the full
+    /// chip's, or a compact chip would ask for less room and never get the words back (the user, 2026-12-22).
+    var compactsAdornment = false { didSet { if compactsAdornment != oldValue { needsLayout = true } } }
+    /// The width the chip takes as drawn: its natural width, less the suffix's words while compacted.
+    var shownWidth: CGFloat { width(showingLabel: showsLabel, compactAdornment: compactsAdornment) }
     /// False for an icon-only block at narrow widths: the label leaves the flow (ChatComposer.tsx:5604).
     public var showsLabel = true { didSet { if showsLabel != oldValue { label.isHidden = !showsLabel; invalidateIntrinsicContentSize(); needsLayout = true } } }
     /// False for the overflow trigger, which is just the ellipsis (CompactComposerControlsMenu.tsx:41-54).
@@ -96,11 +100,13 @@ public final class ComposerControlView: ControlView {
     public var naturalWidth: CGFloat { width(showingLabel: showsLabel) }
 
     /// The width with or without the label, for the footer's fit decision.
-    public func width(showingLabel: Bool) -> CGFloat {
+    public func width(showingLabel: Bool) -> CGFloat { width(showingLabel: showingLabel, compactAdornment: false) }
+
+    func width(showingLabel: Bool, compactAdornment: Bool) -> CGFloat {
         let measuredIcon = showingLabel ? icon : compactIcon ?? icon
         let measuredWidth: CGFloat = !showingLabel && compactIcon != nil ? 14 : (measuredIcon as? ComposerEffortGlyphView)?.intrinsicContentSize.width ?? 16
         let overhang: CGFloat = !showingLabel && compactIcon != nil ? 2 : iconOverhang
-        let adornmentWidth = (adornment as? ComposerControlAdornment)?.width(showingLabel: showingLabel && !compactsAdornment) ?? adornment?.intrinsicContentSize.width
+        let adornmentWidth = (adornment as? ComposerControlAdornment)?.width(showingLabel: showingLabel && !compactAdornment) ?? adornment?.intrinsicContentSize.width
         let room = measuredIcon === icon ? iconTrailingRoom : 0
         let leading = [measuredIcon == nil ? nil : measuredWidth - 2 * overhang + room, showingLabel && (!title.isEmpty || !modern) ? labelWidth : nil].compactMap { $0 }
         let shownAdornment = adornmentWidth.flatMap { $0 > 0 ? $0 : nil }
