@@ -21,6 +21,9 @@ public final class ComposerControlView: ControlView {
     public var iconOverhang: CGFloat = 0 { didSet { invalidateIntrinsicContentSize(); needsLayout = true } }
     /// `min-w-13` on the model trigger: the label shrinks first, down to this width.
     public var minimumWidth: CGFloat = 0
+    /// Redesign's model chip short of room: the suffix drops its words (the effort's "Medium" becomes its bars)
+    /// before the model's name is cut (the user, 2026-12-22: "Opus…" beside a whole "Medium").
+    var compactsAdornment = false { didSet { if compactsAdornment != oldValue { invalidateIntrinsicContentSize(); needsLayout = true } } }
     /// False for an icon-only block at narrow widths: the label leaves the flow (ChatComposer.tsx:5604).
     public var showsLabel = true { didSet { if showsLabel != oldValue { label.isHidden = !showsLabel; invalidateIntrinsicContentSize(); needsLayout = true } } }
     /// False for the overflow trigger, which is just the ellipsis (CompactComposerControlsMenu.tsx:41-54).
@@ -97,7 +100,7 @@ public final class ComposerControlView: ControlView {
         let measuredIcon = showingLabel ? icon : compactIcon ?? icon
         let measuredWidth: CGFloat = !showingLabel && compactIcon != nil ? 14 : (measuredIcon as? ComposerEffortGlyphView)?.intrinsicContentSize.width ?? 16
         let overhang: CGFloat = !showingLabel && compactIcon != nil ? 2 : iconOverhang
-        let adornmentWidth = (adornment as? ComposerControlAdornment)?.width(showingLabel: showingLabel) ?? adornment?.intrinsicContentSize.width
+        let adornmentWidth = (adornment as? ComposerControlAdornment)?.width(showingLabel: showingLabel && !compactsAdornment) ?? adornment?.intrinsicContentSize.width
         let room = measuredIcon === icon ? iconTrailingRoom : 0
         let leading = [measuredIcon == nil ? nil : measuredWidth - 2 * overhang + room, showingLabel && (!title.isEmpty || !modern) ? labelWidth : nil].compactMap { $0 }
         let shownAdornment = adornmentWidth.flatMap { $0 > 0 ? $0 : nil }
@@ -122,7 +125,7 @@ public final class ComposerControlView: ControlView {
             x += glyphWidth - 2 * visibleIconOverhang + visibleIconTrailingRoom + Self.gap
         }
         if let adornment {
-            (adornment as? ComposerControlAdornment)?.showsLabels = showsLabel
+            (adornment as? ComposerControlAdornment)?.showsLabels = showsLabel && !compactsAdornment
             let size = adornment.intrinsicContentSize
             adornment.frame = NSRect(x: bounds.width - 1 - trailingPadding - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
         }

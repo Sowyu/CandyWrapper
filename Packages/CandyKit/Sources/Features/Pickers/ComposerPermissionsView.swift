@@ -31,6 +31,8 @@ final class ComposerPermissionsView: DSView {
     /// icon, as the user decided. The description under the rows follows the hovered or focused row.
     let rows: Bool
     static let rowHeight: CGFloat = 28
+    /// Rows: the icons' inset (`PermissionChoice`), and the text width in the narrowest menu (296 less 4 a side).
+    static let rowsTextX: CGFloat = 12, rowsTextWidth: CGFloat = 296 - 8 - 2 * rowsTextX
     /// The section's height in its menu.
     var height: CGFloat {
         guard rows else { return 122 + extraHeight }
@@ -57,6 +59,7 @@ final class ComposerPermissionsView: DSView {
                                           label: rows ? info.label : nil)
             choice.setAccessibilityLabel(info.label); choice.setAccessibilityHelp(mode.flatMap { denials[$0] } ?? info.description)
             choice.isEnabled = mode.flatMap { denials[$0] } == nil
+            if rows { choice.setTooltip(mode.flatMap { denials[$0] } ?? info.description) }
             choice.action = { [weak self] in self?.pick(i) }
             choice.onPreview = { [weak self] lit in self?.preview(lit ? i : nil) }
             track.addSubview(choice); buttons.append(choice)
@@ -68,7 +71,10 @@ final class ComposerPermissionsView: DSView {
             addSubview(button); turnOff = button
         }
         preview(nil)
-        if turnOff != nil { detailHeight = max(32, detail.layout(forWidth: 272).height) }
+        // Rows: the chosen mode's description, exactly as tall as its lines, so no blank band sits under one line
+        // (the user, 2026-12-22: "This looks horrible"). The other modes' descriptions are their rows' tooltips.
+        if rows { detailHeight = ceil(detail.layout(forWidth: Self.rowsTextWidth).height) }
+        else if turnOff != nil { detailHeight = max(32, detail.layout(forWidth: 272).height) }
         title.isHidden = rows
         // The track is the segmented control's; rows sit on the menu itself.
         track.isHidden = rows
@@ -84,7 +90,7 @@ final class ComposerPermissionsView: DSView {
         if let mode = choices[index] { if denials[mode] == nil { onPick?(mode) } } else { onUnrestricted?(true) }
     }
     private func preview(_ index: Int?) {
-        let shown = index ?? selectedIndex
+        let shown = rows ? selectedIndex : index ?? selectedIndex
         let mode = shown.map { choices[$0] } ?? selected
         let info = Self.info(mode, unrestricted: unrestricted)
         title.text = info.label; title.color = Themed.color(index == nil || index == selectedIndex ? \.foreground : \.mutedForeground)
@@ -121,13 +127,16 @@ final class ComposerPermissionsView: DSView {
         let w = bounds.width - 16
         heading.frame = NSRect(x: 8, y: 6, width: w, height: 16)
         if rows {
+            // The heading and the description start where the rows' icons do.
+            let tx = Self.rowsTextX, tw = max(0, bounds.width - 2 * tx)
+            heading.frame = NSRect(x: tx, y: 6, width: tw, height: 16)
             var y: CGFloat = 28
             for button in buttons {
                 button.frame = NSRect(x: 0, y: y, width: bounds.width, height: Self.rowHeight)
                 y += Self.rowHeight
             }
-            detail.frame = NSRect(x: 8, y: y + 6, width: w, height: detailHeight)
-            if let turnOff { turnOff.frame = NSRect(x: 8, y: detail.frame.maxY + 4, width: turnOff.intrinsicContentSize.width, height: 24) }
+            detail.frame = NSRect(x: tx, y: y + 6, width: tw, height: detailHeight)
+            if let turnOff { turnOff.frame = NSRect(x: tx, y: detail.frame.maxY + 4, width: turnOff.intrinsicContentSize.width, height: 24) }
             return
         }
         track.frame = NSRect(x: 8, y: 28, width: w, height: 28)

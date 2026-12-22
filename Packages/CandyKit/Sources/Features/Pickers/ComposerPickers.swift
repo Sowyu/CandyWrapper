@@ -783,6 +783,8 @@ public final class PickerControlsView: DSView {
         let gap: CGFloat = 2
         let fixed = items.dropFirst().map { $0.naturalWidth - ($0 === traits ? 4 : 0) }.reduce(0, +) + CGFloat(items.count - 1) * gap
         func snap(_ v: CGFloat) -> CGFloat { (v * 2).rounded() / 2 }
+        model.compactsAdornment = false
+        if model.capy, model.naturalWidth > bounds.width - fixed + 0.5 { model.compactsAdornment = true }
         var x: CGFloat = max(0, bounds.width - min(model.naturalWidth, max(0, bounds.width - fixed)) - fixed)
         for v in items {
             var w = v.naturalWidth

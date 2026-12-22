@@ -31,6 +31,10 @@ public enum DitherPill {
     public static let quietInsetX: CGFloat = 2
     public static let quietInsetY: CGFloat = 4
     public static let quietRadius: CGFloat = RedesignTokens.Radius.control
+    /// The new-thread page's context row sits this far in from the composer's sides, so its patches line up with the
+    /// composer's + and send buttons (8pt in) and its first glyph with the placeholder (the user, 2026-12-22: "These
+    /// don't seem aligned or centered").
+    public static let draftRowInset: CGFloat = 8 - quietInsetX
 
     /// Places a control's hover fill: the quiet patch for a quiet control, else the whole pill. Call inside a
     /// transaction with actions off.

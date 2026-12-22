@@ -2384,12 +2384,13 @@ public final class ThreadPanelView: DSView {
         var draftRow: (y: CGFloat, end: CGFloat)?
         if isDraft {
             let rowY = y - gap - pillH
-            var left = px
+            var left = px + DitherPill.draftRowInset
             let w = hero.chipsWidth
-            hero.frame = NSRect(x: px, y: rowY, width: w, height: pillH)
+            hero.frame = NSRect(x: left, y: rowY, width: w, height: pillH)
             if w > 0 { left += w + spacing }
             if deviceShown {
-                deviceRow.frame = NSRect(x: left, y: rowY, width: min(deviceRow.intrinsicContentSize.width, max(0, px + pw - left)), height: pillH)
+                let right = px + pw - DitherPill.draftRowInset
+                deviceRow.frame = NSRect(x: left, y: rowY, width: min(deviceRow.intrinsicContentSize.width, max(0, right - left)), height: pillH)
                 left = deviceRow.frame.maxX + spacing
                 shown.append(deviceRow)
             }
@@ -2539,7 +2540,7 @@ public final class ThreadPanelView: DSView {
         // to its glyph and count, before anything would wrap.
         let draftStash = draftRow != nil && badgeShown
         if let draftRow {
-            var end = px + pw
+            var end = px + pw - DitherPill.draftRowInset
             let stashTitled = draftStash ? stashBadge.width(showingTitle: true) + spacing : 0
             if !draftNoticeViews.isEmpty {
                 draftNotices.update(draftNoticeViews)

@@ -48,6 +48,8 @@ struct ComposerEffortControls {
 struct ComposerModelSuffix: Equatable {
     var word: String?
     var glyph: ComposerEffort?
+    /// The level's bars, standing in for `word` when Redesign's model chip runs short of room.
+    var shortGlyph: ComposerEffort?
     var speed: String?
     var ultracode = false
     var contextWindow: String?
@@ -64,7 +66,7 @@ struct ComposerModelSuffix: Equatable {
         if let glyph {
             // Workflow levels such as Ultracode always show their name; the setting names every level.
             word = glyph.special || !bars ? glyph.label : nil
-            if word != nil { self.glyph = nil }
+            if word != nil { shortGlyph = glyph; self.glyph = nil }
         } else if let reasoning {
             word = reasoning.type == .boolean ? "\(reasoning.label) \(reasoning.currentValue?.bool == true ? "On" : "Off")"
                 : ultrathink ? "Ultrathink" : ModelTraits.currentLabel(reasoning) ?? (reasoning.id == "thinking" ? reasoning.label : nil)
@@ -94,23 +96,28 @@ final class ComposerModelSuffixView: DSView, ComposerControlAdornment {
     let suffix: ComposerModelSuffix
     private let word: LabelView?
     private let glyph: ComposerEffortGlyphView?
+    /// Redesign: the level's bars in place of its word when the chip has no room for the word.
+    private let shortGlyph: ComposerEffortGlyphView?
+    private var redesign: Bool { ThemeRuntime.isDither(dark: effectiveAppearance.isDark) }
     private let bolt: ComposerFastGlyphView?
     private let workflow: IconView?
     private let context: LabelView?
-    var showsLabels = true { didSet { word?.isHidden = !showsLabels; context?.isHidden = !showsLabels; needsLayout = true } }
+    var showsLabels = true { didSet { word?.isHidden = !showsLabels; context?.isHidden = !showsLabels; invalidateIntrinsicContentSize(); needsLayout = true } }
     let leadingGap: CGFloat = 4
 
     init(_ suffix: ComposerModelSuffix) {
         self.suffix = suffix
         word = suffix.word.map { LabelView($0, font: DSFont.ui(14, weight: .medium)) }
         glyph = suffix.word == nil ? suffix.glyph.map(ComposerEffortGlyphView.init) : nil
+        shortGlyph = suffix.word == nil ? nil : suffix.shortGlyph.map(ComposerEffortGlyphView.init)
+        shortGlyph?.isHidden = true
         bolt = suffix.speed.map { ComposerFastGlyphView(ultra: $0 == "Ultrafast") }
         workflow = suffix.ultracode ? IconView(name: .workflow, size: 12) : nil
         context = suffix.contextWindow.map { LabelView($0, font: DSFont.ui(12, weight: .medium)) }
         super.init(frame: .zero)
         for label in [word, context].compactMap({ $0 }) { label.smoothsFont = false; addSubview(label) }
         word?.lineHeight = 20; context?.lineHeight = 16
-        for view in [glyph, bolt, workflow].compactMap({ $0 as NSView? }) { addSubview(view) }
+        for view in [glyph, shortGlyph, bolt, workflow].compactMap({ $0 as NSView? }) { addSubview(view) }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -119,6 +126,7 @@ final class ComposerModelSuffixView: DSView, ComposerControlAdornment {
         var out: [(NSView, CGFloat)] = []
         if let word, showingLabel { out.append((word, min(96, ceil(word.textWidth)))) }
         if let glyph { out.append((glyph, glyph.intrinsicContentSize.width)) }
+        if let shortGlyph, !showingLabel, redesign { out.append((shortGlyph, shortGlyph.intrinsicContentSize.width)) }
         if let bolt { out.append((bolt, bolt.intrinsicContentSize.width)) }
         if let workflow { out.append((workflow, 12)) }
         if let context, showingLabel { out.append((context, min(96, ceil(context.textWidth)))) }
@@ -135,14 +143,16 @@ final class ComposerModelSuffixView: DSView, ComposerControlAdornment {
     func restyle(hovered: Bool, labelColor: NSColor, font: NSFont) {
         let color = hovered ? Themed.color(\.contrastForeground) : Themed.color(\.contrastMutedForeground)
         word?.font = font
-        word?.color = color; context?.color = color; glyph?.color = color; bolt?.color = color; workflow?.strokeColor = color
+        word?.color = color; context?.color = color; glyph?.color = color; shortGlyph?.color = color; bolt?.color = color; workflow?.strokeColor = color
     }
 
     override func layout() {
         super.layout()
         var x: CGFloat = 0
-        for (view, w) in parts(showingLabel: showsLabels) {
-            let h: CGFloat = view === word ? 20 : view === context ? 16 : view === glyph ? 14 : 12
+        let shown = parts(showingLabel: showsLabels)
+        shortGlyph?.isHidden = !shown.contains { $0.0 === shortGlyph }
+        for (view, w) in shown {
+            let h: CGFloat = view === word ? 20 : view === context ? 16 : view === glyph || view === shortGlyph ? 14 : 12
             view.frame = NSRect(x: x, y: (bounds.height - h) / 2, width: w, height: h)
             x += w + 6
         }

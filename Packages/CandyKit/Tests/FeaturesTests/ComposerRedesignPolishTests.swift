@@ -76,5 +76,38 @@ struct ComposerRedesignPolishTests {
         }
     }
 
+    @Test func squeezedModelChipDropsTheEffortWordBeforeTheName() throws {
+        try withRedesign {
+            // The user's 2026-12-22 picture: "Opus…" cut beside a whole "Medium".
+            let model = ComposerControlView(title: "Opus 5.5")
+            let controls = PickerControlsView(model: model, traits: ComposerControlView(), access: ComposerControlView())
+            controls.appearance = NSAppearance(named: .darkAqua)
+            controls.showsTraits = false; controls.hidesPermissions = true
+            let effort = ComposerModelEffortTests.effort(["low", "medium", "high"], current: "medium")
+            model.adornment = ComposerModelSuffixView(ComposerModelSuffix([effort], ultrathink: false, bars: false))
+            let full = model.naturalWidth
+            controls.frame = NSRect(x: 0, y: 0, width: full + 20, height: 28)
+            controls.layoutSubtreeIfNeeded()
+            #expect(!model.compactsAdornment)
+            controls.frame.size.width = full - 10
+            controls.needsLayout = true
+            controls.layoutSubtreeIfNeeded()
+            #expect(model.compactsAdornment)
+            // The name keeps its whole width: the chip is as wide as it asks to be.
+            #expect(model.frame.width >= model.naturalWidth - 0.5)
+            let suffix = try #require(model.adornment)
+            #expect(suffix.subviews.contains { $0 is ComposerEffortGlyphView && !$0.isHidden })
+        }
+    }
+
+    @Test func permissionRowsLeaveNoBlankUnderAOneLineDescription() throws {
+        try withRedesign {
+            let view = ComposerPermissionsView(modes: [.approvalRequired, .autoAcceptEdits, .auto, .fullAccess], selected: .fullAccess)
+            #expect(view.rows)
+            // Heading, four rows, then one 16pt line of "Allow commands and edits without prompts." between 6pt gaps.
+            #expect(view.height == 28 + 4 * ComposerPermissionsView.rowHeight + 6 + 16 + 6)
+        }
+    }
+
     static func descendants(of view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants(of: $0) } }
 }
